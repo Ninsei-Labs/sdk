@@ -109,12 +109,13 @@ export function cowPermitTypedData({ token, name, version, chainId, domain = nul
     throw new Error("cow-bad-order:permit-spender");
   }
   const d = domain && typeof domain === "object" ? domain : { name, version, chainId, verifyingContract: token };
-  if (!d.name || !d.version || Number(d.chainId) !== Number(chainId)
+  const chain = chainId === undefined || chainId === null ? d.chainId : chainId;
+  if (!d.name || !d.version || Number(d.chainId) !== Number(chain)
     || !isAddress(d.verifyingContract) || String(d.verifyingContract).toLowerCase() !== String(token).toLowerCase()) {
     throw new Error("cow-bad-order:permit-domain");
   }
   return {
-    domain: { name: String(d.name), version: String(d.version), chainId: Number(d.chainId), verifyingContract: token },
+    domain: { name: String(d.name), version: String(d.version), chainId: Number(chain), verifyingContract: token },
     types: {
       EIP712Domain: [
         { name: "name", type: "string" },
