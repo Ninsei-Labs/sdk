@@ -473,7 +473,6 @@ const addressTopic = (topic) => {
  * `null` and a named reason; the event itself stays.
  */
 async function withEventBlockTimes(events, logs, evmBlockTimes) {
-  if (!events.length) return events;
   const blocks = [...new Set(logs
     .filter((log) => log && Number.isSafeInteger(Number(log.blockNumber)))
     .map((log) => Number(log.blockNumber)))].sort((a, b) => a - b);

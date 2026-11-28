@@ -276,6 +276,11 @@ export const recoveryKeyCheck = async () => {
       "bulk events did not ask for every block in the log answer, including a removed-only block");
     check(events[0].blockTime === 100 && events[1].blockTime === 200 && events[0].blockTimeReason === null,
       "bulk events lost the block time");
+    let emptyCalls = 0;
+    const onlyForeign = await readEscrowEvents({ escrows: [escrow], evmLogs: async () => [logs[3]],
+      evmBlockTimes: async () => { emptyCalls += 1; return new Map(); } });
+    check(onlyForeign.length === 0 && emptyCalls === 1,
+      "an answer with only foreign events skipped the block-time request");
   }
   // THE SAME EVENTS WITHOUT NAMING ANY ESCROW. The privacy path asks for the three topics and the range; the
   // decoder takes each escrow from log.address. Two escrows prove the local filter has something to filter.
