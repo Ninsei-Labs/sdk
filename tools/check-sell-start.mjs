@@ -151,6 +151,10 @@ await refuseOffer("a replaced quote signature", { ...offer, orderQuote: null, qu
 await refuseOffer("a signed copy that disagrees",
   { ...offer, orderQuote: { ...quote, amount: "2" } },
   (error) => error && error.code === "quote-refused" && error.params && error.params.why === "offer-changed");
+await refuseOffer("a signed copy with another factory",
+  { ...offer, orderQuote: { ...quote, factory: "0x" + "19".repeat(20) } },
+  (error) => error && error.code === "quote-refused" && error.params && error.params.why === "offer-changed"
+    && error.params.field === "factory");
 
 try {
   const changedQuote = signQuote({ commitHalfClaimer: "0x" + "00".repeat(32) });

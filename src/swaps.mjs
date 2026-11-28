@@ -1819,6 +1819,12 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
         if (!sameValue(quote.signature, offer.orderQuote.signature)) {
           throw new SdkError("quote-refused", { step: "sell-record", why: "signature" });
         }
+        // `factory` is bound through the EIP-712 domain, not the field list; when the signed copy carries it,
+        // the two copies must still agree before either is stored.
+        if (offer.orderQuote.factory !== undefined && offer.orderQuote.factory !== null
+          && !sameValue(quote.factory, offer.orderQuote.factory)) {
+          throw new SdkError("quote-refused", { step: "sell-record", why: "offer-changed", field: "factory" });
+        }
         for (const [field] of ORDER_QUOTE_FIELDS) {
           if (signedField(quote[field]) !== signedField(offer.orderQuote[field])) {
             throw new SdkError("quote-refused", { step: "sell-record", why: "offer-changed", field });
@@ -1994,7 +2000,8 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
           otherViewPoint: offer.edViewPointLocker, network: xmrNet,
         });
       } catch { throw new SdkError("bad-input", { field: "offer.jointAddress" }); }
-      if (!sameValue(assembledAddress && (assembledAddress.address || assembledAddress), offer.jointAddress)) {
+      if (String(assembledAddress && (assembledAddress.address || assembledAddress) || "").trim()
+        !== String(offer.jointAddress || "").trim()) {
         throw new SdkError("quote-refused", { step: "sell-record", why: "joint-address" });
       }
       const made = recordModule.createRecord({
