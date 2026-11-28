@@ -129,7 +129,7 @@ const cases = [
   {
     check: "sell-start", source: "src/swaps.mjs",
     name: "the assembled joint address check is removed",
-    from: "if (!sameValue(assembledAddress && (assembledAddress.address || assembledAddress), offer.jointAddress)) {",
+    from: "if (assembledText !== String(offer.jointAddress || \"\").trim()) {",
     to: "if (false) {",
     wants: "valid but different joint address",
   },

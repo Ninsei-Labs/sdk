@@ -2000,8 +2000,8 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
           otherViewPoint: offer.edViewPointLocker, network: xmrNet,
         });
       } catch { throw new SdkError("bad-input", { field: "offer.jointAddress" }); }
-      if (String(assembledAddress && (assembledAddress.address || assembledAddress) || "").trim()
-        !== String(offer.jointAddress || "").trim()) {
+      const assembledText = String(assembledAddress && (assembledAddress.address || assembledAddress) || "").trim();
+      if (assembledText !== String(offer.jointAddress || "").trim()) {
         throw new SdkError("quote-refused", { step: "sell-record", why: "joint-address" });
       }
       const made = recordModule.createRecord({
