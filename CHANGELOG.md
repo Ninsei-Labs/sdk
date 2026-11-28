@@ -1,5 +1,6 @@
 ## Unreleased — 2026-11-27
 
+- `startSell` revalidates the offer at the record boundary: the joint address must be the one assembled from the verified halves and node points, the order terms and salt must match the signed quote, and the quote signature is recovered against `quoteKey`. A mutated or unsigned offer is refused before a record is written.
 - `findSwaps` now asks its batch block-time reader for every `OrderCreated` in the answer, not only the orders a key matched, and `order.history` forwards that reader so found orders carry their block time.
 - Settlement events now carry the time of their own block (`blockTime`, or null with `blockTimeReason`); the batch reader receives every block in the log answer, and `order.history` forwards it.
 - `swaps.watch` passes its verified verdict into `actions.markReady`, so the ready mark goes through `actionDecision`; the device clock can close the mark window, and a direct `actions.markReady` caller can pass `arrival` to refuse a short verdict.

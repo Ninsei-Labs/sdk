@@ -15,7 +15,7 @@ import * as engine from "./engine.mjs";
 import * as recordModule from "./record.mjs";
 // The order: our own side is built by the engine's builder, the counterparty's side is verified and accepted, and
 // the joint address is assembled from the halves. There are no formulas of our own in the core - see order.mjs.
-import { buildOwnSideFromHalvesKnown, contextOf, halfHex, norm, normalizeCounterpartyView, orderStepChunked } from "./order.mjs";
+import { buildOwnSideFromHalvesKnown, contextOf, halfHex, jointAddress, norm, normalizeCounterpartyView, orderStepChunked } from "./order.mjs";
 import { predictEscrow } from "./predictEscrow.mjs";
 // Locking the funds: sending goes through the already-finished step (`lock.send`), the wallet is an adapter from outside.
 import * as lock from "./lock.mjs";
@@ -25,6 +25,7 @@ import { ORDER_CREATED_TOPIC } from "../engine/evm/factory.js";
 import { vmOfChain, legFor } from "./legs/index.mjs";
 // THE VIEW HALVES - from the core's primitives: the sum of two halves is the key the wallet sees incoming payments
 // with. There is no arithmetic of the core's own here either (see order.mjs) - we use the same halves builder.
+import { ORDER_QUOTE_FIELDS, recoverQuoteKey } from "./quoteEip712Spec.mjs";
 import { primitives } from "./primitives.mjs";
 import { probeMoneroNode } from "./probes.mjs";
 // MARKING READY - A FINISHED STEP, NOT A SECOND IMPLEMENTATION OF IT: it requires the order expectations and checks
@@ -1800,8 +1801,35 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
       const sameValue = (a, b) => String(a || "").replace(/^0x/, "").toLowerCase() === String(b || "").replace(/^0x/, "").toLowerCase();
       if (!sameValue(quote.locker, order.locker) || !sameValue(quote.claimer, order.claimer)
         || !sameValue(quote.provider, order.locker)
-        || !sameValue(quote.factory, order.factory) || Number(quote.chainId) !== Number(order.chainId)) {
+        || !sameValue(quote.factory, order.factory) || Number(quote.chainId) !== Number(order.chainId)
+        || !sameValue(quote.amount, order.amount) || Number(quote.readyBy) !== Number(order.readyBy)
+        || Number(quote.t1) !== Number(order.t1) || !sameValue(quote.salt, order.salt)) {
         throw new SdkError("quote-refused", { step: "sell-record", why: "terms" });
+      }
+      // THE OFFER IS SIGNED BY THE QUOTE KEY, NOT BY THE RELAY. `firmRelay` verified it before returning, but the
+      // caller may have mutated the object since: recover the signer from the exact signed fields and compare it
+      // with the key the offer names. The signed copy (orderQuote), when present, must agree field for field.
+      const signedField = (value) => String(value === undefined || value === null ? "" : value).replace(/^0x/, "").toLowerCase();
+      const recoveredKey = recoverQuoteKey({ crypto: primitives, quote });
+      if (!recoveredKey || !sameValue(recoveredKey, quote.quoteKey)) {
+        throw new SdkError("quote-refused", { step: "sell-record", why: "signature" });
+      }
+      if (offer.orderQuote !== undefined && offer.orderQuote !== null) {
+        if (typeof offer.orderQuote !== "object") throw new SdkError("bad-input", { field: "offer.orderQuote" });
+        if (!sameValue(quote.signature, offer.orderQuote.signature)) {
+          throw new SdkError("quote-refused", { step: "sell-record", why: "signature" });
+        }
+        for (const [field] of ORDER_QUOTE_FIELDS) {
+          if (signedField(quote[field]) !== signedField(offer.orderQuote[field])) {
+            throw new SdkError("quote-refused", { step: "sell-record", why: "offer-changed", field });
+          }
+        }
+      }
+      const xmrNet = xmrNetwork || (order && order.moneroNetwork) || null;
+      await checkAddressOrThrow(offer.jointAddress, xmrNet, "offer.jointAddress");
+      const offerSalt = offer.recovery && offer.recovery.salt ? offer.recovery.salt : order.salt;
+      if (!sameValue(offerSalt, quote.salt)) {
+        throw new SdkError("quote-refused", { step: "sell-record", why: "terms", field: "salt" });
       }
       // THE SENDER IS CHOSEN BY THE CLIENT, NOT THE DEAL'S MAKER. The record keeps the list so a reload claims
       // through the same node; a sender naming the maker or the quote key owner would reveal the half to the party
@@ -1934,7 +1962,7 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
       if (!Number.isSafeInteger(chainId) || chainId <= 0) throw new SdkError("bad-input", { field: "order.chainId" });
       if (!order.factory || order.salt === undefined || order.salt === null) throw new SdkError("bad-input", { field: "order" });
       let salt = null;
-      try { salt = recoverySaltOf(offer.recovery && offer.recovery.salt ? offer.recovery.salt : order.salt); }
+      try { salt = recoverySaltOf(quote.salt); }
       catch { throw new SdkError("bad-input", { field: "offer.recovery" }); }
       const derived = takerHalvesV2({ mnemonic: key.mnemonic, chainId, factory: order.factory, salt });
       const own = buildOwnSideFromHalvesKnown(order, { spendHalf: derived.spendHalf, viewHalf: derived.viewHalf });
@@ -1954,6 +1982,20 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
       }
       if (offer.edViewPointClaimer && String(own.viewPoint).toLowerCase() !== String(offer.edViewPointClaimer).toLowerCase()) {
         throw new SdkError("quote-refused", { step: "sell-record", why: "view-point" });
+      }
+      // THE ONE-TIME ADDRESS IS CHECKED, NOT COPIED. A caller can mutate `jointAddress` after the relay verified the
+      // offer; the seller's next action is an XMR send, so the record must carry the address assembled from the same
+      // halves and node points. The network/checksum check ran before the record lookup.
+      let assembledAddress = null;
+      try {
+        assembledAddress = jointAddress({
+          ownSpendHalf: derived.spendHalf, ownViewHalf: derived.viewHalf,
+          otherSpendPoint: offer.nodeHalf && offer.nodeHalf.edPoint,
+          otherViewPoint: offer.edViewPointLocker, network: xmrNet,
+        });
+      } catch { throw new SdkError("bad-input", { field: "offer.jointAddress" }); }
+      if (!sameValue(assembledAddress && (assembledAddress.address || assembledAddress), offer.jointAddress)) {
+        throw new SdkError("quote-refused", { step: "sell-record", why: "joint-address" });
       }
       const made = recordModule.createRecord({
         side: "sell", network: String(order.chainId),

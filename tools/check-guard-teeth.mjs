@@ -127,6 +127,19 @@ const cases = [
     wants: "low 160 bits",
   },
   {
+    check: "sell-start", source: "src/swaps.mjs",
+    name: "the assembled joint address check is removed",
+    from: "if (!sameValue(assembledAddress && (assembledAddress.address || assembledAddress), offer.jointAddress)) {",
+    to: "if (false) {",
+    wants: "valid but different joint address",
+  },
+  {
+    check: "sell-start", source: "src/swaps.mjs",
+    name: "the quote signature recovery is removed",
+    from: "if (!recoveredKey || !sameValue(recoveredKey, quote.quoteKey)) {", to: "if (false) {",
+    wants: "replaced quote signature",
+  },
+  {
     check: "sell-watch", source: "src/swaps.mjs",
     name: "the claim-open report is removed",
     from: "if (Number.isSafeInteger(readyBy) && Number.isSafeInteger(t1) && at !== null && at >= readyBy) {", to: "if (false) {",
