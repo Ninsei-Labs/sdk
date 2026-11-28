@@ -606,7 +606,135 @@ export const cowCheck = async () => {
 };
 
 // ---------------------------------------------------------------------------------------------------
-// 8. COW REFUSALS - UNREACHABLE, AN UNEXPECTED SHAPE AND A TIMEOUT ARE NAMED, NEVER SILENCE OR null.
+// 8. COW PERMIT - A WALLET WITHOUT ETH APPROVES THE VAULT RELAYER BY SIGNATURE, NOT BY A TRANSACTION.
+//    The app-data document and its hash, the EIP-2612 typed data, the guard's refusal branches, and the
+//    app-data registration that must happen before the order is posted.
+// ---------------------------------------------------------------------------------------------------
+
+export const cowPermitCheck = async () => {
+  const problems = [];
+  const notes = [];
+  const cow = await loadFresh(p("src", "legs", "cow.mjs"));
+  const spec = await loadFresh(COW_SRC());
+  const token = "0xaf88d065e77c8cc2239327c5edb3a432268e5831";
+  const owner = "0x" + "11".repeat(20);
+  const signature = "0x" + "ab".repeat(64) + "1b";
+  const value = "1000";
+  const deadline = 2_000_000_000;
+  const chainId = 42161;
+  const domain = { name: "USD Coin", version: "2" };
+  const permit = {
+    token, owner, spender: spec.COW_VAULT_RELAYER, value, deadline, nonce: "0", signature,
+    domain: { ...domain, chainId, verifyingContract: token },
+  };
+
+  const app = cow.cowPermitAppData({ ...permit, appCode: "ninsei" });
+  if (!app.ok) problems.push(`the permit app data was refused: ${JSON.stringify(app)}`);
+  else {
+    const doc = app.document;
+    const hook = doc && doc.metadata && doc.metadata.hooks && doc.metadata.hooks.pre && doc.metadata.hooks.pre[0];
+    if (!hook || hook.target.toLowerCase() !== token || hook.gasLimit !== "80000") {
+      problems.push(`the pre-hook does not name the token and its gas limit: ${JSON.stringify(hook)}`);
+    }
+    if (!String(hook && hook.callData).startsWith("0xd505accf")) problems.push("the pre-hook calldata is not permit(...)");
+    if (!app.fullAppData.includes('"pre"') || !app.fullAppData.includes('"hooks"')) problems.push("the full app data does not carry hooks");
+    if (app.appDataHash.length !== 66) problems.push(`the app data hash has ${app.appDataHash.length} characters`);
+    // The hash must be over the exact string the order book will serve, and canonical key order must not depend on
+    // insertion order.
+    if (app.appDataHash !== cow.cowAppDataHash(JSON.parse(app.fullAppData))) problems.push("the app data hash is not over the served JSON");
+    const reordered = { metadata: doc.metadata, appCode: doc.appCode, version: doc.version };
+    if (cow.cowCanonicalJson(reordered) !== app.fullAppData) problems.push("canonical app data changed with key insertion order");
+    notes.push("the permit pre-hook and its canonical app data hash are stable");
+  }
+
+  // The typed data must use the TOKEN's domain and the vault relayer, not CoW's settlement domain.
+  const typed = cow.cowPermitTypedData({ ...permit, ...domain, chainId });
+  if (typed.domain.verifyingContract.toLowerCase() !== token) problems.push("the permit domain is not the token");
+  if (typed.domain.chainId !== chainId) problems.push("the permit domain chainId is wrong");
+  if (typed.message.spender.toLowerCase() !== spec.COW_VAULT_RELAYER.toLowerCase()) problems.push("the permit spender is not the vault relayer");
+  if (typed.primaryType !== "Permit" || !typed.types.Permit || typed.types.Permit.length !== 5) problems.push("the permit typed data has the wrong shape");
+
+  const separator = "0x" + Array.from(spec.cowPermitDomainSeparator({ token, ...domain, chainId }))
+    .map((b) => b.toString(16).padStart(2, "0")).join("");
+  const good = cow.cowPermitVerdict({ permit, owner, token, amountWei: value, validTo: deadline - 1,
+    chainId, expectedNonce: "0", expectedDomainSeparator: separator });
+  if (!good.ok) problems.push(`a complete permit was refused: ${JSON.stringify(good)}`);
+  const refuse = (label, changed) => {
+    const verdict = cow.cowPermitVerdict({ permit: { ...permit, ...changed }, owner, token, amountWei: value,
+      validTo: deadline - 1, chainId, expectedNonce: "0", expectedDomainSeparator: separator });
+    if (verdict.ok) problems.push(`${label}: the permit was accepted`);
+    else notes.push(`${label}: refused with ${verdict.kind}`);
+  };
+  refuse("a permit for another spender", { spender: "0x" + "22".repeat(20) });
+  refuse("a permit below the sell amount", { value: "999" });
+  refuse("a permit deadline before validTo", { deadline: deadline - 2 });
+  refuse("a stale nonce", { nonce: "1" });
+  refuse("a permit for another token domain", { domain: { ...permit.domain, verifyingContract: "0x" + "33".repeat(20) } });
+
+  // The gate accepts the permit when the on-chain allowance is short, and refuses with the permit's own cause.
+  const order = { sellToken: token, buyToken: "0x" + "44".repeat(20), receiver: owner, sellAmount: value,
+    buyAmount: "1", validTo: deadline - 1, appData: "0x" + "00".repeat(32), feeAmount: "0",
+    kind: "sell", partiallyFillable: false, sellTokenBalance: "erc20", buyTokenBalance: "erc20" };
+  const gated = cow.cowGate({ order, requiredOutWei: "1", tolerated: true, allowanceWei: "0", allowanceConsent: true,
+    symbol: "USDC", decimals: 6, owner, chainId, permit, permitNonce: "0", permitDomainSeparator: separator });
+  if (!gated.ok || !gated.allowance || gated.allowance.kind !== "permit") {
+    problems.push(`the permit did not stand in for a short allowance: ${JSON.stringify(gated.allowance)}`);
+  }
+  const closed = cow.cowGate({ order, requiredOutWei: "1", tolerated: true, allowanceWei: "0", allowanceConsent: true,
+    symbol: "USDC", decimals: 6, owner, chainId, permit: { ...permit, value: "999" }, permitNonce: "0",
+    permitDomainSeparator: separator });
+  if (closed.ok || !closed.allowance || closed.allowance.kind !== "permit-value") {
+    problems.push(`a short permit did not block with permit-value: ${JSON.stringify(closed.allowance)}`);
+  }
+
+  // The order book must receive the document before the order; an order whose hash points elsewhere is refused.
+  const calls = [];
+  const response = (status, body) => ({ ok: status < 400, status, json: async () => body });
+  const fetchImpl = async (url, options = {}) => {
+    calls.push({ url: String(url), options });
+    return calls.length === 1 ? response(201, {}) : response(201, "0x" + "cd".repeat(56));
+  };
+  const submitted = await cow.submitCowOrder({ order: { ...order, appData: app.appDataHash }, signature, owner,
+    chainId: 1, fetchImpl, appDataDocument: app.document });
+  if (!submitted.ok) problems.push(`the order with app data was refused: ${JSON.stringify(submitted)}`);
+  if (calls.length !== 2 || !calls[0].url.includes("/api/v1/app_data/" + app.appDataHash)
+    || calls[0].options.method !== "PUT" || JSON.parse(calls[0].options.body).fullAppData !== app.fullAppData) {
+    problems.push(`the app data was not registered before the order: ${JSON.stringify(calls.map((c) => c.url))}`);
+  }
+  const mismatched = await cow.submitCowOrder({ order: { ...order, appData: "0x" + "00".repeat(32) }, signature,
+    owner, chainId: 1, fetchImpl, appDataDocument: app.document });
+  if (mismatched.ok || mismatched.code !== "cow-bad-order") problems.push("an order with a mismatched app data hash was accepted");
+
+  // BREAKING RUN: if the spender rule is removed, the wrong-spender permit above becomes acceptable. The test
+  // mutates a copy, never the working tree, so the guard is shown to be load-bearing.
+  {
+    const dir = mkdtempSync(join(tmpdir(), "cow-permit-breaking-"));
+    try {
+      const source = readFileSync(p("src", "legs", "cow.mjs"), "utf8").replace(/\r\n/g, "\n");
+      const needle = 'if (!isAddress(permit.spender) || String(permit.spender).toLowerCase() !== COW_VAULT_RELAYER.toLowerCase()) {';
+      const mutated = source.replace(needle, "if (false) {");
+      if (mutated === source) throw new Error("the breaking-run mutation did not apply: the spender rule was not found");
+      const rewritten = mutated.replace(/from\s+"(\.[^"]+)"/g, (whole, rel) =>
+        `from "${pathToFileURL(resolve(dirname(p("src", "legs", "cow.mjs")), rel)).href}"`);
+      const file = join(dir, "cow.mjs");
+      writeFileSync(file, rewritten, "utf8");
+      const broken = await loadFresh(file);
+      const accepted = broken.cowPermitVerdict({
+        permit: { ...permit, spender: "0x" + "22".repeat(20) }, owner, token, amountWei: value,
+        validTo: deadline - 1, chainId, expectedNonce: "0", expectedDomainSeparator: separator,
+      });
+      if (!accepted.ok) problems.push(`BREAKING RUN did not redden as expected: ${JSON.stringify(accepted)}`);
+      else notes.push("breaking run REDDENS: removing the spender rule accepts a permit for another spender");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  return { note: "permit pre-hook, typed data, guard branches and app-data registration", problems, notes };
+};
+
+// ---------------------------------------------------------------------------------------------------
+// 9. COW REFUSALS - UNREACHABLE, AN UNEXPECTED SHAPE AND A TIMEOUT ARE NAMED, NEVER SILENCE OR null.
 //    A stand-in transport (no network) drives the provider down each failure path.
 // ---------------------------------------------------------------------------------------------------
 
@@ -2682,6 +2810,7 @@ const CHECKS = {
   pack: packCheck,
   secrets: secretsCheck,
   cow: cowCheck,
+  "cow-permit": cowPermitCheck,
   "cow-refusal": cowRefusalCheck,
   kyber: kyberCheck,
   "kyber-refusal": kyberRefusalCheck,

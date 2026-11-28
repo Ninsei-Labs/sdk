@@ -25,10 +25,12 @@
 // the wallet adapter / the repository's signer, and the transport is the repository's own createHttp.
 import { ASYNC } from "./shape.mjs";
 import {
-  COW_SETTLEMENT, COW_BUY_ETH_ADDRESS, COW_ORDER_FIELDS,
+  COW_SETTLEMENT, COW_VAULT_RELAYER, COW_BUY_ETH_ADDRESS, COW_ORDER_FIELDS,
   cowOrderMissingFields, cowOrderDigestHex, cowOrderUid, cowOrderTypedData,
+  cowPermitDomainSeparator,
 } from "./cow-spec.mjs";
 import { createHttp } from "../http.mjs";
+import { keccak256 } from "../primitives.mjs";
 import * as engine from "../engine.mjs";
 
 // THE NETWORKS WHERE COWSWAP RUNS. Keyed by EVM chainId; the base URL comes from the order book OpenAPI `servers`
@@ -73,6 +75,175 @@ export const cowOrderbook = (chainId) => {
 
 const isAddress = (v) => /^0x[0-9a-fA-F]{40}$/.test(String(v || ""));
 const isBytes32 = (v) => /^(0x)?[0-9a-fA-F]{64}$/.test(String(v || ""));
+const isSig = (v) => /^0x[0-9a-fA-F]{130}$/.test(String(v || ""));
+const hexOf = (bytes) => {
+  let out = "0x";
+  for (const b of bytes) out += b.toString(16).padStart(2, "0");
+  return out;
+};
+
+// THE PERMIT PRE-HOOK. A wallet without ETH cannot send approve; CoW executes a pre-hook before it pulls the sell
+// token, so an EIP-2612 permit signed by the owner gives the vault relayer the allowance inside the settlement.
+// Source: docs.cow.fi, Hooks (target = the token, callData = permit, gasLimit is a hard cap) and CoW's
+// GPv2VaultRelayer address (docs.cow.fi, Core).
+export const COW_PERMIT_GAS_LIMIT = 80_000;
+
+const PERMIT_FIELDS = [
+  ["owner", "address"],
+  ["spender", "address"],
+  ["value", "uint256"],
+  ["nonce", "uint256"],
+  ["deadline", "uint256"],
+];
+
+/**
+ * The EIP-2612 typed data the token expects. The domain is the TOKEN's own domain (name, version, chainId,
+ * verifyingContract = token), never CoW's settlement domain. Throws on a shape that cannot be signed; the caller
+ * turns that into a named refusal.
+ */
+export function cowPermitTypedData({ token, name, version, chainId, domain = null, owner, spender = COW_VAULT_RELAYER,
+  value, nonce, deadline } = {}) {
+  if (!isAddress(token)) throw new Error("cow-bad-order:permit-token");
+  if (!isAddress(owner) || !isAddress(spender)) throw new Error("cow-bad-order:permit-owner");
+  if (!isAddress(String(spender)) || String(spender).toLowerCase() !== COW_VAULT_RELAYER.toLowerCase()) {
+    throw new Error("cow-bad-order:permit-spender");
+  }
+  const d = domain && typeof domain === "object" ? domain : { name, version, chainId, verifyingContract: token };
+  if (!d.name || !d.version || Number(d.chainId) !== Number(chainId)
+    || !isAddress(d.verifyingContract) || String(d.verifyingContract).toLowerCase() !== String(token).toLowerCase()) {
+    throw new Error("cow-bad-order:permit-domain");
+  }
+  return {
+    domain: { name: String(d.name), version: String(d.version), chainId: Number(d.chainId), verifyingContract: token },
+    types: {
+      EIP712Domain: [
+        { name: "name", type: "string" },
+        { name: "version", type: "string" },
+        { name: "chainId", type: "uint256" },
+        { name: "verifyingContract", type: "address" },
+      ],
+      Permit: PERMIT_FIELDS.map(([field, type]) => ({ name: field, type })),
+    },
+    primaryType: "Permit",
+    message: {
+      owner,
+      spender: COW_VAULT_RELAYER,
+      value: String(value),
+      nonce: String(nonce),
+      deadline: String(deadline),
+    },
+  };
+}
+
+/** Sign the permit through the same wallet seam the order uses. */
+export const cowSignPermit = ({ typedData = null, wallet = null, address = null, ...permit } = {}) =>
+  cowSignOrder({ typedData: typedData || cowPermitTypedData(permit), wallet, address });
+
+// CANONICAL APP DATA: sorted keys, no whitespace. CoW hashes the exact fullAppData string, so a second
+// stringification with another key order would point the order at a document the book cannot serve.
+export function cowCanonicalJson(value) {
+  if (Array.isArray(value)) return "[" + value.map(cowCanonicalJson).join(",") + "]";
+  if (value && typeof value === "object") {
+    return "{" + Object.keys(value).sort()
+      .filter((key) => value[key] !== undefined)
+      .map((key) => JSON.stringify(key) + ":" + cowCanonicalJson(value[key])).join(",") + "}";
+  }
+  return JSON.stringify(value);
+}
+
+export const cowAppDataHash = (document) => hexOf(keccak256(cowCanonicalJson(document)));
+
+/** The permit hook exactly as appData.metadata.hooks.pre expects it. */
+export function cowPermitHook({ token, owner, spender = COW_VAULT_RELAYER, value, deadline, signature,
+  gasLimit = COW_PERMIT_GAS_LIMIT } = {}) {
+  if (!isAddress(token)) return refusal("cow-bad-order", { field: "permit", why: "token" });
+  if (!Number.isSafeInteger(Number(gasLimit)) || Number(gasLimit) <= 0) {
+    return refusal("cow-bad-order", { field: "permit", why: "gas-limit" });
+  }
+  try {
+    const callData = engine.permit.encodePermit({ owner, spender, value, deadline, signature });
+    return { ok: true, hook: { target: token, callData, gasLimit: String(gasLimit) } };
+  } catch (error) {
+    return refusal("cow-bad-order", { field: "permit", why: String(error && error.message ? error.message : error) });
+  }
+}
+
+/**
+ * The full appData document carrying the permit pre-hook. The returned `appDataHash` is the order's `appData`
+ * field; `fullAppData` is the exact string that must be registered with the order book before the order.
+ */
+export function cowPermitAppData({ appCode = "ninsei", environment = null, ...permit } = {}) {
+  const built = cowPermitHook(permit);
+  if (!built.ok) return built;
+  const document = {
+    version: "1.0.0",
+    appCode: String(appCode),
+    ...(environment ? { environment: String(environment) } : {}),
+    metadata: { hooks: { pre: [built.hook] } },
+  };
+  return { ok: true, document, hook: built.hook,
+    fullAppData: cowCanonicalJson(document), appDataHash: cowAppDataHash(document) };
+}
+
+/**
+ * Whether a signed permit may stand in for the on-chain allowance. It must name the token and the vault relayer,
+ * cover the sell amount, outlive the order, use the token's own chain/domain and the nonce the chain reports.
+ * Unknown nonce/domain is a refusal: "not read" is not "fine".
+ */
+export function cowPermitVerdict({ permit = null, owner = null, token = null, amountWei = null, validTo = null,
+  chainId = null, expectedNonce = null, expectedDomainSeparator = null } = {}) {
+  if (!permit || typeof permit !== "object") {
+    return { ok: false, checked: false, blocks: true, kind: "permit-missing", reason: "cow-permit-missing" };
+  }
+  const bad = (kind, reason) => ({ ok: false, checked: true, blocks: true, kind, reason });
+  const permitOwner = owner || permit.owner;
+  if (!isAddress(permitOwner) || !isAddress(permit.owner) || String(permit.owner).toLowerCase() !== String(permitOwner).toLowerCase()) {
+    return bad("permit-owner", "cow-permit-owner");
+  }
+  if (!isAddress(permit.token) || !isAddress(token) || String(permit.token).toLowerCase() !== String(token).toLowerCase()) {
+    return bad("permit-token", "cow-permit-token");
+  }
+  if (!isAddress(permit.spender) || String(permit.spender).toLowerCase() !== COW_VAULT_RELAYER.toLowerCase()) {
+    return bad("permit-spender", "cow-permit-spender");
+  }
+  let value;
+  let deadline;
+  let permitNonce;
+  try { value = BigInt(permit.value); deadline = BigInt(permit.deadline); permitNonce = BigInt(permit.nonce); }
+  catch { return bad("permit-malformed", "cow-permit-malformed"); }
+  let need;
+  let orderDeadline;
+  try {
+    need = amountWei === null || amountWei === undefined ? null : BigInt(amountWei);
+    orderDeadline = validTo === null || validTo === undefined ? null : BigInt(validTo);
+  } catch { return bad("permit-amount", "cow-permit-amount"); }
+  if (need === null || need <= 0n) return bad("permit-amount", "cow-permit-amount");
+  if (value < need) return bad("permit-value", "cow-permit-value");
+  if (orderDeadline === null || deadline < orderDeadline) return bad("permit-deadline", "cow-permit-deadline");
+  if (!isSig(permit.signature)) return bad("permit-signature", "cow-permit-signature");
+  if (expectedNonce === null || expectedNonce === undefined) return bad("permit-nonce-unread", "cow-permit-nonce-unread");
+  let expected;
+  try { expected = BigInt(expectedNonce); } catch { return bad("permit-nonce-unread", "cow-permit-nonce-unread"); }
+  if (permitNonce !== expected) return bad("permit-nonce", "cow-permit-nonce");
+  const domain = permit.domain;
+  if (!domain || !domain.name || !domain.version || Number(domain.chainId) !== Number(chainId)
+    || !isAddress(domain.verifyingContract) || String(domain.verifyingContract).toLowerCase() !== String(token).toLowerCase()) {
+    return bad("permit-domain", "cow-permit-domain");
+  }
+  let separator;
+  try {
+    separator = hexOf(cowPermitDomainSeparator({ token, name: domain.name, version: domain.version, chainId }));
+  } catch { return bad("permit-domain", "cow-permit-domain"); }
+  if (expectedDomainSeparator === null || expectedDomainSeparator === undefined) {
+    return bad("permit-domain-unread", "cow-permit-domain-unread");
+  }
+  if (String(expectedDomainSeparator).toLowerCase() !== separator) {
+    return bad("permit-domain", "cow-permit-domain");
+  }
+  return { ok: true, checked: true, blocks: false, kind: "permit", reason: "cow-permit-covers",
+    domainSeparator: separator, nonce: permitNonce.toString(), valueWei: value.toString() };
+}
+
 
 /**
  * THE INTENT: from what the person gives, build the order, its EIP-712 typed data, its digest and its UID.
@@ -188,11 +359,31 @@ export async function cowSignOrder({ typedData, wallet, address = null } = {}) {
  * SUBMIT THE SIGNED ORDER. POST /api/v1/orders -> 201 with the order UID. The transport is the repository's own
  * createHttp (one place for the timeout and the status check). Every failure is one of the named refusals above.
  */
-export async function submitCowOrder({ order, signature, owner, chainId, fetchImpl = null, timeoutMs = 20_000, signingScheme = "eip712", from = null } = {}) {
+export async function submitCowOrder({ order, signature, owner, chainId, fetchImpl = null, timeoutMs = 20_000, signingScheme = "eip712", from = null, appDataDocument = null } = {}) {
   const base = cowOrderbook(chainId);
   if (base === null) return refusal("cow-unknown-network", { chainId: Number(chainId) });
   if (typeof signature !== "string" || !/^0x[0-9a-fA-F]{130}$/.test(signature)) return refusal("cow-bad-order", { field: "signature" });
   const http = createHttp({ apiBase: base, fetchImpl, timeoutMs });
+  // THE DOCUMENT THE HASH POINTS TO MUST BE SERVED BY THE BOOK FIRST. CoW resolves hooks by appDataHash; an order
+  // whose document is missing is accepted but its permit hook is invisible. Register it before signing is submitted.
+  if (appDataDocument) {
+    const fullAppData = typeof appDataDocument === "string" ? appDataDocument : cowCanonicalJson(appDataDocument);
+    const documentHash = hexOf(keccak256(fullAppData));
+    if (String(order.appData || "").toLowerCase() !== documentHash) {
+      return refusal("cow-bad-order", { field: "appData", why: "hash-mismatch" });
+    }
+    let put;
+    try {
+      put = await http.tryJson("/api/v1/app_data/" + documentHash, {
+        method: "PUT", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ fullAppData }),
+      });
+    } catch (error) {
+      return refusal("cow-unreachable", { why: String((error && error.params && error.params.why) || (error && error.code) || error) });
+    }
+    if (!put || typeof put.ok !== "boolean") return refusal("cow-bad-response", { where: "app-data" });
+    if (!put.ok) return refusal("cow-refused", { status: put.status, reason: put.body && put.body.errorType ? put.body.errorType : null });
+  }
   const body = JSON.stringify(cowOrderSubmission({ order, signature, owner, signingScheme, from }));
   let res;
   try {
@@ -269,6 +460,7 @@ export function cowGate({
   order = null, requiredOutWei = null, tokenUsd = null, referenceNativeUsd = null, tolerated = false, gates = null,
   sellDecimals = null, buyDecimals = null, buySymbol = null, allowanceWei = null, allowanceConsent = false,
   tokenIsNative = false, symbol = null, decimals = null,
+  owner = null, chainId = null, permit = null, permitNonce = null, permitDomainSeparator = null,
 } = {}) {
   if (!order) return { ok: false, blocked: true, reason: "cow-no-order", checks: [] };
   const price = engine.dex.priceGateVerdict({
@@ -284,12 +476,28 @@ export function cowGate({
     ok: !coverage.blocked, checked: coverage.kind !== "unchecked" && coverage.kind !== "unquoted",
     blocks: coverage.blocked === true, kind: coverage.kind, reason: coverage.reason,
   };
-  const allowance = engine.guards.allowanceVerdict({
+  const baseAllowance = engine.guards.allowanceVerdict({
     tokenIsNative, allowanceWei, amountWei: order.sellAmount,
     consent: allowanceConsent === true, symbol, decimals: Number.isFinite(Number(decimals)) ? Number(decimals) : 18,
   });
+  // A SIGNED PERMIT IS AN ALLOWANCE. It is consulted only when the on-chain allowance does not already cover the
+  // order: a wallet that approved CoW earlier should not be asked for another signature. Consent stays mandatory.
+  let permitVerdict = null;
+  let allowance = baseAllowance;
+  if (!baseAllowance.ok && baseAllowance.kind !== "consent-missing" && permit) {
+    permitVerdict = cowPermitVerdict({
+      permit, owner: owner || permit.owner, token: order.sellToken, amountWei: order.sellAmount,
+      validTo: order.validTo, chainId, expectedNonce: permitNonce,
+      expectedDomainSeparator: permitDomainSeparator,
+    });
+    allowance = permitVerdict.ok
+      ? { ok: true, checked: true, blocks: false, kind: "permit", reason: permitVerdict.reason,
+        valueWei: permitVerdict.valueWei, nonce: permitVerdict.nonce }
+      : { ...baseAllowance, ok: false, checked: true, blocks: true, kind: permitVerdict.kind,
+        reason: permitVerdict.reason, permit: permitVerdict };
+  }
   const gate = engine.guards.signingGateVerdict([coverageCheck, allowance]);
-  return { ...gate, price, coverage, allowance };
+  return { ...gate, price, coverage, allowance, permit: permitVerdict };
 }
 
 // THE PROVIDER, AS THE REGISTRY EXPECTS IT: id, kind, shape and, for "async", what ends execution (settled).
@@ -312,4 +520,14 @@ export const cowProvider = Object.freeze({
   submit: submitCowOrder,
   status: cowOrderStatus,
   gate: cowGate,
+  permit: Object.freeze({
+    gasLimit: COW_PERMIT_GAS_LIMIT,
+    spender: COW_VAULT_RELAYER,
+    typedData: cowPermitTypedData,
+    sign: cowSignPermit,
+    hook: cowPermitHook,
+    appData: cowPermitAppData,
+    verdict: cowPermitVerdict,
+    domainSeparator: cowPermitDomainSeparator,
+  }),
 });
