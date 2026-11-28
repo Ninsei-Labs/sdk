@@ -265,15 +265,15 @@ export const recoveryKeyCheck = async () => {
     let request = null;
     let timeBlocks = null;
     const events = await readEscrowEvents({ escrows: [escrow], evmLogs: async (value) => { request = value; return logs; },
-      evmBlockTimes: async (blocks) => { timeBlocks = blocks; return new Map([[5, 100], [6, 200], [7, 300], [8, 400]]); } });
+      evmBlockTimes: async (blocks) => { timeBlocks = blocks; return new Map([[5, 100], [6, 200], [7, 300], [8, 400], [9, 500]]); } });
     check(events.length === 3 && events.every((event) => event.escrow === escrow),
       "bulk events kept a foreign escrow or a removed event");
     check(events[0].event === "HalfRevealed" && events[0].half === half && events[0].byClaimer === true,
       "bulk events did not decode the revealed half");
     check(events[1].event === "Ready" && events[2].event === "Declined", "bulk events lost the ready or declined event");
     check(request && Array.isArray(request.address) && request.address[0] === escrow, "bulk events did not send the escrow list");
-    check(Array.isArray(timeBlocks) && timeBlocks.includes(5) && timeBlocks.includes(8),
-      "bulk events did not ask for every block in the log answer");
+    check(Array.isArray(timeBlocks) && timeBlocks.includes(5) && timeBlocks.includes(8) && timeBlocks.includes(9),
+      "bulk events did not ask for every block in the log answer, including a removed-only block");
     check(events[0].blockTime === 100 && events[1].blockTime === 200 && events[0].blockTimeReason === null,
       "bulk events lost the block time");
   }

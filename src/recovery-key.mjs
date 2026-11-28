@@ -475,7 +475,7 @@ const addressTopic = (topic) => {
 async function withEventBlockTimes(events, logs, evmBlockTimes) {
   if (!events.length) return events;
   const blocks = [...new Set(logs
-    .filter((log) => log && log.removed !== true && Number.isSafeInteger(Number(log.blockNumber)))
+    .filter((log) => log && Number.isSafeInteger(Number(log.blockNumber)))
     .map((log) => Number(log.blockNumber)))].sort((a, b) => a - b);
   const attach = (blockTime, blockTimeReason) => (event) => ({ ...event, blockTime, blockTimeReason });
   if (typeof evmBlockTimes !== "function") return events.map(attach(null, "no-block-reader"));
@@ -713,7 +713,11 @@ export async function readEscrowHistory({ escrows, evmLogs, fromBlock = 0, toBlo
         escrow, terms: row.terms && typeof row.terms === "object" ? { ...row.terms } : null,
         status: { isFunded: false, isClaimed: false, isRefunded: false, ready: false, declined: false,
           ...(row.status && typeof row.status === "object" ? row.status : {}) },
-        events: Array.isArray(row.events) ? row.events.filter((event) => event && typeof event === "object").map((event) => ({ ...event })) : [],
+        events: Array.isArray(row.events) ? row.events.filter((event) => event && typeof event === "object").map((event) => ({
+          ...event,
+          blockTime: event.blockTime === undefined ? null : event.blockTime,
+          blockTimeReason: event.blockTimeReason === undefined ? "no-block-reader" : event.blockTimeReason,
+        })) : [],
       });
     }
   }
