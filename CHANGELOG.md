@@ -1,5 +1,6 @@
 ## Unreleased — 2026-11-27
 
+- `startSell` revalidates the offer at the record boundary: the joint address must be the one assembled from the verified halves and node points, the order terms and salt must match the signed quote, and the quote signature is recovered against `quoteKey`. A mutated or unsigned offer is refused before a record is written.
 - CoW orders can carry an EIP-2612 permit pre-hook: `cowProvider.permit` builds the token-domain typed data, signs it through the wallet, turns it into the app-data hook, checks the spender/value/deadline/nonce/domain before signing, and registers the full app data before the order is posted.
 - `findSwaps` now asks its batch block-time reader for every `OrderCreated` in the answer, not only the orders a key matched, and `order.history` forwards that reader so found orders carry their block time.
 - Settlement events now carry the time of their own block (`blockTime`, or null with `blockTimeReason`); the batch reader receives every block in the log answer, and `order.history` forwards it.
