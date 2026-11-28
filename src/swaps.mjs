@@ -2031,7 +2031,7 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
       const expect = request.expect || swap.expect || null;
       if (!expect) throw new SdkError("bad-input", { field: "expect", why: "not-in-record" });
       return actions.claim({ escrow, halfClaimer, claimer: swap.order && swap.order.claimer,
-        expect, onStep: request.onStep }, wallet);
+        expect, arrival: request.arrival || null, onStep: request.onStep }, wallet);
     },
 
     /**
@@ -2206,6 +2206,21 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
           return { ok: false, reason: "settlement-margin" };
         }
         if (nowSec < readyBySec && !marked) return { ok: false, reason: "not-ready" };
+        // THE CONTRACT ALLOWS AN UNMARKED CLAIM AFTER readyBy; THE SDK DOES NOT DO IT ON THE CLOCK ALONE. The same
+        // decision as sellClaim needs the exact arrival. A marked order needs none, so the legal no-mark branch is
+        // still open when the caller brings the proof.
+        if (!marked) {
+          let decision = null;
+          try {
+            decision = actionDecision({ side: "sale",
+              escrow: { status: { isFunded: true, isClaimed: false, isRefunded: false },
+                ready: false, readyBy: readyBySec, t1: t1Sec, block: { timestamp: nowSec } },
+              arrival: request.arrival || null, deviceTimeSec: nowSec });
+          } catch {
+            return { ok: false, reason: "unreadable" };
+          }
+          if (decision.action !== "claim") return { ok: false, reason: decision.reason || "claim-not-proven" };
+        }
         return { ok: true, t1: t1Sec, readyBy: readyBySec, nowSec };
       };
       const windowResult = (reason, tried) => ({

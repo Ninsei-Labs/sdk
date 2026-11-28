@@ -743,7 +743,8 @@ export interface SwapsApi {
    * order expectations; it sends nothing. The same offer retried yields the same record (`resumed: true`).
    */
   startSell(request: SellStartRequest): Promise<SellStart>;
-  /** CLAIM THE ETH on a sell from the record: the half and the expectations are the ones stored by `startSell`. */
+  /** CLAIM THE ETH on a sell from the record: the half and the expectations are the ones stored by `startSell`.
+   * An unmarked claim after `readyBy` also needs the exact arrival verdict; otherwise no transaction is signed. */
   sellClaim(request: SellClaimRequest, wallet: WalletAdapter): Promise<unknown>;
   /**
    * CLAIM THE ETH ON A SELL WITHOUT A WALLET. The seller holds XMR and no ETH, so the signed `claimTip` pays the
@@ -1441,6 +1442,8 @@ export interface SellClaimRequest {
   readonly escrow?: string;
   readonly halfClaimer?: string;
   readonly expect?: Readonly<Record<string, unknown>>;
+  /** The arrival read for an unmarked sale: after `readyBy` the claim needs the exact proof. */
+  readonly arrival?: XmrArrivalVerdict | null;
   readonly onStep?: (step: unknown) => void;
 }
 
@@ -1457,6 +1460,8 @@ export interface RelayClaimRequest {
   /** Ordered senders. Tried one at a time; the first that lands a claim on chain wins. */
   readonly claimSenders?: readonly string[];
   readonly relayUrl?: string;
+  /** The arrival read for an unmarked sale: after `readyBy` the relay claim needs the exact proof. */
+  readonly arrival?: XmrArrivalVerdict | null;
   /** One sender's slot; clamped to 15-30 s. Default 20 s. */
   readonly slotMs?: number;
   /** How often the escrow is read during a slot; clamped to at least 250 ms. Default 2 s. */
@@ -1524,7 +1529,8 @@ export interface RelayClaimYourself {
  */
 export interface RelayClaimWindow {
   readonly state: "claim-window";
-  readonly reason: "not-ready" | "window-closed" | "settlement-margin" | "unreadable" | "not-funded" | "escrow-refused" | "escrow-refunded";
+  readonly reason: "not-ready" | "window-closed" | "settlement-margin" | "unreadable" | "not-funded" | "escrow-refused" | "escrow-refunded"
+    | "arrival-unknown" | "claim-not-proven" | "confirmations" | "claim-margin";
   readonly id: string;
   readonly provider: null;
   readonly escrow: string;

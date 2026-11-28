@@ -102,7 +102,7 @@ export const actionsWalletErrorsCheck = async () => {
   console.log("=== EVERY ACTION KEEPS THE WALLET'S OWN REFUSAL ===");
   for (const [label, method, scenario, request] of actions) {
     for (const [errorLabel, failure, code, why, callerCode] of cases) {
-      const api = createActions({ call: chainFor(scenario), blockTime: async () => scenario.now });
+      const api = createActions({ call: chainFor(scenario), blockTime: async () => scenario.now, deviceTime: async () => scenario.now });
       let caught = null;
       try {
         await api[method](request, walletFor(failure));
