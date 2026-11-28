@@ -161,6 +161,20 @@ export const actionStateCheck = async () => {
     const got = await why(() => refundOrder({ escrow: "0x" + "aa".repeat(20), halfLocker: slot, expect, deps: f.deps }));
     if (got !== "simulation" || f.sent.length) problems.push(`a refund dry run with ${name} answered ${JSON.stringify(got)} and sent ${f.sent.length}`);
   }
+  {
+    // A TRANSPORT FAILURE IS NOT A REVERT: it must reach the caller unchanged and must not sign.
+    const f = fake({ ready: 0 });
+    const read = f.deps.call;
+    const transport = new Error("socket hang up");
+    f.deps.call = async (call) => {
+      if (call.data === REFUND_WITHOUT_HALF) throw transport;
+      return read(call);
+    };
+    let caught = null;
+    try { await refundOrder({ escrow: "0x" + "aa".repeat(20), halfLocker: slot, expect, deps: f.deps }); }
+    catch (error) { caught = error; }
+    if (caught !== transport || f.sent.length) problems.push("a refund dry-run transport error was not kept or sent a transaction");
+  }
 
   // THE ESCROW'S OWN COMPARISON, RUN LOCALLY: a foreign half and a value that is not a half both stop before the
   // wallet is asked, and an unread commitment is a refusal, not a pass.
