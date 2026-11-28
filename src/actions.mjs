@@ -222,10 +222,10 @@ export function createActions({ call = null, blockTime = null } = {}) {
     async markReady(request, wallet) {
       requestOrFail(request, []);
       walletOrFail(wallet);
-      const { escrow, expect, onStep } = request;
+      const { escrow, expect, arrival, onStep } = request;
       const sender = await senderOf(wallet, "mark-ready");
       await assertWalletChain(wallet, expect.chainId, "mark-ready");
-      return await withCodes("mark-ready", () => flow.markReadyOrder({ escrow, expect, onStep, deps: deps(wallet, expect.chainId, sender) }));
+      return await withCodes("mark-ready", () => flow.markReadyOrder({ escrow, expect, arrival, onStep, deps: deps(wallet, expect.chainId, sender) }));
     },
     /** Claiming: it reveals your own half, so expectations are mandatory. */
     async claim(request, wallet) {

@@ -1735,7 +1735,7 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
             source: "client" };
           if (wantExpect && wantWallet) {
             verified.marked = await actions.markReady(
-              { escrow: escrowAddress, expect: request.expect, onStep: request.onStep }, request.wallet);
+              { escrow: escrowAddress, expect: request.expect, arrival: verdict, onStep: request.onStep }, request.wallet);
           } else {
             verified.next = "mark-ready";
           }

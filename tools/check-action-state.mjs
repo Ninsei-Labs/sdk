@@ -86,6 +86,14 @@ export const actionStateCheck = async () => {
   const markFake = fake({ ready: 0 });
   const mark = await markReadyOrder({ escrow: "0x" + "aa".repeat(20), expect, deps: markFake.deps });
   if (markFake.sent.length !== 1 || !mark.hash) problems.push("an open ready mark did not send exactly one transaction");
+  const arrived = fake({ ready: 0 });
+  const markedWithArrival = await markReadyOrder({ escrow: "0x" + "aa".repeat(20), expect,
+    arrival: { state: "arrived", amountAtomic: "1000" }, deps: arrived.deps });
+  if (arrived.sent.length !== 1 || !markedWithArrival.hash) problems.push("an arrived watch verdict did not allow the ready mark");
+  const shortArrival = fake({ ready: 0 });
+  const shortWhy = await why(() => markReadyOrder({ escrow: "0x" + "aa".repeat(20), expect,
+    arrival: { state: "short", amountAtomic: "500" }, deps: shortArrival.deps }));
+  if (shortWhy !== "arrival-short" || shortArrival.sent.length) problems.push(`a short watch verdict answered ${JSON.stringify(shortWhy)} and sent ${shortArrival.sent.length}`);
   const lateMark = fake({ ready: 0, now: 2000, readyBy: 2000, t1: 3000 });
   const lateWhy = await why(() => markReadyOrder({ escrow: "0x" + "aa".repeat(20), expect, deps: lateMark.deps }));
   if (lateWhy !== "ready-window-closed" || lateMark.sent.length) problems.push(`a mark at readyBy answered ${JSON.stringify(lateWhy)}`);

@@ -109,6 +109,12 @@ const cases = [
     wants: "simulation",
   },
   {
+    check: "action-state", source: "src/swap-flow.mjs",
+    name: "the watched arrival is ignored",
+    from: "  if (arrival !== null && arrival !== undefined) {\n", to: "  if (false) {\n",
+    wants: "a short watch verdict",
+  },
+  {
     check: "sell-start", source: "src/swaps.mjs",
     name: "the full-width commitment check is removed",
     from: "if (!ownCommit || fullHex(ownCommit) !== fullHex(quote.commitHalfClaimer)) {", to: "if (false) {",

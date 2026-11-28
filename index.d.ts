@@ -2665,6 +2665,8 @@ export interface ActionsRequest {
   /** The claimer whose half is revealed by `claim`; absent - `expect.claimer` is used. A claim without one is
    * refused: the package sends it only from the claimer's own wallet, never from a third-party sender. */
   readonly claimer?: string;
+  /** The arrival the watch saw, when `markReady` is called by the watch. */
+  readonly arrival?: XmrArrivalVerdict | null;
   readonly onStep?: (stage: string, detail?: string) => void;
 }
 
