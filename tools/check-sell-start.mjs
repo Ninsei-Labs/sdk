@@ -179,6 +179,31 @@ try {
     check(error && error.code === "quote-refused" && error.params && error.params.why === "deadline-too-close",
       "a device clock ahead of the chain closes the send window");
   }
+  const stale = createSwaps({ config: {}, call: read, now: () => (order.readyBy - 1_000) * 1000,
+    evmBlock: async () => ({ number: 123, timestamp: order.readyBy - 2_000 }) });
+  try {
+    await stale.startSell({ offer: { ...gateOffer, escrow: "0x" + "f0".repeat(20),
+      quote: { ...gateOffer.quote, id: "oq_gate_stale" }, jointAddress: "5" + "I".repeat(94) },
+      recoveryKey: mnemonic, onRecoveryKey: accept });
+    check(false, "a stale escrow passed the sale send gate");
+  } catch (error) {
+    check(error && error.code === "quote-refused" && error.params && error.params.why === "escrow-stale",
+      "a stale escrow is named instead of passing");
+  }
+  const readyBroken = async ({ data }) => {
+    if (data === encodeRead("ready")) throw new Error("rpc unavailable");
+    return read({ data });
+  };
+  try {
+    await createSwaps({ config: {}, call: readyBroken }).startSell({
+      offer: { ...gateOffer, escrow: "0x" + "f1".repeat(20),
+        quote: { ...gateOffer.quote, id: "oq_gate_ready_unread" }, jointAddress: "5" + "J".repeat(94) },
+      recoveryKey: mnemonic, onRecoveryKey: accept });
+    check(false, "an unreadable ready mark passed the sale send gate");
+  } catch (error) {
+    check(error && error.code === "quote-refused" && error.params && error.params.why === "ready-unreadable",
+      "an unreadable ready mark is a named refusal");
+  }
 }
 
 // THE WALLET'S PROVIDER IS THE OTHER PATH TO THE SAME SNAPSHOT. No `evmBlock` seam: the block number comes from
