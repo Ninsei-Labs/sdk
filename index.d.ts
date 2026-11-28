@@ -1432,7 +1432,8 @@ export interface SellStart {
   readonly claimSenders: readonly string[];
   readonly readyWindow: ReadyWindow | null;
   readonly resumed: boolean;
-  readonly next: "send-xmr";
+  /** `claim` when the maker already marked the order ready; the record is still stored. */
+  readonly next: "send-xmr" | "claim";
 }
 
 export interface SellClaimRequest {
