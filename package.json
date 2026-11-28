@@ -136,6 +136,10 @@
       "types": "./src/public/evm.d.ts",
       "default": "./src/public/evm.mjs"
     },
+    "./cow": {
+      "types": "./src/public/cow.d.ts",
+      "default": "./src/public/cow.mjs"
+    },
     "./core": {
       "types": "./src/public/core.d.ts",
       "default": "./src/public/core.mjs"
@@ -206,7 +210,7 @@
   "devDependencies": {
     "esbuild": "0.28.2",
     "keccak256": "^1.0.6",
-    "monero-ts": "0.11.22",
+    "monero-ts": "0.11.23",
     "typescript": "7.0.2"
   },
   "allowScripts": {
