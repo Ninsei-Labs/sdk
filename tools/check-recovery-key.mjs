@@ -263,13 +263,19 @@ export const recoveryKeyCheck = async () => {
       { address: escrow, topics: [ESCROW_EVENT_TOPICS.ready, "0x" + "0".repeat(24) + "55".repeat(20)], data: "0x", blockNumber: 9, transactionHash: "0x" + "07".repeat(32), logIndex: 0, removed: true },
     ];
     let request = null;
-    const events = await readEscrowEvents({ escrows: [escrow], evmLogs: async (value) => { request = value; return logs; } });
+    let timeBlocks = null;
+    const events = await readEscrowEvents({ escrows: [escrow], evmLogs: async (value) => { request = value; return logs; },
+      evmBlockTimes: async (blocks) => { timeBlocks = blocks; return new Map([[5, 100], [6, 200], [7, 300], [8, 400]]); } });
     check(events.length === 3 && events.every((event) => event.escrow === escrow),
       "bulk events kept a foreign escrow or a removed event");
     check(events[0].event === "HalfRevealed" && events[0].half === half && events[0].byClaimer === true,
       "bulk events did not decode the revealed half");
     check(events[1].event === "Ready" && events[2].event === "Declined", "bulk events lost the ready or declined event");
     check(request && Array.isArray(request.address) && request.address[0] === escrow, "bulk events did not send the escrow list");
+    check(Array.isArray(timeBlocks) && timeBlocks.includes(5) && timeBlocks.includes(8),
+      "bulk events did not ask for every block in the log answer");
+    check(events[0].blockTime === 100 && events[1].blockTime === 200 && events[0].blockTimeReason === null,
+      "bulk events lost the block time");
   }
   // THE SAME EVENTS WITHOUT NAMING ANY ESCROW. The privacy path asks for the three topics and the range; the
   // decoder takes each escrow from log.address. Two escrows prove the local filter has something to filter.
@@ -284,12 +290,21 @@ export const recoveryKeyCheck = async () => {
       { address: first, topics: [ESCROW_EVENT_TOPICS.ready, "0x" + "0".repeat(24) + "66".repeat(20)], data: "0x", blockNumber: 3, transactionHash: "0x" + "08".repeat(32), logIndex: 0, removed: true },
     ];
     let request = null;
-    const events = await readEscrowEventsByTopic({ evmLogs: async (value) => { request = value; return logs; } });
+    let topicBlocks = null;
+    const events = await readEscrowEventsByTopic({ evmLogs: async (value) => { request = value; return logs; },
+      evmBlockTimes: async (blocks) => { topicBlocks = blocks; return new Map([[1, 10], [2, 20]]); } });
     check(request && !("address" in request), "the topic-only read sent an address filter");
     check(events.length === 2 && events[0].escrow === second && events[1].escrow === first,
       "topic-only events were not decoded or sorted");
     check(events[1].event === "HalfRevealed" && events[1].half === half && events[1].byClaimer === true,
       "topic-only events lost the revealed half");
+    check(Array.isArray(topicBlocks) && topicBlocks.includes(1) && topicBlocks.includes(2),
+      "topic-only events did not ask for every block in the log answer");
+    check(events[0].blockTime === 10 && events[1].blockTime === 20, "topic-only events lost the block time");
+    const failed = await readEscrowEventsByTopic({ evmLogs: async () => logs,
+      evmBlockTimes: async () => new Map([[1, 10], [2, null]]) });
+    check(failed[0].blockTime === 10 && failed[1].blockTime === null && failed[1].blockTimeReason === "block-time-missing",
+      "a missing block time was not kept null with its reason");
     let refused = null;
     try { await readEscrowEventsByTopic({}); } catch (error) { refused = error; }
     check(refused && refused.code === "bad-input" && refused.params && refused.params.field === "evmLogs",

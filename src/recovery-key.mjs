@@ -467,13 +467,45 @@ const addressTopic = (topic) => {
 };
 
 /**
+ * Attach the time of each block that holds a settlement event. The batch reader is called with EVERY block in
+ * the log answer, including a foreign escrow and a removed log: the request then looks the same whichever events
+ * the caller keeps, so the RPC cannot infer which swap a person matched. A block whose time was not read keeps
+ * `null` and a named reason; the event itself stays.
+ */
+async function withEventBlockTimes(events, logs, evmBlockTimes) {
+  if (!events.length) return events;
+  const blocks = [...new Set(logs
+    .filter((log) => log && log.removed !== true && Number.isSafeInteger(Number(log.blockNumber)))
+    .map((log) => Number(log.blockNumber)))].sort((a, b) => a - b);
+  const attach = (blockTime, blockTimeReason) => (event) => ({ ...event, blockTime, blockTimeReason });
+  if (typeof evmBlockTimes !== "function") return events.map(attach(null, "no-block-reader"));
+  if (!blocks.length) return events.map(attach(null, "no-block-number"));
+  let times = null;
+  let failed = false;
+  try {
+    times = await evmBlockTimes(blocks);
+    if (!times || typeof times.get !== "function") failed = true;
+  } catch { failed = true; }
+  if (failed) return events.map(attach(null, "block-time-read"));
+  return events.map((event) => {
+    const block = Number(event.blockNumber);
+    if (!Number.isSafeInteger(block)) return attach(null, "no-block-number")(event);
+    const value = times.get(block);
+    if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) return attach(value, null)(event);
+    return attach(null, value === undefined || value === null ? "block-time-missing" : "block-time-read")(event);
+  });
+}
+
+/**
  * Read settlement events for a list of escrows in one `eth_getLogs` call.
  *
  * `evmLogs` is the caller's seam and must accept an address array, a topic array and a block range. A page can
  * use the result to rebuild the revealed half, the ready mark and a decline without asking the public RPC about
  * each order separately. An unreadable request is a named `recovery-failed { step: "logs" }`, not an empty list.
+ * `evmBlockTimes` is an optional batch reader `(blocks) => Map<block, seconds>`; it is asked for every block in
+ * the log answer, not only the events this call returns.
  */
-export async function readEscrowEvents({ escrows, evmLogs, fromBlock = "earliest", toBlock = "latest" } = {}) {
+export async function readEscrowEvents({ escrows, evmLogs, evmBlockTimes = null, fromBlock = "earliest", toBlock = "latest" } = {}) {
   if (!Array.isArray(escrows) || !escrows.length) throw bad("escrows");
   for (const escrow of escrows) {
     if (typeof escrow !== "string" || !ADDRESS_RE.test(escrow)) throw bad("escrows");
@@ -485,7 +517,7 @@ export async function readEscrowEvents({ escrows, evmLogs, fromBlock = "earliest
     toBlock,
   });
   // The address filter is a request, not a guarantee. Keep only the escrows this call asked for.
-  return decodeEscrowEvents(logs, new Set(escrows.map((escrow) => escrow.toLowerCase())));
+  return withEventBlockTimes(decodeEscrowEvents(logs, new Set(escrows.map((escrow) => escrow.toLowerCase()))), logs, evmBlockTimes);
 }
 
 /**
@@ -495,13 +527,13 @@ export async function readEscrowEvents({ escrows, evmLogs, fromBlock = "earliest
  * visitor can ask for the topics over a block range and filter the returned events locally by `escrow`. The
  * decoder is the same one `readEscrowEvents` uses; this function only builds a request without an address filter.
  */
-export async function readEscrowEventsByTopic({ evmLogs, fromBlock = "earliest", toBlock = "latest" } = {}) {
+export async function readEscrowEventsByTopic({ evmLogs, evmBlockTimes = null, fromBlock = "earliest", toBlock = "latest" } = {}) {
   const logs = await readLogs(evmLogs, {
     topics: [[ESCROW_EVENT_TOPICS.halfRevealed, ESCROW_EVENT_TOPICS.ready, ESCROW_EVENT_TOPICS.declined]],
     fromBlock,
     toBlock,
   });
-  return decodeEscrowEvents(logs);
+  return withEventBlockTimes(decodeEscrowEvents(logs), logs, evmBlockTimes);
 }
 
 function decodeEscrowEvents(logs, allowedEscrows = null) {
@@ -622,7 +654,7 @@ function decodeOrderTerms(log) {
  * still sends the request so a key with no orders is indistinguishable from one with orders.
  */
 export async function readEscrowHistory({ escrows, evmLogs, fromBlock = 0, toBlock = "latest", checkpoint = null,
-  previous = null, evmBlock = null, privateRead = false } = {}) {
+  previous = null, evmBlock = null, evmBlockTimes = null, privateRead = false } = {}) {
   if (!Array.isArray(escrows)) throw bad("escrows");
   const addresses = [...new Set(escrows.map((escrow) => {
     if (typeof escrow !== "string" || !ADDRESS_RE.test(escrow)) throw bad("escrows");
@@ -705,7 +737,7 @@ export async function readEscrowHistory({ escrows, evmLogs, fromBlock = 0, toBlo
   for (const row of byEscrow.values()) {
     if (!row.terms) throw bad("terms", "unread");
   }
-  const settlement = decodeEscrowEvents(logs, new Set(addresses));
+  const settlement = await withEventBlockTimes(decodeEscrowEvents(logs, new Set(addresses)), logs, evmBlockTimes);
   const seen = new Map([...byEscrow].map(([escrow, row]) => [escrow, new Set(row.events.map((event) =>
     `${String(event.transactionHash || "").toLowerCase()}|${String(event.logIndex ?? "")}`))]));
   for (const event of settlement) {

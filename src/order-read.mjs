@@ -72,6 +72,7 @@ export async function orderHistory(request = {}) {
     escrows, evmLogs, fromBlock: fromBlock === undefined || fromBlock === null ? 0 : fromBlock,
     toBlock: request.toBlock === undefined ? "latest" : request.toBlock,
     checkpoint: request.checkpoint || null, previous: request.previous || null, evmBlock: request.evmBlock || null,
+    evmBlockTimes: request.evmBlockTimes || null,
     privateRead,
   });
   return { ...history, ...(found ? { swaps: found.swaps } : {}) };
