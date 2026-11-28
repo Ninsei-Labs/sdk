@@ -1012,7 +1012,9 @@ export async function findSwaps({ mnemonic, chainId, factory = null, factories =
   const cache = new Map();
   let readBlockTime = evmBlockTime;
   if (typeof evmBlockTimes === "function") {
-    const blocks = [...new Set(found.map((order) => order.blockNumber).filter((block) => block !== null && block !== undefined))];
+    // THE BATCH ASKS FOR EVERY ORDER CREATION IN THE ANSWER, NOT ONLY THE ONES THIS KEY MATCHED. The request
+    // then looks the same for a key with no orders and one with many; only the local match decides what is returned.
+    const blocks = [...new Set(orders.map((order) => order.blockNumber).filter((block) => block !== null && block !== undefined))];
     let timestamps;
     try {
       timestamps = blocks.length ? await evmBlockTimes(blocks) : new Map();

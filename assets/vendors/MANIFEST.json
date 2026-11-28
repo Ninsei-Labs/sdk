@@ -3,7 +3,7 @@
   "note": "Pinned browser bundles. A change to one of these files must be accompanied by a matching SHA-256 here and a rebuild of the page's asset registry.",
   "bundles": {
     "sdk/sdk-browser.js": {
-      "sha256": "686e1f2a0c0425d10825fe91724b8ae5d98f920b3f0feba087e054f53d8b74e6",
+      "sha256": "6eb87f608ef73099e23b0890ff2bac679b60c6342da2c1951caa82a9899fbe88",
       "source": "sdk/src (facade, adapters, recovery)"
     }
   }

@@ -2586,7 +2586,7 @@ export interface OrderHistoryRequest {
   readonly previous?: readonly OrderHistoryEntry[] | null;
   /** `(tag) -> { number, hash, timestamp }`; the hash is the checkpoint anchor. */
   readonly evmBlock?: (tag?: string | number) => Promise<OrderBlock | null>;
-  /** `(blocks) -> Map<block, seconds>`; asked for every block in the log answer. */
+  /** `(blocks) -> Map<block, seconds>`; asked for every block in the log answer, including every `OrderCreated` block, matched or not. */
   readonly evmBlockTimes?: (blocks: readonly number[]) => Promise<ReadonlyMap<number, number>>;
 }
 
