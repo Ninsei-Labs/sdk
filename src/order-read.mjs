@@ -61,9 +61,9 @@ export async function orderHistory(request = {}) {
         blockAt: request.blockAt })).block;
     }
     found = await findSwaps({ ...request, fromBlock, evmLogs,
-      // A HISTORY NEEDS NAMES, NOT PER-ORDER ENRICHMENT. These seams name an escrow or its block; the history path
-      // must not use them, even when the caller supplied them for a normal recovery search.
-      evmCode: null, evmBlockTime: null, evmBlockTimes: null });
+      // A HISTORY NEEDS NAMES, NOT PER-ORDER ENRICHMENT. The single-block reader and the code read stay out; the
+      // batch block-time reader is the one the found orders use, because the history result carries those times.
+      evmCode: null, evmBlockTime: null, evmBlockTimes: request.evmBlockTimes || null });
     escrows = found.swaps.map((order) => order.escrow);
     privateRead = true;
   }

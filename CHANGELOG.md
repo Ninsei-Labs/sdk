@@ -1,5 +1,6 @@
 ## Unreleased — 2026-11-27
 
+- `findSwaps` now asks its batch block-time reader for every `OrderCreated` in the answer, not only the orders a key matched, and `order.history` forwards that reader so found orders carry their block time.
 - `actions.refund` now simulates `refund(0)` through the same reader before the wallet: only the contract's `BadHalf` answer passes, and the real half never goes into the `eth_call`.
 - `sellWatch` no longer opens an unmarked claim on the clock alone: after `readyBy` it needs an exact arrival proof, otherwise it reports `claim-not-proven` with no claim.
 - `refundIfXmrMissing` now asks `actionDecision` when the escrow cut is available: an absent read is refunded only inside the decision window, and an `unknown`+`absent` answer, a stale cut or the 180 s margin never calls the wallet.
