@@ -1,6 +1,9 @@
 ## Unreleased — 2026-11-27
 
 - `findSwaps` now asks its batch block-time reader for every `OrderCreated` in the answer, not only the orders a key matched, and `order.history` forwards that reader so found orders carry their block time.
+- Settlement events now carry the time of their own block (`blockTime`, or null with `blockTimeReason`); the batch reader receives every block in the log answer, and `order.history` forwards it.
+- `swaps.watch` passes its verified verdict into `actions.markReady`, so the ready mark goes through `actionDecision`; the device clock can close the mark window, and a direct `actions.markReady` caller can pass `arrival` to refuse a short verdict.
+- `startSell` now asks `actionDecision` for the send window: a marked order returns the claim step, the window closes by the later of the chain and device clocks, and a stale escrow is named instead of passing.
 - `actions.refund` now simulates `refund(0)` through the same reader before the wallet: only the contract's `BadHalf` answer passes, and the real half never goes into the `eth_call`.
 - `sellWatch` no longer opens an unmarked claim on the clock alone: after `readyBy` it needs an exact arrival proof, otherwise it reports `claim-not-proven` with no claim.
 - `refundIfXmrMissing` now asks `actionDecision` when the escrow cut is available: an absent read is refunded only inside the decision window, and an `unknown`+`absent` answer, a stale cut or the 180 s margin never calls the wallet.

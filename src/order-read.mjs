@@ -44,6 +44,16 @@ export async function orderHistory(request = {}) {
   let found = null;
   let fromBlock = request.fromBlock;
   let privateRead = false;
+  // ONE BATCH READ PER BLOCK SET. The key search and the settlement history both need timestamps; without this
+  // memo the same reader would be asked twice for the same blocks in one history call.
+  const batchTimes = typeof request.evmBlockTimes === "function" ? (() => {
+    const cache = new Map();
+    return (blocks) => {
+      const key = blocks.join(",");
+      if (!cache.has(key)) cache.set(key, request.evmBlockTimes(blocks));
+      return cache.get(key);
+    };
+  })() : null;
   const explicit = escrows !== undefined && escrows !== null;
   if (explicit && (fromBlock === undefined || fromBlock === null)) {
     // AN EXPLICIT LIST HAS NO SEARCH START OF ITS OWN. Starting at genesis would turn one call into a full-chain
@@ -63,7 +73,7 @@ export async function orderHistory(request = {}) {
     found = await findSwaps({ ...request, fromBlock, evmLogs,
       // A HISTORY NEEDS NAMES, NOT PER-ORDER ENRICHMENT. The single-block reader and the code read stay out; the
       // batch block-time reader is the one the found orders use, because the history result carries those times.
-      evmCode: null, evmBlockTime: null, evmBlockTimes: request.evmBlockTimes || null });
+      evmCode: null, evmBlockTime: null, evmBlockTimes: batchTimes });
     escrows = found.swaps.map((order) => order.escrow);
     privateRead = true;
   }
@@ -72,6 +82,7 @@ export async function orderHistory(request = {}) {
     escrows, evmLogs, fromBlock: fromBlock === undefined || fromBlock === null ? 0 : fromBlock,
     toBlock: request.toBlock === undefined ? "latest" : request.toBlock,
     checkpoint: request.checkpoint || null, previous: request.previous || null, evmBlock: request.evmBlock || null,
+    evmBlockTimes: batchTimes,
     privateRead,
   });
   return { ...history, ...(found ? { swaps: found.swaps } : {}) };

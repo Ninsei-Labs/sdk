@@ -216,16 +216,16 @@ export function createActions({ call = null, blockTime = null } = {}) {
     if (typeof sender !== "string" || !sender.trim()) throw new SdkError("bad-input", { field: "wallet.address", step });
     return sender;
   };
-  const deps = (wallet, chainId, from) => ({ call: readerFor(wallet), from, send: (tx) => wallet.send({ ...tx, chainId, from }), receipt: (h) => wallet.receipt(h), blockTime: clockFor(wallet) });
+  const deps = (wallet, chainId, from) => ({ call: readerFor(wallet), from, send: (tx) => wallet.send({ ...tx, chainId, from }), receipt: (h) => wallet.receipt(h), blockTime: clockFor(wallet), deviceTime: () => Math.floor(Date.now() / 1000) });
   return {
     /** Marking "I saw the XMR on the shared address". Without it, claiming is forbidden by the contract. */
     async markReady(request, wallet) {
       requestOrFail(request, []);
       walletOrFail(wallet);
-      const { escrow, expect, onStep } = request;
+      const { escrow, expect, arrival, onStep } = request;
       const sender = await senderOf(wallet, "mark-ready");
       await assertWalletChain(wallet, expect.chainId, "mark-ready");
-      return await withCodes("mark-ready", () => flow.markReadyOrder({ escrow, expect, onStep, deps: deps(wallet, expect.chainId, sender) }));
+      return await withCodes("mark-ready", () => flow.markReadyOrder({ escrow, expect, arrival, onStep, deps: deps(wallet, expect.chainId, sender) }));
     },
     /** Claiming: it reveals your own half, so expectations are mandatory. */
     async claim(request, wallet) {

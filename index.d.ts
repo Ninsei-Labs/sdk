@@ -1432,7 +1432,8 @@ export interface SellStart {
   readonly claimSenders: readonly string[];
   readonly readyWindow: ReadyWindow | null;
   readonly resumed: boolean;
-  readonly next: "send-xmr";
+  /** `claim` when the maker already marked the order ready; the record is still stored. */
+  readonly next: "send-xmr" | "claim";
 }
 
 export interface SellClaimRequest {
@@ -2560,6 +2561,10 @@ export interface OrderHistoryEvent {
   readonly half?: string;
   readonly byClaimer?: boolean;
   readonly by?: string;
+  /** The block header's time, or null when it was not read. */
+  readonly blockTime: number | null;
+  /** Why `blockTime` is null; null when the time was read. */
+  readonly blockTimeReason: string | null;
 }
 
 export interface OrderHistoryRequest {
@@ -2581,7 +2586,7 @@ export interface OrderHistoryRequest {
   readonly previous?: readonly OrderHistoryEntry[] | null;
   /** `(tag) -> { number, hash, timestamp }`; the hash is the checkpoint anchor. */
   readonly evmBlock?: (tag?: string | number) => Promise<OrderBlock | null>;
-  /** `(blocks) -> Map<block, seconds>`; asked for every `OrderCreated` block in the answer, matched or not. */
+  /** `(blocks) -> Map<block, seconds>`; asked for every block in the log answer, including every `OrderCreated` block, matched or not. */
   readonly evmBlockTimes?: (blocks: readonly number[]) => Promise<ReadonlyMap<number, number>>;
 }
 
@@ -2667,6 +2672,8 @@ export interface ActionsRequest {
   /** The claimer whose half is revealed by `claim`; absent - `expect.claimer` is used. A claim without one is
    * refused: the package sends it only from the claimer's own wallet, never from a third-party sender. */
   readonly claimer?: string;
+  /** The arrival the watch saw, when `markReady` is called by the watch. */
+  readonly arrival?: XmrArrivalVerdict | null;
   readonly onStep?: (stage: string, detail?: string) => void;
 }
 
