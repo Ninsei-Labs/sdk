@@ -1,6 +1,7 @@
 ## Unreleased — 2026-11-27
 
 - CoW orders can carry an EIP-2612 permit pre-hook: `cowProvider.permit` builds the token-domain typed data, signs it through the wallet, turns it into the app-data hook, checks the spender/value/deadline/nonce/domain before signing, and registers the full app data before the order is posted.
+- `swaps.watch` passes its verified verdict into `actions.markReady`, so the ready mark goes through `actionDecision`; the device clock can close the mark window, and a direct `actions.markReady` caller can pass `arrival` to refuse a short verdict.
 - `startSell` now asks `actionDecision` for the send window: a marked order returns the claim step, the window closes by the later of the chain and device clocks, and a stale escrow is named instead of passing.
 - `actions.refund` now simulates `refund(0)` through the same reader before the wallet: only the contract's `BadHalf` answer passes, and the real half never goes into the `eth_call`.
 - `sellWatch` no longer opens an unmarked claim on the clock alone: after `readyBy` it needs an exact arrival proof, otherwise it reports `claim-not-proven` with no claim.
