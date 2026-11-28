@@ -110,6 +110,12 @@ const cases = [
   },
   {
     check: "action-state", source: "src/swap-flow.mjs",
+    name: "the watched arrival is ignored",
+    from: "  if (arrival !== null && arrival !== undefined) {\n", to: "  if (false) {\n",
+    wants: "a short watch verdict",
+  },
+  {
+    check: "action-state", source: "src/swap-flow.mjs",
     name: "the refund dry run is removed",
     from: "  await simulateRefundWithoutHalf(escrow, deps);\n", to: "",
     wants: "did not dry-run refund(0)",
