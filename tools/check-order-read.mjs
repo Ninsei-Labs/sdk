@@ -238,18 +238,20 @@ const createdLog = ({ removed = false, blockNumber = 100, salt = "0x" + "ab".rep
   const resumedTwo = await run(twoCreated, twoTerms, { checkpoint: { number: 10, hash: H(10) }, previous: two.history.escrows });
   check(same(resumedNone.requests, resumedOne.requests) && same(resumedOne.requests, resumedTwo.requests),
     "a resumed key history sent different requests for none, one and two orders");
-  let enriched = 0;
-  let batch = 0;
-  await orderHistory({
+  let codeReads = 0;
+  let singularReads = 0;
+  let batchReads = 0;
+  const timeRead = await orderHistory({
     mnemonic: WORDS, chainId: CHAIN, factory: FACTORY, fromBlock: 0, toBlock: 20,
     evmLogs: async (request) => request.address ? oneCreated : oneTerms,
     evmBlock: async (tag) => ({ number: Number(tag), hash: H(Number(tag)), timestamp: 1000 }),
-    evmCode: async () => { enriched += 1; return "0x"; },
-    evmBlockTime: async () => { enriched += 1; return 1000; },
-    evmBlockTimes: async () => { batch += 1; return new Map(); },
+    evmCode: async () => { codeReads += 1; return "0x"; },
+    evmBlockTime: async () => { singularReads += 1; return 1000; },
+    evmBlockTimes: async () => { batchReads += 1; return new Map([[100, 1234]]); },
   });
-  check(enriched === 0 && batch === 1,
-    "a key history used a per-order code or block read, or skipped the batch block-time read");
+  check(codeReads === 0 && singularReads === 0 && batchReads === 1,
+    "a key history used a per-order code or singular block read, or skipped the batch block-time read");
+  check(timeRead.swaps[0].blockTime === 1234, "a key history did not keep the found order's block time");
 }
 
 // --- history: removed logs dropped, terms and settlement state joined, checkpoint returned ---

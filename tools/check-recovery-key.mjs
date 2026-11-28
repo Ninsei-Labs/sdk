@@ -207,11 +207,11 @@ export const recoveryKeyCheck = async () => {
   check(malformedBatch.swaps.length === 3 && malformedBatch.swaps.every((row) => row.startHeightReason === "block-time-read") && singularCalls === 0,
     "a malformed batch response dropped orders or used singular fallback");
   let emptyBatchCalls = 0;
-  const unmatched = { ...v2Log, data: "0x" + "00".repeat(192) };
+  const unmatched = { ...foreign, blockNumber: 102 };
   const emptyBatch = await recovery.findSwaps({ ...bulkRequest, evmLogs: async () => [unmatched],
-    evmBlockTimes: async () => { emptyBatchCalls += 1; return new Map(); } });
-  check(emptyBatch.swaps.length === 0 && emptyBatchCalls === 0 && singularCalls === 0,
-    "no matched orders still triggered a timestamp read");
+    evmBlockTimes: async (blocks) => { emptyBatchCalls += 1; return new Map(blocks.map((block) => [block, 1_000_000])); } });
+  check(emptyBatch.swaps.length === 0 && emptyBatchCalls === 1 && singularCalls === 0,
+    "a key with no matches did not read the creation blocks without falling back to a singular reader");
   let fallbackCalls = 0;
   const fallback = await recovery.findSwaps({ ...bulkRequest,
     evmBlockTime: async () => { fallbackCalls += 1; return 1_000_000; } });
