@@ -39,6 +39,7 @@ import { declinedFromLogs, logReaderOf, blockBoundaryOf, DECLINED_TOPIC0 } from 
 // that the proven point matched the quote's commitment; the package no longer needs a second build of the same
 // primitives.
 import { buildOwnSideChunked, orderStepChunked } from "./order.mjs";
+import { actionDecision } from "./action-decision.mjs";
 
 // THE ENGINE SURFACES, TAKEN THROUGH THE ONE SEAM (./engine.mjs) - exactly as the rest of the core does.
 const { chainById, DEFAULT_CHAIN, MONERO } = engine.config;
@@ -540,13 +541,14 @@ async function assertOrderOpen(escrow, what, deps) {
   if (!state.isFunded || state.isClaimed || state.isRefunded) {
     throw new SdkError("contract-reverted", { step: what, why: "closed" });
   }
+  return state;
 }
 
 // THE CONTRACT'S CLOCK RULE, READ FROM THE SAME CHAIN. Without a block-time seam the time checks are skipped (a
 // direct caller that has no block reader is not given a promise the core cannot keep); the actions facade always
 // brings one. The ready mark is read once, so claim/refund/mark-ready cannot disagree about it.
 async function assertActionWindow(escrow, what, deps, now = null) {
-  if (typeof deps.blockTime !== "function") return;
+  if (typeof deps.blockTime !== "function") return null;
   const call = deps.call || readContract;
   const block = deps.blockTag || "latest";
   const [readyRaw, deadlines] = await Promise.all([
@@ -575,6 +577,7 @@ async function assertActionWindow(escrow, what, deps, now = null) {
     if (marked) throw new SdkError("contract-reverted", { step: what, why: "already-ready" });
     if (at + margin >= Number(deadlines.readyBy)) throw new SdkError("contract-reverted", { step: what, why: "ready-window-closed" });
   }
+  return { marked, deadlines, at };
 }
 
 // THE ACTION IS EXECUTED ON PAPER BEFORE IT IS SIGNED. `eth_call` runs the same call against the latest state
@@ -729,13 +732,37 @@ export async function refundOrder({ escrow, halfLocker, onStep, expect = null, d
 // refuses a refund; after `readyBy` a claim is allowed even without it, while a refund opens only at `t1`
 // (the mark itself can no longer be set). The party that deposited the ETH sets it, and only after it has itself
 // seen the XMR lock. THE MARK WINDOW IS LIMITED: only on a funded order, only before readyBy and only once.
-export async function markReadyOrder({ escrow, expect, onStep, deps = {} }) {
+export async function markReadyOrder({ escrow, expect, onStep, arrival = null, deps = {} }) {
   if (!escrow) throw new SdkError("bad-input", { field: "escrow" });
   // A MARK ON A CLOSED OR ALREADY MARKED ORDER IS REFUSED. Then the slot check: ready() grants the claimer
   // settlement at its own address, and the grant is given to the VERY order whose points and commitments we have
   // checked. A mark on a foreign order is a signature under what we did not assemble.
-  await assertOrderOpen(escrow, "mark-ready", deps);
-  await assertActionWindow(escrow, "mark-ready", deps);
+  const status = await assertOrderOpen(escrow, "mark-ready", deps);
+  const window = await assertActionWindow(escrow, "mark-ready", deps);
+  // THE WATCH'S ARRIVAL IS PART OF THE DECISION, NOT A SECOND OPINION. A short or unread payment must not be
+  // marked ready even though the clock and the contract would accept the transaction.
+  if (arrival !== null && arrival !== undefined) {
+    if (!window) throw new SdkError("contract-reverted", { step: "mark-ready", why: "clock-unreadable" });
+    let deviceTimeSec = Math.floor(Date.now() / 1000);
+    try {
+      if (typeof deps.deviceTime === "function") deviceTimeSec = Number(await deps.deviceTime());
+    } catch { /* the local clock is the fallback */ }
+    if (!Number.isSafeInteger(deviceTimeSec) || deviceTimeSec <= 0) {
+      throw new SdkError("contract-reverted", { step: "mark-ready", why: "clock-unreadable" });
+    }
+    let decision = null;
+    try {
+      decision = actionDecision({ side: "buy",
+        escrow: { status, ready: window.marked, readyBy: Number(window.deadlines.readyBy),
+          t1: Number(window.deadlines.t1), block: { timestamp: window.at } },
+        arrival, deviceTimeSec });
+    } catch {
+      throw new SdkError("contract-reverted", { step: "mark-ready", why: "decision-unread" });
+    }
+    if (decision.action !== "markReady") {
+      throw new SdkError("contract-reverted", { step: "mark-ready", why: decision.reason || "not-allowed" });
+    }
+  }
   await assertOrderSlots(escrow, expect, "mark-ready", deps);
   await simulateAction(escrow, encodeMarkReady(), "mark-ready", deps);
   onStep?.("confirm-mark-ready");
