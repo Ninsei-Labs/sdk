@@ -158,6 +158,9 @@ export const cowAppDataHash = (document) => hexOf(keccak256(cowCanonicalJson(doc
 export function cowPermitHook({ token, owner, spender = COW_VAULT_RELAYER, value, deadline, signature,
   gasLimit = COW_PERMIT_GAS_LIMIT } = {}) {
   if (!isAddress(token)) return refusal("cow-bad-order", { field: "permit", why: "token" });
+  if (!isAddress(spender) || String(spender).toLowerCase() !== COW_VAULT_RELAYER.toLowerCase()) {
+    return refusal("cow-bad-order", { field: "permit", why: "spender" });
+  }
   if (!Number.isSafeInteger(Number(gasLimit)) || Number(gasLimit) <= 0) {
     return refusal("cow-bad-order", { field: "permit", why: "gas-limit" });
   }
