@@ -82,6 +82,7 @@ export interface CowPermitVerdict {
   readonly valueWei?: string;
   readonly nonce?: string;
   readonly domainSeparator?: string;
+  readonly signer?: string;
 }
 
 /** Builds the token-domain typed data. Throws on a shape that cannot be signed. */

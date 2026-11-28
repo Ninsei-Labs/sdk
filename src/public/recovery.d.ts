@@ -403,6 +403,10 @@ export interface EscrowEvent {
   readonly half?: string;
   readonly byClaimer?: boolean;
   readonly by?: string;
+  /** The block header's time, or null when it was not read. */
+  readonly blockTime: number | null;
+  /** Why `blockTime` is null; null when the time was read. */
+  readonly blockTimeReason: string | null;
 }
 
 /** The three settlement event topics; exported so a caller does not copy the signatures. */
@@ -417,6 +421,7 @@ export declare const ESCROW_EVENT_TOPICS: {
 export declare function readEscrowEvents(request: {
   escrows: readonly string[];
   evmLogs: (request: { address: readonly string[]; topics: (string | null)[][]; fromBlock: number | string; toBlock: number | string }) => Promise<unknown[]>;
+  evmBlockTimes?: (blocks: readonly number[]) => Promise<ReadonlyMap<number, number>>;
   fromBlock?: number | string;
   toBlock?: number | string;
 }): Promise<EscrowEvent[]>;
@@ -429,6 +434,7 @@ export declare function readEscrowEvents(request: {
  */
 export declare function readEscrowEventsByTopic(request: {
   evmLogs: (request: { topics: (string | null)[][]; fromBlock: number | string; toBlock: number | string }) => Promise<unknown[]>;
+  evmBlockTimes?: (blocks: readonly number[]) => Promise<ReadonlyMap<number, number>>;
   fromBlock?: number | string;
   toBlock?: number | string;
 }): Promise<EscrowEvent[]>;
@@ -565,6 +571,7 @@ export declare function readEscrowHistory(request: {
   /** The previous result's `escrows`; ignored when the checkpoint hash no longer matches. */
   previous?: readonly EscrowHistoryEntry[] | null;
   evmBlock?: (tag?: string | number) => Promise<{ readonly number?: number | string; readonly hash?: string; readonly timestamp?: number | string } | null>;
+  evmBlockTimes?: (blocks: readonly number[]) => Promise<ReadonlyMap<number, number>>;
 }): Promise<{ escrows: EscrowHistoryEntry[]; checkpoint: { number: number; hash: string } | null; replayed: boolean; fromBlock: number | string; toBlock: number | string }>;
 
 /** The creation event and block for one escrow, or null when it is outside the range. */
