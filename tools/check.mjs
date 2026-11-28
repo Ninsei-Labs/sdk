@@ -617,12 +617,14 @@ export const cowPermitCheck = async () => {
   const cow = await loadFresh(p("src", "legs", "cow.mjs"));
   const spec = await loadFresh(COW_SRC());
   const token = "0xaf88d065e77c8cc2239327c5edb3a432268e5831";
-  const owner = "0x" + "11".repeat(20);
-  const signature = "0x" + "ab".repeat(64) + "1b";
+  const owner = COW_TEST_ADDRESS;
   const value = "1000";
   const deadline = 2_000_000_000;
   const chainId = 42161;
   const domain = { name: "USD Coin", version: "2" };
+  const permitDigest = spec.cowPermitDigest({ token, ...domain, chainId, owner,
+    spender: spec.COW_VAULT_RELAYER, value, nonce: "0", deadline });
+  const signature = spec.signCowOrderDigest({ digest: permitDigest, privateKey: COW_TEST_KEY });
   const permit = {
     token, owner, spender: spec.COW_VAULT_RELAYER, value, deadline, nonce: "0", signature,
     domain: { ...domain, chainId, verifyingContract: token },
@@ -670,6 +672,7 @@ export const cowPermitCheck = async () => {
   refuse("a permit deadline before validTo", { deadline: deadline - 2 });
   refuse("a stale nonce", { nonce: "1" });
   refuse("a permit for another token domain", { domain: { ...permit.domain, verifyingContract: "0x" + "33".repeat(20) } });
+  refuse("a signature by another key", { signature: "0x" + "ab".repeat(64) + "1b" });
 
   // The gate accepts the permit when the on-chain allowance is short, and refuses with the permit's own cause.
   const order = { sellToken: token, buyToken: "0x" + "44".repeat(20), receiver: owner, sellAmount: value,

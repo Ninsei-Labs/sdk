@@ -189,6 +189,22 @@ export const cowPermitDomainSeparator = ({ token, name, version, chainId }) => k
   wordAddress(token),
 ));
 
+// The EIP-2612 struct and digest. The permit signature covers owner, spender, value, nonce and deadline; recovering
+// the signer and comparing it with the owner is what tells a well-shaped signature from a valid one.
+const EIP2612_PERMIT_TYPE = "Permit(address owner,address spender,uint256 value,uint256 nonce,uint256 deadline)";
+export const cowPermitDigest = ({ token, name, version, chainId, owner, spender, value, nonce, deadline }) =>
+  keccak256(concat(
+    Uint8Array.from([0x19, 0x01]),
+    cowPermitDomainSeparator({ token, name, version, chainId }),
+    keccak256(concat(
+      keccak256(utf8(EIP2612_PERMIT_TYPE)),
+      wordAddress(owner), wordAddress(spender),
+      wordUint(value, 256), wordUint(nonce, 256), wordUint(deadline, 256),
+    )),
+  ));
+export const cowPermitDigestHex = (ctx) => bytesToHex(cowPermitDigest(ctx));
+
+
 export const cowStructHash = (order) => {
   const parts = [keccak256(utf8(COW_ORDER_TYPE))];
   for (const [name, type] of COW_ORDER_FIELDS) parts.push(encodeField(type, order ? order[name] : undefined));

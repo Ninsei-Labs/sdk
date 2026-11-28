@@ -27,7 +27,7 @@ import { ASYNC } from "./shape.mjs";
 import {
   COW_SETTLEMENT, COW_VAULT_RELAYER, COW_BUY_ETH_ADDRESS, COW_ORDER_FIELDS,
   cowOrderMissingFields, cowOrderDigestHex, cowOrderUid, cowOrderTypedData,
-  cowPermitDomainSeparator,
+  cowPermitDomainSeparator, cowPermitDigest, recoverCowOrderSigner,
 } from "./cow-spec.mjs";
 import { createHttp } from "../http.mjs";
 import { keccak256 } from "../primitives.mjs";
@@ -244,8 +244,17 @@ export function cowPermitVerdict({ permit = null, owner = null, token = null, am
   if (String(expectedDomainSeparator).toLowerCase() !== separator) {
     return bad("permit-domain", "cow-permit-domain");
   }
+  let digest;
+  try {
+    digest = cowPermitDigest({ token, name: domain.name, version: domain.version, chainId,
+      owner: permitOwner, spender: COW_VAULT_RELAYER, value, nonce: permitNonce, deadline });
+  } catch { return bad("permit-signature", "cow-permit-signature"); }
+  const signer = recoverCowOrderSigner({ digest, signature: permit.signature });
+  if (!signer || signer.toLowerCase() !== String(permitOwner).toLowerCase()) {
+    return bad("permit-signature", "cow-permit-signature");
+  }
   return { ok: true, checked: true, blocks: false, kind: "permit", reason: "cow-permit-covers",
-    domainSeparator: separator, nonce: permitNonce.toString(), valueWei: value.toString() };
+    domainSeparator: separator, nonce: permitNonce.toString(), valueWei: value.toString(), signer };
 }
 
 
