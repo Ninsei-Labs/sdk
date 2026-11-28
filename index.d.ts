@@ -2561,6 +2561,10 @@ export interface OrderHistoryEvent {
   readonly half?: string;
   readonly byClaimer?: boolean;
   readonly by?: string;
+  /** The block header's time, or null when it was not read. */
+  readonly blockTime: number | null;
+  /** Why `blockTime` is null; null when the time was read. */
+  readonly blockTimeReason: string | null;
 }
 
 export interface OrderHistoryRequest {
@@ -2582,6 +2586,8 @@ export interface OrderHistoryRequest {
   readonly previous?: readonly OrderHistoryEntry[] | null;
   /** `(tag) -> { number, hash, timestamp }`; the hash is the checkpoint anchor. */
   readonly evmBlock?: (tag?: string | number) => Promise<OrderBlock | null>;
+  /** `(blocks) -> Map<block, seconds>`; asked for every block in the log answer. */
+  readonly evmBlockTimes?: (blocks: readonly number[]) => Promise<ReadonlyMap<number, number>>;
 }
 
 export interface OrderHistoryResult {
