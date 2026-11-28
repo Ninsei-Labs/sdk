@@ -1646,6 +1646,12 @@ export const ENTRY_SYMBOLS = {
       "CLAIM_TIP_FLOOR_WEI", "DEFAULT_GIFT_RESERVE_BPS", "claimGasGiftWei", "claimMaxFeePerGasWei",
       "claimRequiredWei"],
   },
+  "./cow": {
+    file: ["src", "public", "cow.mjs"],
+    symbols: ["COW_VAULT_RELAYER", "COW_PERMIT_GAS_LIMIT", "cowPermitDomainSeparator", "cowPermitTypedData",
+      "cowSignPermit", "cowPermitHook", "cowPermitAppData", "cowPermitVerdict", "cowCanonicalJson",
+      "cowAppDataHash"],
+  },
   "./core": {
     file: ["src", "public", "core.mjs"],
     symbols: ["parseAmount"],
