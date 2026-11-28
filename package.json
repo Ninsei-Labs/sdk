@@ -136,6 +136,10 @@
       "types": "./src/public/evm.d.ts",
       "default": "./src/public/evm.mjs"
     },
+    "./cow": {
+      "types": "./src/public/cow.d.ts",
+      "default": "./src/public/cow.mjs"
+    },
     "./core": {
       "types": "./src/public/core.d.ts",
       "default": "./src/public/core.mjs"

@@ -37,6 +37,10 @@ export const COW_DOMAIN_VERSION = "v2";
 // The settlement contract that verifies the signature, identical on every network CoW supports (docs.cow.fi, Core).
 export const COW_SETTLEMENT = "0x9008D19f58AAbD9eD0D60971565AA8510560ab41";
 
+// The contract that pulls the sell token, identical on every network CoW supports (docs.cow.fi, Core). A token
+// allowance or an EIP-2612 permit must name THIS address, never the settlement contract.
+export const COW_VAULT_RELAYER = "0xC92E8bdf79f0507f65a392b0ab4667716BFE0110";
+
 // The marker for "an order is buying native coin": it has meaning ONLY in buyToken (using it as sellToken makes the
 // settlement revert). Source: cowprotocol contracts TS docs (BUY_ETH_ADDRESS) and docs.cow.fi native-token swaps.
 export const COW_BUY_ETH_ADDRESS = "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE";
@@ -172,6 +176,34 @@ export const cowDomainSeparator = ({ chainId, settlement = COW_SETTLEMENT }) => 
   wordUint(chainId, 256),
   wordAddress(settlement),
 ));
+
+// THE TOKEN'S OWN EIP-2612 DOMAIN. A permit signed for one token, chain or verifying contract must not be accepted
+// for another, so this separator is recomputed from the token's live name/version and compared with the chain's
+// DOMAIN_SEPARATOR before a permit is treated as allowance.
+const EIP2612_DOMAIN_TYPE = "EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)";
+export const cowPermitDomainSeparator = ({ token, name, version, chainId }) => keccak256(concat(
+  keccak256(utf8(EIP2612_DOMAIN_TYPE)),
+  keccak256(utf8(String(name))),
+  keccak256(utf8(String(version))),
+  wordUint(chainId, 256),
+  wordAddress(token),
+));
+
+// The EIP-2612 struct and digest. The permit signature covers owner, spender, value, nonce and deadline; recovering
+// the signer and comparing it with the owner is what tells a well-shaped signature from a valid one.
+const EIP2612_PERMIT_TYPE = "Permit(address owner,address spender,uint256 value,uint256 nonce,uint256 deadline)";
+export const cowPermitDigest = ({ token, name, version, chainId, owner, spender, value, nonce, deadline }) =>
+  keccak256(concat(
+    Uint8Array.from([0x19, 0x01]),
+    cowPermitDomainSeparator({ token, name, version, chainId }),
+    keccak256(concat(
+      keccak256(utf8(EIP2612_PERMIT_TYPE)),
+      wordAddress(owner), wordAddress(spender),
+      wordUint(value, 256), wordUint(nonce, 256), wordUint(deadline, 256),
+    )),
+  ));
+export const cowPermitDigestHex = (ctx) => bytesToHex(cowPermitDigest(ctx));
+
 
 export const cowStructHash = (order) => {
   const parts = [keccak256(utf8(COW_ORDER_TYPE))];

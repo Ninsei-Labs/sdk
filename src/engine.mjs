@@ -24,6 +24,9 @@ export * as order from "../engine/atomic/order.js";
 export * as halfenc from "../engine/atomic/halfenc.js";
 // The engine's EVM layer: talking to the chain (order terms, sending, reading) - through this seam.
 export * as evm from "../engine/evm/index.js";
+// THE TOKEN'S SIGNATURE ALLOWANCE: EIP-2612 selectors and calldata. CoW's permit pre-hook calls the token with this
+// exact calldata, so the provider and the engine share one encoder.
+export * as permit from "../engine/evm/permit.js";
 // THE DEX LEG'S OWN GUARDS - THROUGH THE SAME SEAM. priceGateVerdict ("the price is not the market") and
 // dexLegVerdict (amount coverage + price) live in engine/evm/dex.js and are re-exported here so a route provider
 // that is NOT the declared Uniswap path (CoWSwap, an aggregator) applies THE SAME guards rather than lookalikes.
