@@ -710,12 +710,19 @@ export async function markReadyOrder({ escrow, expect, onStep, arrival = null, d
   // marked ready even though the clock and the contract would accept the transaction.
   if (arrival !== null && arrival !== undefined) {
     if (!window) throw new SdkError("contract-reverted", { step: "mark-ready", why: "clock-unreadable" });
+    let deviceTimeSec = Math.floor(Date.now() / 1000);
+    try {
+      if (typeof deps.deviceTime === "function") deviceTimeSec = Number(await deps.deviceTime());
+    } catch { /* the local clock is the fallback */ }
+    if (!Number.isSafeInteger(deviceTimeSec) || deviceTimeSec <= 0) {
+      throw new SdkError("contract-reverted", { step: "mark-ready", why: "clock-unreadable" });
+    }
     let decision = null;
     try {
       decision = actionDecision({ side: "buy",
         escrow: { status, ready: window.marked, readyBy: Number(window.deadlines.readyBy),
           t1: Number(window.deadlines.t1), block: { timestamp: window.at } },
-        arrival, deviceTimeSec: window.at });
+        arrival, deviceTimeSec });
     } catch {
       throw new SdkError("contract-reverted", { step: "mark-ready", why: "decision-unread" });
     }

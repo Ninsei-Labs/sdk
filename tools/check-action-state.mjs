@@ -18,7 +18,8 @@ const status = (funded, claimed, refunded) => "0x" + [funded, claimed, refunded,
 const expect = { edPointLocker: slot, edPointClaimer: slot, edViewPointLocker: slot, commitHalfLocker: commit, commitHalfClaimer: commit };
 // What every reader of a transaction will see: the half, left-padded to 32 bytes.
 const paddedHalf = slot.replace(/^0x/, "");
-const fake = ({ state = status(1, 0, 0), ready = 1, now = 1000, readyBy = 2000, t1 = 3000, clock = true, revertAction = null } = {}) => {
+const fake = ({ state = status(1, 0, 0), ready = 1, now = 1000, readyBy = 2000, t1 = 3000, clock = true, revertAction = null,
+  deviceNow = now } = {}) => {
   const sent = [];
   const calls = [];
   const call = async ({ data }) => {
@@ -34,7 +35,8 @@ const fake = ({ state = status(1, 0, 0), ready = 1, now = 1000, readyBy = 2000, 
   };
   return { sent, calls, call, deps: { call,
     send: async (tx) => { sent.push(tx); return "0x" + "ab".repeat(32); },
-    blockTime: async () => (clock ? now : null) } };
+    blockTime: async () => (clock ? now : null),
+    deviceTime: async () => deviceNow } };
 };
 const why = async (work) => {
   try { await work(); return null; }
@@ -94,6 +96,10 @@ export const actionStateCheck = async () => {
   const shortWhy = await why(() => markReadyOrder({ escrow: "0x" + "aa".repeat(20), expect,
     arrival: { state: "short", amountAtomic: "500" }, deps: shortArrival.deps }));
   if (shortWhy !== "arrival-short" || shortArrival.sent.length) problems.push(`a short watch verdict answered ${JSON.stringify(shortWhy)} and sent ${shortArrival.sent.length}`);
+  const fastDevice = fake({ ready: 0, now: 1000, readyBy: 1500, t1: 3000, deviceNow: 1450 });
+  const fastWhy = await why(() => markReadyOrder({ escrow: "0x" + "aa".repeat(20), expect,
+    arrival: { state: "arrived", amountAtomic: "1000" }, deps: fastDevice.deps }));
+  if (fastWhy !== "ready-window-closed" || fastDevice.sent.length) problems.push(`a fast device clock answered ${JSON.stringify(fastWhy)} and sent ${fastDevice.sent.length}`);
   const lateMark = fake({ ready: 0, now: 2000, readyBy: 2000, t1: 3000 });
   const lateWhy = await why(() => markReadyOrder({ escrow: "0x" + "aa".repeat(20), expect, deps: lateMark.deps }));
   if (lateWhy !== "ready-window-closed" || lateMark.sent.length) problems.push(`a mark at readyBy answered ${JSON.stringify(lateWhy)}`);
