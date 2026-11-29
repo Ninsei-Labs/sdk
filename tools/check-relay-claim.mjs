@@ -222,7 +222,7 @@ export const relayClaimCheck = async () => {
   }
   // THE OWN-WALLET PATH IS THE ORACLE FOR THE RELAY: at the same state and clock it must sign exactly when the
   // relay path is allowed to publish the half.
-  const selfClaimSigns = async (atSec) => {
+  const selfClaimSigns = async (atSec, arrival = null) => {
     const signatures = [];
     const wallet = {
       chainId: async () => order.chainId,
@@ -234,7 +234,7 @@ export const relayClaimCheck = async () => {
       send: async (tx) => { signatures.push(tx); return "0x" + "ee".repeat(32); },
       receipt: async () => ({ status: "0x1" }),
     };
-    try { await swaps.sellClaim({ id: record.id }, wallet); return signatures.length === 1; }
+    try { await swaps.sellClaim({ id: record.id, arrival }, wallet); return signatures.length === 1; }
     catch { return false; }
   };
 
@@ -741,14 +741,26 @@ export const relayClaimCheck = async () => {
     readyBySec = order.readyBy;
     statusUnreadable = false;
     clockMs = (order.readyBy + 10) * 1000;
-    const selfSigned = await selfClaimSigns(order.readyBy + 10);
+    // WITHOUT THE EXACT PROOF THE CLOCK ALONE DOES NOT OPEN THE CLAIM.
+    let noProofCalls = 0;
+    const noProof = await swaps.claimViaRelay({ id: record.id, claimSenders: [relaySender],
+      fetchImpl: async () => { noProofCalls += 1; chainStatus.claimed = true; return answer(relaySender, "0x" + "f0".repeat(32)); } });
+    check(noProof && noProof.state === "claim-window" && noProof.reason === "arrival-unknown" && noProofCalls === 0,
+      "an unmarked claim after readyBy without the exact proof did not stop: " + JSON.stringify({ noProof, noProofCalls }));
+    check(await selfClaimSigns(order.readyBy + 10) === false,
+      "sellClaim signed an unmarked claim without the exact proof");
+
+    // WITH THE EXACT PROOF THE LEGAL NO-MARK BRANCH IS OPEN ON BOTH PATHS.
+    const arrival = { state: "arrived", amountRule: "exact", amountComparison: "exact", amountAtomic: "1",
+      txid: "ab".repeat(32), outputs: [{}] };
+    const selfSigned = await selfClaimSigns(order.readyBy + 10, arrival);
     let calls = 0;
-    const open = await swaps.claimViaRelay({ id: record.id, claimSenders: [relaySender],
+    const open = await swaps.claimViaRelay({ id: record.id, claimSenders: [relaySender], arrival,
       fetchImpl: async () => { calls += 1; chainStatus.claimed = true; return answer(relaySender, "0x" + "f1".repeat(32)); } });
     check(open && open.state === "claimed" && calls === 1,
-      "a claim after readyBy without the mark was refused: " + JSON.stringify({ open, calls }));
+      "a claim with the exact proof was refused: " + JSON.stringify({ open, calls }));
     check(selfSigned === true && calls > 0,
-      "the relay posted where sellClaim would sign");
+      "the relay posted where sellClaim would sign with the exact proof");
 
     // A FAILED ESCROW READ BEFORE ANY SEND IS A PRE-SEND REFUSAL, NOT "THE CLAIM MAY HAVE LANDED".
     resetChain();
