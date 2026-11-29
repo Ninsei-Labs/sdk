@@ -2,6 +2,7 @@
 import * as recovery from "../src/public/recovery.mjs";
 import { buildOwnSideFromHalves } from "../src/order.mjs";
 import { RECOVERY_KEY_ITER, ESCROW_EVENT_TOPICS, readEscrowEvents, readEscrowEventsByTopic } from "../src/recovery-key.mjs";
+import { ORDER_TERMS_TOPIC } from "../engine/evm/escrow.js";
 import { startHeightFromNodes } from "../src/swaps.mjs";
 
 const WORDS = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
@@ -158,7 +159,24 @@ export const recoveryKeyCheck = async () => {
   check(withHeight.swaps[0].blockTime === 1_000_000, "the block time was lost");
 
   const second = recovery.takerHalvesV2({ mnemonic: WORDS, chainId: CHAIN, factory, salt: "0x" + "cd".repeat(32) });
-  const secondLog = logFor({ commitment: second.spendCommitment, locker: address("bb"), claimer: address("cc"), salt: "0x" + "cd".repeat(32), index: 1 });
+  const secondLog = { ...logFor({ commitment: second.spendCommitment, locker: address("bb"), claimer: address("cc"), salt: "0x" + "cd".repeat(32), index: 1 }),
+    topics: [TOPIC, pad(address("ad")), pad(address("bb")), pad(address("cc"))] };
+
+  // TWO CREATION LOGS WITHOUT RPC IDENTIFIERS ARE NOT ONE ORDER. `transactionHash` and `logIndex` are standard but
+  // optional in a log object; the escrow is the identity the chain itself gives the order.
+  {
+    const otherEscrow = address("ab");
+    const firstNoIds = { ...v2Log, transactionHash: undefined, logIndex: undefined };
+    const secondNoIds = { ...secondLog, topics: [TOPIC, pad(otherEscrow), ...secondLog.topics.slice(2)],
+      transactionHash: undefined, logIndex: undefined };
+    const withoutIds = await recovery.findSwaps({ mnemonic: WORDS, chainId: CHAIN, factory,
+      evmLogs: async () => [firstNoIds, secondNoIds] });
+    check(withoutIds.swaps.length === 2 && withoutIds.complete === true,
+      `two creation logs without identifiers returned ${withoutIds.swaps.length} order(s)`);
+    const replayed = await recovery.findSwaps({ mnemonic: WORDS, chainId: CHAIN, factory,
+      evmLogs: async () => [firstNoIds, firstNoIds] });
+    check(replayed.swaps.length === 1, "the same creation log without identifiers was not deduplicated");
+  }
   const mixed = await recovery.findSwaps({ mnemonic: WORDS, chainId: CHAIN, factory, address: address("bb"),
     evmLogs: async () => [v2Log, secondLog], evmBlockTime: async (block) => { if (block === 101) throw new Error("rpc down"); return 1_000_000; } });
   const failed = mixed.swaps.find((row) => row.blockNumber === 101);
@@ -168,7 +186,8 @@ export const recoveryKeyCheck = async () => {
 
   // The bulk seam sees only unique matched blocks; duplicates and failures never cause singular RPC reads.
   const sameBlockLog = { ...secondLog, blockNumber: 100 };
-  const nextBlockLog = { ...secondLog, transactionHash: "0x" + "03".padStart(64, "0"), logIndex: 2 };
+  const nextBlockLog = { ...secondLog, topics: [TOPIC, pad(address("ae")), ...secondLog.topics.slice(2)],
+    transactionHash: "0x" + "03".padStart(64, "0"), logIndex: 2 };
   const bulkLogs = [v2Log, sameBlockLog, nextBlockLog];
   const bulkCalls = [];
   let singularCalls = 0;
@@ -314,6 +333,31 @@ export const recoveryKeyCheck = async () => {
     try { await readEscrowEventsByTopic({}); } catch (error) { refused = error; }
     check(refused && refused.code === "bad-input" && refused.params && refused.params.field === "evmLogs",
       "a topic-only read without a log seam was not refused");
+  }
+
+  // A HISTORY READ WITH NO RPC IDENTIFIERS MUST KEEP DISTINCT EVENTS AND MUST NOT DUPLICATE THEM ON RESUME.
+  {
+    const escrow = "0x" + "ba".repeat(20);
+    const locker = address("bb");
+    const half = "0x" + "df".repeat(32);
+    const words = (values) => "0x" + values.map((value) => BigInt(value).toString(16).padStart(64, "0")).join("");
+    const termsWords = Array.from({ length: 15 }, () => "0x" + "0".repeat(64));
+    termsWords[5] = "0x" + BigInt(1000).toString(16).padStart(64, "0");
+    termsWords[6] = "0x" + BigInt(2000).toString(16).padStart(64, "0");
+    termsWords[7] = "0x" + BigInt(3000).toString(16).padStart(64, "0");
+    const termsLog = { address: escrow, topics: [ORDER_TERMS_TOPIC, pad(escrow), pad(locker), pad(address("cc"))],
+      data: "0x" + termsWords.map((word) => word.slice(2)).join(""), blockNumber: 4 };
+    const readyLog = { address: escrow, topics: [ESCROW_EVENT_TOPICS.ready, pad(locker)], data: "0x", blockNumber: 5 };
+    const halfLog = { address: escrow, topics: [ESCROW_EVENT_TOPICS.halfRevealed], data: words([BigInt(half), 1]), blockNumber: 6 };
+    const read = (previous) => recovery.readEscrowHistory({ escrows: [escrow], previous,
+      evmLogs: async () => [termsLog, readyLog, halfLog],
+      evmBlockTimes: async () => new Map([[4, 40], [5, 50], [6, 60]]) });
+    const history = await read(null);
+    const row = history.escrows[0];
+    check(row.events.length === 2 && row.status.ready === true && row.status.isClaimed === true,
+      "two settlement events without identifiers were merged into one");
+    const resumed = await read(history.escrows);
+    check(resumed.escrows[0].events.length === 2, "a resume duplicated settlement events without identifiers");
   }
 
   // A ZERO HEADER TIME IS A TIME, AND A FAILED BLOCK LOSES ONLY ITS OWN ROWS. Two events in the same unreadable

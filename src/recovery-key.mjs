@@ -548,7 +548,9 @@ function decodeEscrowEvents(logs, allowedEscrows = null) {
     const escrow = String(log.address || "").toLowerCase();
     if (!ADDRESS_RE.test(escrow)) continue;
     if (allowedEscrows !== null && !allowedEscrows.has(escrow)) continue;
-    const common = { escrow, event: name, blockNumber: log.blockNumber ?? null, transactionHash: log.transactionHash || null,
+    const common = { escrow, event: name, blockNumber: log.blockNumber ?? null,
+      blockHash: typeof log.blockHash === "string" ? log.blockHash.toLowerCase() : null,
+      transactionHash: log.transactionHash || null,
       logIndex: log.logIndex ?? null };
     if (name === "HalfRevealed") {
       const half = wordOf(log.data, 0);
@@ -561,6 +563,22 @@ function decodeEscrowEvents(logs, allowedEscrows = null) {
     }
   }
   return events.sort((a, b) => Number(a.blockNumber || 0) - Number(b.blockNumber || 0) || Number(a.logIndex || 0) - Number(b.logIndex || 0));
+}
+
+// TWO LOGS WITHOUT RPC IDENTIFIERS ARE NOT THE SAME LOG. A standard `eth_getLogs` answer carries
+// `transactionHash` and `logIndex`; a provider that omits either must not make every event share the key `"|"`.
+// The fallback names the block and the event's own fields, so a Ready and a HalfRevealed in one answer stay two
+// events while a replay of the same event still deduplicates on resume. It deliberately does not use `blockHash`:
+// an older `previous` row may not carry one, and the same event must keep one key across SDK versions.
+function escrowEventKey(event) {
+  const tx = String(event.transactionHash || "").toLowerCase();
+  const index = event.logIndex === null || event.logIndex === undefined ? "" : String(event.logIndex);
+  if (tx && index !== "") return `tx:${tx}:${index}`;
+  const block = event.blockNumber === null || event.blockNumber === undefined ? "" : String(event.blockNumber);
+  const payload = event.event === "HalfRevealed"
+    ? `${event.half || ""}:${event.byClaimer === true ? "1" : "0"}`
+    : String(event.by || "").toLowerCase();
+  return `log:${tx}:${block}:${event.event}:${payload}`;
 }
 
 const ORDER_TERMS_WORDS = 15;
@@ -741,12 +759,11 @@ export async function readEscrowHistory({ escrows, evmLogs, fromBlock = 0, toBlo
     if (!row.terms) throw bad("terms", "unread");
   }
   const settlement = await withEventBlockTimes(decodeEscrowEvents(logs, new Set(addresses)), logs, evmBlockTimes);
-  const seen = new Map([...byEscrow].map(([escrow, row]) => [escrow, new Set(row.events.map((event) =>
-    `${String(event.transactionHash || "").toLowerCase()}|${String(event.logIndex ?? "")}`))]));
+  const seen = new Map([...byEscrow].map(([escrow, row]) => [escrow, new Set(row.events.map(escrowEventKey))]));
   for (const event of settlement) {
     const row = byEscrow.get(event.escrow);
     if (!row) continue;
-    const key = `${String(event.transactionHash || "").toLowerCase()}|${String(event.logIndex ?? "")}`;
+    const key = escrowEventKey(event);
     if (seen.get(event.escrow).has(key)) continue;
     seen.get(event.escrow).add(key);
     row.events.push(event);
@@ -971,19 +988,19 @@ export async function findSwaps({ mnemonic, chainId, factory = null, factories =
       // A REMOVED CREATION LOG IS NOT AN ORDER. The site already drops removed settlement logs; the creation
       // search must do the same, or a reorged OrderCreated can resurrect an escrow that never existed.
       if (log.removed === true) continue;
-      const logAddress = typeof log.address === "string" ? log.address : "";
-      const logTx = typeof log.transactionHash === "string" ? log.transactionHash : "";
-      const logIndex = typeof log.logIndex === "number" || typeof log.logIndex === "string" ? log.logIndex : "";
-      const id = `${target.factory}:${logAddress}:${logTx}:${logIndex}`;
-      if (seenLogs.has(id)) continue;
       let order = null;
       try { order = decodeOrderLog(log); } catch { order = null; }
       if (!order) continue;
+      // THE ESCROW IS THE ORDER'S IDENTITY. `transactionHash`/`logIndex` are optional in a log object; when a
+      // provider omits them, the old `factory:tx:index` key made every creation log the same order. An escrow can
+      // be created once per factory, so this key still collapses the same log returned by both topic queries.
+      const id = `${target.factory}:${order.escrow}`;
+      if (seenLogs.has(id)) continue;
       seenLogs.add(id);
       orders.push({ ...order, factory: target.factory });
     }
   }
-  const orderKey = (order) => `${order.factory || ""}:${order.transactionHash || ""}:${order.logIndex ?? ""}`;
+  const orderKey = (order) => `${order.factory || ""}:${order.escrow || ""}`;
   const seed = seedOf(mnemonic);
   const found = [];
   const foundKeys = new Set();

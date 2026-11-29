@@ -28,6 +28,7 @@ import { lineCoverage, mergeRanges } from "./coverage-merge.mjs";
 // pinned as a literal AND recomputed with THIS implementation, while the module under test computes it with
 // @noble/hashes - two implementations agreeing is a cross-check, one agreeing with itself is not.
 import keccakPkg from "keccak256";
+import { secp256k1 } from "../src/primitives.mjs";
 // THE RECOVERY KEY CHECK: one key, its backup file and the salt-based on-chain search.
 import { recoveryKeyCheck } from "./check-recovery-key.mjs";
 import { moneroKeysCheck } from "./check-monero-keys.mjs";
@@ -661,6 +662,21 @@ export const cowPermitCheck = async () => {
   const good = cow.cowPermitVerdict({ permit, owner, token, amountWei: value, validTo: deadline - 1,
     chainId, expectedNonce: "0", expectedDomainSeparator: separator });
   if (!good.ok) problems.push(`a complete permit was refused: ${JSON.stringify(good)}`);
+  {
+    // THE HIGH-S TWIN RECOVERS THE SAME KEY WITH THE FLIPPED RECOVERY BIT. ecrecover accepts it; the token's
+    // ECDSA guard does not, so the SDK gate must refuse it before an order depends on this permit.
+    const body = signature.slice(2);
+    const r = body.slice(0, 64);
+    const lowS = BigInt("0x" + body.slice(64, 128));
+    const highS = (secp256k1.Point.Fn.ORDER - lowS).toString(16).padStart(64, "0");
+    const v = parseInt(body.slice(128, 130), 16);
+    const highV = v >= 27 ? (v === 27 ? "1c" : "1b") : (v === 0 ? "01" : "00");
+    const highSignature = "0x" + r + highS + highV;
+    const high = cow.cowPermitVerdict({ permit: { ...permit, signature: highSignature }, owner, token,
+      amountWei: value, validTo: deadline - 1, chainId, expectedNonce: "0", expectedDomainSeparator: separator });
+    if (high.ok) problems.push("a high-s permit signature was accepted");
+    else notes.push(`a high-s permit signature is refused with ${high.kind}`);
+  }
   const refuse = (label, changed) => {
     const verdict = cow.cowPermitVerdict({ permit: { ...permit, ...changed }, owner, token, amountWei: value,
       validTo: deadline - 1, chainId, expectedNonce: "0", expectedDomainSeparator: separator });
