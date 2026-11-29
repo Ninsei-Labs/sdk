@@ -1714,26 +1714,30 @@ export async function verifyArrivalFromRead(request) {
     }
   }
   const first = (answer[0] || poolHit || null);
+  // A NUMBER THAT DEPENDS ON AN UNREAD OR UNVERIFIED PART IS UNKNOWN, NOT ZERO. The state already says so; the
+  // figures must not contradict it with an amount or a shortfall from a read that did not finish.
+  const figuresKnown = state !== "unknown" && (recovery.complete === true || (rule === "at-least" && quorate));
   return {
     seen, state,
     absent,
     completedOperators: absent ? completedOperators : undefined,
-    txid: first ? first.txid : txidOf(request.txid),
-    height: first ? first.height : null,
-    blockHash: first ? first.blockHash : null,
-    amountAtomic: answerTotal.toString(),
-    amountVerified: answer.length > 0 && answer.every((transfer) => transfer.outputs.every((output) => output.amountVerified === true)),
+    txid: figuresKnown && first ? first.txid : null,
+    height: figuresKnown && first ? first.height : null,
+    blockHash: figuresKnown && first ? first.blockHash : null,
+    amountAtomic: figuresKnown ? answerTotal.toString() : null,
+    amountVerified: figuresKnown && answer.length > 0
+      && answer.every((transfer) => transfer.outputs.every((output) => output.amountVerified === true)),
     amountRule: rule,
-    amountComparison: comparison,
-    shortfallAtomic: answerTotal < expectedAtomic ? (expectedAtomic - answerTotal).toString() : "0",
-    overageAtomic: answerTotal > expectedAtomic ? (answerTotal - expectedAtomic).toString() : "0",
-    confirmations: answer.length ? Math.min(...answer.map((transfer) => Number(transfer.confirmations))) : 0,
+    amountComparison: figuresKnown ? comparison : null,
+    shortfallAtomic: figuresKnown && answerTotal < expectedAtomic ? (expectedAtomic - answerTotal).toString() : null,
+    overageAtomic: figuresKnown && answerTotal > expectedAtomic ? (answerTotal - expectedAtomic).toString() : null,
+    confirmations: figuresKnown && answer.length ? Math.min(...answer.map((transfer) => Number(transfer.confirmations))) : null,
     needConfirmations: recovery.minConfirmations,
     tip: recovery.tip,
     operators: [...new Set(answer.flatMap((transfer) => transfer.operators || []))],
     checked: recovery.checked,
     failed: recovery.failed,
-    outputs,
+    outputs: figuresKnown ? outputs : [],
     transfers: answer,
     locked: lockedTransfer !== null,
     unlock: lockedTransfer ? lockedTransfer.unlock : null,
@@ -1855,6 +1859,8 @@ export async function verifyRecovery(request) {
         ? await readRecovery({ ...common, node, keyImages: request.keyImages, checkpoint, onProgress, signal })
         : await readRecoveryWitness({ ...common, node, tipHeight: nodeTop, onProgress, signal });
     } catch (error) {
+      if (signal && signal.aborted) throw error;
+      if (error && error.caller) throw error;
       failed.push(failureOf(error, node));
       complete = false;
       continue;
@@ -1922,7 +1928,7 @@ export async function verifyRecovery(request) {
       locked: best.observation.locked,
       unlock: best.observation.unlock,
       operators,
-      agreed: operators.length >= 2,
+      agreed: operators.length >= requiredOperators,
       agreedBy: best.nodes.map((entry) => ({ url: entry.url, operator: entry.operator, confirmations: entry.confirmations })),
       disagreements: ranked.length > 1
         ? ranked.slice(1).map((entry) => ({ operators: [...new Set(entry.nodes.map((node) => node.operator))], amountAtomic: entry.observation.amountAtomic }))
@@ -1944,7 +1950,8 @@ export async function verifyRecovery(request) {
   const availableForVerdict = spendsDisagreements.length ? null : availableAtomic;
   // A WITNESS-ONLY READ CAN SETTLE `at-least`, BUT IT IS NOT THE PRIMARY'S READY STATE. The ready mark stays with the
   // primary and the required operators; without the primary the caller gets the transfers, not a ready verdict.
-  const ready = primaryLive !== undefined && transfers.some((transfer) => transfer.agreed && transfer.confirmed && !transfer.locked);
+  const ready = primaryLive !== undefined && completedOperators.size >= requiredOperators
+    && transfers.some((transfer) => transfer.agreed && transfer.confirmed && !transfer.locked);
   const agreed = transfers.some((transfer) => transfer.agreed);
   return {
     state: ready ? "ready" : (agreed ? "pending" : (transfers.length ? "one-node" : "none")),

@@ -25,6 +25,7 @@ const R = 17n;
 const SPEND_PUB = G.multiply(SPEND).toHex();
 const VIEW_PUB = G.multiply(VIEW).toHex();
 const ADDRESS = addressFromKeys({ network: "stagenet", kind: "primary", spendPub: SPEND_PUB, viewPub: VIEW_PUB }, { keccak256 });
+const MAINNET_ADDRESS = addressFromKeys({ network: "mainnet", kind: "primary", spendPub: SPEND_PUB, viewPub: VIEW_PUB }, { keccak256 });
 const le32 = (value) => BigInt(value).toString(16).padStart(64, "0").match(/../g).reverse().join("");
 
 let pass = 0;
@@ -77,10 +78,10 @@ const T4 = "d".repeat(64);
 const T5 = "e".repeat(64);
 const T6 = "f".repeat(64);
 
-function rpc({ blockTxids = [], poolHashes = [], poolFails = false, txs = {}, poolTxs = {}, failAt = null } = {}) {
+function rpc({ blockTxids = [], poolHashes = [], poolFails = false, txs = {}, poolTxs = {}, failAt = null, network = "stagenet" } = {}) {
   return async (url, init) => {
     const body = JSON.parse(init.body);
-    if (body.method === "get_info") return { ok: true, json: async () => ({ result: { height: 121, synchronized: true, nettype: "stagenet" } }) };
+    if (body.method === "get_info") return { ok: true, json: async () => ({ result: { height: 121, synchronized: true, nettype: network } }) };
     if (body.method === "get_block") {
       const height = Number(body.params.height);
       if (height === failAt) return { ok: false, status: 503 };
@@ -510,6 +511,51 @@ console.log("=== 6) THE AMOUNT RULES OVER THE SAME READ ===");
   });
   okIf(restored.state === "arrived" && restored.seen === true,
     "a complete exact read is the only one that offers the sale arrival");
+}
+
+console.log("=== 6b) MAINNET READY NEEDS THREE OPERATORS, NOT TWO ===");
+{
+  const nodes4 = [
+    { url: "https://a.example", operator: "A" }, { url: "https://b.example", operator: "B" },
+    { url: "https://c.example", operator: "C" }, { url: "https://d.example", operator: "D" },
+  ];
+  const paying = rpc({ blockTxids: [T2], txs: { [T2]: fixture(ATOMIC_QUOTE) }, network: "mainnet" });
+  const empty = rpc({ network: "mainnet" });
+  const mixed = async (url, init) => (
+    ["a.example", "b.example"].includes(new URL(url).hostname) ? paying(url, init) : empty(url, init)
+  );
+  const amountRule = "at-least";
+  const verdict = await verifyArrival({
+    ...request(mixed, nodes4, { address: MAINNET_ADDRESS, network: "mainnet", amountRule, expectedAtomic: ATOMIC_QUOTE }),
+  });
+  okIf(verdict.seen === false && verdict.state !== "arrived",
+    "a mainnet payment seen by two of the required three operators did not arrive");
+  const recovery = await verifyRecovery(request(mixed, nodes4, { address: MAINNET_ADDRESS, network: "mainnet" }));
+  okIf(recovery.state !== "ready",
+    "a mainnet recovery read called two agreeing operators ready");
+}
+
+console.log("=== 6c) AN UNKNOWN READ KEEPS THE MONEY FIGURES UNKNOWN ===");
+{
+  const unread = await verifyArrival({
+    ...request(rpc({ blockTxids: [T2], txs: { [T2]: fixture(ATOMIC_QUOTE) }, failAt: 110 }), undefined,
+      { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE }),
+  });
+  okIf(unread.state === "unknown" && unread.amountAtomic === null && unread.shortfallAtomic === null
+    && unread.confirmations === null,
+    "an unread block left a numeric amount, shortfall or confirmation count");
+}
+
+console.log("=== 6d) CANCELLATION ENDS THE READ AND DOES NOT MOVE TO THE NEXT NODE ===");
+{
+  const controller = new AbortController();
+  controller.abort();
+  let error = null;
+  try {
+    await verifyRecovery({ ...request(rpc({ blockTxids: [T2], txs: { [T2]: fixture(ATOMIC_QUOTE) } })), signal: controller.signal });
+  } catch (caught) { error = caught; }
+  okIf(error && error.code === "xmr-no-nodes" && error.params && error.params.why === "cancelled",
+    "a cancelled recovery read was swallowed or turned into a node failure");
 }
 
 console.log("=== 7) SPENT STATUS GOES ONLY TO THE TRUSTED PRIMARY AND CAN BE TURNED OFF ===");

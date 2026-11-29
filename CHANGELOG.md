@@ -2,6 +2,9 @@
 
 - **BREAKING:** an unmarked sale claim after `readyBy` now needs the exact arrival proof on every path: `actions.claim` (and therefore `sellClaim`) asks `actionDecision` before signing, and `claimViaRelay` refuses to post the half without the same verdict. The `arrival` field is accepted by both calls; a marked order and a claim inside the mark window keep working without it.
 - `createActions` accepts a `deviceTime` seam, so the same clock is used by the action's `actionDecision` checks and a caller can pin it in tests.
+- Mainnet `ready` now needs all three required operators, not any two: a transfer is `agreed` only when the network's operator count saw the same observation, and a failed extra node still does not undo their agreement.
+- An unknown recovery read keeps `amountAtomic`, `shortfallAtomic`, `overageAtomic` and `confirmations` null instead of reporting zero or a shortfall from a read that did not finish.
+- Cancelling a read ends it as `cancelled`; a caller's progress/checkpoint callback error is rethrown as `bad-input`, not turned into a failed node.
 
 ## Unreleased — 2026-11-27
 

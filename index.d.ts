@@ -801,7 +801,7 @@ export interface SwapsApi {
    * THE RECOVERY READ. Returns every transfer to the address from `fromHeight` with its verified outputs,
    * confirmations, unlock state and the operators that agreed on the observation. There is no expected amount:
    * a short, overpaid or split payment is data, not a refusal. A transfer still in a node's pool is returned
-   * with `pool: true` and `confirmed: false`. `agreed` is false when fewer than two operators saw the same
+   * with `pool: true` and `confirmed: false`. `agreed` is false when fewer than the required operators saw the same
    * observation; `complete` is false when a block or pool read failed.
    */
   verifyRecovery(request: XmrRecoveryRequest): Promise<XmrRecoveryVerdict>;
@@ -1277,14 +1277,14 @@ export interface XmrArrivalVerdict {
   /** A block height; null when the matching transfer is still in a node's pool. */
   readonly height?: number | null;
   readonly blockHash?: string;
-  readonly amountAtomic?: string;
-  /** The displayed amount against the signed amount: exact, short or over. */
-  readonly amountComparison?: "exact" | "short" | "over";
-  readonly shortfallAtomic?: string;
-  readonly overageAtomic?: string;
+  readonly amountAtomic?: string | null;
+  /** The displayed amount against the signed amount: exact, short or over; null when the read is unknown. */
+  readonly amountComparison?: "exact" | "short" | "over" | null;
+  readonly shortfallAtomic?: string | null;
+  readonly overageAtomic?: string | null;
   /** Present on a pool match: every reported output passed its Pedersen amount check. */
   readonly amountVerified?: boolean;
-  readonly confirmations?: number;
+  readonly confirmations?: number | null;
   readonly needConfirmations?: number;
   readonly tip?: number;
   readonly operators?: readonly string[];
