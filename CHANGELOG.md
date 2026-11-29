@@ -2,6 +2,8 @@
 
 - **BREAKING:** an unmarked sale claim after `readyBy` now needs the exact arrival proof on every path: `actions.claim` (and therefore `sellClaim`) asks `actionDecision` before signing, and `claimViaRelay` refuses to post the half without the same verdict. The `arrival` field is accepted by both calls; a marked order and a claim inside the mark window keep working without it.
 - `createActions` accepts a `deviceTime` seam, so the same clock is used by the action's `actionDecision` checks and a caller can pin it in tests.
+- A settlement event in a block whose header timestamp is `0` keeps `0` as its time; a zero is a read header, not a missing one.
+- The event-time acceptance now covers a refunded buy and a declined sale, and two events in one unreadable block: both keep `null` with `block-time-read`, while a third event in a readable block keeps its exact timestamp.
 
 ## Unreleased — 2026-11-27
 
