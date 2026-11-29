@@ -1276,7 +1276,7 @@ export interface XmrArrivalVerdict {
   readonly txid: string | null;
   /** A block height; null when the matching transfer is still in a node's pool. */
   readonly height?: number | null;
-  readonly blockHash?: string;
+  readonly blockHash?: string | null;
   readonly amountAtomic?: string | null;
   /** The displayed amount against the signed amount: exact, short or over; null when the read is unknown. */
   readonly amountComparison?: "exact" | "short" | "over" | null;

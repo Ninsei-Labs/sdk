@@ -5,6 +5,7 @@
 - Mainnet `ready` now needs all three required operators, not any two: a transfer is `agreed` only when the network's operator count saw the same observation, and a failed extra node still does not undo their agreement.
 - An unknown recovery read keeps `amountAtomic`, `shortfallAtomic`, `overageAtomic` and `confirmations` null instead of reporting zero or a shortfall from a read that did not finish.
 - Cancelling a read ends it as `cancelled`; a caller's progress/checkpoint callback error is rethrown as `bad-input`, not turned into a failed node.
+- A `network` claim that disagrees with the address is a named `bad-input` refusal before any node is read.
 
 ## Unreleased — 2026-11-27
 

@@ -1781,6 +1781,12 @@ export async function verifyRecovery(request) {
   }
   const watched = { address: request.address, viewSecret: bound.viewSecret, spendPub: bound.spendPub };
   const spendPub = bound.spendPub;
+  const addressNetwork = bound.keys && bound.keys.network ? bound.keys.network : null;
+  // THE REQUEST'S NETWORK IS A CALLER CLAIM, CHECKED BEFORE ANY NODE. A mismatch must be a named input refusal, not
+  // a node failure caught inside the loop (the quorum itself is derived from this value).
+  if (request.network !== undefined && request.network !== null && addressNetwork && request.network !== addressNetwork) {
+    throw new SdkError("bad-input", { field: "network", why: "address-network-mismatch" });
+  }
 
   const tracked = normalizeKeyImages(request.keyImages);
   const live = [];
@@ -1795,7 +1801,6 @@ export async function verifyRecovery(request) {
   // THE PRIMARY IS THE FIRST CONFIGURED NODE. A witness that happens to answer first is never promoted and never
   // receives the exact-start walk or key images; without the primary the read is incomplete.
   const primaryLive = live.find((entry) => entry.node === primaryNode);
-  const addressNetwork = bound.keys && bound.keys.network ? bound.keys.network : null;
   const observedNetwork = primaryLive && primaryLive.info.nettype ? primaryLive.info.nettype
     : (addressNetwork || (live.find((entry) => isStr(entry.info.nettype)) || {}).info?.nettype);
   const earlyNetwork = isStr(request.network) ? request.network : observedNetwork;

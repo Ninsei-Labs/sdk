@@ -524,6 +524,9 @@ console.log("=== 6b) MAINNET READY NEEDS THREE OPERATORS, NOT TWO ===");
   const mixed = async (url, init) => (
     ["a.example", "b.example"].includes(new URL(url).hostname) ? paying(url, init) : empty(url, init)
   );
+  const mixed3 = async (url, init) => (
+    ["a.example", "b.example", "c.example"].includes(new URL(url).hostname) ? paying(url, init) : empty(url, init)
+  );
   const amountRule = "at-least";
   const verdict = await verifyArrival({
     ...request(mixed, nodes4, { address: MAINNET_ADDRESS, network: "mainnet", amountRule, expectedAtomic: ATOMIC_QUOTE }),
@@ -533,6 +536,25 @@ console.log("=== 6b) MAINNET READY NEEDS THREE OPERATORS, NOT TWO ===");
   const recovery = await verifyRecovery(request(mixed, nodes4, { address: MAINNET_ADDRESS, network: "mainnet" }));
   okIf(recovery.state !== "ready",
     "a mainnet recovery read called two agreeing operators ready");
+
+  // THE POSITIVE CONTROL: three of four operators is the mainnet quorum, and it must settle.
+  const quorate = await verifyArrival({
+    ...request(mixed3, nodes4, { address: MAINNET_ADDRESS, network: "mainnet", amountRule, expectedAtomic: ATOMIC_QUOTE }),
+  });
+  okIf(quorate.seen === true && quorate.state === "arrived",
+    "a mainnet payment seen by three of four required operators did not arrive");
+  const quorateRecovery = await verifyRecovery(request(mixed3, nodes4, { address: MAINNET_ADDRESS, network: "mainnet" }));
+  okIf(quorateRecovery.state === "ready",
+    "a mainnet recovery read with three agreeing operators was not ready");
+
+  // A CALLER'S NETWORK CLAIM IS CHECKED AGAINST THE ADDRESS BEFORE ANY NODE.
+  let mismatch = null;
+  try {
+    await verifyRecovery(request(mixed, nodes4, { address: MAINNET_ADDRESS, network: "stagenet" }));
+  } catch (error) { mismatch = error; }
+  okIf(mismatch && mismatch.code === "bad-input" && mismatch.params
+    && mismatch.params.why === "address-network-mismatch",
+    "a network claim that disagrees with the address was not a named refusal");
 }
 
 console.log("=== 6c) AN UNKNOWN READ KEEPS THE MONEY FIGURES UNKNOWN ===");
