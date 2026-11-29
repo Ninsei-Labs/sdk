@@ -490,7 +490,7 @@ async function withEventBlockTimes(events, logs, evmBlockTimes) {
     const block = Number(event.blockNumber);
     if (!Number.isSafeInteger(block)) return attach(null, "no-block-number")(event);
     const value = times.get(block);
-    if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) return attach(value, null)(event);
+    if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return attach(value, null)(event);
     return attach(null, value === undefined || value === null ? "block-time-missing" : "block-time-read")(event);
   });
 }
