@@ -32,6 +32,24 @@ const cases = [
     to: "if (blockTimeSec <= sendClosesAt && closingNow <= sendClosesAt) return answer(\"sendXmr\", \"send-window\", sendClosesAt);",
     wants: "the deadline second is not a send",
   },
+  {
+    name: "an unmarked claim accepts any arrived verdict",
+    from: "if (exactArrival(arrival, kind)) {",
+    to: "if (kind === \"arrived\") {",
+    wants: "an arrived verdict without its comparison cannot claim",
+  },
+  {
+    name: "one operator stands in for the required quorum",
+    from: "if (payment && payment.operators >= requiredOperators)",
+    to: "if (payment && payment.operators >= 1)",
+    wants: "two operators cannot stand in for a three-operator quorum",
+  },
+  {
+    name: "a txid without an output is payment evidence",
+    from: "if (!txid || !outputs.length) return null;",
+    to: "if (!txid) return null;",
+    wants: "a txid without an output is not a payment",
+  },
 ];
 const fail = (message) => { console.log("  FAIL  " + message); process.exitCode = 1; };
 const okay = (message) => console.log("  ok    " + message);
