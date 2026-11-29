@@ -161,6 +161,19 @@ export const chainGuardCheck = async () => {
       check(sent.length === 1 && sent[0].from === claimer, "claim did not pass its captured sender to the wallet");
     } catch (error) { check(false, "claim sender seam failed: " + JSON.stringify({ code: error && error.code, params: error && error.params })); }
 
+    // A DEVICE CLOCK THAT RAN AHEAD CLOSES THE MARKED CLAIM TOO. The block is the same; the device is 1000 s ahead,
+    // beyond the 600 s staleness limit, so the half must not be signed even though the escrow carries the mark.
+    sent.length = 0;
+    try {
+      await createActions({ call, blockTime: async () => 1000, deviceTime: async () => 2000 })
+        .claim({ escrow: "0x" + "aa".repeat(20), halfClaimer: slot, claimer, expect }, wallet);
+      check(false, "a marked claim with the device clock ahead of the chain signed");
+    } catch (error) {
+      check(error && error.code === "contract-reverted" && error.params && error.params.why === "escrow-stale",
+        "a marked claim with the device clock ahead did not name the stale read");
+    }
+    check(sent.length === 0, "a marked claim with the device clock ahead reached eth_sendTransaction");
+
     const foreign = { ...wallet, address: async () => "0x" + "66".repeat(20), send: async (tx) => { sent.push(tx); return "0x" + "ab".repeat(32); } };
     sent.length = 0;
     try {

@@ -1530,7 +1530,7 @@ export interface RelayClaimYourself {
 export interface RelayClaimWindow {
   readonly state: "claim-window";
   readonly reason: "not-ready" | "window-closed" | "settlement-margin" | "unreadable" | "not-funded" | "escrow-refused" | "escrow-refunded"
-    | "arrival-unknown" | "claim-not-proven" | "confirmations" | "claim-margin";
+    | "arrival-unknown" | "claim-not-proven" | "confirmations" | "claim-margin" | "bad-deadlines";
   readonly id: string;
   readonly provider: null;
   readonly escrow: string;
@@ -2678,7 +2678,8 @@ export interface ActionsRequest {
   /** The claimer whose half is revealed by `claim`; absent - `expect.claimer` is used. A claim without one is
    * refused: the package sends it only from the claimer's own wallet, never from a third-party sender. */
   readonly claimer?: string;
-  /** The arrival the watch saw, when `markReady` is called by the watch. */
+  /** The arrival verdict for `markReady` or an unmarked `claim`: the watch's proof, or the exact proof a claim
+   * after `readyBy` needs. A marked claim inside the mark window needs none. */
   readonly arrival?: XmrArrivalVerdict | null;
   readonly onStep?: (stage: string, detail?: string) => void;
 }

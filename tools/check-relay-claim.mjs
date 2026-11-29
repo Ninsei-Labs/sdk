@@ -4,14 +4,16 @@
 // tries them one at a time, reads the escrow during each slot and only reports a claim when the escrow says claimed.
 // A refusal moves on at once, a txid is not success, and an exhausted list tells the seller to claim before t1.
 import { createRecoveryKey, takerHalvesV2 } from "../src/recovery-key.mjs";
-import { buildOwnSideFromHalves } from "../src/order.mjs";
-import { keccak256, secp256k1 } from "../src/primitives.mjs";
+import { buildOwnSideFromHalves, jointAddress } from "../src/order.mjs";
+import { primitives, keccak256, secp256k1 } from "../src/primitives.mjs";
+import { quoteDigest, signQuoteDigest } from "../src/quoteEip712Spec.mjs";
 import { createSwaps } from "../src/swaps.mjs";
 import { createNinsei } from "../src/index.mjs";
 import * as engine from "../src/engine.mjs";
 import { createStore, memoryStorage } from "../engine/core/store.js";
 import { encodeRead, encodeStatus } from "../engine/evm/escrow.js";
 
+const XMR_NETWORK = "stagenet";
 const order = {
   chainId: 421614,
   factory: "0x" + "11".repeat(20),
@@ -21,6 +23,7 @@ const order = {
   readyBy: 2_000_000_000,
   t1: 2_000_003_600,
   salt: "0x" + "44".repeat(32),
+  moneroNetwork: XMR_NETWORK,
   asset: "ETH",
 };
 const mnemonic = createRecoveryKey().mnemonic;
@@ -30,30 +33,38 @@ const ownCommit = "0x" + Buffer.from(keccak256(secp256k1.Point.fromHex(own.side.
 const escrow = "0x" + "dd".repeat(20);
 const claimTip = "1000000000000000";
 const dealMaker = order.locker;
-const quoteKeyOwner = "0x" + "e4".repeat(20);
+const quoteKeyPrivate = "0x" + "11".repeat(32);
+const quoteKeyPub = secp256k1.getPublicKey(Buffer.from(quoteKeyPrivate.slice(2), "hex"), false);
+const quoteKeyOwner = "0x" + Buffer.from(keccak256(quoteKeyPub.slice(1)).slice(12)).toString("hex");
 const storedSender = "0x" + "c3".repeat(20);
 const relaySender = "0x" + "f1".repeat(20);
 const secondSender = "0x" + "f2".repeat(20);
-const quote = {
-  id: "oq_relay_claim",
-  provider: dealMaker, factory: order.factory,
-  quoteKey: quoteKeyOwner,
-  locker: dealMaker, claimer: order.claimer, chainId: order.chainId,
-  amount: order.amount, xmrAmount: "1000000000000", claimTip,
-  commitHalfLocker: "0x" + "a1".repeat(32), edPointLocker: "0x" + "a2".repeat(32), edViewPointLocker: "0x" + "a3".repeat(32),
+const nodeHalf = { commitHalf: "0x" + "77".repeat(32),
+  edPoint: primitives.ed25519.Point.BASE.multiply(12_345n).toHex() };
+const edViewPointLocker = primitives.ed25519.Point.BASE.multiply(67_890n).toHex();
+const joint = jointAddress({ ownSpendHalf: derived.spendHalf, ownViewHalf: derived.viewHalf,
+  otherSpendPoint: nodeHalf.edPoint, otherViewPoint: edViewPointLocker, network: XMR_NETWORK });
+const jointText = joint && joint.address ? joint.address : joint;
+const baseQuote = {
+  id: "oq_relay_claim", provider: dealMaker, quoteKey: quoteKeyOwner, registry: "0x" + "aa".repeat(20),
+  cashier: "0x" + "bb".repeat(20), locker: dealMaker, claimer: order.claimer, factory: order.factory,
+  chainId: order.chainId, amount: order.amount, readyBy: order.readyBy, t1: order.t1, salt: order.salt,
+  feeBps: 0, fee: "0", feeRecipient: "0x" + "cc".repeat(20), validUntil: order.readyBy + 600,
+  nonce: "1", xmrAmount: "1000000000000", claimTip,
+  commitHalfLocker: nodeHalf.commitHalf, edPointLocker: nodeHalf.edPoint, edViewPointLocker,
   edPointClaimer: own.spendPoint, commitHalfClaimer: ownCommit,
 };
+const signQuote = (changes = {}) => {
+  const unsigned = { ...baseQuote, ...changes };
+  delete unsigned.signature;
+  return { ...unsigned, signature: signQuoteDigest({ crypto: { keccak256, secp256k1 },
+    digest: quoteDigest({ crypto: { keccak256, secp256k1 }, quote: unsigned }), privateKey: quoteKeyPrivate }) };
+};
+const quote = signQuote();
 const offer = {
-  order,
-  quote,
-  orderQuote: { ...quote, signature: "0x" + "55".repeat(65) },
-  nodeHalf: { commitHalf: "0x" + "77".repeat(32), edPoint: "0x" + "88".repeat(32) },
-  edViewPointClaimer: own.viewPoint,
-  edViewPointLocker: "0x" + "99".repeat(32),
-  jointAddress: "52TsoaDECj3P6WFzmChWEq6WMLf9gYp831b76bRNzFN4EMDgNXuxDQXY8hRcmncmMMF3o5bYqFeTEbzPQ3joqdABAeGwY3z",
-  escrow,
-  context: "relay-claim",
-  recovery: { kind: "salt-v2", salt: order.salt },
+  order, quote, orderQuote: quote, nodeHalf,
+  edViewPointClaimer: own.viewPoint, edViewPointLocker, jointAddress: jointText, escrow,
+  context: "relay-claim", recovery: { kind: "salt-v2", salt: order.salt },
   viewHalfClaimer: derived.makerViewHalf,
   relayUrl: "https://relay.example/",
   readyWindow: { side: "bid", readyMinSeconds: 2400, readyMaxSeconds: 3000 },
@@ -121,9 +132,9 @@ const seed = async (overrides = {}) => {
     ...offer,
     ...overrides,
     escrow: escrowAddress,
-    quote: { ...quote, ...(overrides.quote || {}), id: "oq_relay_claim_" + sequence },
-    orderQuote: { ...quote, id: "oq_relay_claim_" + sequence, signature: "0x" + "55".repeat(65) },
-    jointAddress: offer.jointAddress.slice(0, -2) + String(sequence % 10) + String(sequence % 10),
+    quote: signQuote({ ...(overrides.quote || {}), id: "oq_relay_claim_" + sequence }),
+    orderQuote: signQuote({ ...(overrides.quote || {}), id: "oq_relay_claim_" + sequence }),
+    jointAddress: offer.jointAddress,
   };
   if (overrides.withoutRelay) { delete made.withoutRelay; delete made.relayUrl; }
   if (overrides.offerClaimSender) made.claimSender = overrides.offerClaimSender;
@@ -201,8 +212,8 @@ export const relayClaimCheck = async () => {
     let again = null;
     try {
       again = await swaps.startSell({ offer: { ...offer,
-        escrow: offered.escrow, quote: { ...quote, id: "oq_offer_only_again" },
-        orderQuote: { ...quote, id: "oq_offer_only_again", signature: "0x" + "55".repeat(65) },
+        escrow: offered.escrow, quote: signQuote({ id: "oq_offer_only_again" }),
+        orderQuote: signQuote({ id: "oq_offer_only_again" }),
         jointAddress: offered.address }, recoveryKey: mnemonic, onRecoveryKey: accept });
     } finally { readyMark = priorReady; }
     check(again && again.resumed === true
