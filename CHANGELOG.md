@@ -1,4 +1,4 @@
-## Unreleased — 2026-11-29
+## 0.63.0 — 2026-11-29
 
 - **BREAKING:** an unmarked sale claim after `readyBy` now needs the exact arrival proof on every path: `actions.claim` (and therefore `sellClaim`) asks `actionDecision` before signing, and `claimViaRelay` refuses to post the half without the same verdict. The `arrival` field is accepted by both calls; a marked order and a claim inside the mark window keep working without it.
 - `createActions` accepts a `deviceTime` seam, so the same clock is used by the action's `actionDecision` checks and a caller can pin it in tests.
@@ -10,9 +10,6 @@
 - A CoW permit or order signed with a high-s signature is refused before recovery; the settlement would reject it even though `ecrecover` accepts its twin.
 - A settlement event in a block whose header timestamp is `0` keeps `0` as its time; a zero is a read header, not a missing one.
 - The event-time acceptance now covers a refunded buy and a declined sale, and two events in one unreadable block: both keep `null` with `block-time-read`, while a third event in a readable block keeps its exact timestamp.
-
-## Unreleased — 2026-11-27
-
 - `startSell` revalidates the offer at the record boundary: the joint address must be the one assembled from the verified halves and node points, the order terms and salt must match the signed quote, and the quote signature is recovered against `quoteKey`. A mutated or unsigned offer is refused before a record is written.
 - CoW orders can carry an EIP-2612 permit pre-hook: `cowProvider.permit` builds the token-domain typed data, signs it through the wallet, turns it into the app-data hook, checks the spender/value/deadline/nonce/domain before signing, and registers the full app data before the order is posted.
 - `findSwaps` now asks its batch block-time reader for every `OrderCreated` in the answer, not only the orders a key matched, and `order.history` forwards that reader so found orders carry their block time.
@@ -35,21 +32,12 @@
 - `sweep.reconcile` accepts the answer a real restricted monerod gives for a saved hash it does not know: `missed_tx` naming that hash, with `txs` and `txs_as_json` omitted. A missing or foreign `missed_tx`, an answer naming both a found and a missed hash, an untrusted answer and a partial key-image answer stay `unknown`. The hash is asked again after the spent status, so a transaction that lands between the two answers is `present`, not `inputs-spent`.
 - `sweep.restore` removes the spent part of a bounded window from the balances: a spent output is not spendable, a pool spend is pending, and an untrusted, short or incomplete spent answer leaves the scan incomplete instead of reporting a complete balance. When the wallet exposes `rescanSpent`, the same pass tells it about the spends so `sweep.sign` sees the lower remainder; `exportKeyImages(true)` is the set the trusted answer must cover.
 - The exported `moneroWallet` withdrawal adapter exposes `driver()`, so the advertised wallet can pass the documented `sweep.restore` before `sweep.sign`.
-
-## Unreleased — 2026-11-26
-
 - A buy records the funding hash as soon as the wallet returns it, before the receipt wait; a confirmed deposit keeps it and clears the pending `not-sent` mark. The pre-send record marks `sendAttempted`; if a reload finds no hash, the SDK reads the predicted escrow and never sends a second deposit automatically. A funded escrow recovers the row and locks it; an empty or unreadable one stays `funding-pending` with `reason: "hash-unrecorded"`. An ambiguous wallet send error is kept as `send-unknown`, not treated as a refusal. `swaps.reconcileFunding` reports the receipt, `OrderCreated`, escrow status and optional `wallet.nonce` evidence without signing; `start({ retryUnknownSend: true })` is the caller's explicit release. A reverted receipt does not unlock an escrow that reads funded, and `not-sent` is used only while no hash is known and no send was attempted.
 - **BREAKING:** `claimViaRelay` reports `tipWei` as the tip the chain actually paid, not the signed tip. The escrow status alone and a relay answer are not proof of the claimer, so the method returns `tipWei: null`; the signed value is named separately as `promisedTipWei`.
 - **BREAKING:** `salePayoutBeforeClaim` and `salePayoutAfterClaim` treat a claim tip that is left out, null or unreadable as unknown, never zero: the guaranteed minimum and a third party's receipt are null, while the seller's own figure remains `amount - fee`. An explicit `0` still means no tip, and the seller's own receipt is known in every tip case.
 - `wallet.balances` is one snapshot: every row comes from the account and chain captured before the native and token reads, and a change during either read is a named `wrong-account` or `wrong-chain` refusal instead of a mixed figure. A provider already on another network refuses before the driver is called; a stable read returns its exact balances, a measured zero included.
 - `sweep.fromOrder` returns `viewSecret`, the joint private view key of the address it just built, from the same two view halves and in Monero byte order. It exists while the swap is open, matches `sweep.keys().privateViewKey` after a reveal, and is never sent to a service.
-
-## Unreleased — 2026-11-25
-
 - `actionDecision` is the one pure rule for refund, claim, ready mark and the sale's send window. It takes the escrow read at one block, the arrival verdict and both clocks as data, never calls `Date.now()`, and returns the allowed action, its deadline and a stable reason. The early refund closes by the later of the block and device times; a late refund opens only on a block at or after `t1`; an unfinished read never allows a ready mark. The defaults and the exported `ACTION_DECISION_DEFAULTS` keep the 180 s refund margin, the 60 s claim and mark margins in one place; a sale must pass the node's own send lead.
-
-## Unreleased — 2026-11-24
-
 - `readRecoveryWitness` accepts a `witness-v1` node: it reads fixed 20-block slices instead of asking for exact heights. Slice blocks carry `prev_hash` and `num_txes`; the reader verifies the chain, the transaction count and the whole slice before it uses the transactions. A witness that omits those fields is refused by the slice path, while the older arrival shadow still accepts the older slice shape.
 - An HTTP call is bounded by body bytes: the idle timer resets on every streamed chunk, so a long block or transaction batch may run as long as it keeps arriving. A stream that stops is `timeout`; a caller cancel is `cancelled`.
 - A configured node that fails `get_info` makes the recovery read incomplete; `exact` cannot settle on a quorum, while `at-least` still can. A one-node match is `unknown` for `exact` and `one-node` for `at-least`.
@@ -59,15 +47,11 @@
 - `verifyArrivalFromRead` names `confirming`, `locked`, `short`, `over`, `one-node` and `unknown`, keeps the txid, height, amount and confirmations on a payment that is not settled yet, and marks `absent` when the required operator quorum completed and found no transfer.
 - `recoveryEndHeight` turns an order's `t1` (Unix seconds, not milliseconds) into the first block past it from the trusted primary node; the client passes that height as `toHeight`.
 - `verifyRecovery` keeps the first configured node as the primary: a witness is never promoted, never receives the exact-start walk, and every witness is read to the primary's verified top.
-
 - `readRecovery` asks the selected primary node for the spent status of the supplied key images; a witness never receives them. The read reports `receivedAtomic`, `spentAtomic`, `unspentAtomic` and `withdrawalState` (`empty`, `unspent`, `partly-withdrawn`, `withdrawn`, `unknown`). A short or malformed spent answer is `unknown`, never unspent, and an unverified output makes the totals unknown.
 - `order.read` returns the escrow state, the ready mark and both deadlines with the number, hash and timestamp of the block they were read at; a block at another height is refused. `order.history` reads terms and settlement events from one address-filtered log request, drops removed logs and returns a resumable `{ number, hash }` checkpoint. `order.lookup` starts from an escrow address and returns its creation block and terms. `order.funding` answers `pending`, `landed` or `expired` at a named finality. `recoverySearchStart` is the shared 360,000-block day-grid line below a key's creation block, used by `findSwaps` through `madeBlock`; removed creation logs no longer come back as orders, and the signed quote expiry is saved on the pending and funded escrow records.
 - `readRecovery`, `readRecoveryWitness` and `verifyRecovery` accept `toHeight`, the first block past the order's `t1`. A closed window stops at that block instead of walking to the head, and the primary read does not ask the pool after it; confirmations and lock state are still measured from the chain tip. The checkpoint carries `toHeight` and the key-image set, so a resume with another window or another set replays from `fromHeight`.
 - `sweep.restore` treats a withdrawal window with a valid trusted-node spent answer as complete even when a block landed after the wallet's sync; the same window with an unreadable answer stays incomplete with `spent-status-unavailable`.
 - `sweep.reconcile` asks the selected trusted node for the signed hash and the spent status of the verified inputs instead of walking blocks to the head. The outcomes and the resend rule are unchanged: only `absent` with every input unspent, from a complete answer, permits the same bytes again. A partial, malformed or substituted answer is `unknown`, and so is an answer whose `status` is not `OK`. A start height is no longer required. `present` keeps the block hash when the trusted node can serve the header.
-
-## Unreleased — 2026-11-23
-
 - `feeWeiFor` and `principalForTotal` require a non-negative whole amount: a missing, empty, fractional or negative amount is refused instead of being read as zero. The same strict rule already applied to the fee rate.
 - Quote and relay signature recovery rejects a high-s signature before ecrecover; the router rejects it too, so a signature the contract would refuse cannot pass the SDK check first.
 - A sale record is selected by chain and escrow, not by a maker-chosen quote id or nonce. The id is still stored for diagnostics, but it no longer decides which record is resumed.
@@ -81,11 +65,9 @@
 - `salePayoutAfterClaim` accepts a direct claim's transaction `{ to, from }` plus `escrow`; `from` is the actual `msg.sender` only when `to` is the escrow, while a claim routed through another contract stays unknown. An explicit `sender` still wins.
 - `sweep.plan` and `sweep.keys` accept a `revealedHalf` already read from `HalfRevealed`; when supplied, the SDK makes no escrow call, and `keys` still verifies `(s_a + s_b)·G` against the order's spend point.
 - A relay-level claim answer keeps the relay's own code in `tried[].params.code` and in the durable `claimAttempts` entry; `code` remains `claim-unknown`, so a caller can distinguish `rate_limited` from `no_quote`.
-
-## Unreleased — 2026-11-21
-
 - `feeWeiFor` and `principalForTotal` accept a fee rate only as a whole number from 0 to 200: a missing, empty, fractional or out-of-range rate is refused instead of being read as zero. `firmWindowFor` is exported from the package entry for a price listing that runs before a client or wallet exists.
 - A string code thrown by the caller's own `wallet.send` is no longer reported as a transport failure: `actions.claim`, `actions.markReady`, `actions.refund` and `swaps.start` return `caller-refused` with the original code in `params.callerCode`. A numeric `4001` at the funding send is still `wallet-rejected`, not `bad-input`.
+- The supported version line is `0.63.x`; `package.json` and the baked-in `SDK_VERSION` move to `0.63.0`.
 
 ## 0.62.0 — 2026-11-21
 
