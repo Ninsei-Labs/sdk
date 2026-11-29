@@ -1,3 +1,8 @@
+## Unreleased — 2026-11-29
+
+- A settlement event in a block whose header timestamp is `0` keeps `0` as its time; a zero is a read header, not a missing one.
+- The event-time acceptance now covers a refunded buy and a declined sale, and two events in one unreadable block: both keep `null` with `block-time-read`, while a third event in a readable block keeps its exact timestamp.
+
 ## Unreleased — 2026-11-27
 
 - `startSell` revalidates the offer at the record boundary: the joint address must be the one assembled from the verified halves and node points, the order terms and salt must match the signed quote, and the quote signature is recovered against `quoteKey`. A mutated or unsigned offer is refused before a record is written.

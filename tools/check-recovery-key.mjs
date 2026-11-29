@@ -316,6 +316,38 @@ export const recoveryKeyCheck = async () => {
       "a topic-only read without a log seam was not refused");
   }
 
+  // A ZERO HEADER TIME IS A TIME, AND A FAILED BLOCK LOSES ONLY ITS OWN ROWS. Two events in the same unreadable
+  // block keep null with the read reason; the rows before and after keep their exact header timestamps.
+  {
+    const escrow = "0x" + "af".repeat(20);
+    const half = "0x" + "cf".repeat(32);
+    const words = (values) => "0x" + values.map((value) => BigInt(value).toString(16).padStart(64, "0")).join("");
+    const logs = [
+      { address: escrow, topics: [ESCROW_EVENT_TOPICS.halfRevealed], data: words([BigInt(half), 0]),
+        blockNumber: 20, transactionHash: "0x" + "10".repeat(32), logIndex: 0 },
+      { address: escrow, topics: [ESCROW_EVENT_TOPICS.ready, "0x" + "0".repeat(24) + "12".repeat(20)],
+        data: "0x", blockNumber: 21, transactionHash: "0x" + "11".repeat(32), logIndex: 0 },
+      { address: escrow, topics: [ESCROW_EVENT_TOPICS.declined, "0x" + "0".repeat(24) + "13".repeat(20)],
+        data: "0x", blockNumber: 21, transactionHash: "0x" + "11".repeat(32), logIndex: 1 },
+      { address: escrow, topics: [ESCROW_EVENT_TOPICS.halfRevealed], data: words([BigInt(half), 1]),
+        blockNumber: 22, transactionHash: "0x" + "12".repeat(32), logIndex: 0 },
+    ];
+    const events = await readEscrowEventsByTopic({ evmLogs: async () => logs,
+      evmBlockTimes: async () => new Map([[20, 0], [21, new Error("block-time-read")], [22, 220]]) });
+    check(events.length === 4, "the failed-block read lost an event");
+    check(events[0].event === "HalfRevealed" && events[0].byClaimer === false
+      && events[0].blockTime === 0 && events[0].blockTimeReason === null,
+      "a zero header time was not kept as a refunded event's time");
+    check(events[1].event === "Ready" && events[1].blockTime === null
+      && events[1].blockTimeReason === "block-time-read",
+      "the first event in a failed block was not kept null with its reason");
+    check(events[2].event === "Declined" && events[2].blockTime === null
+      && events[2].blockTimeReason === "block-time-read",
+      "the second event in a failed block was not kept null with its reason");
+    check(events[3].event === "HalfRevealed" && events[3].byClaimer === true && events[3].blockTime === 220,
+      "a later block's event lost its exact time after a failed block");
+  }
+
   notes.push("the v2 search uses the event salt, reads every log once, and derives the Monero start height");
   return { note: "the recovery key, its backup file and the salt-based search behave", problems, notes };
 };
