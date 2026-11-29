@@ -647,15 +647,34 @@ async function assertHalfMatchesCommit(escrow, half, slot, what, deps) {
 // commitHalfClaimer and commitHalfLocker (:74-75), and claim compares the half against the first (:217).
 // In production this is the second half of the Monero spend key, so claiming and revealing the half are one
 // action: the half is published by whoever claims, and it is also obtained by the other side (HalfRevealed,:222).
-export async function claimOrder({ escrow, halfClaimer, expect, onStep, deps = {} }) {
+export async function claimOrder({ escrow, halfClaimer, expect, arrival = null, onStep, deps = {} }) {
   if (!escrow) throw new SdkError("bad-input", { field: "escrow" });
   if (!halfClaimer) throw new SdkError("bad-input", { field: "halfClaimer" });
   // STATE, TIME, SLOTS AND THE HALF BEFORE SIGNING: a claim reveals the half, and it must be revealed in the VERY
   // order whose commitments we know, while that order is open. The contract's ready rule is TIME-DEPENDENT: before
   // `readyBy` it requires the mark, after `readyBy` it allows a claim without it. Both are checked from the
   // chain's own timestamp when the actions facade brings one.
-  await assertOrderOpen(escrow, "claim", deps);
-  await assertActionWindow(escrow, "claim", deps);
+  const status = await assertOrderOpen(escrow, "claim", deps);
+  const window = await assertActionWindow(escrow, "claim", deps);
+  // ONE DECISION, INCLUDING THE UNMARKED SALE. After readyBy the contract allows a claim without the mark, but the
+  // SDK must not let that become a claim without proof that the exact XMR arrived. A marked order needs no arrival
+  // read; an unmarked one needs the exact verdict and is refused when the read is missing or unfinished.
+  if (window) {
+    let deviceTimeSec = Math.floor(Date.now() / 1000);
+    try { if (typeof deps.deviceTime === "function") deviceTimeSec = Number(await deps.deviceTime()); } catch { /* local clock */ }
+    let decision = null;
+    try {
+      decision = actionDecision({ side: "sale",
+        escrow: { status, ready: window.marked, readyBy: Number(window.deadlines.readyBy),
+          t1: Number(window.deadlines.t1), block: { timestamp: window.at } },
+        arrival, deviceTimeSec });
+    } catch {
+      throw new SdkError("contract-reverted", { step: "claim", why: "decision-unread" });
+    }
+    if (decision.action !== "claim") {
+      throw new SdkError("contract-reverted", { step: "claim", why: decision.reason || "claim-not-allowed" });
+    }
+  }
   await assertOrderSlots(escrow, expect, "claim", deps);
   // THE HALF IS CHECKED HERE, NOT BY A DRY RUN: the escrow's own comparison, computed locally and read against
   // the order. No call carries the half until the send.

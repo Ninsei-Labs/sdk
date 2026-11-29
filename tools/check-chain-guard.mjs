@@ -156,15 +156,28 @@ export const chainGuardCheck = async () => {
       receipt: async () => ({}),
     };
     try {
-      await createActions({ call, blockTime: async () => 1000 })
+      await createActions({ call, blockTime: async () => 1000, deviceTime: async () => 1000 })
         .claim({ escrow: "0x" + "aa".repeat(20), halfClaimer: slot, claimer, expect }, wallet);
       check(sent.length === 1 && sent[0].from === claimer, "claim did not pass its captured sender to the wallet");
-    } catch (error) { check(false, "claim sender seam failed: " + (error && error.code)); }
+    } catch (error) { check(false, "claim sender seam failed: " + JSON.stringify({ code: error && error.code, params: error && error.params })); }
+
+    // A DEVICE CLOCK THAT RAN AHEAD CLOSES THE MARKED CLAIM TOO. The block is the same; the device is 1000 s ahead,
+    // beyond the 600 s staleness limit, so the half must not be signed even though the escrow carries the mark.
+    sent.length = 0;
+    try {
+      await createActions({ call, blockTime: async () => 1000, deviceTime: async () => 2000 })
+        .claim({ escrow: "0x" + "aa".repeat(20), halfClaimer: slot, claimer, expect }, wallet);
+      check(false, "a marked claim with the device clock ahead of the chain signed");
+    } catch (error) {
+      check(error && error.code === "contract-reverted" && error.params && error.params.why === "escrow-stale",
+        "a marked claim with the device clock ahead did not name the stale read");
+    }
+    check(sent.length === 0, "a marked claim with the device clock ahead reached eth_sendTransaction");
 
     const foreign = { ...wallet, address: async () => "0x" + "66".repeat(20), send: async (tx) => { sent.push(tx); return "0x" + "ab".repeat(32); } };
     sent.length = 0;
     try {
-      await createActions({ call, blockTime: async () => 1000 })
+      await createActions({ call, blockTime: async () => 1000, deviceTime: async () => 1000 })
         .claim({ escrow: "0x" + "aa".repeat(20), halfClaimer: slot, claimer, expect }, foreign);
       check(false, "a claim from a foreign account passed");
     } catch (error) {
@@ -172,6 +185,39 @@ export const chainGuardCheck = async () => {
         "a claim from a foreign account did not name the sender refusal");
     }
     check(sent.length === 0, "a foreign-account claim reached eth_sendTransaction");
+
+    // AN UNMARKED SALE AFTER readyBy IS A CLAIM ONLY WITH THE EXACT PROOF. The contract allows the claim without the
+    // mark, but the SDK must not sign it on the strength of the clock alone: a missing arrival read is a refusal.
+    const unmarked = async ({ data }) => {
+      if (data === engine.escrow.encodeStatus()) return state;
+      if (data === engine.escrow.encodeRead("ready")) return "0x" + word(0);
+      if (data === engine.escrow.encodeRead("readyBy")) return "0x" + word(1000);
+      if (data === engine.escrow.encodeT1()) return "0x" + word(999999);
+      if (data === engine.escrow.encodeRead("commitHalfClaimer")) return commit;
+      return slot;
+    };
+    sent.length = 0;
+    try {
+      await createActions({ call: unmarked, blockTime: async () => 1100, deviceTime: async () => 1100 })
+        .claim({ escrow: "0x" + "aa".repeat(20), halfClaimer: slot, claimer, expect }, wallet);
+      check(false, "an unmarked claim without the exact arrival signed");
+    } catch (error) {
+      check(error && error.code === "contract-reverted" && error.params && error.params.why === "arrival-unknown",
+        "an unmarked claim without the exact arrival did not name the proof refusal");
+    }
+    check(sent.length === 0, "an unmarked claim without the exact arrival reached eth_sendTransaction");
+
+    sent.length = 0;
+    try {
+      await createActions({ call: unmarked, blockTime: async () => 1100, deviceTime: async () => 1100 })
+        .claim({ escrow: "0x" + "aa".repeat(20), halfClaimer: slot, claimer, expect,
+          arrival: { state: "arrived", amountRule: "exact", amountComparison: "exact", amountAtomic: "1",
+            txid: "ab".repeat(32), outputs: [{}] } }, wallet);
+      check(sent.length === 1 && sent[0].from === claimer,
+        "an unmarked claim with the exact arrival did not sign");
+    } catch (error) {
+      check(false, "an unmarked claim with the exact arrival refused: " + JSON.stringify({ code: error && error.code, params: error && error.params }));
+    }
   }
 
   // THE FUNDING SEND BOUNDARY USES THE SAME ADAPTER, NOT A TEST DOUBLE. The locker names the depositor; the

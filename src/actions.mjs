@@ -168,7 +168,7 @@ const withCodes = async (step, work) => {
   catch (error) { actionFailure(error, step); }
 };
 
-export function createActions({ call = null, blockTime = null } = {}) {
+export function createActions({ call = null, blockTime = null, deviceTime = null } = {}) {
   // WHAT READS THE CHAIN IS ALSO A SEAM, and not only for the checks: the slot check and the signature must go
   // ONE way, otherwise part of the check goes past the wallet and part does not. The caller's seam wins; otherwise
   // the action reads through the provider of THE WALLET IT WAS GIVEN, never through the process-wide engine
@@ -216,7 +216,8 @@ export function createActions({ call = null, blockTime = null } = {}) {
     if (typeof sender !== "string" || !sender.trim()) throw new SdkError("bad-input", { field: "wallet.address", step });
     return sender;
   };
-  const deps = (wallet, chainId, from) => ({ call: readerFor(wallet), from, send: (tx) => wallet.send({ ...tx, chainId, from }), receipt: (h) => wallet.receipt(h), blockTime: clockFor(wallet), deviceTime: () => Math.floor(Date.now() / 1000) });
+  const deps = (wallet, chainId, from) => ({ call: readerFor(wallet), from, send: (tx) => wallet.send({ ...tx, chainId, from }), receipt: (h) => wallet.receipt(h), blockTime: clockFor(wallet),
+    deviceTime: typeof deviceTime === "function" ? deviceTime : () => Math.floor(Date.now() / 1000) });
   return {
     /** Marking "I saw the XMR on the shared address". Without it, claiming is forbidden by the contract. */
     async markReady(request, wallet) {
@@ -231,12 +232,12 @@ export function createActions({ call = null, blockTime = null } = {}) {
     async claim(request, wallet) {
       requestOrFail(request, ["halfClaimer"]);
       walletOrFail(wallet);
-      const { escrow, halfClaimer, expect, onStep } = request;
+      const { escrow, halfClaimer, expect, arrival = null, onStep } = request;
       const sender = await senderOf(wallet, "claim");
       const verdict = claimSenderVerdict({ sender, claimer: request.claimer || (expect && expect.claimer) });
       if (!verdict.ok) throw new SdkError(verdict.code, { field: verdict.field, why: verdict.why, surface: "actions.claim" });
       await assertWalletChain(wallet, expect.chainId, "claim");
-      return await withCodes("claim", () => flow.claimOrder({ escrow, halfClaimer, expect, onStep, deps: deps(wallet, expect.chainId, sender) }));
+      return await withCodes("claim", () => flow.claimOrder({ escrow, halfClaimer, expect, arrival, onStep, deps: deps(wallet, expect.chainId, sender) }));
     },
     /** Refunding: it also reveals a half. The core passes the expectations ALWAYS, though the engine does not require them. */
     async refund(request, wallet) {
