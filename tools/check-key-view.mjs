@@ -21,7 +21,8 @@ import { takerHalvesV2 } from "../src/recovery-key.mjs";
 const XMR_TO = "59DnddZzVBCevVg9YB3zCs24DSRH4ByS2FMBafPpYxSEB6FMegQNEbtNzbLjrrEUPNAg9NhK5uMiiAZpAvENBS4D4mEPcRq";
 const WORDS = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 const addr = (b) => "0x" + b.repeat(20);
-const now = Math.floor(Date.now() / 1000);
+const NOW_MS = Date.now();
+const now = Math.floor(NOW_MS / 1000);
 const order = { chainId: 421614, factory: addr("11"), locker: addr("22"), claimer: addr("33"),
   amount: "1000000000000000000", readyBy: now + 7200, t1: now + 14400, salt: "0x" + "44".repeat(32) };
 const maker = buildOwnSideFromHalves(order, { spendHalf: "0x03", viewHalf: "0x04" });
@@ -68,7 +69,7 @@ async function startWith(view, salt = order.salt, extra = {}, autoSalt = false, 
   const result = await createSwaps({ mode: "live", xmrNetwork: "stagenet", logs: async () => [],
     chunkOptions: options.chunkOptions || null,
     createRecord: options.createRecord || undefined,
-    now: options.nowMs === undefined ? null : () => options.nowMs,
+    now: options.nowMs === undefined ? () => NOW_MS : () => options.nowMs,
     call: async ({ data }) => (data.startsWith(FACTORY_METHODS.predict) ? "0x" + "0".repeat(24) + "88".repeat(20) : "0x"),
   }).start(request).catch((error) => error);
   return { result, sent, atSend };
@@ -404,7 +405,7 @@ console.log("=== 1d1b) THE LOCK RESERVES THE NEXT BLOCK, NOT THE PREPARATION AGA
 {
   // 35 s left: inside the answer's 45 s window, outside the lock's 30 s margin. The preparation was already spent
   // between the answer and this send, so the lock must not charge START_PREP_SEC a second time.
-  const fixedSec = Math.floor(Date.now() / 1000);
+  const fixedSec = Math.floor(NOW_MS / 1000);
   const { result, sent } = await startWith(derived.makerViewHalf, order.salt, {}, false,
     { quote: quoteForLock(fixedSec + 35), nowMs: fixedSec * 1000 });
   if (result && result.code === "wallet-rejected" && sent === 1) {

@@ -2690,13 +2690,14 @@ const providerCheck = async () => {
   return { note: "provider code, key path, settings file and bound quote verification all behave", problems, notes };
 };
 
-const runScriptCheck = (tool, label) => {
+const runScriptCheck = (tool, label, timeoutMs = 300_000) => {
   const problems = [];
   try {
     // A CHECK THAT NEVER RETURNS MUST NOT STOP THE WHOLE BATTERY. Five minutes is above every fast script's
-    // measured time; a fork/live contour has its own named step and is not run through this helper.
+    // measured time; `key-view` is the measured exception and gets its own budget below. A fork/live contour has
+    // its own named step and is not run through this helper.
     const out = execFileSync(process.execPath, [p("tools", tool)], {
-      encoding: "utf8", timeout: 300_000, killSignal: "SIGKILL",
+      encoding: "utf8", timeout: timeoutMs, killSignal: "SIGKILL",
     });
     const passed = (out.match(/^  ok    /gm) || []).length;
     // AN EXIT ZERO WITHOUT AN ASSERTION IS NOT EVIDENCE. The named scripts print one `ok` line per executed case;
@@ -2739,7 +2740,7 @@ const coverageMergeCheck = () => {
   return { note: "the V8 merger keeps a child process's execution count and the innermost range", problems, notes: [] };
 };
 const backupConfirmationCheck = () => runScriptCheck("check-backup-confirmation.mjs", "backup confirmation");
-const keyViewCheck = () => runScriptCheck("check-key-view.mjs", "key view");
+const keyViewCheck = () => runScriptCheck("check-key-view.mjs", "key view", 600_000);
 const orderReadCheck = () => runScriptCheck("check-order-read.mjs", "order read");
 const keyImageCheck = () => runScriptCheck("check-key-image.mjs", "key image");
 const keyImageTeethCheck = () => runScriptCheck("check-key-image-teeth.mjs", "key image teeth");

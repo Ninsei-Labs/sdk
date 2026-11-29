@@ -299,6 +299,13 @@ console.log("=== 16) REOPENED SALE, EXACT PROOF, STALE BLOCK, LAZY LEAD ===");
   equal(twoOperators.action, "later", "two required operators seeing the amount are not refunded");
   equal(twoOperators.reason, "confirmations", "the two-operator payment waits for confirmations");
 
+  const twoOfThree = decide({ escrow: escrow({ block: { ...escrow().block, timestamp: near } }),
+    arrival: { state: "unknown", txid: "aa".repeat(32), amountAtomic: "1000", amountRule: "exact",
+      amountComparison: "exact", operators: ["a", "b"], outputs: [{ index: 0, key: "11".repeat(32) }] },
+    deviceTimeSec: near, requiredOperators: 3 });
+  equal(twoOfThree.action, "refund", "two operators cannot stand in for a three-operator quorum");
+  equal(twoOfThree.reason, "refund-window", "the short quorum is an unknown arrival, not a payment");
+
   const staleDevice = BLOCK + 601;
   const staleBuy = decide({ escrow: escrow({ block: { ...escrow().block, timestamp: BLOCK } }),
     arrival: unknown(), deviceTimeSec: staleDevice, maxBlockAgeSec: 600 });
