@@ -578,7 +578,7 @@ function escrowEventKey(event) {
   const payload = event.event === "HalfRevealed"
     ? `${event.half || ""}:${event.byClaimer === true ? "1" : "0"}`
     : String(event.by || "").toLowerCase();
-  return `log:${tx}:${block}:${event.event}:${payload}`;
+  return `log:${tx}:${index}:${block}:${event.event}:${payload}`;
 }
 
 const ORDER_TERMS_WORDS = 15;

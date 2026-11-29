@@ -348,16 +348,17 @@ export const recoveryKeyCheck = async () => {
     const termsLog = { address: escrow, topics: [ORDER_TERMS_TOPIC, pad(escrow), pad(locker), pad(address("cc"))],
       data: "0x" + termsWords.map((word) => word.slice(2)).join(""), blockNumber: 4 };
     const readyLog = { address: escrow, topics: [ESCROW_EVENT_TOPICS.ready, pad(locker)], data: "0x", blockNumber: 5 };
+    const indexedReady = { ...readyLog, logIndex: 1 };
     const halfLog = { address: escrow, topics: [ESCROW_EVENT_TOPICS.halfRevealed], data: words([BigInt(half), 1]), blockNumber: 6 };
     const read = (previous) => recovery.readEscrowHistory({ escrows: [escrow], previous,
-      evmLogs: async () => [termsLog, readyLog, halfLog],
+      evmLogs: async () => [termsLog, readyLog, indexedReady, halfLog],
       evmBlockTimes: async () => new Map([[4, 40], [5, 50], [6, 60]]) });
     const history = await read(null);
     const row = history.escrows[0];
-    check(row.events.length === 2 && row.status.ready === true && row.status.isClaimed === true,
-      "two settlement events without identifiers were merged into one");
+    check(row.events.length === 3 && row.status.ready === true && row.status.isClaimed === true,
+      "events without transaction ids were merged by their block and payload");
     const resumed = await read(history.escrows);
-    check(resumed.escrows[0].events.length === 2, "a resume duplicated settlement events without identifiers");
+    check(resumed.escrows[0].events.length === 3, "a resume duplicated settlement events without identifiers");
   }
 
   // A ZERO HEADER TIME IS A TIME, AND A FAILED BLOCK LOSES ONLY ITS OWN ROWS. Two events in the same unreadable
