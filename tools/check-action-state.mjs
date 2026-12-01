@@ -20,7 +20,7 @@ const expect = { edPointLocker: slot, edPointClaimer: slot, edViewPointLocker: s
 // What every reader of a transaction will see: the half, left-padded to 32 bytes.
 const paddedHalf = slot.replace(/^0x/, "");
 const fake = ({ state = status(1, 0, 0), ready = 1, now = 1000, readyBy = 2000, t1 = 3000, clock = true, revertAction = null,
-  deviceNow = now, refundRevert = "0x0911bd1c", refundNoRevert = false } = {}) => {
+  deviceNow = now, refundRevert = "0x0911bd1c", refundNoRevert = false, refundNested = false } = {}) => {
   const sent = [];
   const calls = [];
   const call = async ({ data }) => {
@@ -28,7 +28,7 @@ const fake = ({ state = status(1, 0, 0), ready = 1, now = 1000, readyBy = 2000, 
     if (data === REFUND_WITHOUT_HALF) {
       if (refundNoRevert) return slot;
       const error = new Error("execution reverted: BadHalf");
-      error.data = refundRevert;
+      error.data = refundNested ? { data: refundRevert } : refundRevert;
       throw error;
     }
     if (revertAction && data === revertAction) throw new Error("execution reverted: simulation");
@@ -165,6 +165,13 @@ export const actionStateCheck = async () => {
     const done = await refundOrder({ escrow: "0x" + "aa".repeat(20), halfLocker: slot, expect, deps: f.deps });
     if (!done || !done.hash) problems.push("a refund with a BadHalf dry run did not send");
     if (!f.calls.some((entry) => entry.data === REFUND_WITHOUT_HALF)) problems.push("the refund did not dry-run refund(0)");
+  }
+  {
+    // Providers may wrap the revert body one level deeper. `BadHalf` is still the only accepted answer.
+    const f = fake({ ready: 0, refundNested: true });
+    const done = await refundOrder({ escrow: "0x" + "aa".repeat(20), halfLocker: slot, expect, deps: f.deps });
+    if (!done || !done.hash || f.sent.length !== 1) problems.push("a nested BadHalf dry run did not send once");
+    if (!f.calls.some((entry) => entry.data === REFUND_WITHOUT_HALF)) problems.push("the nested dry run did not call refund(0)");
   }
   for (const [name, options] of [
     ["another revert", { refundRevert: "0x085de625" }],
