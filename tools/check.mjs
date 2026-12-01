@@ -2766,6 +2766,7 @@ const sellWatchCheck = () => runScriptCheck("check-sell-watch.mjs", "sell watch"
 const actionDecisionCheck = () => runScriptCheck("check-action-decision.mjs", "action decision");
 const sellStartCheck = () => runScriptCheck("check-sell-start.mjs", "sell start");
 const arrivalConsensusCheck = () => runScriptCheck("check-arrival-consensus.mjs", "arrival consensus");
+const arrivalPointsCheck = () => runScriptCheck("check-arrival-points.mjs", "arrival points");
 const arrivalShadowCheck = () => runScriptCheck("check-arrival-shadow.mjs", "arrival shadow");
 const arrivalTeethCheck = () => runScriptCheck("check-arrival-teeth.mjs", "arrival teeth");
 const arrivalRealCheck = () => runScriptCheck("check-arrival-real.mjs", "real arrival");
@@ -2881,6 +2882,7 @@ const CHECKS = {
   "action-decision": actionDecisionCheck,
   "sell-start": sellStartCheck,
   "arrival-consensus": arrivalConsensusCheck,
+  "arrival-points": arrivalPointsCheck,
   "arrival-recovery": arrivalRecoveryCheck,
   "recovery-read": recoveryReadCheck,
   "recovery-read-teeth": recoveryReadTeethCheck,
