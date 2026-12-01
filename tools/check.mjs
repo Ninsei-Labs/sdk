@@ -2750,6 +2750,7 @@ const recoveryReadTeethCheck = () => runScriptCheck("check-recovery-read-teeth.m
 const sweepReconcileCheck = () => runScriptCheck("check-sweep-reconcile.mjs", "sweep reconcile");
 const quoteFiguresCheck = () => runScriptCheck("check-quote-figures.mjs", "quote and money figures");
 const recoveryWitnessCheck = () => runScriptCheck("check-recovery-witness.mjs", "recovery witness");
+const witnessCheckpointCheck = () => runScriptCheck("check-witness-checkpoint.mjs", "witness checkpoint");
 const recoveryWitnessTeethCheck = () => runScriptCheck("check-recovery-witness-teeth.mjs", "recovery witness teeth");
 const pendingTeethCheck = () => runScriptCheck("check-pending-teeth.mjs", "pending funding teeth");
 const statusTeethCheck = () => runScriptCheck("check-status-teeth.mjs", "status answer teeth");
@@ -2889,6 +2890,7 @@ const CHECKS = {
   "recovery-read": recoveryReadCheck,
   "recovery-read-teeth": recoveryReadTeethCheck,
   "recovery-witness": recoveryWitnessCheck,
+  "witness-checkpoint": witnessCheckpointCheck,
   "recovery-witness-teeth": recoveryWitnessTeethCheck,
   "arrival-shadow": arrivalShadowCheck,
   "arrival-teeth": arrivalTeethCheck,
