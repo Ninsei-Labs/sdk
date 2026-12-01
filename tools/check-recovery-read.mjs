@@ -145,6 +145,34 @@ const check = (condition, message) => { checks += 1; if (condition) console.log(
   check(saveError && saveError.code === "bad-input" && saveError.params.field === "checkpoint.save",
     "a throwing checkpoint.save rejects the read as a caller error");
 }
+// AN INTERRUPTED WRITE IS STILL A RESUMABLE BOUNDARY. The store received block 7 and then the callback failed; the
+// read rejects, but the caller's checkpoint holds the last complete prefix. A retry must continue after it and return
+// the same answer as a cold read.
+{
+  let saved = null;
+  let writes = 0;
+  const flakyCheckpoint = {
+    read: () => saved,
+    save: (value) => {
+      saved = structuredClone(value);
+      writes += 1;
+      if (writes === 3) throw new Error("write interrupted");
+    },
+    discard: () => { saved = null; },
+  };
+  let writeError = null;
+  try {
+    await readRecovery(request(daemon().fetch, flakyCheckpoint));
+  } catch (error) { writeError = error; }
+  check(writeError && writeError.code === "bad-input" && writeError.params.field === "checkpoint.save",
+    "an interrupted checkpoint write rejects the read as a caller error");
+  check(saved && saved.through && saved.through.height === 7,
+    "the interrupted write kept the prefix it had already stored");
+  const resumedAfterWrite = await readRecovery(request(daemon().fetch, flakyCheckpoint));
+  check(resumedAfterWrite.complete === true && resumedAfterWrite.transfers.length === 2
+    && resumedAfterWrite.through.height === 10,
+    "a retry resumes after an interrupted checkpoint write");
+}
 
 
 
