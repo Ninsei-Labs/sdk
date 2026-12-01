@@ -1150,6 +1150,8 @@ export interface XmrRecoveryWitnessVerdict extends XmrRecoveryTotals {
   /** The primary node that supplied `availableAtomic`; available is a one-node claim, not a two-operator agreement. */
   readonly availableSource?: { readonly url: string; readonly operator: string };
   readonly checkpoint: XmrRecoveryCheckpoint | null;
+  /** Verified checkpoint roots from pinned operator keys, one per fixed slice this read covered. */
+  readonly roots?: readonly { readonly slice: number; readonly root: string }[];
   readonly blocked: boolean;
   readonly failed: readonly { readonly url: string; readonly operator: string; readonly code?: string; readonly why?: string; readonly height?: number; readonly status?: number }[];
 }
@@ -1217,6 +1219,19 @@ export interface XmrRecoveryVerdict extends XmrRecoveryTotals {
   /** False when any read failed; a caller must not treat the list as exhaustive. */
   readonly complete: boolean;
   readonly completedOperators?: readonly string[];
+  /** Pinned checkpoint roots compared across operators; absent or empty when no operator key is pinned. */
+  readonly checkpoints?: {
+    readonly operators: readonly string[];
+    readonly commonRoots: number;
+    readonly rootsAgree: boolean;
+    readonly signedQuorum: boolean;
+    readonly disagreements?: readonly {
+      readonly operators: readonly string[];
+      readonly field: "sliceRoot";
+      readonly slice: number;
+      readonly against?: "same-operator";
+    }[];
+  };
   readonly spends?: readonly XmrRecoverySpend[];
   /** Spends seen by a witness but not by the primary; the available remainder is withheld when non-empty. */
   readonly spendsDisagreements?: readonly XmrRecoverySpend[];
