@@ -17,6 +17,8 @@ import { generateMnemonic, mnemonicToSeedSync, validateMnemonic } from "@scure/b
 import { wordlist } from "@scure/bip39/wordlists/english.js";
 import { createHalves } from "../engine/atomic/halves.js";
 import { halfCommitmentHex } from "../engine/atomic/orderHalfCommit.js";
+import { RECOVERY_SUBKEY_DOMAIN, RECOVERY_SUBKEY_PURPOSES, recoverySubkeyBinding } from "./recovery-subkey.mjs";
+export { RECOVERY_SUBKEY_DOMAIN, RECOVERY_SUBKEY_PURPOSES };
 import { ORDER_CREATED_TOPIC, ORDER_CREATED_TOPICS } from "../engine/evm/factory.js";
 import { ORDER_TERMS_TOPIC } from "../engine/evm/escrow.js";
 import { SdkError } from "./errors.mjs";
@@ -132,6 +134,29 @@ export function takerHalvesV2({ mnemonic, chainId, factory, role = "taker", salt
     factory: factory.toLowerCase(),
     role,
     salt: normalized,
+  };
+}
+
+/**
+ * A key derived from the one recovery root for a purpose and a public order scope. The same words and the same
+ * scope reproduce the same key; another purpose, chain, factory, order or role reproduces a different one.
+ *
+ * `order` is the public escrow/order identifier, never a secret. The returned `key` is secret: keep it in client
+ * memory or a local store, never in a URL, referrer, log or request body. A shareable order link carries `order`
+ * only.
+ */
+export function recoverySubkey({ mnemonic, purpose, chainId, factory, order, role = "taker" } = {}) {
+  const binding = recoverySubkeyBinding({ purpose, chainId, factory, order, role });
+  const bytes = halves.subkeyFromSeed(seedOf(mnemonic), binding);
+  return {
+    purpose,
+    scope: Object.freeze({
+      chainId: Number(chainId),
+      factory: factory.toLowerCase(),
+      order: order.toLowerCase(),
+      role,
+    }),
+    key: "0x" + Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join(""),
   };
 }
 

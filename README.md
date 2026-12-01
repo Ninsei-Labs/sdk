@@ -412,6 +412,13 @@ then can `findSwaps` return it from the chain and set `payTokenReason` to someth
 `order.salt`. `newRecoverySalt()` draws a fresh 32-byte value, and `takerHalvesV2()` derives the halves without
 touching the index allocator.
 
+`recoverySubkey({ mnemonic, purpose, chainId, factory, order, role })` derives the other keys from the same root.
+`purpose` is one of `order`, `session` or `authorization`; `order` is the public escrow/order address. Every key is
+bound to purpose, chain, factory, order and role, so the same words and scope reproduce the same key while any
+change of scope changes it. The returned `key` is secret: keep it in client memory or a local store, never in a
+URL, referrer, log or request body. A shareable order link carries the public `order` only, never a derived key or
+the recovery words.
+
 The found order also carries the Monero start height and the reason it is absent. `no-block-time`,
 `monero-nodes-unreachable` and `monero-network-mismatch` are different answers: a missing settlement timestamp is not
 a dead node, and a node on another network is not an absent reader. A page that starts swaps without the SDK's start

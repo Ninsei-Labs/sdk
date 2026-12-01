@@ -10,7 +10,7 @@ import {
   type SwapsApi,
 } from "@ninsei-labs/sdk";
 import { moneroFeeEstimate, type FeeEstimateOk, type FeeEstimateRefusal } from "@ninsei-labs/sdk/xmr";
-import { createRecoveryKey, findSwaps, type RecoveryKey } from "@ninsei-labs/sdk/recovery";
+import { createRecoveryKey, findSwaps, recoverySubkey, type RecoveryKey, type RecoverySubkey } from "@ninsei-labs/sdk/recovery";
 import {
   evmWallet,
   localStorageAdapter,
@@ -39,6 +39,16 @@ export async function fee(url: string): Promise<FeeEstimateOk | FeeEstimateRefus
 
 export function recoveryKey(): RecoveryKey {
   return createRecoveryKey({ createdAt: "2026-10-26" });
+}
+
+export function orderSubkey(escrow: string): RecoverySubkey {
+  return recoverySubkey({
+    mnemonic: "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    purpose: "session",
+    chainId: 421614,
+    factory: "0x" + "dd".repeat(20),
+    order: escrow,
+  });
 }
 
 const provider: Eip1193Provider = { request: async () => null };

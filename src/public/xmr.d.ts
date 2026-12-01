@@ -134,6 +134,8 @@ export interface Halves {
    * the secret holder can compute it.
    */
   readonly halfFromSeed: (seedBytes: Uint8Array, binding: string | number | bigint, domain?: string) => bigint;
+  /** A 32-byte key derived from the seed and a public scope binding; not a scalar, not a curve half. */
+  readonly subkeyFromSeed: (seedBytes: Uint8Array, binding: string) => Uint8Array;
   /** The public halves on both curves. */
   readonly publicHalves: (half: bigint | string | number) => { readonly ed: string; readonly secp: string };
   /** The sum of two halves, privately. */

@@ -59,6 +59,21 @@ export function createHalves({ ed25519, secp256k1, keccak256, randomBytes }) {
     throw new Error("halfFromSeed: could not get a scalar in 256 attempts");
   }
 
+  // DOMAIN-SEPARATED KEY MATERIAL, NOT A HALF. A session or authorization key does not have to fit either group
+  // order, so it is the full 32-byte hash. The binding already names the recovery-subkey domain and the public
+  // scope; the seed is prefixed with a fixed-length separator so a shorter seed cannot be concatenated into a
+  // different meaning.
+  function subkeyFromSeed(seedBytes, binding) {
+    if (!seedBytes || seedBytes.length < 16) throw new Error("subkeyFromSeed: secret shorter than 16 bytes");
+    if (!binding) throw new Error("subkeyFromSeed: scope binding not set");
+    const scope = new TextEncoder().encode(String(binding));
+    const input = new Uint8Array(seedBytes.length + 1 + scope.length);
+    input.set(seedBytes, 0);
+    input[seedBytes.length] = 0;
+    input.set(scope, seedBytes.length + 1);
+    return keccak256(input);
+  }
+
   function pointFromHex(P, hex) { return P.fromHex(hex.startsWith("0x") ? hex.slice(2) : hex); }
 
   // A HALF MAY COME AS A STRING, AND THAT IS NORMAL: the recovery file stores halves as hex (BigInt cannot
@@ -89,5 +104,5 @@ export function createHalves({ ed25519, secp256k1, keccak256, randomBytes }) {
     return hex(pointFromHex(ed25519.Point, edHexA).add(pointFromHex(ed25519.Point, edHexB)));
   }
 
-  return { LIMIT, ED_ORDER, SECP_ORDER, HALF_DOMAIN, VIEW_HALF_DOMAIN, newHalf, halfFromSeed, publicHalves, combineHalves, combinePublic };
+  return { LIMIT, ED_ORDER, SECP_ORDER, HALF_DOMAIN, VIEW_HALF_DOMAIN, newHalf, halfFromSeed, subkeyFromSeed, publicHalves, combineHalves, combinePublic };
 }
