@@ -1054,7 +1054,8 @@ export interface XmrRecoveryReadRequest {
   readonly node: XmrNode | string;
   readonly address: string;
   readonly viewSecret: string | bigint;
-  readonly spendPub: string;
+  /** Optional: the public spend key is read from the address; a supplied key is checked. */
+  readonly spendPub?: string;
   readonly fromHeight: number;
   /** The first block past the order's `t1` (inclusive); omitted reads to the head. */
   readonly toHeight?: number | null;
@@ -1116,7 +1117,8 @@ export interface XmrRecoveryWitnessRequest {
   readonly node: XmrNode | string;
   readonly address: string;
   readonly viewSecret: string | bigint;
-  readonly spendPub: string;
+  /** Optional: the public spend key is read from the address; a supplied key is checked. */
+  readonly spendPub?: string;
   readonly fromHeight: number;
   /** The first block past the order's `t1` (inclusive); omitted reads to the primary top. */
   readonly toHeight?: number | null;
