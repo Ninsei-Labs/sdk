@@ -2271,7 +2271,11 @@ export async function verifyArrivalShadow(request) {
     if (found.roots && found.roots.length) signedOperators.add(operator);
     for (const item of found.roots || []) {
       if (!rootsBySlice.has(item.slice)) rootsBySlice.set(item.slice, new Map());
-      rootsBySlice.get(item.slice).set(operator, item.root);
+      const byOperator = rootsBySlice.get(item.slice);
+      if (byOperator.has(operator) && byOperator.get(operator) !== item.root) {
+        witnessDisagreements.push({ operators: [operator], field: "sliceRoot", against: "same-operator", slice: item.slice });
+      }
+      byOperator.set(operator, item.root);
     }
   }
   let commonRoots = 0;

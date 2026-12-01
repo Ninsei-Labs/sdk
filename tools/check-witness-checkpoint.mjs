@@ -70,6 +70,9 @@ console.log("=== 3) THE ROOT, TIP, SCOPE AND SIGNATURE ARE ALL BOUND ===");
   const badSignature = { ...signed, checkpoint: { ...checkpoint, signature: "00".repeat(64) } };
   check(refusal(() => verifyWitnessCheckpoint(badSignature, { operatorKey: publicHex })) === "witness-checkpoint-signature-invalid",
     "a forged signature is refused");
+  const malformedHex = { ...signed, checkpoint: { ...checkpoint, signature: "1g".repeat(64) } };
+  check(refusal(() => verifyWitnessCheckpoint(malformedHex, { operatorKey: publicHex })) === "witness-checkpoint-signature",
+    "a signature with non-hex characters is refused as malformed, not as a wrong key");
   const missing = { ...slice, checkpoint: null };
   check(refusal(() => verifyWitnessCheckpoint(missing, { operatorKey: publicHex })) === "witness-checkpoint-missing",
     "an unsigned slice is refused when a key is pinned");

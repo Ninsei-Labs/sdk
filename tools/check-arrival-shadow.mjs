@@ -190,7 +190,7 @@ async function shadow({ fromHeight = 100, exactThird = false, expectedAtomic = A
   const witnessNodes = witnessOperators.map((operator, index) => ({
     url: index === 0 ? "https://witness.example" : `https://witness${index + 1}.example`,
     operator, protocol: "witness-v1",
-    ...(signedPins ? { operatorKey: signedPubs[index] || signedPubs[0] } : {}),
+    ...((Array.isArray(signedPins) ? signedPins[index] : signedPins) ? { operatorKey: signedPubs[index] || signedPubs[0] } : {}),
   }));
   return verifyArrivalShadow({
     nodes,
@@ -539,6 +539,18 @@ console.log("=== 21) AN UNSIGNED SLICE IS NOT ACCEPTED BY A PINNED NODE ===");
   const refused = (result.witness.failed || []).some((item) => String(item.why || "").includes("witness-checkpoint"));
   if (refused) ok("a node with a pinned key refuses an unsigned slice");
   else bad("unsigned pinned slice: " + JSON.stringify({ failed: result.witness.failed }));
+}
+
+console.log("=== 22) A MIXED SIGNED/UNSIGNED PAIR IS NOT A SIGNED QUORUM ===");
+{
+  const result = await shadow({ witnessOperators: ["W", "X"], signed: true, signedPins: [true, false] });
+  const checkpoints = result.witness.checkpoints;
+  if (result.witness.quorum && result.witness.quorum.ok === false && checkpoints
+    && checkpoints.operators.length === 1 && checkpoints.commonRoots === 0) {
+    ok("one pinned and one unpinned operator does not become a signed quorum");
+  } else {
+    bad("mixed signed quorum: " + JSON.stringify({ quorum: result.witness.quorum, checkpoints }));
+  }
 }
 
 if (problems.length) {

@@ -32,12 +32,10 @@ const witnessHash = (value) => {
 const checkpointFailure = (why, params = {}) => new SdkError("xmr-no-nodes", { why, ...params });
 const bytesOfHex = (value) => {
   const text = String(value || "").replace(/^0x/, "");
-  if (text.length % 2) return null;
+  if (!/^[0-9a-fA-F]*$/.test(text) || text.length % 2) return null;
   const out = new Uint8Array(text.length / 2);
   for (let i = 0; i < out.length; i++) {
-    const byte = Number.parseInt(text.slice(i * 2, i * 2 + 2), 16);
-    if (!Number.isFinite(byte)) return null;
-    out[i] = byte;
+    out[i] = Number.parseInt(text.slice(i * 2, i * 2 + 2), 16);
   }
   return out;
 };
