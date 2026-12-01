@@ -1,4 +1,4 @@
-## Unreleased — 2026-12-01
+## 0.64.0 — 2026-12-02
 
 - **BREAKING:** the action decision is now the signing rule on every path: `actions.markReady` needs an arrival, an early `actions.refund` needs the decision's window, and `refundIfXmrMissing` signs nothing without an escrow cut. A sale without its node lead is `unknown` rather than a request to send, and the same decision closes a stale block, an exact unmarked claim and the sale's send window. The arrival states and what a client of the old walk must replace are in `docs/arrival-states.md`.
 - A versioned `DeliveryReceipt` EIP-712 schema is exported from `./order`: it binds the network, factory, escrow, order id, Monero txid, atomic amount, block height and caller nonce; the verifier accepts the order key or a scoped session subkey, refuses a changed field, another signer, a malformed or high-s signature, and returns the binding it checked. The SDK keeps no nonce table; the node stores the receipt and owns replay prevention.
