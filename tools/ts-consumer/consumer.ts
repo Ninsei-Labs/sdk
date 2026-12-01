@@ -26,6 +26,7 @@ const options: NinseiOptions = {
   settlement: { chain: "arbitrum-sepolia" },
   xmrNetwork: "stagenet",
 };
+const WORDS = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 const sdk: Ninsei = createNinsei(options);
 const swaps: SwapsApi = sdk.swaps;
 
@@ -43,7 +44,7 @@ export function recoveryKey(): RecoveryKey {
 
 export function orderSubkey(escrow: string): RecoverySubkey {
   return recoverySubkey({
-    mnemonic: "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    mnemonic: WORDS,
     purpose: "session",
     chainId: 421614,
     factory: "0x" + "dd".repeat(20),

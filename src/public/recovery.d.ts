@@ -327,7 +327,7 @@ export interface RecoverySubkeyScope {
   readonly role: string;
 }
 
-/** A domain-separated key derived from the one recovery root. `key` is secret and must stay local. */
+/** A domain-separated key derived from the one recovery root. `key` is a 32-byte secret, not a curve scalar: do not use it directly as an ed25519/secp256k1 private key without independent reduction. */
 export interface RecoverySubkey {
   readonly purpose: "order" | "session" | "authorization";
   readonly scope: RecoverySubkeyScope;
