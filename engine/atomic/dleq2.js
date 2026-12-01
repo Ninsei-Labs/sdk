@@ -29,6 +29,8 @@
 //
 //
 
+import { isPrimeOrder } from "./point-order.js";
+
 export function createDleq2({ ed25519, secp256k1, keccak256, sha3_512, randomBytes }) {
   // SHA3-512 IS MANDATORY: without it the challenge cannot be computed, and a silent fallback to keccak256 would
   // be exactly the bug closed here. The refusal is loud and immediate.
@@ -352,10 +354,7 @@ export function createDleq2({ ed25519, secp256k1, keccak256, sha3_512, randomByt
   // [l]*P = 0. secp256k1 is not checked: cofactor 1, the whole group is prime order.
   function torsionFree(curve, point) {
     if (curve.name !== "ed25519") return true;
-    // WHAT IS COUNTED HERE. isTorsionFree() in @noble/curves is exactly [n]*P = 0, i.e. the point is in the
-    // prime-order subgroup. Writing it via multiplyUnsafe(order) FAILS: the library requires a scalar below the
-    // order, so the check term would look like a refusal.
-    try { return point.isTorsionFree() === true; } catch { return false; }
+    return isPrimeOrder(point);
   }
   // FORM IS CHECKED BEFORE COUNTING. The old loop ran over the received list length: a short proof proved
   // ANOTHER representation, a long one burned check time. An honest path always sends exactly BITS parts. An

@@ -73,6 +73,7 @@
     "check:action-decision-teeth": "node tools/run-teeth-isolated.mjs tools/check-action-decision-teeth.mjs",
     "check:sell-start": "node tools/check-sell-start.mjs",
     "check:arrival-consensus": "node tools/check-arrival-consensus.mjs",
+    "check:arrival-points": "node tools/check-arrival-points.mjs",
     "check:arrival-recovery": "node tools/check-arrival-recovery.mjs",
     "check:recovery-read": "node tools/check.mjs --only=recovery-read",
     "check:settlement-logs": "node tools/check-settlement-logs.mjs",

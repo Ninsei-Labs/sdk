@@ -160,6 +160,7 @@ if (BigInt("0x" + boundary.x) !== (1n << 252n)) problems.push("kat-05 does not c
     fail("forged-no-ed-witness", "the real verifier did not refuse at the eB challenge: " + (real.reason || "accepted"));
   }
   const source = readFileSync(join(ROOT, "engine", "atomic", "dleq2.js"), "utf8");
+  const withShared = source.replace('from "./point-order.js"', 'from "' + pathToFileURL(join(ROOT, "engine", "atomic", "point-order.js")).href + '"');
   const anchor = "if (eA0 !== sig.eA || eB0 !== sig.eB)";
   if (!source.includes(anchor)) {
     fail("forged-no-ed-witness", "the eB comparison anchor is missing; the mutation cannot be attempted");
@@ -167,7 +168,7 @@ if (BigInt("0x" + boundary.x) !== (1n << 252n)) problems.push("kat-05 does not c
     const dir = mkdtempSync(join(tmpdir(), "sdk-dleq-eb-"));
     const copy = join(dir, "dleq2.mjs");
     try {
-      writeFileSync(copy, source.replace(anchor, "if (eA0 !== sig.eA || false)"));
+      writeFileSync(copy, withShared.replace(anchor, "if (eA0 !== sig.eA || false)"));
       const broken = await import(pathToFileURL(copy).href + "?eb=" + Date.now());
       const verdict = broken.createDleq2(primitives).verify(vector.proof, vector.context, { requireKnowledge: false });
       if (!verdict.ok) fail("forged-no-ed-witness", "without the eB comparison the proof was still refused: " + verdict.reason);
@@ -191,6 +192,7 @@ if (BigInt("0x" + boundary.x) !== (1n << 252n)) problems.push("kat-05 does not c
 // statement under the copy. A guard that cannot be shown red is not evidence that the check runs.
 {
   const source = readFileSync(join(ROOT, "engine", "atomic", "dleq2.js"), "utf8");
+  const withShared = source.replace('from "./point-order.js"', 'from "' + pathToFileURL(join(ROOT, "engine", "atomic", "point-order.js")).href + '"');
   const anchor = "if (requireKnowledge) {";
   if (!source.includes(anchor)) {
     fail("breaking-run", "the knowledge-check anchor is missing; the mutation cannot be attempted");
@@ -198,7 +200,7 @@ if (BigInt("0x" + boundary.x) !== (1n << 252n)) problems.push("kat-05 does not c
     const dir = mkdtempSync(join(tmpdir(), "sdk-dleq-"));
     const copy = join(dir, "dleq2.mjs");
     try {
-      writeFileSync(copy, source.replace(anchor, "if (false) {"));
+      writeFileSync(copy, withShared.replace(anchor, "if (false) {"));
       const broken = await import(pathToFileURL(copy).href + "?breaking=" + Date.now());
       const verdict = broken.createDleq2(primitives).verify(read("neg-pure-multiple").proof, "ninsei-order-v3|kat|01");
       if (!verdict.ok) fail("breaking-run", "without the knowledge check the pure-multiple proof was still refused");
@@ -212,6 +214,7 @@ if (BigInt("0x" + boundary.x) !== (1n << 252n)) problems.push("kat-05 does not c
 // otherwise these cases prove the pokA guard, not the one under test.
 {
   const source = readFileSync(join(ROOT, "engine", "atomic", "dleq2.js"), "utf8");
+  const withShared = source.replace('from "./point-order.js"', 'from "' + pathToFileURL(join(ROOT, "engine", "atomic", "point-order.js")).href + '"');
   const anchor = "if (!verifyKnowledge(curves.B, XB, proof.pokB, context, \"B\")) return { ok: false, reason: \"proof: the ed25519 knowledge proof did not verify\" };";
   if (!source.includes(anchor)) {
     fail("breaking-run-pokB", "the pokB anchor is missing; the mutation cannot be attempted");
@@ -219,7 +222,7 @@ if (BigInt("0x" + boundary.x) !== (1n << 252n)) problems.push("kat-05 does not c
     const dir = mkdtempSync(join(tmpdir(), "sdk-dleq-pokb-"));
     const copy = join(dir, "dleq2.mjs");
     try {
-      writeFileSync(copy, source.replace(anchor, anchor.replace("if (!verifyKnowledge", "if (false && !verifyKnowledge")));
+      writeFileSync(copy, withShared.replace(anchor, anchor.replace("if (!verifyKnowledge", "if (false && !verifyKnowledge")));
       const broken = await import(pathToFileURL(copy).href + "?pokb=" + Date.now());
       const base = read("kat-01-pok");
       const changedB = clone(base.proof);

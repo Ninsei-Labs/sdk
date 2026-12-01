@@ -1,3 +1,7 @@
+## Unreleased — 2026-12-01
+
+- The Monero scan path decodes transaction keys and RingCT commitments through one strict ed25519 rule: a non-canonical y, negative zero, the identity and points outside the prime-order subgroup are named refusals, never money. The DLEQ verifier shares the subgroup check.
+
 ## 0.63.0 — 2026-11-29
 
 - **BREAKING:** an unmarked sale claim after `readyBy` now needs the exact arrival proof on every path: `actions.claim` (and therefore `sellClaim`) asks `actionDecision` before signing, and `claimViaRelay` refuses to post the half without the same verdict. The `arrival` field is accepted by both calls; a marked order and a claim inside the mark window keep working without it.
