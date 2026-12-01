@@ -1372,6 +1372,47 @@ export async function readRecovery(request) {
 }
 
 /**
+ * A WITNESS CHECKPOINT NAMES ONE FIXED SLICE. Two operators may agree on a transfer and still disagree on the
+ * signed block root; the root is the evidence that neither answered a substituted slice. This helper is shared by
+ * the production recovery read and the shadow so both apply the same rule.
+ */
+function signedRootVerdict(entries) {
+  const rootsBySlice = new Map();
+  const operators = new Set();
+  const disagreements = [];
+  for (const { operator, roots } of entries) {
+    if (!Array.isArray(roots) || !roots.length) continue;
+    operators.add(operator);
+    for (const item of roots) {
+      if (!item || item.slice === undefined || item.root === undefined) continue;
+      if (!rootsBySlice.has(item.slice)) rootsBySlice.set(item.slice, new Map());
+      const byOperator = rootsBySlice.get(item.slice);
+      if (byOperator.has(operator) && byOperator.get(operator) !== item.root) {
+        disagreements.push({ operators: [operator], field: "sliceRoot", against: "same-operator", slice: item.slice });
+      }
+      byOperator.set(operator, item.root);
+    }
+  }
+  let commonRoots = 0;
+  let rootsAgree = true;
+  for (const [slice, byOperator] of rootsBySlice) {
+    if (byOperator.size < 2) continue;
+    const pairs = [...byOperator.entries()];
+    commonRoots += 1;
+    for (let i = 1; i < pairs.length; i += 1) {
+      if (pairs[0][1] !== pairs[i][1]) {
+        rootsAgree = false;
+        disagreements.push({ operators: [pairs[0][0], pairs[i][0]], field: "sliceRoot", slice });
+      }
+    }
+  }
+  return { operators: [...operators], commonRoots, rootsAgree, disagreements };
+}
+
+const signedRootQuorum = (verdict, pinned) => pinned !== true
+  || (verdict.operators.length >= 2 && verdict.rootsAgree && verdict.commonRoots > 0);
+
+/**
  * THE WITNESS READ ON A PLAIN MONEROD.
  *
  * The witness is asked for whole fixed windows of the zero-aligned grid, never for the order's exact start, a payout
@@ -1490,6 +1531,7 @@ export async function readRecoveryWitness(request) {
     let through = null;
     let previousHash = null;
     let blocksVerified = 0;
+    const roots = [];
     const priorThrough = startRecord ? startRecord.through : null;
     const emit = () => {
       try {
@@ -1508,6 +1550,7 @@ export async function readRecoveryWitness(request) {
         try {
           slice = await readWitnessSlice(node, window, { network, fetchImpl, timeoutMs, tipHeight: targetTop });
           sliceTxs = await readSliceTransactions(node, slice, { fetchImpl, timeoutMs });
+          if (slice.checkpoint) roots.push({ slice: window, root: slice.checkpoint.root });
         } catch (error) {
           sliceError = error;
         }
@@ -1552,7 +1595,7 @@ export async function readRecoveryWitness(request) {
           const keptTransfers = through ? transfers : (startRecord ? startRecord.transfers : transfers);
           const keptSpends = through ? [...spendMap.values()] : (startRecord ? startRecord.spends : []);
           return { transfers: keptTransfers, tip: info.height, fromHeight, toHeight, ...UNKNOWN_TOTALS, complete: false, through: keptThrough,
-            spends: keptSpends,
+            spends: keptSpends, roots,
             checkpoint: keptThrough ? checkpointRecord({ ...identity, through: keptThrough, transfers: keptTransfers, spends: keptSpends, kind: "witness" }) : null,
             blocked: false, failed: [failure] };
         }
@@ -1576,7 +1619,7 @@ export async function readRecoveryWitness(request) {
     }
     spends = [...spendMap.values()];
     refreshTransferState(transfers, { tipHeight: observedTip, nowSec: request.nowSec ?? Math.floor(Date.now() / 1000) });
-    return { transfers, tip: info.height, fromHeight, toHeight, complete: true, through, spends,
+    return { transfers, tip: info.height, fromHeight, toHeight, complete: true, through, spends, roots,
       ...recoveryTotals(transfers, tracked, spends),
       availableAtomic: availableAtomicOf(transfers, tracked, spends, minConfirmations),
       checkpoint: through ? checkpointRecord({ ...identity, through, transfers, spends, kind: "witness" }) : null,
@@ -1684,17 +1727,23 @@ export async function verifyArrivalFromRead(request) {
   const completedOperators = recovery.completedOperators || [];
   const requiredOperators = Number(recovery.requiredOperators) || 2;
   const quorate = completedOperators.length >= requiredOperators;
-  const seen = seenByAmount && (recovery.complete === true || (rule === "at-least" && quorate));
+  // A SIGNED ROOT QUORUM IS PART OF THE ARRIVAL, NOT DECORATION. With no pinned operator the legacy observation
+  // quorum is unchanged; one pinned operator, a mixed pair, or two operators that signed different slices is not
+  // a signed quorum and cannot open ready or absence.
+  const checkpoints = recovery.checkpoints || null;
+  const signedOk = !checkpoints || checkpoints.signedQuorum !== false;
+  const seen = signedOk && seenByAmount && (recovery.complete === true || (rule === "at-least" && quorate));
   // ABSENCE IS THE STRONGEST ANSWER: it lets a buyer take the ETH back. It is allowed only when every configured
   // operator finished the range (and the pool, while the window is open), and there are enough operators to form a
   // quorum. A failing third operator or a one-node read must leave the answer unknown, never absent.
-  const absent = transfers.length === 0 && !poolHit && recovery.complete === true && quorate;
+  const absent = signedOk && transfers.length === 0 && !poolHit && recovery.complete === true && quorate;
   const lockedTransfer = source.find((transfer) => transfer.locked === true) || null;
   const need = Number(recovery.minConfirmations) || 1;
   const confirming = source.some((transfer) => !transfer.pool && !transfer.confirmed && Number(transfer.confirmations) < need);
   let state;
   if (seen) state = "arrived";
   else if (poolHit) state = "pool";
+  else if (!signedOk) state = "one-node";
   else if (recovery.complete !== true) state = "unknown";
   else if (source.length === 0) state = "pending";
   else if (rule === "exact" && unagreed) state = "unknown";
@@ -1721,7 +1770,7 @@ export async function verifyArrivalFromRead(request) {
   const first = (answer[0] || poolHit || null);
   // A NUMBER THAT DEPENDS ON AN UNREAD OR UNVERIFIED PART IS UNKNOWN, NOT ZERO. The state already says so; the
   // figures must not contradict it with an amount or a shortfall from a read that did not finish.
-  const figuresKnown = state !== "unknown" && (recovery.complete === true || (rule === "at-least" && quorate));
+  const figuresKnown = signedOk && state !== "unknown" && (recovery.complete === true || (rule === "at-least" && quorate));
   return {
     seen, state,
     absent,
@@ -1828,6 +1877,8 @@ export async function verifyRecovery(request) {
   const requiredOperators = network === "mainnet" ? 3 : 2;
   const observations = new Map();
   const spendMap = new Map();
+  const rootEvidence = [];
+  const pinsConfigured = nodes.slice(1).some((node) => Boolean(node.operatorKey));
   // A CONFIGURED NODE THAT DID NOT ANSWER `get_info` IS NOT PART OF A COMPLETE READ. `at-least` may still settle on
   // the operator quorum; `exact` and absence may not.
   let complete = failed.length === 0;
@@ -1891,6 +1942,11 @@ export async function verifyRecovery(request) {
         poolComplete = false;
       }
     }
+    if (!isPrimary && Array.isArray(read.roots) && read.roots.length) {
+      // ONLY A PINNED, VERIFIED CHECKPOINT CONTRIBUTES A ROOT. A plain daemon has no signed root and cannot
+      // supply the second opinion a signed quorum requires.
+      rootEvidence.push({ operator: node.operator, roots: read.roots });
+    }
     for (const transfer of read.transfers) {
       if (!observations.has(transfer.txid)) observations.set(transfer.txid, []);
       observations.get(transfer.txid).push(transfer);
@@ -1904,6 +1960,9 @@ export async function verifyRecovery(request) {
     if (read.complete !== true) complete = false;
     else if (poolComplete) completedOperators.add(node.operator);
   }
+
+  const signedRoots = signedRootVerdict(rootEvidence);
+  const signedQuorum = signedRootQuorum(signedRoots, pinsConfigured);
 
   const transfers = [];
   for (const [txid, list] of observations) {
@@ -1951,20 +2010,22 @@ export async function verifyRecovery(request) {
   const spends = [...spendMap.values()];
   const primarySpendSet = new Set(primarySpends.map((spend) => spend.keyImage));
   const spendsDisagreements = spends.filter((spend) => !primarySpendSet.has(spend.keyImage));
-  const completeVerdict = complete && spendsDisagreements.length === 0;
+  const completeVerdict = complete && spendsDisagreements.length === 0 && signedQuorum;
   // A SPEND ONLY A WITNESS SAW IS NOT A SETTLED FIGURE. The same conservatism that withholds `availableAtomic`
-  // makes the window totals unknown rather than including a disputed spend.
+  // makes the window totals unknown rather than including a disputed spend. A signed root disagreement is not a
+  // complete read either: two operators that signed different slices did not agree on the evidence.
   const totals = completeVerdict
     ? recoveryTotals(transfers, tracked, spends)
     : { receivedAtomic: null, spentAtomic: null, unspentAtomic: null, withdrawalState: "unknown" };
-  const availableForVerdict = spendsDisagreements.length ? null : availableAtomic;
+  const availableForVerdict = signedQuorum && !spendsDisagreements.length ? availableAtomic : null;
   // A WITNESS-ONLY READ CAN SETTLE `at-least`, BUT IT IS NOT THE PRIMARY'S READY STATE. The ready mark stays with the
   // primary and the required operators; without the primary the caller gets the transfers, not a ready verdict.
-  const ready = primaryLive !== undefined && completedOperators.size >= requiredOperators
+  // A single pinned operator (or two that signed different roots) is one opinion, never ready.
+  const ready = signedQuorum && primaryLive !== undefined && completedOperators.size >= requiredOperators
     && transfers.some((transfer) => transfer.agreed && transfer.confirmed && !transfer.locked);
   const agreed = transfers.some((transfer) => transfer.agreed);
   return {
-    state: ready ? "ready" : (agreed ? "pending" : (transfers.length ? "one-node" : "none")),
+    state: ready ? "ready" : (!signedQuorum ? "one-node" : (agreed ? "pending" : (transfers.length ? "one-node" : "none"))),
     transfers,
     tip,
     fromHeight,
@@ -1974,6 +2035,8 @@ export async function verifyRecovery(request) {
     requiredOperators,
     complete: completeVerdict,
     completedOperators: [...completedOperators],
+    checkpoints: { operators: signedRoots.operators, commonRoots: signedRoots.commonRoots, rootsAgree: signedRoots.rootsAgree,
+      signedQuorum, disagreements: signedRoots.disagreements },
     spends,
     spendsDisagreements,
     ...totals,
@@ -2264,34 +2327,14 @@ export async function verifyArrivalShadow(request) {
   const witnessDisagreements = [];
   // TWO OPERATORS MUST AGREE ON THE SLICE ROOT, NOT ONLY ON THE TRANSACTION THEY EACH HAPPEN TO RETURN. A root is
   // compared only for the same fixed slice window; a missing overlapping window cannot become agreement.
-  const rootsBySlice = new Map();
-  const signedOperators = new Set();
-  for (const { node, found } of walkResults) {
-    const operator = String(node.operator || node.url);
-    if (found.roots && found.roots.length) signedOperators.add(operator);
-    for (const item of found.roots || []) {
-      if (!rootsBySlice.has(item.slice)) rootsBySlice.set(item.slice, new Map());
-      const byOperator = rootsBySlice.get(item.slice);
-      if (byOperator.has(operator) && byOperator.get(operator) !== item.root) {
-        witnessDisagreements.push({ operators: [operator], field: "sliceRoot", against: "same-operator", slice: item.slice });
-      }
-      byOperator.set(operator, item.root);
-    }
-  }
-  let commonRoots = 0;
-  let rootsAgree = true;
-  for (const [slice, byOperator] of rootsBySlice) {
-    if (byOperator.size < 2) continue;
-    const pairs = [...byOperator.entries()];
-    commonRoots += 1;
-    for (let i = 1; i < pairs.length; i += 1) {
-      if (pairs[0][1] !== pairs[i][1]) {
-        rootsAgree = false;
-        witnessDisagreements.push({ operators: [pairs[0][0], pairs[i][0]], field: "sliceRoot", slice });
-      }
-    }
-  }
-  const signedQuorum = signedOperators.size === 0 || (signedOperators.size >= 2 && rootsAgree && commonRoots > 0);
+  const signedRoots = signedRootVerdict(walkResults.map(({ node, found }) => ({
+    operator: String(node.operator || node.url), roots: found.roots || [],
+  })));
+  const signedOperators = signedRoots.operators;
+  const commonRoots = signedRoots.commonRoots;
+  const rootsAgree = signedRoots.rootsAgree;
+  witnessDisagreements.push(...signedRoots.disagreements);
+  const signedQuorum = signedRootQuorum(signedRoots, walkResults.some(({ node }) => Boolean(node.operatorKey)));
   for (const [operator, entries] of groups) {
     for (let i = 1; i < entries.length; i += 1) {
       const field = observationField(entries[0], entries[i]);

@@ -211,6 +211,11 @@ A mixed pair (one pinned operator and one unpinned operator) is **not** a signed
 agree: the unpinned slice has no verified root and cannot supply the second root opinion. Pin both operators before
 expecting the signed quorum to be `ok`. With no pins at all the legacy observation quorum is unchanged.
 
+`verifyRecovery` applies the same rule in the production path: when any witness carries an `operatorKey`, two distinct
+pinned operators must agree on the root of a shared fixed slice before `state` is `ready`, absence is returned, or the
+window totals and balance become known. One pinned operator, a mixed pair, a duplicate operator or different roots is
+`one-node`; the checkpoint evidence is reported as `recovery.checkpoints`.
+
 The slice request is `{ version: 1, network, grid: 20, slice }`. It contains no start height, payout block, txid or
 order id; a URL without `protocol: "witness-v1"` is refused rather than guessed. A slice below the tip has 20 blocks;
 the slice that contains the tip ends at the top and sets `complete: false` with `tip: {height, hash}`. A tip above the
