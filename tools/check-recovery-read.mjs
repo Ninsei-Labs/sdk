@@ -57,8 +57,9 @@ const TXS = {
   7: { [TX[7]]: { version: 2, unlock_time: 0, extra: [], vin: [{ key: { k_image: SPENT_IMAGE } }], vout: [], rct_signatures: { type: 6, ecdhInfo: [], outPk: [] } } },
   9: { [TX[9]]: FUNDING_9 },
 };
+const EMPTY_TX = { version: 2, unlock_time: 0, extra: [], vout: [], rct_signatures: { type: 6, ecdhInfo: [], outPk: [] } };
 
-function daemon({ failAt: initialFailAt = null, shortAt = null, hashShift: initialHashShift = 0, nullConfirmations = false, poolHashes = [], poolTxs = {}, poolFails = false, topHeight: initialTopHeight = 11, spentStatuses = null } = {}) {
+function daemon({ failAt: initialFailAt = null, shortAt = null, hashShift: initialHashShift = 0, nullConfirmations = false, poolHashes = [], poolTxs = {}, poolFails = false, topHeight: initialTopHeight = 11, spentStatuses = null, batchHeight = null, batchHashes = [], shortBatchStart = null } = {}) {
   const calls = [];
   let failAt = initialFailAt, hashShift = initialHashShift, topHeight = initialTopHeight, poolList = [...poolHashes];
   const fetch = async (url, init) => {
@@ -69,9 +70,10 @@ function daemon({ failAt: initialFailAt = null, shortAt = null, hashShift: initi
     if (body.method === "get_block") {
       const height = Number(body.params.height);
       if (failAt === height) return { ok: false, status: 503 };
+      const hashes = batchHeight === height ? batchHashes : (TXS[height] ? Object.keys(TXS[height]) : []);
       return { ok: true, json: async () => ({ result: { block_header: {
-        height, hash: H(height + hashShift), prev_hash: H(height - 1 + hashShift), num_txes: TXS[height] ? 1 : 0,
-      }, tx_hashes: TXS[height] ? Object.keys(TXS[height]) : [] } }) };
+        height, hash: H(height + hashShift), prev_hash: H(height - 1 + hashShift), num_txes: hashes.length,
+      }, tx_hashes: hashes } }) };
     }
     if (path.endsWith("/get_transaction_pool_hashes")) return poolFails ? { ok: false, status: 503 } : { ok: true, json: async () => ({ tx_hashes: poolList }) };
     if (path.endsWith("/is_key_image_spent")) {
@@ -81,13 +83,18 @@ function daemon({ failAt: initialFailAt = null, shortAt = null, hashShift: initi
     }
     if (path.endsWith("/get_transactions")) {
       const hashes = body.txs_hashes || [];
-      const height = Object.keys(TXS).find((h) => TXS[h][hashes[0]]);
+      const batchIndex = batchHeight !== null && hashes.length ? batchHashes.indexOf(hashes[0]) : -1;
+      const inBatch = batchIndex >= 0;
+      const height = inBatch ? batchHeight : Object.keys(TXS).find((h) => TXS[h][hashes[0]]);
       const inPool = height === undefined;
-      const source = inPool ? poolTxs : TXS[height];
-      if (!inPool && shortAt === Number(height)) return { ok: true, json: async () => ({ txs: [], txs_as_json: [] }) };
+      const source = inPool ? poolTxs : (inBatch ? {} : TXS[height]);
+      if (inBatch && shortBatchStart !== null && batchIndex === shortBatchStart) {
+        return { ok: true, json: async () => ({ txs: [], txs_as_json: [] }) };
+      }
+      if (!inPool && !inBatch && shortAt === Number(height)) return { ok: true, json: async () => ({ txs: [], txs_as_json: [] }) };
       return { ok: true, json: async () => ({
         txs: hashes.map((hash) => ({ tx_hash: hash, block_height: inPool ? null : Number(height), confirmations: inPool ? 0 : (nullConfirmations ? null : 3), in_pool: inPool })),
-        txs_as_json: hashes.map((hash) => JSON.stringify(source[hash] || {})),
+        txs_as_json: hashes.map((hash) => JSON.stringify(source[hash] || (inBatch ? EMPTY_TX : {}))),
       }) };
     }
     return { ok: false, status: 404 };
@@ -254,6 +261,37 @@ for (const failAt of [5, 6, 7, 8, 9, 10]) {
   const resumedAtBoundary = await readRecovery(request(boundary.fetch, boundaryCheckpoint));
   check(resumedAtBoundary.complete === true && resumedAtBoundary.transfers.length === 2,
     `resume after block ${failAt} returns the full set`);
+}
+
+// A FAILED TRANSACTION BATCH IS A BLOCK BOUNDARY TOO. The block itself answers, the first 100 transactions
+// answer, the second batch comes back short. The read must stop before that block with a checkpoint at the previous
+// one; the retry must name the same batches again and never re-read the prefix.
+{
+  const batchHashes = Array.from({ length: 150 }, (_, i) => (i + 1).toString(16).padStart(64, "0"));
+  const interruptedBatch = daemon({ topHeight: 12, batchHeight: 11, batchHashes, shortBatchStart: 100 });
+  const batchCheckpoint = memoryCheckpoint();
+  const firstBatchRead = await readRecovery(request(interruptedBatch.fetch, batchCheckpoint));
+  const batchFailure = (firstBatchRead.failed || []).find((failure) => failure.why === "partial-transactions");
+  check(firstBatchRead.complete === false && firstBatchRead.through && firstBatchRead.through.height === 10,
+    "a short second transaction batch stops before its block and keeps the prefix");
+  check(batchFailure && batchFailure.batchStart === 100 && batchFailure.batchEnd === 150 && batchFailure.total === 150,
+    "the short batch names its exact offset");
+  check(firstBatchRead.transfers.length === 2, "the failed batch keeps the two transfers from the verified prefix");
+
+  const resumedBatch = daemon({ topHeight: 12, batchHeight: 11, batchHashes });
+  const resumedBlocks = [];
+  const resumedBatches = [];
+  const resumeFetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (body.method === "get_block") resumedBlocks.push(Number(body.params.height));
+    if (new URL(url).pathname.endsWith("/get_transactions")) resumedBatches.push((body.txs_hashes || []).length);
+    return resumedBatch.fetch(url, init);
+  };
+  const resumed = await readRecovery(request(resumeFetch, batchCheckpoint));
+  check(resumed.complete === true, "the retry completes the block whose second batch failed");
+  check(!resumedBlocks.some((height) => height >= 5 && height <= 9), "the retry does not re-read the checkpointed prefix");
+  check(resumedBlocks.includes(10) && resumedBlocks.includes(11), "the retry re-reads only the checkpoint anchor and the failed block");
+  check(resumedBatches.join(",") === "100,50", "the retry repeats the two batch shapes at the failed block");
 }
 
 // A resume whose anchor fetch fails keeps the last complete prefix instead of throwing it away.
