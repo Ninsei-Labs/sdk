@@ -315,6 +315,12 @@ console.log("=== 16) REOPENED SALE, EXACT PROOF, STALE BLOCK, LAZY LEAD ===");
     arrival: unknown(), deviceTimeSec: staleDevice, maxBlockAgeSec: 600 });
   equal(staleSale.action, "unknown", "an old block closes a marked sale claim");
   equal(staleSale.reason, "escrow-stale", "the sale refusal names the age rule");
+  const boundaryBuy = decide({ escrow: escrow({ block: { ...escrow().block, timestamp: BLOCK } }),
+    arrival: unknown(), deviceTimeSec: BLOCK + 600, maxBlockAgeSec: 600 });
+  equal(boundaryBuy.reason === "escrow-stale", false, "exactly maxBlockAgeSec is still a usable buy block");
+  const boundarySale = decide({ side: "sale", escrow: escrow({ ready: true, block: { ...escrow().block, timestamp: BLOCK } }),
+    arrival: unknown(), deviceTimeSec: BLOCK + 600, maxBlockAgeSec: 600 });
+  equal(boundarySale.reason === "escrow-stale", false, "exactly maxBlockAgeSec is still a usable sale block");
   const late = decide({ escrow: escrow({ block: { ...escrow().block, timestamp: T1 } }),
     arrival: unknown(), deviceTimeSec: T1 + 3_600, maxBlockAgeSec: 600 });
   equal(late.action, "refund", "a refund opened at t1 is not age-limited");

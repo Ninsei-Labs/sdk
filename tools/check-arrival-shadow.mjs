@@ -108,7 +108,8 @@ const perWitness = (values, index, fallback) => Array.isArray(values) && index >
 function fetchBoth({ tie = false, witnessHash = BLOCK_HASH, witnessHashes = null, witnessTop = 119, witnessTops = null,
   witnessTxids = null, witnessInfoTop = null, exactInfoHeight = 120,
   exactStaleHeight = null, witnessPartialAt = null, witnessPartialTo = null, witnessPartialTos = null,
-  witnessBroken = null, witnessFailAt = null, network = "stagenet", signed = false } = {}) {
+  witnessBroken = null, witnessFailAt = null, network = "stagenet", signed = false,
+  witnessTamperedHeight = null, witnessTamperedHashes = null } = {}) {
   return async (url, init) => {
     const body = JSON.parse(String(init.body || "{}"));
     const witnessAt = isWitness(url) ? witnessIndex(url) : -1;
@@ -126,9 +127,12 @@ function fetchBoth({ tie = false, witnessHash = BLOCK_HASH, witnessHashes = null
       const to = Math.min(sliceEnd, limit);
       const blocks = Array.from({ length: to - from + 1 }, (_, i) => {
         const height = from + i;
+        const normalHash = height === 105 ? perWitness(witnessHashes, witnessAt, witnessHash) : String(height).padStart(64, "0");
+        const hash = witnessTamperedHeight !== null && height === Number(witnessTamperedHeight)
+          ? perWitness(witnessTamperedHashes, witnessAt, normalHash) : normalHash;
         return {
           height,
-          hash: height === 105 ? perWitness(witnessHashes, witnessAt, witnessHash) : String(height).padStart(64, "0"),
+          hash,
           txids: height === 105 && perWitness(witnessTxids, witnessAt, TXID) ? (tie ? [TXID, TXID_TIE] : [TXID]) : [],
         };
       });
@@ -550,6 +554,61 @@ console.log("=== 22) A MIXED SIGNED/UNSIGNED PAIR IS NOT A SIGNED QUORUM ===");
     ok("one pinned and one unpinned operator does not become a signed quorum");
   } else {
     bad("mixed signed quorum: " + JSON.stringify({ quorum: result.witness.quorum, checkpoints }));
+  }
+}
+
+console.log("=== 23) A ROOT-ONLY DISAGREEMENT IS NOT A BLOCK DISAGREEMENT ===");
+{
+  const normal106 = String(106).padStart(64, "0");
+  const result = await shadow({ witnessOperators: ["W", "X"], signed: true,
+    witnessTamperedHeight: 106, witnessTamperedHashes: ["c".repeat(64), normal106] });
+  const fields = (result.witness.disagreements || []).map((item) => item.field);
+  if (fields.includes("sliceRoot") && !fields.includes("blockHash")
+    && result.witness.checkpoints && result.witness.checkpoints.rootsAgree === false
+    && result.witness.quorum && result.witness.quorum.ok === false) {
+    ok("a root that differs outside the payment block is named without a false blockHash refusal");
+  } else {
+    bad("root-only disagreement: " + JSON.stringify({ fields, checkpoints: result.witness.checkpoints,
+      quorum: result.witness.quorum, disagreements: result.witness.disagreements }));
+  }
+}
+
+console.log("=== 24) ONE PINNED OPERATOR IS ONE-NODE, NOT READY ===");
+{
+  const result = await shadow({ witnessOperators: ["W"], signed: true });
+  const checkpoints = result.witness.checkpoints;
+  if (result.witness.quorum && result.witness.quorum.ok === false && checkpoints
+    && checkpoints.operators.length === 1 && checkpoints.commonRoots === 0) {
+    ok("a single pinned operator does not become a signed quorum");
+  } else {
+    bad("single signed operator: " + JSON.stringify({ quorum: result.witness.quorum, checkpoints }));
+  }
+}
+
+console.log("=== 25) TWO INSTANCES OF ONE PINNED OPERATOR ARE STILL ONE OPINION ===");
+{
+  const result = await shadow({ witnessOperators: ["W", "W"], signed: true });
+  const checkpoints = result.witness.checkpoints;
+  if (result.witness.quorum && result.witness.quorum.ok === false && checkpoints
+    && checkpoints.operators.length === 1 && checkpoints.commonRoots === 0) {
+    ok("a duplicate pinned operator counts once and cannot form a quorum");
+  } else {
+    bad("duplicate signed operator: " + JSON.stringify({ quorum: result.witness.quorum, checkpoints }));
+  }
+}
+
+console.log("=== 26) ONE OPERATOR'S TWO INSTANCES MAY NOT DISAGREE ON THE ROOT ===");
+{
+  const normal106 = String(106).padStart(64, "0");
+  const result = await shadow({ witnessOperators: ["W", "W"], signed: true,
+    witnessTamperedHeight: 106, witnessTamperedHashes: ["c".repeat(64), normal106] });
+  const sameOperatorRoot = (result.witness.disagreements || []).some((item) =>
+    item.field === "sliceRoot" && item.against === "same-operator");
+  if (sameOperatorRoot && result.witness.quorum && result.witness.quorum.ok === false) {
+    ok("two instances of one operator with different roots are a named disagreement");
+  } else {
+    bad("same-operator root disagreement: " + JSON.stringify({ disagreements: result.witness.disagreements,
+      quorum: result.witness.quorum }));
   }
 }
 
