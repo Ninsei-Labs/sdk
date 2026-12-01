@@ -91,6 +91,8 @@ const refundBase = {
   const result = await createSwaps({}).refundIfXmrMissing({ ...refundBase, readyBySec: now + 1000, leadSec: 1200 }, {
     verify: async () => { verified += 1; return { absent: true, seen: false }; },
     refund: async () => ({ hash: "0x" + "cc".repeat(32) }),
+    orderRead: async () => ({ status: { isFunded: true, isClaimed: false, isRefunded: false },
+      ready: false, readyBy: now + 1000, t1: now + 2000, block: { timestamp: now } }),
     now: () => now,
   });
   check(result.refunded === true && verified === 1, "an explicit leadSec still overrides the window");

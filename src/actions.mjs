@@ -243,10 +243,11 @@ export function createActions({ call = null, blockTime = null, deviceTime = null
     async refund(request, wallet) {
       requestOrFail(request, ["halfLocker"]);
       walletOrFail(wallet);
-      const { escrow, halfLocker, expect, onStep } = request;
+      const { escrow, halfLocker, expect, arrival = null, refundLeadSec = null, requiredOperators = undefined, onStep } = request;
       const sender = await senderOf(wallet, "refund");
       await assertWalletChain(wallet, expect.chainId, "refund");
-      return await withCodes("refund", () => flow.refundOrder({ escrow, halfLocker, expect, onStep, deps: deps(wallet, expect.chainId, sender) }));
+      return await withCodes("refund", () => flow.refundOrder({ escrow, halfLocker, expect, arrival, refundLeadSec,
+        requiredOperators, onStep, deps: deps(wallet, expect.chainId, sender) }));
     },
   };
 }
