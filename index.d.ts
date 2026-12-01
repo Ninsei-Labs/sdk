@@ -1365,7 +1365,7 @@ export interface AutoRefundRequest {
   readonly leadSec?: number;
   readonly timeoutMs?: number;
   readonly nowSec?: number;
-  /** The EVM block reader used to pin the escrow cut; without it the old time gate is kept. */
+  /** The EVM block reader used to pin the escrow cut; without it the helper returns `escrow-unknown` and signs nothing. */
   readonly readBlock?: (tag: number | string) => Promise<{ readonly number: number; readonly timestamp: number; readonly hash: string }>;
   readonly blockTag?: number | string | null;
   /** Operators that must agree before an incomplete read may be treated as a payment. */
@@ -2696,8 +2696,14 @@ export interface ActionsRequest {
    * refused: the package sends it only from the claimer's own wallet, never from a third-party sender. */
   readonly claimer?: string;
   /** The arrival verdict for `markReady` or an unmarked `claim`: the watch's proof, or the exact proof a claim
-   * after `readyBy` needs. A marked claim inside the mark window needs none. */
+   * after `readyBy` needs. A marked claim inside the mark window needs none; `markReady` needs one and refuses an
+   * unread arrival. */
   readonly arrival?: XmrArrivalVerdict | null;
+  /** The early-refund lead the caller's decision used. `refundIfXmrMissing` threads its stored window here so the
+   * signing path does not re-decide with the default. */
+  readonly refundLeadSec?: number | null;
+  /** The operator count the caller's arrival verdict used; the signing path repeats it rather than falling back. */
+  readonly requiredOperators?: number;
   readonly onStep?: (stage: string, detail?: string) => void;
 }
 

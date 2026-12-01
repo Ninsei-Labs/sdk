@@ -4,6 +4,8 @@
 // check answers a different question (are these the points and commitments we assembled?); this guard answers
 // whether the action is still open.
 import { claimOrder, refundOrder, markReadyOrder } from "../src/swap-flow.mjs";
+import { createActions } from "../src/actions.mjs";
+import { createSwaps } from "../src/swaps.mjs";
 import * as engine from "../src/engine.mjs";
 import { halfCommitmentHex } from "../engine/atomic/orderHalfCommit.js";
 import { keccak256, secp256k1 } from "../src/primitives.mjs";
@@ -19,7 +21,7 @@ const status = (funded, claimed, refunded) => "0x" + [funded, claimed, refunded,
 const expect = { edPointLocker: slot, edPointClaimer: slot, edViewPointLocker: slot, commitHalfLocker: commit, commitHalfClaimer: commit };
 // What every reader of a transaction will see: the half, left-padded to 32 bytes.
 const paddedHalf = slot.replace(/^0x/, "");
-const fake = ({ state = status(1, 0, 0), ready = 1, now = 1000, readyBy = 2000, t1 = 3000, clock = true, revertAction = null,
+const fake = ({ state = status(1, 0, 0), ready = 1, now = 1300, readyBy = 2000, t1 = 3000, clock = true, revertAction = null,
   deviceNow = now, refundRevert = "0x0911bd1c", refundNoRevert = false, refundNested = false } = {}) => {
   const sent = [];
   const calls = [];
@@ -77,6 +79,16 @@ export const actionStateCheck = async () => {
   const afterT1 = fake({ ready: 1, now: 3000, readyBy: 2000, t1: 3000 });
   const afterT1Why = await why(() => claimOrder({ escrow: "0x" + "aa".repeat(20), halfClaimer: slot, expect, deps: afterT1.deps }));
   if (afterT1Why !== "window-closed" || afterT1.sent.length) problems.push(`a claim at t1 answered ${JSON.stringify(afterT1Why)}`);
+  // AN UNMARKED SALE CLAIM AFTER readyBy NEEDS THE EXACT PROOF. A marked claim needs none; this branch is the sale's
+  // own rule, and the same actionDecision call owns it.
+  const unmarkedProof = fake({ ready: 0, now: 2000, readyBy: 2000, t1: 3000 });
+  const proofClaim = await claimOrder({ escrow: "0x" + "aa".repeat(20), halfClaimer: slot, expect,
+    arrival: { state: "arrived", amountRule: "exact", amountComparison: "exact" }, deps: unmarkedProof.deps });
+  if (unmarkedProof.sent.length !== 1 || !proofClaim.hash) problems.push("an exact unmarked claim did not send");
+  const unmarkedShort = fake({ ready: 0, now: 2000, readyBy: 2000, t1: 3000 });
+  const shortClaimWhy = await why(() => claimOrder({ escrow: "0x" + "aa".repeat(20), halfClaimer: slot, expect,
+    arrival: { state: "short", amountAtomic: "500" }, deps: unmarkedShort.deps }));
+  if (shortClaimWhy !== "claim-not-proven" || unmarkedShort.sent.length) problems.push(`a short unmarked claim answered ${JSON.stringify(shortClaimWhy)}`);
 
   const refundClosed = fake({ state: closed });
   const refundWhy = await why(() => refundOrder({ escrow: "0x" + "aa".repeat(20), halfLocker: slot, expect, deps: refundClosed.deps }));
@@ -85,6 +97,11 @@ export const actionStateCheck = async () => {
   const refundFake = fake({ ready: 0 });
   const refunded = await refundOrder({ escrow: "0x" + "aa".repeat(20), halfLocker: slot, expect, deps: refundFake.deps });
   if (refundFake.sent.length !== 1 || !refunded.hash) problems.push("an open refund did not send exactly one transaction");
+  // THE SAME DECISION CLOSES THE DIRECT REFUND OUTSIDE ITS WARNING WINDOW. At 700 s before readyBy the early refund
+  // is still waiting; only the decision's window may open it.
+  const tooSoon = fake({ ready: 0, now: 1000, readyBy: 2000, t1: 3000 });
+  const tooSoonWhy = await why(() => refundOrder({ escrow: "0x" + "aa".repeat(20), halfLocker: slot, expect, deps: tooSoon.deps }));
+  if (tooSoonWhy !== "too-early" || tooSoon.sent.length) problems.push(`a direct refund before its window answered ${JSON.stringify(tooSoonWhy)}`);
   const deadZone = fake({ ready: 0, now: 2500, readyBy: 2000, t1: 3000 });
   const deadWhy = await why(() => refundOrder({ escrow: "0x" + "aa".repeat(20), halfLocker: slot, expect, deps: deadZone.deps }));
   if (deadWhy !== "too-early" || deadZone.sent.length) problems.push(`a refund between readyBy and t1 answered ${JSON.stringify(deadWhy)}`);
@@ -93,8 +110,16 @@ export const actionStateCheck = async () => {
   const markWhy = await why(() => markReadyOrder({ escrow: "0x" + "aa".repeat(20), expect, deps: marked.deps }));
   if (markWhy !== "already-ready" || marked.sent.length) problems.push(`a second ready mark answered ${JSON.stringify(markWhy)}`);
   const markFake = fake({ ready: 0 });
-  const mark = await markReadyOrder({ escrow: "0x" + "aa".repeat(20), expect, deps: markFake.deps });
+  const mark = await markReadyOrder({ escrow: "0x" + "aa".repeat(20), expect,
+    arrival: { state: "arrived", amountAtomic: "1000" }, deps: markFake.deps });
   if (markFake.sent.length !== 1 || !mark.hash) problems.push("an open ready mark did not send exactly one transaction");
+  // AN UNREAD ARRIVAL IS NOT A READY MARK. The signing path uses the same decision as the card; no arrival is
+  // unknown, not a reason to grant settlement.
+  const noArrival = fake({ ready: 0 });
+  const noArrivalWhy = await why(() => markReadyOrder({ escrow: "0x" + "aa".repeat(20), expect, deps: noArrival.deps }));
+  if (noArrivalWhy !== "arrival-unread" || noArrival.sent.length) {
+    problems.push(`an unread arrival marked ready (${JSON.stringify(noArrivalWhy)}) and sent ${noArrival.sent.length}`);
+  }
   const arrived = fake({ ready: 0 });
   const markedWithArrival = await markReadyOrder({ escrow: "0x" + "aa".repeat(20), expect,
     arrival: { state: "arrived", amountAtomic: "1000" }, deps: arrived.deps });
@@ -108,7 +133,8 @@ export const actionStateCheck = async () => {
     arrival: { state: "arrived", amountAtomic: "1000" }, deps: fastDevice.deps }));
   if (fastWhy !== "ready-window-closed" || fastDevice.sent.length) problems.push(`a fast device clock answered ${JSON.stringify(fastWhy)} and sent ${fastDevice.sent.length}`);
   const lateMark = fake({ ready: 0, now: 2000, readyBy: 2000, t1: 3000 });
-  const lateWhy = await why(() => markReadyOrder({ escrow: "0x" + "aa".repeat(20), expect, deps: lateMark.deps }));
+  const lateWhy = await why(() => markReadyOrder({ escrow: "0x" + "aa".repeat(20), expect,
+    arrival: { state: "arrived", amountAtomic: "1000" }, deps: lateMark.deps }));
   if (lateWhy !== "ready-window-closed" || lateMark.sent.length) problems.push(`a mark at readyBy answered ${JSON.stringify(lateWhy)}`);
 
   // A CLOCK THAT CANNOT BE READ CANNOT PROVE A WINDOW; THE HALF MUST STAY UNREVEALED.
@@ -132,7 +158,8 @@ export const actionStateCheck = async () => {
   for (const [name, work, ready, expected] of [
     ["claim", (deps) => claimOrder({ escrow: "0x" + "aa".repeat(20), halfClaimer: slot, expect, deps }), 0, "not-ready"],
     ["refund", (deps) => refundOrder({ escrow: "0x" + "aa".repeat(20), halfLocker: slot, expect, deps }), 0, "too-early"],
-    ["mark-ready", (deps) => markReadyOrder({ escrow: "0x" + "aa".repeat(20), expect, deps }), 0, "ready-window-closed"],
+    ["mark-ready", (deps) => markReadyOrder({ escrow: "0x" + "aa".repeat(20), expect,
+      arrival: { state: "arrived", amountAtomic: "1000" }, deps }), 0, "ready-window-closed"],
   ]) {
     const f = fake({ ready, now: 1950, readyBy: 2000, t1: 3000 });
     const got = await why(() => work(f.deps));
@@ -221,8 +248,41 @@ export const actionStateCheck = async () => {
   // guards above are a subset of the contract's rules, and the eth_call answers with the contract itself.
   {
     const f = fake({ ready: 0, revertAction: encodeMarkReady() });
-    const got = await why(() => markReadyOrder({ escrow: "0x" + "aa".repeat(20), expect, deps: f.deps }));
+    const got = await why(() => markReadyOrder({ escrow: "0x" + "aa".repeat(20), expect,
+      arrival: { state: "arrived", amountAtomic: "1000" }, deps: f.deps }));
     if (got !== "simulation" || f.sent.length) problems.push(`mark-ready simulation revert answered ${JSON.stringify(got)} and sent ${f.sent.length}`);
+  }
+
+  // THE OUTER DECISION AND THE SIGNING PATH MUST USE THE SAME LEAD. `refundIfXmrMissing` decides with the record's
+  // window and then calls the real actions.refund; a second decision with the default 780 s used to turn that valid
+  // offer into a rejected promise. This runs the actual refund path end to end against the fake chain.
+  {
+    const now = 1300;
+    const chain = fake({ ready: 0, now, readyBy: now + 1_000, t1: now + 2_000 });
+    const actionApi = createActions({ call: chain.call, blockTime: async () => now, deviceTime: async () => now });
+    const sent = [];
+    const wallet = {
+      address: async () => "0x" + "11".repeat(20),
+      chainId: async () => 421613,
+      send: async () => { sent.push("refund"); return "0x" + "cd".repeat(32); },
+      receipt: async () => ({ status: 1 }),
+    };
+    const result = await createSwaps({}).refundIfXmrMissing({
+      escrow: "0x" + "aa".repeat(20), halfLocker: slot,
+      address: "59DnddZzVBCevVg9YB3zCs24DSRH4ByS2FMBafPpYxSEB6FMegQNEbtNzbLjrrEUPNAg9NhK5uMiiAZpAvENBS4D4mEPcRq",
+      viewSecret: "0x" + "22".repeat(32), spendPub: "0x" + "33".repeat(32),
+      expect: { ...expect, chainId: 421613 }, expectedAtomic: "1", fromHeight: 1,
+      readyBySec: now + 1_000, nowSec: now, leadSec: 2_000, wallet,
+    }, {
+      verify: async () => ({ absent: true, seen: false }),
+      refund: (request, chosen) => actionApi.refund(request, chosen),
+      orderRead: async () => ({ status: { isFunded: true, isClaimed: false, isRefunded: false },
+        ready: false, readyBy: now + 1_000, t1: now + 2_000, block: { timestamp: now } }),
+      now: () => now,
+    });
+    if (!result.refunded || sent.length !== 1) {
+      problems.push(`the composition of refundIfXmrMissing and actions.refund did not send: ${JSON.stringify(result)}`);
+    }
   }
 
   return { note: "claim, refund and mark-ready check the order and the chain clock before signing",

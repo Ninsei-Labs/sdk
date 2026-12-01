@@ -34,7 +34,7 @@ const base = {
   leadSec: 100,
 };
 
-async function run(verdict, { request = {}, throws = false, error = null, orderRead = null } = {}) {
+async function run(verdict, { request = {}, throws = false, error = null, orderRead = null, refundError = null } = {}) {
   let refunds = 0;
   let checks = 0;
   let args = null;
@@ -49,6 +49,7 @@ async function run(verdict, { request = {}, throws = false, error = null, orderR
       },
       refund: async () => {
         refunds += 1;
+        if (refundError) throw refundError;
         return { hash: "0x" + "bb".repeat(32) };
       },
       now: () => now,
@@ -64,12 +65,13 @@ export const refundIfMissingCheck = async () => {
   const problems = [];
   const check = (condition, message) => { if (!condition) problems.push(message); };
 
-  // ONLY THE ABSENCE MARKER SIGNS. The walk found no transaction at all.
+  // ONLY THE ABSENCE MARKER SIGNS, AND ONLY WITH THE ESCROW CUT THAT OWNS THE CLOSING WINDOW. The walk found no
+  // transaction at all; the helper still must not call the wallet without the decision's cut.
   {
     const got = await run({ seen: false, state: "pending", absent: true, txid: null });
-    check(got.result && got.result.refunded === true, "an absent verdict did not refund");
-    check(got.result && got.result.state === "refunded", "an absent verdict did not report refunded");
-    check(got.refunds === 1, "an absent verdict did not call the refund once");
+    check(got.result && got.result.refunded === false && got.result.state === "escrow-unknown",
+      "an absent verdict without an escrow cut did not stop at unknown");
+    check(got.refunds === 0, "an absent verdict without an escrow cut called the refund");
   }
 
   // THE DECISION OWNS THE CLOSING WINDOW AND THE STALE CUT. The wallet is not called when the helper refuses.
@@ -95,6 +97,13 @@ export const refundIfMissingCheck = async () => {
       orderRead: async () => cut(now + 250, now - 601) });
     check(stale.result && stale.result.refunded === false && stale.refunds === 0
       && stale.result.state === "escrow-unknown", "a stale escrow cut called the wallet");
+    // THE OUTER DECISION IS RE-EVALUATED BY THE SIGNING PATH. If the second cut moved past the window, the helper
+    // returns a state rather than rejecting; a real wallet/simulation error is not hidden by that catch.
+    const moved = await run(absent, { request: { readyBySec: now + 250, leadSec: 300 },
+      orderRead: async () => cut(now + 250),
+      refundError: new SdkError("contract-reverted", { step: "refund", why: "too-early" }) });
+    check(moved.result && moved.result.refunded === false && moved.result.state === "no-action"
+      && moved.result.reason === "too-early", "a moved inner refund window rejected the helper");
   }
 
   // A PAYOUT WITH TOO FEW CONFIRMATIONS IS SEEN, NOT ABSENT. This is the regression that reversed paid swaps.
