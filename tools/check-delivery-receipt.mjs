@@ -4,6 +4,10 @@
 // The vector below is a hand-written EIP-712 encoding: its type strings, domain and field order are written out
 // here rather than imported, and the digest is pinned as a literal. The module must agree with that independent
 // encoding; a change to the field set, the domain or the amount rule reddens this check.
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   DELIVERY_RECEIPT_DOMAIN_NAME,
   DELIVERY_RECEIPT_DOMAIN_VERSION,
@@ -19,6 +23,7 @@ import {
 import { recoverySubkey } from "../src/public/recovery.mjs";
 import { keccak256, secp256k1 } from "../src/primitives.mjs";
 
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const WORDS = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 const CHAIN = 421614;
 const FACTORY = "0x" + "11".repeat(20);
@@ -273,6 +278,50 @@ console.log("=== 9) THE AMOUNT IS TEXT, NOT A NUMBER ===");
   if (normalized.txid === "0x" + "aa".repeat(32) && normalized.amountAtomic === AMOUNT && typeof normalized.amountAtomic === "string") {
     ok("txid is normalised and the atomic amount stays exact text");
   } else bad("normalisation: " + JSON.stringify(normalized));
+}
+
+console.log("=== 10) BREAKING RUN: DROPPING THE HIGH-S RULE REDDENS THE GUARD ===");
+{
+  const source = readFileSync(join(ROOT, "src/deliveryReceipt.mjs"), "utf8");
+  const imports = [
+    ['from "./primitives.mjs"', 'from "' + pathToFileURL(join(ROOT, "src/primitives.mjs")).href + '"'],
+    ['from "./errors.mjs"', 'from "' + pathToFileURL(join(ROOT, "src/errors.mjs")).href + '"'],
+  ];
+  let mutated = source;
+  for (const [before, after] of imports) mutated = mutated.replace(before, after);
+  const before = mutated;
+  mutated = mutated.replace(/\n\s*if \(sig\.hasHighS\(\)\) return \{ ok: false, why: "high-s" \};/, "");
+  if (mutated === before) throw new Error("the high-s anchor is missing from the receipt module");
+  const dir = mkdtempSync(join(tmpdir(), "delivery-receipt-"));
+  try {
+    const file = join(dir, "deliveryReceipt.mjs");
+    writeFileSync(file, mutated, "utf8");
+    const mod = await import(pathToFileURL(file).href + "?run=" + Date.now());
+    const data = deliveryReceiptTypedData(FACTS);
+    const signature = signDeliveryReceipt({ typedData: data, privateKey: KEY });
+    const original = verifyDeliveryReceipt({ typedData: data, signature: highS(signature) });
+    const broken = mod.verifyDeliveryReceipt({ typedData: data, signature: highS(signature) });
+    if (refused(original, "delivery-receipt-bad-signature") && broken.ok === true) {
+      ok("the mutated copy accepts the high-s twin, so the low-s rule is load-bearing");
+    } else bad("breaking run: original " + JSON.stringify(original) + " mutated " + JSON.stringify(broken));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+console.log("=== 11) AN INVALID SIGNING KEY IS A NAMED REFUSAL ===");
+{
+  const data = deliveryReceiptTypedData(FACTS);
+  for (const [label, key] of [["zero scalar", "0x" + "00".repeat(32)], ["short key", "0x1234"], ["not text", 12345]]) {
+    try {
+      signDeliveryReceipt({ typedData: data, privateKey: key });
+      bad("invalid key " + label + " did not refuse");
+    } catch (error) {
+      if (error && error.code === "bad-input" && error.params && error.params.field === "privateKey") {
+        ok("an invalid " + label + " is a named bad-input refusal");
+      } else bad("invalid key " + label + ": " + JSON.stringify({ code: error && error.code, params: error && error.params }));
+    }
+  }
 }
 
 console.log("");

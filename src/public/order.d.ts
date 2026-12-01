@@ -180,7 +180,7 @@ export declare function recoverOrderQuoteKey(quote: OrderQuote): string | null;
 
 /** The verified facts a delivery receipt is built from. `amountAtomic` is decimal text, never a number. */
 export interface DeliveryReceiptFacts {
-  readonly chainId: number | string;
+  readonly chainId: number | string | bigint;
   readonly factory: string;
   readonly escrow: string;
   readonly orderId: string;
@@ -220,7 +220,7 @@ export interface DeliveryReceiptTypedData {
 
 /** The public scope a session subkey was derived for; the verifier checks it against the receipt. */
 export interface DeliveryReceiptSessionBinding {
-  readonly chainId: number;
+  readonly chainId: number | string | bigint;
   readonly factory: string;
   readonly order: string;
   readonly role?: string | null;

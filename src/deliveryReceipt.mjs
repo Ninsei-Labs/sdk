@@ -269,9 +269,17 @@ const signerOf = (digest, signature) => {
 /** Sign the typed data with a taker key; the result is the r || s || v form the verifier accepts. */
 export function signDeliveryReceipt({ typedData, privateKey } = {}) {
   const digest = deliveryReceiptDigest(typedData);
-  const key = hexToBytes(privateKey);
+  if (typeof privateKey !== "string") throw bad("privateKey");
+  let key;
+  try { key = hexToBytes(privateKey); } catch { throw bad("privateKey"); }
   if (key.length !== 32) throw bad("privateKey");
-  const sig = secp256k1.sign(hexToBytes(digest), key, { format: "recovered", prehash: false });
+  let sig;
+  try {
+    sig = secp256k1.sign(hexToBytes(digest), key, { format: "recovered", prehash: false });
+  } catch {
+    // A zero or out-of-range scalar is a caller input, not a crash from the curve library.
+    throw bad("privateKey");
+  }
   if (sig.length !== 65) throw bad("signature");
   const recovery = Number(sig[0]);
   if (recovery !== 0 && recovery !== 1) throw bad("signature");

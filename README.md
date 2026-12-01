@@ -360,6 +360,10 @@ is refused by name. Pass `orderKey` or `sessionKey` to name the accepted key; a 
 the receipt's chain, factory and escrow. Without either key the result still names the signer, and the caller
 decides whether that signer is acceptable.
 
+The verifier's refusals are `delivery-receipt-bad`, `delivery-receipt-field-mismatch`,
+`delivery-receipt-bad-signature`, `delivery-receipt-signer-mismatch` and `delivery-receipt-session-binding`; they
+are also part of the package's `ErrorCode` vocabulary and `ERROR_META`.
+
 ## Found orders and the paying token
 
 `findSwaps` returns the orders whose commitment came from the recovery key. An order is found from the public `salt`
