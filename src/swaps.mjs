@@ -1083,24 +1083,45 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
         return { refunded: false, state: "escrow-unread", leftSec, verdict,
           error: (error && error.params) || null };
       }
-      // THE ONE DECISION OWNS THE CLOSING WINDOW. An absent read near the 180 s margin, or an escrow cut that is
-      // older than `maxBlockAgeSec`, is not permission to call the wallet.
-      if (escrowCut) {
-        let decision = null;
-        try {
-          decision = actionDecision({ side: "buy", escrow: escrowCut, arrival: verdict,
-            deviceTimeSec: nowSec, refundLeadSec: leadSec, requiredOperators: request.requiredOperators });
-        } catch (error) {
-          return { refunded: false, state: "escrow-unread", leftSec, verdict,
-            error: (error && error.params) || null };
-        }
-        if (decision.action !== "refund") {
-          const state = decision.action === "unknown" ? "escrow-unknown"
-            : decision.reason === "refund-margin" ? "refund-margin" : "no-action";
-          return { refunded: false, state, reason: decision.reason, leftSec, verdict, decision };
+      // WITHOUT THE CUT THERE IS NO DECISION, AND WITHOUT THE DECISION NO WALLET. An absent XMR read alone does not
+      // authorize a refund: the closing window and the block's age come from the same rule as every other action.
+      if (!escrowCut) return { refunded: false, state: "escrow-unknown", reason: "escrow-unread", leftSec, verdict, decision: null };
+      let decision = null;
+      try {
+        decision = actionDecision({ side: "buy", escrow: escrowCut, arrival: verdict,
+          deviceTimeSec: nowSec, refundLeadSec: leadSec, requiredOperators: request.requiredOperators });
+      } catch (error) {
+        return { refunded: false, state: "escrow-unread", leftSec, verdict,
+          error: (error && error.params) || null };
+      }
+      if (decision.action !== "refund") {
+        const state = decision.action === "unknown" ? "escrow-unknown"
+          : decision.reason === "refund-margin" ? "refund-margin" : "no-action";
+        return { refunded: false, state, reason: decision.reason, leftSec, verdict, decision };
+      }
+      let res = null;
+      let innerWhy = null;
+      try {
+        res = await refund({ escrow, halfLocker, expect: request.expect, arrival: verdict, refundLeadSec: leadSec,
+          requiredOperators: request.requiredOperators, onStep: request.onStep }, request.wallet);
+      } catch (error) {
+        // THE OUTER DECISION IS NOT A GUARANTEE ABOUT THE INNER CUT. `refund` re-reads the escrow and the clock, so
+        // a boundary can move between the two reads. A refusal from the second decision returns a state, as this
+        // helper promises, rather than escaping as a rejected promise. A wallet/simulation revert is not a moved
+        // window and still leaves by its own error.
+        const moved = error && error.code === "contract-reverted" && error.params && error.params.step === "refund"
+          && ["too-early", "refund-margin", "ready-marked", "confirmations", "escrow-stale", "closed", "not-funded",
+            "bad-deadlines", "arrival-unknown", "sale-lead-unknown", "window-closed", "late-refund"].includes(error.params.why);
+        if (moved) {
+          innerWhy = error.params.why;
+        } else {
+          throw error;
         }
       }
-      const res = await refund({ escrow, halfLocker, expect: request.expect, onStep: request.onStep }, request.wallet);
+      if (innerWhy !== null) {
+        return { refunded: false, state: innerWhy === "refund-margin" ? "refund-margin" : "no-action",
+          reason: innerWhy, leftSec, verdict, decision };
+      }
       return { refunded: true, state: "refunded", hash: (res && res.hash) || null, leftSec, verified: verdict };
     },
 

@@ -96,9 +96,9 @@ const cases = [
     wants: "no clock",
   },
   {
-    check: "action-state", source: "src/swap-flow.mjs",
+    check: "action-state", source: "src/action-decision.mjs",
     name: "the claim deadline margin is removed",
-    from: "if (at + margin >= Number(deadlines.t1))", to: "if (false)",
+    from: "  claimMarginSec: 60,", to: "  claimMarginSec: 0,",
     wants: "inside the t1 margin",
   },
   {
@@ -109,9 +109,9 @@ const cases = [
     wants: "simulation",
   },
   {
-    check: "action-state", source: "src/swap-flow.mjs",
+    check: "action-state", source: "src/action-decision.mjs",
     name: "the watched arrival is ignored",
-    from: "  if (arrival !== null && arrival !== undefined) {\n", to: "  if (false) {\n",
+    from: "if (state === \"short\") return \"short\";", to: "if (state === \"short\") return \"unknown\";",
     wants: "a short watch verdict",
   },
   {

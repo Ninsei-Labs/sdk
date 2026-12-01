@@ -64,11 +64,9 @@ console.log("=== 0) INPUTS ARE EXPLICIT ===");
   catch (error) { refused = error; }
   check(refused && refused.code === "bad-input" && refused.params.field === "deviceTimeSec",
     "a missing device time is refused", refused && refused.params);
-  refused = null;
-  try { actionDecision({ side: "sale", escrow: escrow(), deviceTimeSec: BLOCK }); }
-  catch (error) { refused = error; }
-  check(refused && refused.code === "bad-input" && refused.params.field === "saleLeadSec",
-    "a sale without its node lead is refused", refused && refused.params);
+  const noLead = actionDecision({ side: "sale", escrow: escrow(), deviceTimeSec: BLOCK });
+  equal(noLead.action, "unknown", "a sale without its node lead never asks for XMR");
+  equal(noLead.reason, "sale-lead-unknown", "the missing lead is named");
   equal(decide({ escrow: null }).action, "unknown", "an unreadable escrow is unknown");
 }
 
@@ -121,6 +119,9 @@ console.log("=== 4) BUY: AN UNKNOWN OR ABSENT READ WAITS FOR THE REFUND WINDOW =
   equal(offered.reason, "refund-window", "the offer names the unknown read");
   equal(offered.read, "unknown", "the offer keeps the read uncertainty visible");
   equal(offered.untilSec, READY_BY - 180, "the early refund names when it closes");
+  const absentOffered = decide({ escrow: escrow({ block: { ...escrow().block, timestamp: near } }), arrival: absent(), deviceTimeSec: near });
+  equal(absentOffered.action, "refund", "a complete absence in the warning window is offered as a refund");
+  equal(absentOffered.untilSec, READY_BY - 180, "the absent refund names when it closes");
   const absentFlag = decide({ escrow: escrow({ block: { ...escrow().block, timestamp: near } }), arrival: { ...absent(), state: "unknown" }, deviceTimeSec: near });
   equal(absentFlag.read, "unknown", "an unknown answer that also says absent stays unread");
 }
@@ -157,6 +158,9 @@ console.log("=== 7) BUY: THE LATE REFUND OPENS ON THE READ BLOCK, NOT THE DEVICE
   equal(at.action, "refund", "a read block at t1 opens the late refund");
   equal(at.reason, "late-refund", "the late refund names the time");
   equal(at.untilSec, null, "the late refund has no closing time");
+  const after = decide({ escrow: escrow({ block: { ...escrow().block, timestamp: T1 + 1 } }), arrival: unknown(), deviceTimeSec: T1 + 1 });
+  equal(after.action, "refund", "one second after t1 keeps the late refund open");
+  equal(after.reason, "late-refund", "the late refund stays late after its boundary");
 }
 
 console.log("=== 8) SALE: SEND XMR UNTIL THE NODE'S DEADLINE ===");
@@ -220,6 +224,7 @@ console.log("=== 12) A POOL-ONLY OR ONE-OPERATOR READ IS NEVER CALLED ARRIVED ==
   for (const [name, arrival] of [["pool", { ...unknown(), state: "pool", txid: "ff".repeat(32) }], ["one-node", oneNode()]]) {
     const result = decide({ escrow: escrow({ block: { ...escrow().block, timestamp: at } }), arrival, deviceTimeSec: at });
     check(result.action === "refund" && result.read === "unknown", `${name} is an unknown refund offer`, result);
+    equal(result.untilSec, READY_BY - 180, `${name} names the second its refund closes`);
   }
   const confirming = decide({ escrow: escrow({ block: { ...escrow().block, timestamp: at } }), arrival: pending(), deviceTimeSec: at });
   equal(confirming.action, "later", "a full amount still accruing confirmations is not refunded");
@@ -315,6 +320,13 @@ console.log("=== 16) REOPENED SALE, EXACT PROOF, STALE BLOCK, LAZY LEAD ===");
     arrival: unknown(), deviceTimeSec: staleDevice, maxBlockAgeSec: 600 });
   equal(staleSale.action, "unknown", "an old block closes a marked sale claim");
   equal(staleSale.reason, "escrow-stale", "the sale refusal names the age rule");
+  const oldMarked = decide({ side: "sale", escrow: escrow({ ready: true, block: { ...escrow().block, timestamp: BLOCK } }),
+    arrival: unknown(), deviceTimeSec: BLOCK + 4_000, maxBlockAgeSec: 600 });
+  equal(oldMarked.action, "unknown", "a marked escrow 4,000 s old is not a claim");
+  const oldSend = decide({ side: "sale", escrow: escrow({ block: { ...escrow().block, timestamp: BLOCK } }),
+    arrival: unknown(), deviceTimeSec: BLOCK + 1_000, maxBlockAgeSec: 600, saleLeadSec: 1_200 });
+  equal(oldSend.action, "unknown", "an old read closes the sale send window");
+  equal(oldSend.reason, "escrow-stale", "the old read names the age rule");
   const boundaryBuy = decide({ escrow: escrow({ block: { ...escrow().block, timestamp: BLOCK } }),
     arrival: unknown(), deviceTimeSec: BLOCK + 600, maxBlockAgeSec: 600 });
   equal(boundaryBuy.reason === "escrow-stale", false, "exactly maxBlockAgeSec is still a usable buy block");
