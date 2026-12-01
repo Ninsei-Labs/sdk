@@ -2746,6 +2746,7 @@ const keyImageCheck = () => runScriptCheck("check-key-image.mjs", "key image");
 const keyImageTeethCheck = () => runScriptCheck("check-key-image-teeth.mjs", "key image teeth");
 const recoveryReadCheck = () => runScriptCheck("check-recovery-read.mjs", "recovery read");
 const recoverySubkeyCheck = () => runScriptCheck("check-recovery-subkey.mjs", "recovery subkeys");
+const deliveryReceiptCheck = () => runScriptCheck("check-delivery-receipt.mjs", "delivery receipt");
 const recoveryReadTeethCheck = () => runScriptCheck("check-recovery-read-teeth.mjs", "recovery read teeth");
 const sweepReconcileCheck = () => runScriptCheck("check-sweep-reconcile.mjs", "sweep reconcile");
 const quoteFiguresCheck = () => runScriptCheck("check-quote-figures.mjs", "quote and money figures");
@@ -2857,6 +2858,7 @@ const CHECKS = {
   provider: providerCheck,
   "recovery-key": recoveryKeyCheck,
   "recovery-subkey": recoverySubkeyCheck,
+  "delivery-receipt": deliveryReceiptCheck,
   "settlement-logs": () => runScriptCheck("check-settlement-logs.mjs", "settlement logs"),
   "settlement-logs-teeth": () => runScriptCheck("check-settlement-logs-teeth.mjs", "settlement logs teeth"),
   "monero-keys": moneroKeysCheck,

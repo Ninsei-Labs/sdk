@@ -10,6 +10,14 @@ import {
   type SwapsApi,
 } from "@ninsei-labs/sdk";
 import { moneroFeeEstimate, type FeeEstimateOk, type FeeEstimateRefusal } from "@ninsei-labs/sdk/xmr";
+import {
+  deliveryReceiptTypedData,
+  signDeliveryReceipt,
+  verifyDeliveryReceipt,
+  type DeliveryReceiptFacts,
+  type DeliveryReceiptTypedData,
+  type DeliveryReceiptVerification,
+} from "@ninsei-labs/sdk/order";
 import { createRecoveryKey, findSwaps, recoverySubkey, type RecoveryKey, type RecoverySubkey } from "@ninsei-labs/sdk/recovery";
 import {
   evmWallet,
@@ -66,3 +74,23 @@ export const findSwapsWithBulkTimes = (request: Parameters<typeof findSwaps>[0])
   ...request,
   evmBlockTimes: async (blocks) => new Map(blocks.map((block) => [block, block === 0 ? 0 : new Error("unreadable")])),
 });
+
+// The receipt's facts are text at the boundary; the typed data and verifier are part of the public order entry.
+export function receipt(): DeliveryReceiptTypedData {
+  const facts: DeliveryReceiptFacts = {
+    chainId: 421614,
+    factory: "0x" + "11".repeat(20),
+    escrow: "0x" + "22".repeat(20),
+    orderId: "oq_typed",
+    txid: "0x" + "33".repeat(32),
+    amountAtomic: "123456789012",
+    blockHeight: "123456",
+    nonce: "1",
+  };
+  return deliveryReceiptTypedData(facts);
+}
+
+export function verifyReceipt(typedData: DeliveryReceiptTypedData): DeliveryReceiptVerification {
+  const signature: string = signDeliveryReceipt({ typedData, privateKey: "0x" + "11".repeat(32) });
+  return verifyDeliveryReceipt({ typedData, signature });
+}
