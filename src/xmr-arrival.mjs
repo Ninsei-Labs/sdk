@@ -28,7 +28,7 @@
 import { SdkError } from "./errors.mjs";
 import * as engine from "./engine.mjs";
 import {
-  WITNESS_SLICE_BLOCKS, parseWitnessSliceBody, witnessSliceEnd, witnessSliceIndex, witnessSliceStart,
+  WITNESS_SLICE_BLOCKS, parseWitnessSliceBody, verifyWitnessCheckpoint, witnessSliceEnd, witnessSliceIndex, witnessSliceStart,
 } from "./witness-slice.mjs";
 
 const isStr = (v) => typeof v === "string" && v.length > 0;
@@ -81,6 +81,11 @@ export function normalizeNodes(nodes) {
     } else if (raw && typeof raw === "object" && isStr(raw.url)) {
       const url = raw.url.replace(/\/+$/, "");
       const node = { url, operator: isStr(raw.operator) ? raw.operator : hostOf(url) };
+      if (raw.operatorKey !== undefined && raw.operatorKey !== null) {
+        const key = String(raw.operatorKey).replace(/^0x/, "").toLowerCase();
+        if (!/^[0-9a-f]{64}$/.test(key)) throw new SdkError("bad-input", { field: "nodes.operatorKey" });
+        node.operatorKey = key;
+      }
       if (raw.protocol !== undefined && raw.protocol !== null) {
         if (!isStr(raw.protocol)) throw new SdkError("bad-input", { field: "nodes.protocol" });
         node.protocol = raw.protocol;
@@ -1987,13 +1992,16 @@ export async function verifyRecovery(request) {
 // `verifyArrival`: the production decision still uses the exact walk until an independent operator serves
 // witness-v1. `verifyArrivalShadow` runs both and compares them without changing ready, refund or any swap state.
 
-export { WITNESS_SLICE_BLOCKS, witnessSliceEnd, witnessSliceIndex, witnessSliceStart, parseWitnessSliceBody };
+export { WITNESS_SLICE_BLOCKS, witnessSliceEnd, witnessSliceIndex, witnessSliceStart, parseWitnessSliceBody, verifyWitnessCheckpoint };
 
 async function readWitnessSlice(node, index, { network, fetchImpl, timeoutMs, tipHeight = null }) {
   if (node.protocol !== "witness-v1") throw new SdkError("xmr-no-nodes", { node: node.url, why: "no-slice-witness" });
   const body = await call(node, "/v1/witness/slice",
     { version: 1, network, grid: WITNESS_SLICE_BLOCKS, slice: index }, fetchImpl, timeoutMs);
-  return parseWitnessSliceBody(body, { network, index, tipHeight });
+  const slice = parseWitnessSliceBody(body, { network, index, tipHeight });
+  if (node.operatorKey) slice.checkpoint = verifyWitnessCheckpoint(slice, { operatorKey: node.operatorKey });
+  else slice.checkpoint = null;
+  return slice;
 }
 
 // ALL THE TRANSACTIONS OF A SLICE, IN ONE REQUEST. The request names the whole slice's txids, not the one
@@ -2035,13 +2043,14 @@ async function locateInSlices(node, { expectedAtomic, address, viewSecret, spend
   if (target === null) throw new SdkError("bad-input", { field: "targetTop" });
   // A WITNESS BEHIND THE FIRST BLOCK HAS NOT READ THE RANGE. The slice walk below would otherwise mark its last
   // slice complete and let a lagging witness vouch for a payment it never saw.
-  if (target < fromHeight || toHeight < fromHeight) return { located: null, completed: false };
+  if (target < fromHeight || toHeight < fromHeight) return { located: null, completed: false, roots: [] };
   const first = witnessSliceIndex(fromHeight);
   const last = witnessSliceIndex(Math.min(toHeight, target));
   let best = null;
   let completed = false;
   let servedTop = null;
   let failure = null;
+  const roots = [];
   for (let index = first; index <= last; index++) {
     let slice;
     let txs;
@@ -2057,6 +2066,9 @@ async function locateInSlices(node, { expectedAtomic, address, viewSecret, spend
       failure = error;
       break;
     }
+    // A CHECKPOINT NAMES THE FIXED WINDOW. Only a pinned, verified checkpoint contributes a root for the
+    // cross-operator comparison.
+    if (slice.checkpoint) roots.push({ slice: index, root: slice.checkpoint.root });
     // THE HIGHEST BLOCK THE WITNESS ACTUALLY SERVED. A newer tip can arrive inside the last slice; the caller
     // uses this to raise the common target, so a walk that stopped at 115 cannot complete a target of 116.
     servedTop = servedTop === null ? slice.to : Math.max(servedTop, slice.to);
@@ -2086,7 +2098,7 @@ async function locateInSlices(node, { expectedAtomic, address, viewSecret, spend
     // target and still be behind it.
     if (index === last) completed = slice.to >= target;
   }
-  return { located: best, completed, servedTop, failure };
+  return { located: best, completed, servedTop, failure, roots };
 }
 
 /**
@@ -2250,6 +2262,36 @@ export async function verifyArrivalShadow(request) {
     groups.get(key).push(normalized);
   }
   const witnessDisagreements = [];
+  // TWO OPERATORS MUST AGREE ON THE SLICE ROOT, NOT ONLY ON THE TRANSACTION THEY EACH HAPPEN TO RETURN. A root is
+  // compared only for the same fixed slice window; a missing overlapping window cannot become agreement.
+  const rootsBySlice = new Map();
+  const signedOperators = new Set();
+  for (const { node, found } of walkResults) {
+    const operator = String(node.operator || node.url);
+    if (found.roots && found.roots.length) signedOperators.add(operator);
+    for (const item of found.roots || []) {
+      if (!rootsBySlice.has(item.slice)) rootsBySlice.set(item.slice, new Map());
+      const byOperator = rootsBySlice.get(item.slice);
+      if (byOperator.has(operator) && byOperator.get(operator) !== item.root) {
+        witnessDisagreements.push({ operators: [operator], field: "sliceRoot", against: "same-operator", slice: item.slice });
+      }
+      byOperator.set(operator, item.root);
+    }
+  }
+  let commonRoots = 0;
+  let rootsAgree = true;
+  for (const [slice, byOperator] of rootsBySlice) {
+    if (byOperator.size < 2) continue;
+    const pairs = [...byOperator.entries()];
+    commonRoots += 1;
+    for (let i = 1; i < pairs.length; i += 1) {
+      if (pairs[0][1] !== pairs[i][1]) {
+        rootsAgree = false;
+        witnessDisagreements.push({ operators: [pairs[0][0], pairs[i][0]], field: "sliceRoot", slice });
+      }
+    }
+  }
+  const signedQuorum = signedOperators.size === 0 || (signedOperators.size >= 2 && rootsAgree && commonRoots > 0);
   for (const [operator, entries] of groups) {
     for (let i = 1; i < entries.length; i += 1) {
       const field = observationField(entries[0], entries[i]);
@@ -2265,9 +2307,11 @@ export async function verifyArrivalShadow(request) {
   // completed operators that disagree have not agreed on anything, even though each reached the target.
   const required = 2;
   const witnessQuorum = { required, completed: completedOperators, independent: independentOperators,
+    signed: { operators: [...signedOperators], commonRoots, rootsAgree },
     ok: (network === "mainnet" ? independentOperators.length : completedOperators.length) >= required
-      && witnessDisagreements.length === 0 };
-  const witnessEvidence = { observations: representatives, disagreements: witnessDisagreements };
+      && witnessDisagreements.length === 0 && signedQuorum };
+  const witnessEvidence = { observations: representatives, disagreements: witnessDisagreements,
+    checkpoints: { operators: [...signedOperators], commonRoots, rootsAgree } };
 
   const witness = located
     ? { state: "seen", txid: located.txid, height: located.height, blockHash: located.blockHash,

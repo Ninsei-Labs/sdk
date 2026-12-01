@@ -924,6 +924,11 @@ export interface XmrNode {
   readonly operator?: string;
   /** `witness-v1` when this URL serves `POST /v1/witness/slice`; absent for a standard daemon. */
   readonly protocol?: "witness-v1" | string;
+  /**
+   * Pinned raw Ed25519 operator key (32 bytes hex). When set, every slice must carry a checkpoint signed by exactly
+   * this key; an unsigned slice or a key mismatch is refused.
+   */
+  readonly operatorKey?: string;
 }
 
 /**
@@ -1244,10 +1249,22 @@ export interface XmrWitnessShadowReading {
     readonly completed: readonly string[];
     /** On mainnet the Ninsei walker is not one of the two votes; this list excludes it. */
     readonly independent: readonly string[];
+    /** Roots verified from pinned operator keys; two signed operators must share at least one fixed slice. */
+    readonly signed?: {
+      readonly operators: readonly string[];
+      readonly commonRoots: number;
+      readonly rootsAgree: boolean;
+    };
     readonly ok: boolean;
   };
   readonly checked: readonly Record<string, unknown>[];
   readonly failed: readonly Record<string, unknown>[];
+  /** Pinned checkpoint roots compared across operators. */
+  readonly checkpoints?: {
+    readonly operators: readonly string[];
+    readonly commonRoots: number;
+    readonly rootsAgree: boolean;
+  };
   /** One opinion per operator: seen/txid/height/blockHash/amount/locked. */
   readonly observations: readonly Record<string, unknown>[];
   /** Same-operator and cross-operator contradictions, plus contradictions against the exact reading. */

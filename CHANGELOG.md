@@ -2,6 +2,7 @@
 
 - The Monero scan path decodes transaction keys and RingCT commitments through one strict ed25519 rule: a non-canonical y, negative zero, the identity and points outside the prime-order subgroup are named refusals, never money. The DLEQ verifier shares the subgroup check.
 - The one recovery root can derive purpose-separated subkeys for order, session and authorization use, each bound to chain, factory, order and role; the derived key stays local and a shareable order link carries only the public order identifier.
+- A witness slice is accepted only after its Ed25519 checkpoint verifies against the pinned operator key. The SDK recomputes the Merkle root of `(height, block hash)`, binds network, slice, range, completion and tip in the signed bytes, and refuses an unsigned or key-mismatched slice by name. Two signed operators must also agree on the root of a shared fixed slice before the witness quorum is `ok`.
 
 ## 0.63.0 — 2026-11-29
 
