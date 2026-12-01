@@ -1110,7 +1110,9 @@ export async function readRecovery(request) {
   const node = nodes[0];
   if (!isStr(request.address)) throw new SdkError("bad-input", { field: "address" });
   if (request.viewSecret === undefined || request.viewSecret === null) throw new SdkError("bad-input", { field: "viewSecret" });
-  if (!isStr(request.spendPub)) throw new SdkError("bad-input", { field: "spendPub" });
+  if (request.spendPub !== undefined && request.spendPub !== null && !isStr(request.spendPub)) {
+    throw new SdkError("bad-input", { field: "spendPub" });
+  }
   const fromHeight = intOf(request.fromHeight);
   if (fromHeight === null || fromHeight < 0) throw new SdkError("bad-input", { field: "fromHeight" });
   const toHeight = request.toHeight === null || request.toHeight === undefined ? null : intOf(request.toHeight);
@@ -1388,7 +1390,9 @@ export async function readRecoveryWitness(request) {
   const node = nodes[0];
   if (!isStr(request.address)) throw new SdkError("bad-input", { field: "address" });
   if (request.viewSecret === undefined || request.viewSecret === null) throw new SdkError("bad-input", { field: "viewSecret" });
-  if (!isStr(request.spendPub)) throw new SdkError("bad-input", { field: "spendPub" });
+  if (request.spendPub !== undefined && request.spendPub !== null && !isStr(request.spendPub)) {
+    throw new SdkError("bad-input", { field: "spendPub" });
+  }
   const fromHeight = request.fromHeight === null || request.fromHeight === undefined ? null : intOf(request.fromHeight);
   if (fromHeight === null || fromHeight < 0) throw new SdkError("bad-input", { field: "fromHeight" });
   const toHeight = request.toHeight === null || request.toHeight === undefined ? null : intOf(request.toHeight);
@@ -2121,7 +2125,9 @@ export async function verifyArrivalShadow(request) {
   }
   // THE SAME ENGINE BINDING AS `verifyArrival`. The shadow path does not carry a second copy of the view/spend rule.
   if (!isStr(request.address)) throw new SdkError("bad-input", { field: "address" });
-  if (!isStr(request.spendPub)) throw new SdkError("bad-input", { field: "spendPub" });
+  if (request.spendPub !== undefined && request.spendPub !== null && !isStr(request.spendPub)) {
+    throw new SdkError("bad-input", { field: "spendPub" });
+  }
   if (request.viewSecret === undefined || request.viewSecret === null) throw new SdkError("bad-input", { field: "viewSecret" });
   const bound = engine.xmrScan.watchedAddressVerdict({
     address: request.address, viewSecret: request.viewSecret, spendPub: request.spendPub,

@@ -493,7 +493,8 @@ export declare function viewKeyFormForAddress(viewSecret: string, expectedViewPu
 export declare function watchedAddressVerdict(watched: {
   address: string;
   viewSecret: string | bigint;
-  spendPub: string;
+  /** Optional: the public spend key is read from the address; a supplied key is checked. */
+  spendPub?: string;
 }): { readonly ok: true; readonly viewSecret: bigint; readonly spendPub: string; readonly form: string }
   | { readonly ok: false; readonly code: string; readonly field?: string; readonly why?: string };
 
