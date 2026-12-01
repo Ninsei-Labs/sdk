@@ -207,7 +207,7 @@ refuses an unsigned slice, a different key, a changed root or a forged signature
 also agree on the root of a shared fixed slice before `shadow.witness.quorum.ok` is true. The key is published in
 `/info`; do not trust the key carried in the answer as a substitute for the pin.
 
-A mixed pair — one pinned operator and one unpinned operator — is **not** a signed quorum, even when their observations
+A mixed pair (one pinned operator and one unpinned operator) is **not** a signed quorum, even when their observations
 agree: the unpinned slice has no verified root and cannot supply the second root opinion. Pin both operators before
 expecting the signed quorum to be `ok`. With no pins at all the legacy observation quorum is unchanged.
 
