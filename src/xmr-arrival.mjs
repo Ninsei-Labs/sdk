@@ -1380,6 +1380,7 @@ function signedRootVerdict(entries) {
   const rootsBySlice = new Map();
   const operators = new Set();
   const disagreements = [];
+  let sameOperatorConflict = false;
   for (const { operator, roots } of entries) {
     if (!Array.isArray(roots) || !roots.length) continue;
     operators.add(operator);
@@ -1388,13 +1389,14 @@ function signedRootVerdict(entries) {
       if (!rootsBySlice.has(item.slice)) rootsBySlice.set(item.slice, new Map());
       const byOperator = rootsBySlice.get(item.slice);
       if (byOperator.has(operator) && byOperator.get(operator) !== item.root) {
+        sameOperatorConflict = true;
         disagreements.push({ operators: [operator], field: "sliceRoot", against: "same-operator", slice: item.slice });
       }
       byOperator.set(operator, item.root);
     }
   }
   let commonRoots = 0;
-  let rootsAgree = true;
+  let rootsAgree = !sameOperatorConflict;
   for (const [slice, byOperator] of rootsBySlice) {
     if (byOperator.size < 2) continue;
     const pairs = [...byOperator.entries()];

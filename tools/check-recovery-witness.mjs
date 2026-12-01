@@ -258,20 +258,22 @@ check(behind.complete === false && behind.failed.some((failure) => failure.why =
   const publicHex = (pair) => Buffer.from(createPublicKey(pair.privateKey).export({ type: "spki", format: "der" }).subarray(-32)).toString("hex");
   const pairA = generateKeyPairSync("ed25519");
   const pairB = generateKeyPairSync("ed25519");
+  const pairC = generateKeyPairSync("ed25519");
+  const witnessHosts = ["w.example", "x.example", "y.example"];
   const recovery = async (witnesses) => {
     const primary = daemon();
     const witnessDaemons = witnesses.map((witness) => sliceDaemon(witness));
     const fetch = async (url, init) => {
       const host = new URL(url).hostname;
       if (host === "a.example") return primary.fetch(url, init);
-      const index = host === "w.example" ? 0 : host === "x.example" ? 1 : -1;
+      const index = witnessHosts.indexOf(host);
       if (index < 0 || !witnessDaemons[index]) return { ok: false, status: 404 };
       return witnessDaemons[index].fetch(url, init);
     };
     const nodes = [
       { url: "https://a.example", operator: "A" },
       ...witnesses.map((witness, index) => ({
-        url: index === 0 ? "https://w.example" : "https://x.example",
+        url: "https://" + witnessHosts[index],
         operator: witness.operator || (index === 0 ? "W" : "X"), protocol: "witness-v1",
         ...(witness.pair ? { operatorKey: publicHex(witness.pair) } : {}),
       })),
@@ -307,6 +309,17 @@ check(behind.complete === false && behind.failed.some((failure) => failure.why =
   check(duplicateOperator.state === "one-node" && duplicateOperator.complete === false
     && duplicateOperator.checkpoints && duplicateOperator.checkpoints.operators.length === 1,
     "two instances of the same production operator are still one operator");
+
+  const sameOperatorConflict = await recovery([
+    { pair: pairA, operator: "W" },
+    { pair: pairB, operator: "W", tamperHeight: 7 },
+    { pair: pairC, operator: "X", tamperHeight: 7 },
+  ]);
+  check(sameOperatorConflict.state === "one-node" && sameOperatorConflict.complete === false
+    && sameOperatorConflict.checkpoints && sameOperatorConflict.checkpoints.rootsAgree === false
+    && sameOperatorConflict.checkpoints.signedQuorum === false
+    && sameOperatorConflict.checkpoints.disagreements.some((item) => item.against === "same-operator"),
+    "one operator signing two different roots poisons the whole root verdict even when another operator matches one of them");
 
   const noPins = await recovery([{}, {}]);
   check(noPins.state === "ready" && noPins.complete === true
