@@ -1,0 +1,19 @@
+# Arrival states
+
+`verifyArrival` is the one read behind `swaps.watch`, `sellWatch`, `refundIfXmrMissing` and the action decision. A
+consumer that maps a verdict must not infer an action from its name alone: `actionDecision` owns that mapping.
+
+The default rule is `exact` for a sale. A caller that needs the old `at-least` rule passes `amountRule: "at-least"`;
+`verifyArrivalLegacy` keeps the previous walk for regression checks only.
+
+| Verdict | What it means | Old shape it replaces |
+| --- | --- | --- |
+| `state: "arrived"`, `seen: true` | The required operators read the amount in a block with the needed confirmations. `amountRule` says whether it was exact or at least. | The old `arrived` result; callers that used the old walk must now pass `amountRule: "at-least"` when an overpayment is acceptable. |
+| `state: "pending"`, `absent: true`, at least two operators | The completed walk found nothing at the address and in the pool. This is the only absence that may authorize an early refund, and only with the escrow decision. | The old `pending` with `absent: true`; a client that treated every `pending` as absent must use this flag. |
+| `state: "pending"`, `absent: false` | The read is unfinished, still confirming, or one operator is missing. It is unknown for the action: no claim and no automatic wallet call. | The old `pending`; it was never a complete absence. |
+| `state: "pool"` | A transaction is in the pool. Its txid and amount are information, not an arrival; `seen` stays false. | The old `pool` result, still never a claim proof and never a reason to send XMR again. |
+| `state: "one-node"` | One node saw a matching transfer, but the required operator quorum did not. It is unknown, not short and not arrived. | The old `one-node` result; a client that counted it as payment must stop doing so. |
+| `xmr-underpaid` error | A matching transfer exists and its sum is below the signed amount. The action decision names it `short`. | The old short payment refusal; the error keeps the figures, but the action comes from the decision. |
+| `xmr-locked` error | A matching transfer exists but `unlock_time` bars its outputs. The action decision names it `locked`. | The old locked refusal; it is not an arrival and never a ready mark. |
+| `state: "unknown"` | The read cannot answer. It is unread, even when `absent: true` is also present; the person may be offered a refund but no wallet is called. | The old `unknown`; the old code could label an unknown-plus-absent answer complete, which it no longer does. |
+| `amountAtomic: "0"` on a read that saw nothing | Zero is the sum of no verified outputs, not evidence that a payment was absent. Read `absent` and `read` before using the number. | The old zero figure had no absence marker of its own; consumers must branch on the verdict, not on the amount. |

@@ -131,6 +131,12 @@ const check = (condition, message) => { checks += 1; if (condition) console.log(
 const witness = daemon();
 const cold = await readRecoveryWitness(request(witness.fetch));
 check(cold.complete === true && cold.transfers.length === 1, "the whole fixed window is read and the transfer is returned");
+{
+  const withoutSpend = await readRecoveryWitness(request(daemon().fetch, null, { spendPub: undefined }));
+  check(withoutSpend.complete === true && withoutSpend.transfers.length === 1
+    && withoutSpend.transfers[0].txid === PAYOUT,
+  "readRecoveryWitness derives the spend key from the address");
+}
 const heights = witness.calls.filter((call) => call.method === "get_block").map((call) => call.height);
 check(heights.join(",") === "0,1,2,3,4,5,6,7,8,9,10", "every height of the window is requested, including before the start");
 check(heights.slice(heights.indexOf(6) + 1).join(",") === "7,8,9,10", "a matching transfer does not stop the window");

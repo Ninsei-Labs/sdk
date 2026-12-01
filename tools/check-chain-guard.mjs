@@ -122,8 +122,8 @@ export const chainGuardCheck = async () => {
     const expect = { chainId: 1, edPointLocker: slot, edPointClaimer: slot, edViewPointLocker: slot,
       commitHalfLocker: slot, commitHalfClaimer: slot };
     try {
-      await createActions({ call, blockTime: async () => 1000 })
-        .markReady({ escrow: "0x" + "aa".repeat(20), expect }, wallet);
+      await createActions({ call, blockTime: async () => 1000, deviceTime: async () => 1000 })
+        .markReady({ escrow: "0x" + "aa".repeat(20), expect, arrival: { state: "arrived", amountAtomic: "1" } }, wallet);
       check(sent.length === 1 && sent[0].from === sender, "markReady did not pass its captured sender to the wallet");
     } catch (error) { check(false, "markReady sender seam failed: " + (error && error.code)); }
   }
@@ -304,7 +304,8 @@ export const chainGuardCheck = async () => {
     const expect = { chainId: 1, edPointLocker: slot, edPointClaimer: slot, edViewPointLocker: slot,
       commitHalfLocker: slot, commitHalfClaimer: slot };
     try {
-      await createActions({}).markReady({ escrow: "0x" + "aa".repeat(20), expect }, wallet);
+      await createActions({}).markReady({ escrow: "0x" + "aa".repeat(20), expect,
+        arrival: { state: "arrived", amountAtomic: "1" } }, wallet);
     } catch { /* the zeroed chain answer is refused after the reads; the provider is the assertion */ }
     check(reads > 0, "markReady did not read through the wallet adapter's driver()");
   }

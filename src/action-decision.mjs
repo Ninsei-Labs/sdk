@@ -206,8 +206,11 @@ export function actionDecision(request) {
     return answer("later", "claim-window-opens", readyBy);
   }
   // The lead is required only when XMR may still be sent. A marked claim, an exact unmarked one and an expired sale
-  // must answer without it.
-  const saleLeadSec = int(request.saleLeadSec, "saleLeadSec");
+  // must answer without it; a lead that is missing where a send is still possible is an unknown answer, never a
+  // request to send.
+  const saleLeadSec = request.saleLeadSec === undefined || request.saleLeadSec === null || request.saleLeadSec === ""
+    ? null : int(request.saleLeadSec, "saleLeadSec");
+  if (saleLeadSec === null) return answer("unknown", "sale-lead-unknown");
   const sendClosesAt = readyBy - saleLeadSec;
   if (blockTimeSec < sendClosesAt && closingNow < sendClosesAt) return answer("sendXmr", "send-window", sendClosesAt);
   // The ring is closed, but the claim may still open at readyBy if the exact amount is proven by then.

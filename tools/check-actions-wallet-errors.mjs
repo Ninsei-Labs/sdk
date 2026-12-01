@@ -66,9 +66,11 @@ const expect = {
 };
 
 const actions = [
-  ["mark-ready", "markReady", { now: 1_000, ready: 0 }, { escrow: ESCROW, expect }],
+  ["mark-ready", "markReady", { now: 1_000, ready: 0 }, { escrow: ESCROW, expect,
+    arrival: { state: "arrived", amountAtomic: "1000" } }],
   ["claim", "claim", { now: 1_000, ready: 1 }, { escrow: ESCROW, halfClaimer: HALF, claimer: ADDRESS, expect }],
-  ["refund", "refund", { now: 20_000, ready: 0 }, { escrow: ESCROW, halfLocker: HALF, expect }],
+  ["refund", "refund", { now: 20_000, ready: 0 }, { escrow: ESCROW, halfLocker: HALF, expect,
+    arrival: { state: "short", amountAtomic: "1" } }],
 ];
 
 const cases = [
@@ -125,7 +127,7 @@ export const actionsWalletErrorsCheck = async () => {
   let readCaught = null;
   try {
     await createActions({ blockTime: async () => 1_000 }).markReady(
-      { escrow: ESCROW, expect }, readWallet,
+      { escrow: ESCROW, expect, arrival: { state: "arrived", amountAtomic: "1000" } }, readWallet,
     );
   } catch (error) { readCaught = error; }
   if (readCaught && readCaught.code === "unknown" && readCaught.params && readCaught.params.why === "bad-answer") {

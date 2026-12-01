@@ -4,7 +4,7 @@
 // A fake daemon is the only way to interrupt at every boundary and to move a block hash. The live-node smoke lives
 // in the nightly job; this check is deterministic.
 import { ed25519, keccak256 } from "../src/primitives.mjs";
-import { readRecovery, recoveryEndHeight } from "../src/xmr-arrival.mjs";
+import { readRecovery, recoveryEndHeight, verifyArrivalFromRead } from "../src/xmr-arrival.mjs";
 import { addressFromKeys } from "../engine/monero/address.js";
 import {
   amountMaskCommitment, bytesToHex, derivedOutputKey, hashToScalar, hexToBytes, keyDerivation,
@@ -124,6 +124,22 @@ const check = (condition, message) => { checks += 1; if (condition) console.log(
     "a closed window did not return the transfer inside it");
   check(windowed.transfers[0].confirmations === 5,
     `a closed window counted confirmations from its own end: ${windowed.transfers[0].confirmations}`);
+}
+
+// THE PUBLIC SPEND KEY IS OPTIONAL ON THE READ. It is public and derivable from the address; requiring it made
+// an arrival read fail even though the arrival rule only needs the view key.
+{
+  const withoutSpend = await readRecovery(request(daemon().fetch, null, { spendPub: undefined }));
+  check(withoutSpend.complete === true && withoutSpend.transfers.length === 2
+    && withoutSpend.transfers.some((transfer) => transfer.txid === TX[6]),
+  "readRecovery derives the spend key from the address");
+  const arrival = await verifyArrivalFromRead({
+    nodes: [{ url: "https://one.example", operator: "one" }],
+    address: ADDRESS, viewSecret: VIEW, amountRule: "at-least",
+    expectedAtomic: "100000000000", fromHeight: 5, fetch: daemon().fetch,
+  });
+  check(arrival && arrival.state === "one-node" && arrival.txid === TX[6],
+    "the public arrival path needs no spend key");
 }
 
 // A THROWING CALLER CALLBACK IS NOT A NODE FAILURE. It rejects the read and names the callback; it must not be
