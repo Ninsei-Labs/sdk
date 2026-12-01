@@ -343,6 +343,27 @@ day (`startAt` and the caller's `blockAt`), otherwise the deployment. `findSwaps
 `head` and `blockAt`, so the RPC sees the same range every client would use. `findSwaps` also accepts `madeBlock`
 alone for the common day-grid case.
 
+## Delivery receipts
+
+`@ninsei-labs/sdk/order` exports a versioned EIP-712 receipt for an XMR delivery. The taker signs it with the
+order key or a scoped `session` subkey; the node stores it and owns the nonce and idempotency. The SDK keeps no
+receipt table and does not decide when a receipt is required.
+
+The message binds `chainId`, `factory`, `escrow`, `orderId`, the Monero `txid`, `amountAtomic`, `blockHeight` and
+`nonce` in that order. The domain is `NinseiDeliveryReceipt` version `1`; the factory is its `verifyingContract`.
+The amount is decimal text at the boundary and is encoded as an integer; a JS number is refused. A change to a
+field, the domain or the order of the fields is a new receipt version.
+
+`deliveryReceiptTypedData(facts)` builds the typed data, `deliveryReceiptDigest` returns the digest and
+`verifyDeliveryReceipt` recovers the signer. Pass `expected` with the facts the caller wants bound: a changed field
+is refused by name. Pass `orderKey` or `sessionKey` to name the accepted key; a session binding is checked against
+the receipt's chain, factory and escrow. Without either key the result still names the signer, and the caller
+decides whether that signer is acceptable.
+
+The verifier's refusals are `delivery-receipt-bad`, `delivery-receipt-field-mismatch`,
+`delivery-receipt-bad-signature`, `delivery-receipt-signer-mismatch` and `delivery-receipt-session-binding`; they
+are also part of the package's `ErrorCode` vocabulary and `ERROR_META`.
+
 ## Found orders and the paying token
 
 `findSwaps` returns the orders whose commitment came from the recovery key. An order is found from the public `salt`

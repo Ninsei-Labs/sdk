@@ -2857,6 +2857,16 @@ export type ErrorCode =
   | "gas-not-arrived"
   /** Gas arrived, but below what a claim costs. */
   | "gas-too-little"
+  /** A delivery receipt is malformed, or names a field/domain the verifier cannot read. */
+  | "delivery-receipt-bad"
+  /** A delivery receipt field differs from the facts the verifier was asked to bind. */
+  | "delivery-receipt-field-mismatch"
+  /** A delivery receipt signature is malformed or high-s. */
+  | "delivery-receipt-bad-signature"
+  /** A valid receipt signature came from a key the caller did not name. */
+  | "delivery-receipt-signer-mismatch"
+  /** A session subkey's public scope names another chain, factory or order than the receipt. */
+  | "delivery-receipt-session-binding"
   | "unknown";
 
 /**

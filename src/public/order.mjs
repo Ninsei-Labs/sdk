@@ -25,3 +25,18 @@ export {
 // own primitives, so a consumer verifies a maker's quote without assembling the binding itself. Verification
 // only: the provider's signing key never enters this package.
 export { orderQuoteMissingFields, recoverOrderQuoteKey } from "../quoteEip712.mjs";
+
+// A VERSIONED RECEIPT FOR THE XMR DELIVERY. The schema and verifier live here because the taker signs with the
+// SDK's key; the node stores the receipt and owns the nonce/idempotency.
+export {
+  DELIVERY_RECEIPT_VERSION,
+  DELIVERY_RECEIPT_DOMAIN_NAME,
+  DELIVERY_RECEIPT_DOMAIN_VERSION,
+  DELIVERY_RECEIPT_FIELDS,
+  DELIVERY_RECEIPT_TYPE,
+  deliveryReceiptFacts,
+  deliveryReceiptTypedData,
+  deliveryReceiptDigest,
+  signDeliveryReceipt,
+  verifyDeliveryReceipt,
+} from "../deliveryReceipt.mjs";

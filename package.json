@@ -97,6 +97,7 @@
     "check:node-probe": "node tools/check-node-probe.mjs",
     "check:recovery-key": "node tools/check.mjs --only=recovery-key",
     "check:recovery-subkey": "node tools/check-recovery-subkey.mjs",
+    "check:delivery-receipt": "node tools/check-delivery-receipt.mjs",
     "check:monero-keys": "node tools/check.mjs --only=monero-keys",
     "check:recovery-open": "node tools/check-recovery-open.mjs",
     "check:contract-vectors": "node tools/check-contract-vectors.mjs",

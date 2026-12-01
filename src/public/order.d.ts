@@ -177,3 +177,128 @@ export declare function orderQuoteMissingFields(quote: Partial<OrderQuote> | nul
  * verified at all. Null is a refusal for the caller to name, never consent.
  */
 export declare function recoverOrderQuoteKey(quote: OrderQuote): string | null;
+
+/** The verified facts a delivery receipt is built from. `amountAtomic` is decimal text, never a number. */
+export interface DeliveryReceiptFacts {
+  readonly chainId: number | string | bigint;
+  readonly factory: string;
+  readonly escrow: string;
+  readonly orderId: string;
+  readonly txid: string;
+  readonly amountAtomic: string;
+  readonly blockHeight: string | number | bigint;
+  readonly nonce: string | number | bigint;
+}
+
+/** The fields a receipt carries after normalisation: uint values are exact decimal text. */
+export interface DeliveryReceiptMessage {
+  readonly chainId: string;
+  readonly factory: string;
+  readonly escrow: string;
+  readonly orderId: string;
+  readonly txid: string;
+  readonly amountAtomic: string;
+  readonly blockHeight: string;
+  readonly nonce: string;
+}
+
+/** The typed data a taker signs. The domain version and the field set are the receipt version. */
+export interface DeliveryReceiptTypedData {
+  readonly types: {
+    readonly EIP712Domain: readonly { readonly name: string; readonly type: string }[];
+    readonly DeliveryReceipt: readonly { readonly name: string; readonly type: string }[];
+  };
+  readonly primaryType: "DeliveryReceipt";
+  readonly domain: {
+    readonly name: string;
+    readonly version: string;
+    readonly chainId: number;
+    readonly verifyingContract: string;
+  };
+  readonly message: DeliveryReceiptMessage;
+}
+
+/** The public scope a session subkey was derived for; the verifier checks it against the receipt. */
+export interface DeliveryReceiptSessionBinding {
+  readonly chainId: number | string | bigint;
+  readonly factory: string;
+  readonly order: string;
+  readonly role?: string | null;
+}
+
+/** A known order key. A string is just the address; an object may carry the binding to return. */
+export type DeliveryReceiptOrderKey = string | {
+  readonly address: string;
+  readonly binding?: unknown;
+};
+
+/** A known session key and the public scope it was derived for. */
+export interface DeliveryReceiptSessionKey {
+  readonly address: string;
+  readonly binding?: DeliveryReceiptSessionBinding;
+  readonly scope?: DeliveryReceiptSessionBinding;
+}
+
+/** A verified receipt names the recovered signer and, when a known key matched, which kind it is. */
+export interface DeliveryReceiptVerified {
+  readonly ok: true;
+  readonly signer: string;
+  readonly signerKey: "order" | "session" | null;
+  readonly binding: unknown;
+}
+
+/** A named receipt refusal: the caller maps the code to its own wording. */
+export interface DeliveryReceiptRefused {
+  readonly ok: false;
+  readonly error: {
+    readonly code: "delivery-receipt-bad" | "delivery-receipt-field-mismatch"
+      | "delivery-receipt-bad-signature" | "delivery-receipt-signer-mismatch"
+      | "delivery-receipt-session-binding";
+    readonly params: Record<string, unknown>;
+  };
+}
+
+export type DeliveryReceiptVerification = DeliveryReceiptVerified | DeliveryReceiptRefused;
+
+export declare const DELIVERY_RECEIPT_VERSION: number;
+export declare const DELIVERY_RECEIPT_DOMAIN_NAME: string;
+export declare const DELIVERY_RECEIPT_DOMAIN_VERSION: string;
+/** `[name, type]` pairs IN MESSAGE ORDER. A rearrangement moves every receipt digest. */
+export declare const DELIVERY_RECEIPT_FIELDS: readonly (readonly [string, string])[];
+export declare const DELIVERY_RECEIPT_TYPE: string;
+
+/** Normalise and validate the facts; throws `bad-input` with the field name. */
+export declare function deliveryReceiptFacts(facts: DeliveryReceiptFacts): {
+  readonly chainId: number;
+  readonly factory: string;
+  readonly escrow: string;
+  readonly orderId: string;
+  readonly txid: string;
+  readonly amountAtomic: string;
+  readonly blockHeight: string;
+  readonly nonce: string;
+};
+
+/** Build the EIP-712 typed data for a receipt. */
+export declare function deliveryReceiptTypedData(facts: DeliveryReceiptFacts): DeliveryReceiptTypedData;
+
+/** The EIP-712 digest of a facts object or of the builder's typed data. */
+export declare function deliveryReceiptDigest(input: DeliveryReceiptFacts | DeliveryReceiptTypedData): string;
+
+/** Sign a receipt with a taker key; returns r || s || v, 0x-prefixed. */
+export declare function signDeliveryReceipt(request: {
+  readonly typedData: DeliveryReceiptFacts | DeliveryReceiptTypedData;
+  readonly privateKey: string;
+}): string;
+
+/**
+ * Recover and check a receipt. A changed field named by `expected` is refused with that field; a malformed
+ * signature or a high-s signature never returns an address. The caller decides whether the signer is acceptable.
+ */
+export declare function verifyDeliveryReceipt(request: {
+  readonly typedData: DeliveryReceiptFacts | DeliveryReceiptTypedData;
+  readonly signature: string;
+  readonly expected?: DeliveryReceiptFacts | null;
+  readonly orderKey?: DeliveryReceiptOrderKey | null;
+  readonly sessionKey?: DeliveryReceiptSessionKey | null;
+}): DeliveryReceiptVerification;

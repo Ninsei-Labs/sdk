@@ -164,6 +164,18 @@ export const ERROR_CODES = [
   "gas-refused-by-maker",
   "gas-not-arrived",
   "gas-too-little",
+  // THE TAKER'S DELIVERY RECEIPT (EIP-712, version 1). The verifier returns these as values, not exceptions;
+  // each names the part the consumer must repair before the receipt can be accepted:
+  //   delivery-receipt-bad            - malformed receipt, field set or domain;
+  //   delivery-receipt-field-mismatch - a field differs from the facts the verifier was asked to bind;
+  //   delivery-receipt-bad-signature  - malformed or high-s signature;
+  //   delivery-receipt-signer-mismatch - a valid signature from a key the caller did not name;
+  //   delivery-receipt-session-binding - the session key's public scope names another chain, factory or order.
+  "delivery-receipt-bad",
+  "delivery-receipt-field-mismatch",
+  "delivery-receipt-bad-signature",
+  "delivery-receipt-signer-mismatch",
+  "delivery-receipt-session-binding",
   "unknown",
 ];
 
@@ -235,6 +247,11 @@ export const ERROR_META = Object.freeze({
   "gas-refused-by-maker": { retryable: false, side: "provider" },
   "gas-not-arrived": { retryable: true, side: "chain" },
   "gas-too-little": { retryable: false, side: "provider" },
+  "delivery-receipt-bad": { retryable: false, side: "caller" },
+  "delivery-receipt-field-mismatch": { retryable: false, side: "caller" },
+  "delivery-receipt-bad-signature": { retryable: false, side: "caller" },
+  "delivery-receipt-signer-mismatch": { retryable: false, side: "caller" },
+  "delivery-receipt-session-binding": { retryable: false, side: "caller" },
   "unknown": { retryable: false, side: "unknown" },
 });
 
