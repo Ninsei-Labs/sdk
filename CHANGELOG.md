@@ -1,6 +1,7 @@
 ## Unreleased — 2026-12-01
 
 - The Monero scan path decodes transaction keys and RingCT commitments through one strict ed25519 rule: a non-canonical y, negative zero, the identity and points outside the prime-order subgroup are named refusals, never money. The DLEQ verifier shares the subgroup check.
+- The one recovery root can derive purpose-separated subkeys for order, session and authorization use, each bound to chain, factory, order and role; the derived key stays local and a shareable order link carries only the public order identifier.
 
 ## 0.63.0 — 2026-11-29
 

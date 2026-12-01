@@ -52,6 +52,42 @@ export const recoveryKeyCheck = async () => {
 
   const generated = recovery.createRecoveryKey({ createdAt: "2026-10-21" });
   check(generated.mnemonic.split(" ").length === 12, "createRecoveryKey did not make twelve words");
+  {
+    const order = address("bb");
+    const derive = (overrides = {}) => recovery.recoverySubkey({
+      mnemonic: WORDS, purpose: "order", chainId: CHAIN, factory, order, ...overrides,
+    });
+    const orderKey = derive();
+    check(orderKey.purpose === "order" && orderKey.scope.order === order
+      && orderKey.scope.factory === factory && orderKey.scope.role === "taker",
+      "the recovery subkey lost its public scope");
+    check(orderKey.key === "0x93eb9998f27e805175e2bec1ba7bcab3d49b814302f21793092ecd0da4578568",
+      "the recovery order subkey changed");
+    check(derive().key === orderKey.key, "the same root and scope did not reproduce the subkey");
+    check(derive({ purpose: "session" }).key !== orderKey.key, "the session purpose reused the order key");
+    check(derive({ purpose: "authorization" }).key !== orderKey.key
+      && derive({ purpose: "authorization" }).key !== derive({ purpose: "session" }).key,
+      "authorization and session keys are not separated");
+    check(derive({ order: address("bc") }).key !== orderKey.key, "another order reused the subkey");
+    check(derive({ factory: address("ee") }).key !== orderKey.key, "another factory reused the subkey");
+    check(derive({ chainId: 1 }).key !== orderKey.key, "another chain reused the subkey");
+    check(derive({ role: "maker" }).key !== orderKey.key, "another role reused the subkey");
+    check(/^0x[0-9a-f]{64}$/.test(orderKey.key) && !orderKey.key.includes(WORDS.split(" ")[0]),
+      "the subkey is not a 32-byte value or leaked the words");
+    for (const [field, request] of [
+      ["purpose", { purpose: "unknown" }],
+      ["factory", { factory: "not-an-address" }],
+      ["order", { order: "not-an-address" }],
+      ["role", { role: "Not A Role" }],
+      ["chainId", { chainId: 0 }],
+    ]) {
+      let refused = null;
+      try { derive(request); } catch (error) { refused = error; }
+      check(refused && refused.code === "bad-input" && refused.params && refused.params.field === field,
+        `the recovery subkey did not refuse a bad ${field}`);
+    }
+  }
+
   let refused = false;
   try { recovery.importRecoveryKey("abandon abandon abandon"); } catch (error) { refused = error && error.code === "bad-input"; }
   check(refused, "a short mnemonic was not refused");
