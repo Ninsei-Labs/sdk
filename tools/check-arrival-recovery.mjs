@@ -8,6 +8,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ed25519, keccak256 } from "../src/primitives.mjs";
+import { ED25519_TORSION_SUBGROUP } from "@noble/curves/ed25519.js";
 import { readRecovery, verifyArrival, verifyRecovery } from "../src/xmr-arrival.mjs";
 import { createSweep } from "../src/sweep.mjs";
 import { keyImageFromSpendKey } from "../engine/monero/keyImage.js";
@@ -155,6 +156,19 @@ console.log("=== 1b) A SPLIT PAYMENT IS TWO TRANSFERS, NOT ONE REFUSAL ===");
   if (verdict.state === "ready" && amounts.length === 2 && sum === ATOMIC_QUOTE) {
     ok("two transfers that sum to the quote are both returned");
   } else bad("split recovery: " + JSON.stringify(verdict));
+}
+
+console.log("=== 1d) A REFUSED OUTPUT POINT IS UNKNOWN, NOT ABSENT ===");
+{
+  const torsion = ED25519_TORSION_SUBGROUP[1];
+  const mixed = G.add(ed25519.Point.fromHex(torsion)).toHex();
+  const forged = fixture(ATOMIC_QUOTE);
+  forged.vout[0].target.tagged_key.key = mixed;
+  const verdict = await verifyRecovery(request(rpc({ blockTxids: [T2], txs: { [T2]: forged } })));
+  if (verdict.complete === false && verdict.absent !== true && verdict.transfers.length === 0
+    && (verdict.failed || []).some((failure) => failure.code === "xmr-point-invalid" || failure.why === "not-prime-order")) {
+    ok("a refused output point leaves the recovery read unknown");
+  } else bad("refused point recovery: " + JSON.stringify(verdict));
 }
 
 console.log("=== 1c) A WITNESS BELOW THE PRIMARY TOP MAKES THE READ INCOMPLETE ===");

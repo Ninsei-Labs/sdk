@@ -472,6 +472,7 @@ export async function fetchTransactions(daemonUrl, hashes, fetchImpl = globalThi
 // Re-binding inside the loop made every transaction repeat base58 decoding, keccak and an ed25519 multiplication.
 function matchBoundTransaction(tx, boundWatched, { height = null, tipHeight = null, nowSec = null } = {}) {
   const out = [];
+  const transactionRefusals = [];
   // BOTH KEY LISTS ARE PART OF THE TRANSACTION. A subaddress output carries its own key under tag 0x04; using only
   // `txPublicKeyFromExtra` drops exactly those outputs.
   const keys = txKeysFromExtra(tx.extra);
@@ -497,8 +498,10 @@ function matchBoundTransaction(tx, boundWatched, { height = null, tipHeight = nu
       viewSecretHex: bound.viewSecret, spendPubHex: bound.spendPub,
       outputs, ecdhAmounts, ecdhMasks, outPk, rctVersion: Number(rctVersion) || 1,
     });
+    transactionRefusals.push(...r.refusals);
     if (r.outputs.length) out.push({ address: w.address, index: w.index ?? null, outputs: r.outputs, derivation: r.derivation, viewKeyForm: r.viewKeyForm, refusals: r.refusals, unlockTime: Number(tx.unlock_time) || 0, unlock });
   }
+  out.refusals = transactionRefusals;
   return out;
 }
 

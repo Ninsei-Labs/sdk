@@ -252,6 +252,17 @@ async function getBlockTxs(node, hashes, fetchImpl, timeoutMs, options = {}) {
 // amount did not match its Pedersen commitment is NOT money: it contributes zero, and the caller names it.
 const sumOutputs = (hit) => hit.outputs.reduce((n, o) => n + (o.amountVerified ? (o.amountAtomic || 0n) : 0n), 0n);
 
+// A REFUSED POINT IS NOT AN EMPTY ADDRESS. The scanner keeps the named refusals on the result even when no output
+// matched; the arrival/recovery readers must turn that into unknown, not into absence or zero.
+const pointRefusalOf = (hit) => (Array.isArray(hit && hit.refusals) && hit.refusals.length ? hit.refusals[0] : null);
+const pointFailure = (node, refusal, height = null) => ({
+  url: node.url, operator: node.operator,
+  code: (refusal && refusal.code) || "xmr-point-invalid",
+  why: (refusal && refusal.reason) || (refusal && refusal.field) || "point-refused",
+  field: (refusal && refusal.field) || null,
+  height,
+});
+
 // `Number(null)` IS 0. A missing confirmation count is not a mined transfer with zero confirmations; it is a
 // missing field, so the block position supplies the fallback. This is used by every read that turns a daemon
 // wrapper into a transfer.
@@ -301,6 +312,9 @@ async function locate(node, { expectedAtomic, address, viewSecret, spendPub, fro
       const hit = engine.xmrScan.matchTransaction(tx, [{ address, viewSecret, spendPub }], {
         height: h, tipHeight: Math.max(0, to), nowSec,
       });
+      const refused = pointRefusalOf(hit);
+      if (refused) throw new SdkError("xmr-no-nodes", { node: node.url, why: "point-refused",
+        field: refused.field || null, reason: refused.reason || null, height: h });
       // LOCATE FINDS AN OUTPUT, NOT AN AMOUNT. The amount can be forged or unbacked; the verification step below
       // refuses it. Requiring a positive verified sum here made two nodes that agreed on a forged amount look like
       // "no transaction at all".
@@ -342,6 +356,9 @@ async function findPoolTransfer(node, { expectedAtomic, watched, tip, nowSec, fe
     // `height: null` is right here: the transaction has no block yet. The tip still decides whether its unlock
     // time has matured, exactly as the block walk does.
     const hit = engine.xmrScan.matchTransaction(tx, [watched], { height: null, tipHeight: Math.max(0, tip), nowSec });
+    const refused = pointRefusalOf(hit);
+    if (refused) throw new SdkError("xmr-no-nodes", { node: node.url, why: "point-refused",
+      field: refused.field || null, reason: refused.reason || null, height: null });
     if (!hit.length) continue;
     // AN UNVERIFIED AMOUNT IS NOT SHOWN AS A POOL PAYMENT. The same Pedersen check that guards `locate` must pass
     // before the report names an amount; otherwise a node could invent one without a key.
@@ -419,6 +436,7 @@ export async function verifyArrivalLegacy(request) {
 
   // 2. LOCATE: from the birth height, by whole blocks. The first reachable node does the walk.
   let located = null;
+  let pointRefused = false;
   const completedOperators = new Set();
   const staleWitnesses = [];
   for (const { node, info } of live) {
@@ -435,6 +453,7 @@ export async function verifyArrivalLegacy(request) {
       if (!located) completedOperators.add(node.operator);
     } catch (error) {
       failed.push(failureOf(error, node));
+      if (error && error.params && error.params.why === "point-refused") pointRefused = true;
       located = null;
     }
     if (located) break;
@@ -456,6 +475,7 @@ export async function verifyArrivalLegacy(request) {
         if (hit) { poolHit = hit; break; }
       } catch (error) {
         poolFailed.push({ ...failureOf(error, node), why: "pool-read" });
+        if (error && error.params && error.params.why === "point-refused") pointRefused = true;
       }
     }
     if (poolHit) {
@@ -473,6 +493,12 @@ export async function verifyArrivalLegacy(request) {
     }
     failed.push(...poolFailed);
     failed.push(...staleWitnesses);
+    // A REFUSED POINT IS UNKNOWN, NOT ABSENT. The malformed output could belong to this address; an absence would
+    // let the buyer take the ETH back from a payment the scanner could not read.
+    if (pointRefused) {
+      return { seen: false, state: "pending", absent: false, txid: txidHint, tip,
+        completedOperators: [], checked: live.map((l) => ({ url: l.node.url, operator: l.node.operator, height: l.info.height, synchronized: l.info.synced })), failed };
+    }
     // ABSENCE IS A CLAIM ABOUT MONEY, SO IT NEEDS TWO OPERATORS. One node can withhold a transaction and make
     // this walk look empty; a refund signed on that answer would take the depositor's ETH from a maker who paid.
     // ONLY A NODE WHOSE POOL WAS ALSO READ COUNTS. A completed block walk with a failed pool read is unknown
@@ -520,6 +546,14 @@ export async function verifyArrivalLegacy(request) {
       tipHeight: Math.max(0, info.height - 1),
       nowSec,
     });
+    const refused = pointRefusalOf(hit);
+    if (refused) {
+      record.state = "point-refused";
+      record.failure = pointFailure(node, refused, located.height);
+      failed.push(record.failure);
+      seen.push(record);
+      continue;
+    }
     if (!hit.length) { record.state = "no-output"; seen.push(record); continue; }
     record.state = "ok";
     record.amountAtomic = sumOutputs(hit[0]);
@@ -839,6 +873,9 @@ async function scanRecoveryPoolState(node, { watched, tracked, tip, nowSec, fetc
     }
     spends.push(...spendsOfTx(tx, tracked, node, { height: null, blockHash: null, pool: true }));
     const hit = engine.xmrScan.matchTransaction(tx, [watched], { height: null, tipHeight: Math.max(0, tip), nowSec });
+    const refused = pointRefusalOf(hit);
+    if (refused) throw new SdkError("xmr-no-nodes", { node: node.url, why: "point-refused",
+      field: refused.field || null, reason: refused.reason || null, height: null });
     if (!hit.length) continue;
     transfers.push(recoveryObservation(tx, hit, node, { height: null, blockHash: null, confirmations: 0, pool: true }));
   }
@@ -1288,6 +1325,13 @@ export async function readRecovery(request) {
         }
         addSpends(spendMap, spendsOfTx(tx, tracked, node, { height, blockHash: block.hash }));
         const hit = engine.xmrScan.matchTransaction(tx, [watched], { height, tipHeight: tipTop, nowSec: request.nowSec });
+        const refused = pointRefusalOf(hit);
+        if (refused) {
+          return { transfers, tip: info.height, fromHeight, toHeight, minConfirmations, ...UNKNOWN_TOTALS, complete: false, through,
+            target, spends: [...spendMap.values()],
+            checkpoint: through ? checkpointRecord({ ...identity, through, transfers, spends: [...spendMap.values()] }) : null,
+            blocked: false, failed: [pointFailure(node, refused, height)] };
+        }
         if (!hit.length) continue;
         const confirmations = confirmationsOf(tx, height, tipTop);
         transfers.push(recoveryObservation(tx, hit, node, { height, blockHash: block.hash, confirmations }));
@@ -1538,6 +1582,7 @@ export async function readRecoveryWitness(request) {
     let previousHash = null;
     let blocksVerified = 0;
     const roots = [];
+    let servedAhead = false;
     const priorThrough = startRecord ? startRecord.through : null;
     const emit = () => {
       try {
@@ -1556,6 +1601,7 @@ export async function readRecoveryWitness(request) {
         try {
           slice = await readWitnessSlice(node, window, { network, fetchImpl, timeoutMs, tipHeight: targetTop });
           sliceTxs = await readSliceTransactions(node, slice, { fetchImpl, timeoutMs });
+          if (slice.to > targetTop) servedAhead = true;
           if (slice.checkpoint) roots.push({ slice: window, root: slice.checkpoint.root });
         } catch (error) {
           sliceError = error;
@@ -1609,6 +1655,13 @@ export async function readRecoveryWitness(request) {
         for (const tx of txs) {
           addSpends(spendMap, spendsOfTx(tx, tracked, node, { height, blockHash: block.hash }));
           const hit = engine.xmrScan.matchTransaction(tx, [watched], { height, tipHeight: observedTip, nowSec: request.nowSec });
+          const refused = pointRefusalOf(hit);
+          if (refused) {
+            return { transfers, tip: info.height, fromHeight, toHeight, ...UNKNOWN_TOTALS, complete: false, through,
+              spends: [...spendMap.values()], roots,
+              checkpoint: through ? checkpointRecord({ ...identity, through, transfers, spends: [...spendMap.values()], kind: "witness" }) : null,
+              blocked: false, failed: [pointFailure(node, refused, height)] };
+          }
           if (!hit.length || height < fromHeight) continue;
           const confirmations = confirmationsOf(tx, height, observedTip);
           transfers.push(recoveryObservation(tx, hit, node, { height, blockHash: block.hash, confirmations }));
@@ -1625,11 +1678,11 @@ export async function readRecoveryWitness(request) {
     }
     spends = [...spendMap.values()];
     refreshTransferState(transfers, { tipHeight: observedTip, nowSec: request.nowSec ?? Math.floor(Date.now() / 1000) });
-    return { transfers, tip: info.height, fromHeight, toHeight, complete: true, through, spends, roots,
+    return { transfers, tip: info.height, fromHeight, toHeight, complete: !servedAhead, through, spends, roots,
       ...recoveryTotals(transfers, tracked, spends),
       availableAtomic: availableAtomicOf(transfers, tracked, spends, minConfirmations),
       checkpoint: through ? checkpointRecord({ ...identity, through, transfers, spends, kind: "witness" }) : null,
-      blocked: false, failed: [] };
+      blocked: false, failed: servedAhead ? [{ url: node.url, operator: node.operator, code: "stale", why: "witness-ahead", height: targetTop }] : [] };
   };
   for (;;) {
     try {
