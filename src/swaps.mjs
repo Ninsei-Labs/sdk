@@ -40,7 +40,7 @@ import {
 } from "./recovery-key.mjs";
 // THE XMR ARRIVAL CHECK ON TWO NODES - IN THE CORE, from the same mirrored rule and block parser.
 import * as xmrArrival from "./xmr-arrival.mjs";
-import { actionDecision } from "./action-decision.mjs";
+import { actionDecision, ACTION_DECISION_DEFAULTS } from "./action-decision.mjs";
 // THE MAKER'S DECLINE: the escrow's `Declined` event is the decision. The node's `declined` +
 // `compliance` status is an observation on the wire, not a second source this file trusts; the detectors and the
 // neutral vocabulary live in one module, so this file names the state instead of re-reading either.
@@ -2251,7 +2251,7 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
       // escrow's ready mark and both deadlines for EVERY sender, not once for the whole list: a slot can cross a
       // boundary while the previous sender is being polled.
       const CLAIM_MARGIN_SEC = 120;
-      const SELLER_CLAIM_SEC = 60;
+      const SELLER_CLAIM_SEC = ACTION_DECISION_DEFAULTS.claimMarginSec;
       const windowOf = async () => {
         let nowSec;
         try { nowSec = await chainNowSec(); }
@@ -2557,7 +2557,7 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
             // as a claim-window state instead of returning `ready` and letting the host promise a claim.
             const t1 = deadlines ? Number(deadlines.t1) : null;
             const at = nowSec();
-            if (Number.isSafeInteger(t1) && at !== null && at + 60 >= t1) {
+            if (Number.isSafeInteger(t1) && at !== null && at + ACTION_DECISION_DEFAULTS.claimMarginSec >= t1) {
               return { escrow, state: "claim-window-closed", funded: true, claimed: false, refunded: false,
                 ready: true, claimOpen: false, balanceWei: String(lastStatus.balance), waitedMs: Date.now() - started,
                 t1, secondsLeft: 0 };
@@ -2575,7 +2575,7 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
           const at = nowSec();
           if (Number.isSafeInteger(readyBy) && Number.isSafeInteger(t1) && at !== null && at >= readyBy) {
             const secondsLeft = Math.max(0, t1 - at);
-            if (at + 60 >= t1) {
+            if (at + ACTION_DECISION_DEFAULTS.claimMarginSec >= t1) {
               return { escrow, state: "claim-window-closed", funded: true, claimed: false, refunded: false,
                 ready: false, claimOpen: false, balanceWei: String(lastStatus.balance), waitedMs: Date.now() - started,
                 t1, secondsLeft };
