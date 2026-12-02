@@ -1379,29 +1379,50 @@ export async function readRecovery(request) {
  * the production recovery read and the shadow so both apply the same rule.
  */
 function signedRootVerdict(entries) {
-  const rootsBySlice = new Map();
-  const operators = new Set();
-  const disagreements = [];
-  let sameOperatorConflict = false;
+  const namesByKey = new Map();
+  const aliasNames = new Set();
+  const rows = [];
   for (const { operator, roots } of entries) {
     if (!Array.isArray(roots) || !roots.length) continue;
-    operators.add(operator);
+    const name = String(operator || "").toLowerCase();
     for (const item of roots) {
       if (!item || item.slice === undefined || item.root === undefined) continue;
-      if (!rootsBySlice.has(item.slice)) rootsBySlice.set(item.slice, new Map());
-      const byOperator = rootsBySlice.get(item.slice);
-      if (byOperator.has(operator) && byOperator.get(operator) !== item.root) {
-        sameOperatorConflict = true;
-        disagreements.push({ operators: [operator], field: "sliceRoot", against: "same-operator", slice: item.slice });
-      }
-      byOperator.set(operator, item.root);
+      // A ROOT WITHOUT A PINNED KEY IS NOT A SIGNED ROOT. The checkpoint verifier puts the pinned key on the
+      // verified root; an unsigned daemon answer cannot join a signed quorum.
+      const key = String(item.operatorKey || "").replace(/^0x/, "").toLowerCase();
+      if (!/^[0-9a-f]{64}$/.test(key)) continue;
+      if (!namesByKey.has(key)) namesByKey.set(key, []);
+      if (!namesByKey.get(key).includes(name)) namesByKey.get(key).push(name);
+      rows.push({ name, key, slice: item.slice, root: item.root });
     }
+  }
+  // TWO NAMES THAT CARRY ONE KEY ARE ONE SIGNER. The key is the identity the signature proves; an operator name
+  // alone is only a label. A name that carries two keys is still one operator, and a contradictory root under
+  // that name poisons the verdict.
+  for (const names of namesByKey.values()) {
+    for (let i = 1; i < names.length; i += 1) aliasNames.add(names[i]);
+  }
+  const canonicalName = (row) => namesByKey.get(row.key)[0] || row.name;
+  const signers = new Set();
+  const rootsBySlice = new Map();
+  const disagreements = [];
+  let sameOperatorConflict = false;
+  for (const row of rows) {
+    const signer = canonicalName(row);
+    if (!aliasNames.has(row.name) || signer === row.name) signers.add(signer);
+    if (!rootsBySlice.has(row.slice)) rootsBySlice.set(row.slice, new Map());
+    const bySigner = rootsBySlice.get(row.slice);
+    if (bySigner.has(signer) && bySigner.get(signer) !== row.root) {
+      sameOperatorConflict = true;
+      disagreements.push({ operators: [signer], field: "sliceRoot", against: "same-operator", slice: row.slice });
+    }
+    bySigner.set(signer, row.root);
   }
   let commonRoots = 0;
   let rootsAgree = !sameOperatorConflict;
-  for (const [slice, byOperator] of rootsBySlice) {
-    if (byOperator.size < 2) continue;
-    const pairs = [...byOperator.entries()];
+  for (const [slice, bySigner] of rootsBySlice) {
+    if (bySigner.size < 2) continue;
+    const pairs = [...bySigner.entries()];
     commonRoots += 1;
     for (let i = 1; i < pairs.length; i += 1) {
       if (pairs[0][1] !== pairs[i][1]) {
@@ -1410,11 +1431,12 @@ function signedRootVerdict(entries) {
       }
     }
   }
-  return { operators: [...operators], commonRoots, rootsAgree, disagreements };
+  return { operators: [...signers], commonRoots, rootsBySlice: rootsBySlice.size, rootsAgree, disagreements };
 }
 
 const signedRootQuorum = (verdict, pinned) => pinned !== true
-  || (verdict.operators.length >= 2 && verdict.rootsAgree && verdict.commonRoots > 0);
+  || (verdict.operators.length >= 2 && verdict.rootsAgree
+    && verdict.rootsBySlice > 0 && verdict.commonRoots === verdict.rootsBySlice);
 
 /**
  * THE WITNESS READ ON A PLAIN MONEROD.
@@ -1556,7 +1578,7 @@ export async function readRecoveryWitness(request) {
         try {
           slice = await readWitnessSlice(node, window, { network, fetchImpl, timeoutMs, tipHeight: targetTop });
           sliceTxs = await readSliceTransactions(node, slice, { fetchImpl, timeoutMs });
-          if (slice.checkpoint) roots.push({ slice: window, root: slice.checkpoint.root });
+          if (slice.checkpoint) roots.push({ slice: window, root: slice.checkpoint.root, operatorKey: slice.checkpoint.operatorKey });
         } catch (error) {
           sliceError = error;
         }
@@ -2041,7 +2063,7 @@ export async function verifyRecovery(request) {
     requiredOperators,
     complete: completeVerdict,
     completedOperators: [...completedOperators],
-    checkpoints: { operators: signedRoots.operators, commonRoots: signedRoots.commonRoots, rootsAgree: signedRoots.rootsAgree,
+    checkpoints: { operators: signedRoots.operators, slices: signedRoots.rootsBySlice, commonRoots: signedRoots.commonRoots, rootsAgree: signedRoots.rootsAgree,
       signedQuorum, disagreements: signedRoots.disagreements },
     spends,
     spendsDisagreements,
@@ -2137,7 +2159,7 @@ async function locateInSlices(node, { expectedAtomic, address, viewSecret, spend
     }
     // A CHECKPOINT NAMES THE FIXED WINDOW. Only a pinned, verified checkpoint contributes a root for the
     // cross-operator comparison.
-    if (slice.checkpoint) roots.push({ slice: index, root: slice.checkpoint.root });
+    if (slice.checkpoint) roots.push({ slice: index, root: slice.checkpoint.root, operatorKey: slice.checkpoint.operatorKey });
     // THE HIGHEST BLOCK THE WITNESS ACTUALLY SERVED. A newer tip can arrive inside the last slice; the caller
     // uses this to raise the common target, so a walk that stopped at 115 cannot complete a target of 116.
     servedTop = servedTop === null ? slice.to : Math.max(servedTop, slice.to);
