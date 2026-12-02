@@ -3,6 +3,7 @@
 // The seller holds XMR and no ETH. The client passes the relay's own sender first, then other listed makers; the SDK
 // tries them one at a time, reads the escrow during each slot and only reports a claim when the escrow says claimed.
 // A refusal moves on at once, a txid is not success, and an exhausted list tells the seller to claim before t1.
+import { pathToFileURL } from "node:url";
 import { createRecoveryKey, takerHalvesV2 } from "../src/recovery-key.mjs";
 import { buildOwnSideFromHalves, jointAddress } from "../src/order.mjs";
 import { primitives, keccak256, secp256k1 } from "../src/primitives.mjs";
@@ -228,7 +229,7 @@ export const relayClaimCheck = async () => {
       chainId: async () => order.chainId,
       address: async () => order.claimer,
       driver: () => ({ request: async ({ method }) => {
-        if (method === "eth_getBlockByNumber") return { timestamp: atSec };
+        if (method === "eth_getBlockByNumber") return { number: "0x1", timestamp: "0x" + Math.floor(atSec).toString(16), hash: "0x" + "12".repeat(32) };
         throw new Error("unexpected provider method " + method);
       } }),
       send: async (tx) => { signatures.push(tx); return "0x" + "ee".repeat(32); },
@@ -685,7 +686,7 @@ export const relayClaimCheck = async () => {
     resetAttempts();
     const signatures = [];
     const clock = { request: async ({ method }) => {
-      if (method === "eth_getBlockByNumber") return { timestamp: order.readyBy - 100 };
+      if (method === "eth_getBlockByNumber") return { number: "0x1", timestamp: "0x" + Math.floor(order.readyBy - 100).toString(16), hash: "0x" + "11".repeat(32) };
       throw new Error("unexpected provider method " + method);
     } };
     const wallet = {
@@ -1345,3 +1346,8 @@ export const relayClaimCheck = async () => {
   notes.push("the relay origin and the instance fetch rules are unchanged; sellClaim remains the own-wallet path");
   return { note: "the ordered relay claim reads the escrow and names the sender that landed it", problems, notes };
 };
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  console.error("Run this check through node tools/check.mjs --only=" + (import.meta.url.includes("action-state") ? "action-state" : "relay-claim") + "; standalone execution is a no-op.");
+  process.exit(2);
+}
