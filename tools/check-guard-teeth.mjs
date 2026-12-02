@@ -194,7 +194,7 @@ const cases = [
   {
     check: "action-state", source: "src/swap-flow.mjs",
     name: "the claim's dry run carries the half again",
-    from: "await assertHalfMatchesCommit(escrow, halfClaimer, \"commitHalfClaimer\", \"claim\", deps);",
+    from: "await assertHalfMatchesCommit(escrow, halfClaimer, \"commitHalfClaimer\", \"claim\", sameCut);",
     to: "await simulateAction(escrow, encodeClaim(halfClaimer), \"claim\", deps);",
     wants: "read call(s) carried the half",
   },
