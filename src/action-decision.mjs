@@ -91,6 +91,10 @@ function arrivalKindOf(arrival, arrivalError, requiredOperators) {
   if (state === "pool") return "pool";
   if (state === "one-node") return "one";
   if (state === "confirming" || state === "pending") {
+    // A PAYMENT SEEN BY ONE OPERATOR IS NOT A CONFIRMING PAYMENT. The amount is real only after the required
+    // operator quorum agrees; otherwise the protective refund window must stay open.
+    const payment = paymentEvidence(arrival);
+    if (payment && payment.operators < requiredOperators) return "unknown";
     const amount = String(arrival.amountAtomic ?? "");
     if (arrival.txid && amount && amount !== "0") {
       if (arrival.amountComparison === "short") return "short";
