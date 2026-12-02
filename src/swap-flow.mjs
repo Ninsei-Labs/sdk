@@ -566,6 +566,34 @@ async function readActionWindow(escrow, what, deps) {
   return { marked, deadlines, at };
 }
 
+// ONE CUT FOR THE DECISION AND THE SIGNATURE. `orderRead` fixes the height, reads status, ready and both deadlines
+// there, then proves the block did not change. A caller that provides a block seam gets that cut; a direct caller
+// without one keeps the older split reads for compatibility, but the actions facade always brings the seam.
+async function readActionCut(escrow, what, deps) {
+  const blockReader = deps.block || deps.evmBlock;
+  if (typeof blockReader !== "function") {
+    const status = await assertOrderOpen(escrow, what, deps);
+    const window = await readActionWindow(escrow, what, deps);
+    return { status, window, blockTag: deps.blockTag || "latest", block: null };
+  }
+  let cut;
+  try {
+    cut = await orderRead(escrow, { call: deps.call, block: blockReader, blockTag: deps.blockTag });
+  } catch (error) {
+    if (error instanceof SdkError) throw error;
+    throw new SdkError("contract-reverted", { step: what, why: "escrow-unread" });
+  }
+  if (!cut.status.isFunded || cut.status.isClaimed || cut.status.isRefunded) {
+    throw new SdkError("contract-reverted", { step: what, why: "closed" });
+  }
+  return {
+    status: cut.status,
+    window: { marked: cut.ready, deadlines: { readyBy: cut.readyBy, t1: cut.t1 }, at: cut.block.timestamp },
+    blockTag: "0x" + cut.block.number.toString(16),
+    block: cut.block,
+  };
+}
+
 async function deviceTimeOf(deps, what) {
   let raw = Math.floor(Date.now() / 1000);
   try {
@@ -579,7 +607,7 @@ async function deviceTimeOf(deps, what) {
 
 // THE ONE DECISION, ON THE ONE CHAIN READ. Every signing path uses this helper; no path keeps a private margin or
 // a second claim rule.
-async function decisionAt({ side, status, window, arrival, deps, what, requiredOperators = undefined, refundLeadSec = null }) {
+async function decisionAt({ side, status, window, arrival, deps, what, requiredOperators = undefined, refundLeadSec = null, margins = null }) {
   const deviceTimeSec = await deviceTimeOf(deps, what);
   try {
     return actionDecision({
@@ -595,8 +623,10 @@ async function decisionAt({ side, status, window, arrival, deps, what, requiredO
       deviceTimeSec,
       requiredOperators,
       ...(refundLeadSec === null || refundLeadSec === undefined ? {} : { refundLeadSec }),
+      ...(margins && typeof margins === "object" ? margins : {}),
     });
   } catch (error) {
+    if (error instanceof SdkError) throw error;
     throw new SdkError("contract-reverted", { step: what, why: "decision-unread" });
   }
 }
@@ -681,29 +711,30 @@ async function assertHalfMatchesCommit(escrow, half, slot, what, deps) {
 // commitHalfClaimer and commitHalfLocker (:74-75), and claim compares the half against the first (:217).
 // In production this is the second half of the Monero spend key, so claiming and revealing the half are one
 // action: the half is published by whoever claims, and it is also obtained by the other side (HalfRevealed,:222).
-export async function claimOrder({ escrow, halfClaimer, expect, arrival = null, onStep, deps = {} }) {
+export async function claimOrder({ escrow, halfClaimer, expect, arrival = null, onStep, deps = {}, margins = null }) {
   if (!escrow) throw new SdkError("bad-input", { field: "escrow" });
   if (!halfClaimer) throw new SdkError("bad-input", { field: "halfClaimer" });
   // STATE, TIME, SLOTS AND THE HALF BEFORE SIGNING: a claim reveals the half, and it must be revealed in the VERY
   // order whose commitments we know, while that order is open. The contract's ready rule is TIME-DEPENDENT: before
   // `readyBy` it requires the mark, after `readyBy` it allows a claim without it. Both are checked from the
   // chain's own timestamp when the actions facade brings one.
-  const status = await assertOrderOpen(escrow, "claim", deps);
-  const window = await readActionWindow(escrow, "claim", deps);
+  const cut = await readActionCut(escrow, "claim", deps);
+  const { status, window } = cut;
   // ONE DECISION, INCLUDING THE UNMARKED SALE. After readyBy the contract allows a claim without the mark, but the
   // SDK must not let that become a claim without proof that the exact XMR arrived. A marked order needs no arrival
   // read; an unmarked one needs the exact verdict and is refused when the read is missing or unfinished.
-  const decision = await decisionAt({ side: "sale", status, window, arrival, deps, what: "claim" });
+  const decision = await decisionAt({ side: "sale", status, window, arrival, deps, what: "claim", margins });
   if (decision.action !== "claim") {
     const why = decision.reason === "escrow-stale" ? "escrow-stale"
       : decision.reason !== "bad-deadlines" && !window.marked && window.at < Number(window.deadlines.readyBy)
         ? "not-ready" : decisionReason(decision, "claim");
     throw new SdkError("contract-reverted", { step: "claim", why });
   }
-  await assertOrderSlots(escrow, expect, "claim", deps);
+  const sameCut = { ...deps, blockTag: cut.blockTag };
+  await assertOrderSlots(escrow, expect, "claim", sameCut);
   // THE HALF IS CHECKED HERE, NOT BY A DRY RUN: the escrow's own comparison, computed locally and read against
   // the order. No call carries the half until the send.
-  await assertHalfMatchesCommit(escrow, halfClaimer, "commitHalfClaimer", "claim", deps);
+  await assertHalfMatchesCommit(escrow, halfClaimer, "commitHalfClaimer", "claim", sameCut);
   onStep?.("confirm-claim");
   // THE CLAIM GAS LIMIT COMES FROM THE SHARED MODULE, NOT A LITERAL HERE: the node lays exactly
   // this limit into the gas gift. It is set explicitly and with a margin: claim has the same trap as order
@@ -751,14 +782,13 @@ async function simulateRefundWithoutHalf(escrow, deps) {
 // depositor's half - the depositor itself or whoever it gave it to. The contract does not check the sender
 // (:228-231), but the freedom to call is not the freedom to sign: the right to run the transaction is given by
 // the half itself.
-export async function refundOrder({ escrow, halfLocker, onStep, expect = null, arrival = null, refundLeadSec = null, requiredOperators = undefined, deps = {} }) {
+export async function refundOrder({ escrow, halfLocker, onStep, expect = null, arrival = null, refundLeadSec = null, requiredOperators = undefined, deps = {}, margins = null }) {
   if (!escrow) throw new SdkError("bad-input", { field: "escrow" });
   if (!halfLocker) throw new SdkError("bad-input", { field: "halfLocker" });
   // A CLOSED ORDER IS NOT A REFUND. The state, the clock and the arrival are read before the half is signed; the
   // early window and the late t1 boundary belong to the one action decision, not to a private rule here.
-  const status = await assertOrderOpen(escrow, "refund", deps);
-  const window = await readActionWindow(escrow, "refund", deps);
-  const decision = await decisionAt({ side: "buy", status, window, arrival, deps, what: "refund", refundLeadSec, requiredOperators });
+  const cut = await readActionCut(escrow, "refund", deps);
+  const decision = await decisionAt({ side: "buy", status: cut.status, window: cut.window, arrival, deps, what: "refund", refundLeadSec, requiredOperators, margins });
   if (decision.action !== "refund") {
     throw new SdkError("contract-reverted", { step: "refund", why: decisionReason(decision, "refund") });
   }
@@ -766,10 +796,11 @@ export async function refundOrder({ escrow, halfLocker, onStep, expect = null, a
   // irreversible as a claim, and signing it under an order whose commitments we have not checked is forbidden
   // for the same reason. Expectations are optional for compatibility with previous calls (the page calls without
   // them); the core always passes them.
-  if (expect) await assertOrderSlots(escrow, expect, "refund", deps);
+  const sameCut = { ...deps, blockTag: cut.blockTag };
+  if (expect) await assertOrderSlots(escrow, expect, "refund", sameCut);
   // THE SAME LOCAL CHECK ON THE DEPOSITOR'S HALF. A refund reveals it exactly as a claim reveals the claimer's,
   // so it is compared with the escrow's `commitHalfLocker` before the signature and never sent to a dry run.
-  await assertHalfMatchesCommit(escrow, halfLocker, "commitHalfLocker", "refund", deps);
+  await assertHalfMatchesCommit(escrow, halfLocker, "commitHalfLocker", "refund", sameCut);
   await simulateRefundWithoutHalf(escrow, deps);
   onStep?.("confirm-refund");
   const hash = await (deps.send || sendTransaction)({ to: escrow, data: encodeRefund(halfLocker), gas: 250_000n });
@@ -780,20 +811,19 @@ export async function refundOrder({ escrow, halfLocker, onStep, expect = null, a
 // refuses a refund; after `readyBy` a claim is allowed even without it, while a refund opens only at `t1`
 // (the mark itself can no longer be set). The party that deposited the ETH sets it, and only after it has itself
 // seen the XMR lock. THE MARK WINDOW IS LIMITED: only on a funded order, only before readyBy and only once.
-export async function markReadyOrder({ escrow, expect, onStep, arrival = null, deps = {} }) {
+export async function markReadyOrder({ escrow, expect, onStep, arrival = null, deps = {}, margins = null }) {
   if (!escrow) throw new SdkError("bad-input", { field: "escrow" });
   // A MARK ON A CLOSED OR ALREADY MARKED ORDER IS REFUSED. Then the slot check: ready() grants the claimer
   // settlement at its own address, and the grant is given to the VERY order whose points and commitments we have
   // checked. A mark on a foreign order is a signature under what we did not assemble.
-  const status = await assertOrderOpen(escrow, "mark-ready", deps);
-  const window = await readActionWindow(escrow, "mark-ready", deps);
+  const cut = await readActionCut(escrow, "mark-ready", deps);
   // THE WATCH'S ARRIVAL IS PART OF THE DECISION, NOT A SECOND OPINION. An unread, short or unknown payment is not
   // a mark; the same pure rule that answers the card answers this signing path.
-  const decision = await decisionAt({ side: "buy", status, window, arrival, deps, what: "mark-ready" });
+  const decision = await decisionAt({ side: "buy", status: cut.status, window: cut.window, arrival, deps, what: "mark-ready", margins });
   if (decision.action !== "markReady") {
     throw new SdkError("contract-reverted", { step: "mark-ready", why: decisionReason(decision, "mark-ready") });
   }
-  await assertOrderSlots(escrow, expect, "mark-ready", deps);
+  await assertOrderSlots(escrow, expect, "mark-ready", { ...deps, blockTag: cut.blockTag });
   await simulateAction(escrow, encodeMarkReady(), "mark-ready", deps);
   onStep?.("confirm-mark-ready");
   const hash = await (deps.send || sendTransaction)({ to: escrow, data: encodeMarkReady(), gas: 120_000n });
