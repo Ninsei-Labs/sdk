@@ -812,8 +812,6 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
     if (Number(deadlines.readyBy) !== Number(expect.readyBy) || Number(deadlines.t1) !== Number(expect.t1)) {
       throw new SdkError("quote-refused", { step: "send-xmr", why: "terms-mismatch" });
     }
-    // Leave time for the XMR to be sent and confirmed before the maker's ready mark closes. The node's signed
-    // window wins; `limits.sellReadyLeadSec` and the confirmation estimate are fallbacks for an offer without one.
     // THE NODE'S LEAD WINS. The quote carries the window the maker signed; a local confirmation estimate is only
     // the fallback for a record that predates it.
     const confirmations = Math.max(1, Number(limitOf("xmrConfirmations", 10)));
