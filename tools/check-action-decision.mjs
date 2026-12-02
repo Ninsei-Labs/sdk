@@ -234,6 +234,9 @@ console.log("=== 12) A POOL-ONLY OR ONE-OPERATOR READ IS NEVER CALLED ARRIVED ==
     arrival: paid(pending(), { operators: ["one"] }), deviceTimeSec: at });
   equal(oneOperatorConfirming.action, "refund", "one operator's confirming amount does not close the refund offer");
   equal(oneOperatorConfirming.reason, "refund-window", "the one-operator read stays an unknown refund");
+  const oneOperatorNoOutputs = decide({ escrow: escrow({ block: { ...escrow().block, timestamp: at } }),
+    arrival: { ...pending(), operators: ["one"] }, deviceTimeSec: at });
+  equal(oneOperatorNoOutputs.action, "refund", "a one-operator txid without outputs does not close the refund offer");
   const sale = decide({ side: "sale", escrow: escrow({ block: { ...escrow().block, timestamp: READY_BY + 10 } }), arrival: oneNode(), deviceTimeSec: READY_BY + 10 });
   equal(sale.action, "unknown", "a one-operator sale cannot claim");
 }
