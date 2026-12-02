@@ -234,6 +234,21 @@ try {
   check(seenBlocks.length > 0 && seenBlocks.every((block) => block === "0x7b"),
     "status, deadlines and slots were read at one block");
 }
+// THE NODE'S LEAD, NOT THE LOCAL 1200 s. A quote that advertises 2400..3000 s leaves 1800 s; 1500 s left is
+// already inside the node's lead and must not produce send-xmr.
+{
+  const nodeWindow = { side: "bid", readyMinSeconds: 2_400, readyMaxSeconds: 3_000 };
+  const windowed = createSwaps({ config: {}, call: gateRead(1), now: () => (order.readyBy - 1_500) * 1000 });
+  try {
+    await windowed.startSell({ offer: { ...gateOffer, escrow: "0x" + "f9".repeat(20),
+      quote: { ...gateOffer.quote, id: "oq_gate_node_lead" }, readyWindow: nodeWindow, jointAddress: jointText },
+      recoveryKey: mnemonic, onRecoveryKey: accept });
+    check(false, "a 1500 s window passed under the node's 1800 s lead");
+  } catch (error) {
+    check(error && error.code === "quote-refused" && error.params && error.params.why === "deadline-too-close",
+      "the node's lead closes the sale send window");
+  }
+}
 // A MARKED ORDER HAS NOTHING TO SEND, and a device clock ahead of the chain narrows the same send window.
 {
   const marked = createSwaps({ config: {}, call: gateRead(1, { [encodeRead("ready")]: word(1) }) });
