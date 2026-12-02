@@ -2205,6 +2205,9 @@ async function locateInSlices(node, { expectedAtomic, address, viewSecret, spend
         const hit = engine.xmrScan.matchTransaction(tx, [{ address, viewSecret, spendPub }], {
           height: block.height, tipHeight: Math.max(0, toHeight), nowSec,
         });
+        const refused = pointRefusalOf(hit[0]);
+        if (refused) throw new SdkError("xmr-no-nodes", { node: node.url, why: "point-refused",
+          field: refused.field || null, reason: refused.reason || null, height: block.height });
         if (!hit.length) continue;
         const amountAtomic = sumOutputs(hit[0]);
         const amountVerified = hit[0].outputs.every((o) => o.amountVerified === true);
