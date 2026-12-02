@@ -25,8 +25,8 @@ const fake = ({ state = status(1, 0, 0), ready = 1, now = 1300, readyBy = 2000, 
   deviceNow = now, refundRevert = "0x0911bd1c", refundNoRevert = false, refundNested = false } = {}) => {
   const sent = [];
   const calls = [];
-  const call = async ({ data }) => {
-    calls.push({ data });
+  const call = async ({ data, block }) => {
+    calls.push({ data, block });
     if (data === REFUND_WITHOUT_HALF) {
       if (refundNoRevert) return slot;
       const error = new Error("execution reverted: BadHalf");
@@ -282,6 +282,94 @@ export const actionStateCheck = async () => {
     });
     if (!result.refunded || sent.length !== 1) {
       problems.push(`the composition of refundIfXmrMissing and actions.refund did not send: ${JSON.stringify(result)}`);
+    }
+  }
+
+  // ONE BLOCK FOR THE WHOLE SIGNING DECISION. The actions facade now brings a block seam; status, ready, both
+  // deadlines, the slots and the half commitment must all be read at that one height.
+  {
+    const now = 1300;
+    const chain = fake({ ready: 1, now, readyBy: now + 1_000, t1: now + 2_000 });
+    const actionApi = createActions({
+      call: chain.call,
+      blockTime: async () => now,
+      deviceTime: async () => now,
+      block: async () => ({ number: 123, timestamp: now, hash: "0x" + "22".repeat(32) }),
+    });
+    const wallet = {
+      address: async () => "0x" + "11".repeat(20),
+      chainId: async () => 421613,
+      send: async () => "0x" + "cd".repeat(32),
+      receipt: async () => ({ status: 1 }),
+    };
+    await actionApi.claim({ escrow: "0x" + "aa".repeat(20), halfClaimer: slot,
+      expect: { ...expect, chainId: 421613 }, wallet });
+    const blocks = chain.calls.filter((entry) => entry.block !== undefined).map((entry) => entry.block);
+    if (!blocks.length || !blocks.every((block) => block === "0x7b")) {
+      problems.push(`the signing reads used more than one block: ${JSON.stringify(blocks)}`);
+    }
+  }
+
+  // THE FACADE'S OWN PROVIDER MUST USE THE CUT'S BLOCK. The explicit-call test above proves the cut; this one drives
+  // the wallet provider path that production uses.
+  {
+    const now = 1300;
+    const chain = fake({ ready: 0, now, readyBy: now + 1_000, t1: now + 2_000 });
+    const blocks = [];
+    const provider = {
+      request: async ({ method, params }) => {
+        if (method === "eth_getBlockByNumber") {
+          return { number: "0x7b", timestamp: "0x" + now.toString(16), hash: "0x" + "33".repeat(32) };
+        }
+        if (method === "eth_call") {
+          blocks.push(params[1]);
+          return await chain.call({ data: params[0].data, block: params[1] });
+        }
+        throw new Error("unexpected provider call " + method);
+      },
+    };
+    const wallet = {
+      driver: () => provider,
+      address: async () => "0x" + "11".repeat(20),
+      chainId: async () => 421613,
+      send: async () => "0x" + "cd".repeat(32),
+      receipt: async () => ({ status: 1 }),
+    };
+    const actionApi = createActions({ blockTime: async () => now, deviceTime: async () => now });
+    await actionApi.refund({ escrow: "0x" + "aa".repeat(20), halfLocker: slot,
+      expect: { ...expect, chainId: 421613 }, wallet });
+    if (!blocks.length || !blocks.every((block) => block === "0x7b")) {
+      problems.push(`the wallet provider reads used more than one block: ${JSON.stringify(blocks)}`);
+    }
+  }
+
+  // THE CALLER'S MARGIN REACHES THE SIGNER. At 250 s before readyBy, the default 180 s margin opens the early
+  // refund; a caller that asked for 300 s must get the refusal, not the default.
+  {
+    const now = 1300;
+    const readyBy = now + 250;
+    const chain = fake({ ready: 0, now, readyBy, t1: now + 2_000 });
+    const actionApi = createActions({
+      call: chain.call,
+      blockTime: async () => now,
+      deviceTime: async () => now,
+      block: async () => ({ number: 123, timestamp: now, hash: "0x" + "44".repeat(32) }),
+    });
+    const wallet = {
+      address: async () => "0x" + "11".repeat(20),
+      chainId: async () => 421613,
+      send: async () => "0x" + "cd".repeat(32),
+      receipt: async () => ({ status: 1 }),
+    };
+    try {
+      await actionApi.refund({ escrow: "0x" + "aa".repeat(20), halfLocker: slot,
+        expect: { ...expect, chainId: 421613 }, arrival: { state: "unknown" },
+        refundMarginSec: 300, wallet });
+      problems.push("a 300 s caller margin did not reach the refund signer");
+    } catch (error) {
+      if (!(error.params && error.params.why === "too-early")) {
+        problems.push(`a 300 s caller margin answered ${JSON.stringify(error.params || error.code)}`);
+      }
     }
   }
 
