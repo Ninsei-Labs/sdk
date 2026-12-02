@@ -72,7 +72,7 @@ function daemon({ failAt: initialFailAt = null, shortAt = null, hashShift: initi
 const request = (fetch, checkpoint = null, extra = {}) => ({ node: { url: "https://witness.example", operator: "witness" },
   address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB, fromHeight: 5, tipHeight: 10, fetch, checkpoint, ...extra });
 const memoryCheckpoint = () => { let saved = null; return { read: () => saved, save: (value) => { saved = structuredClone(value); }, discard: () => { saved = null; }, get value() { return saved; } }; };
-const sliceDaemon = ({ height = 11, headers = true, pair = null, tamperHeight = null } = {}) => {
+const sliceDaemon = ({ height = 11, headers = true, pair = null, tamperHeight = null, omitCheckpointSlice = null } = {}) => {
   const calls = [];
   const sliceHash = (blockHeight) => (tamperHeight !== null && blockHeight === Number(tamperHeight)
     ? "f".repeat(64) : H(blockHeight));
@@ -98,6 +98,9 @@ const sliceDaemon = ({ height = 11, headers = true, pair = null, tamperHeight = 
         from, to, complete, blocks,
         tip: complete ? null : { height: to, hash: blocks[blocks.length - 1].hash } };
       if (!pair) return { ok: true, json: async () => answer };
+      if (omitCheckpointSlice !== null && Number(body.slice) === Number(omitCheckpointSlice)) {
+        return { ok: true, json: async () => answer };
+      }
       const publicKey = Buffer.from(createPublicKey(pair.privateKey).export({ type: "spki", format: "der" }).subarray(-32)).toString("hex");
       const root = witnessSliceRoot(answer.blocks);
       const checkpoint = { version: 1, network: answer.network, grid: answer.grid, slice: answer.slice, root,
@@ -266,9 +269,9 @@ check(behind.complete === false && behind.failed.some((failure) => failure.why =
   const pairB = generateKeyPairSync("ed25519");
   const pairC = generateKeyPairSync("ed25519");
   const witnessHosts = ["w.example", "x.example", "y.example"];
-  const recovery = async (witnesses) => {
-    const primary = daemon();
-    const witnessDaemons = witnesses.map((witness) => sliceDaemon(witness));
+  const recovery = async (witnesses, { height = 11 } = {}) => {
+    const primary = daemon({ height });
+    const witnessDaemons = witnesses.map((witness) => sliceDaemon({ ...witness, height }));
     const fetch = async (url, init) => {
       const host = new URL(url).hostname;
       if (host === "a.example") return primary.fetch(url, init);
@@ -315,6 +318,20 @@ check(behind.complete === false && behind.failed.some((failure) => failure.why =
   check(duplicateOperator.state === "one-node" && duplicateOperator.complete === false
     && duplicateOperator.checkpoints && duplicateOperator.checkpoints.operators.length === 1,
     "two instances of the same production operator are still one operator");
+
+  const sameKeyTwoOperators = await recovery([{ pair: pairA, operator: "W" }, { pair: pairA, operator: "X" }]);
+  check(sameKeyTwoOperators.state === "one-node" && sameKeyTwoOperators.complete === false
+    && sameKeyTwoOperators.checkpoints && sameKeyTwoOperators.checkpoints.operators.length === 1,
+    "one key under two operator names is one signer, not two");
+
+  const partialSlices = await recovery([
+    { pair: pairA, omitCheckpointSlice: 1 },
+    { pair: pairB },
+  ], { height: 30 });
+  check(partialSlices.state === "one-node" && partialSlices.checkpoints
+    && partialSlices.checkpoints.slices === 2 && partialSlices.checkpoints.commonRoots === 1
+    && partialSlices.checkpoints.signedQuorum === false,
+    "a root signed by one operator on a later slice cannot complete the quorum");
 
   const sameOperatorConflict = await recovery([
     { pair: pairA, operator: "W" },
