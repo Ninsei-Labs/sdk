@@ -40,7 +40,7 @@ import {
 } from "./recovery-key.mjs";
 // THE XMR ARRIVAL CHECK ON TWO NODES - IN THE CORE, from the same mirrored rule and block parser.
 import * as xmrArrival from "./xmr-arrival.mjs";
-import { actionDecision } from "./action-decision.mjs";
+import { actionDecision, ACTION_DECISION_DEFAULTS } from "./action-decision.mjs";
 // THE MAKER'S DECLINE: the escrow's `Declined` event is the decision. The node's `declined` +
 // `compliance` status is an observation on the wire, not a second source this file trusts; the detectors and the
 // neutral vocabulary live in one module, so this file names the state instead of re-reading either.
@@ -783,7 +783,7 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
   // A SELL SENDS XMR ONLY INTO AN ESCROW THE CHAIN ALREADY HOLDS. The relay answer proves the maker signed the
   // terms; it does not prove that the maker funded them. Read the escrow itself (code, status, slots and
   // deadlines), compare the slots with the halves this offer verified, and refuse before `send-xmr`.
-  async function sellEscrowGate(escrow, expect, wallet = null) {
+  async function sellEscrowGate(escrow, expect, wallet = null, nodeLeadSec = null) {
     if (!escrow || !expect) throw new SdkError("bad-input", { field: "escrow" });
     let snapshot = null;
     try { snapshot = await chainSnapshot(wallet); }
@@ -812,12 +812,13 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
     if (Number(deadlines.readyBy) !== Number(expect.readyBy) || Number(deadlines.t1) !== Number(expect.t1)) {
       throw new SdkError("quote-refused", { step: "send-xmr", why: "terms-mismatch" });
     }
-    // Leave time for the XMR to be sent and confirmed before the maker's ready mark closes. The lead follows the
-    // confirmation setting; an explicit `limits.sellReadyLeadSec` can override it for a stand.
+    // THE NODE'S LEAD WINS. The quote carries the window the maker signed; a local confirmation estimate is only
+    // the fallback for a record that predates it.
     const confirmations = Math.max(1, Number(limitOf("xmrConfirmations", 10)));
     const blockTimeSec = Math.max(1, Number(limitOf("xmrBlockTimeSec", 120)));
     const configuredLead = Number(limitOf("sellReadyLeadSec", 0));
-    const leadSec = Number.isFinite(configuredLead) && configuredLead > 0 ? configuredLead : confirmations * blockTimeSec;
+    const leadSec = Number.isFinite(Number(nodeLeadSec)) && Number(nodeLeadSec) > 0 ? Number(nodeLeadSec)
+      : (Number.isFinite(configuredLead) && configuredLead > 0 ? configuredLead : confirmations * blockTimeSec);
     const deviceNowRaw = typeof now === "function" ? Number(now()) : Date.now();
     const deviceNow = Number.isFinite(deviceNowRaw) ? Math.floor(deviceNowRaw / 1000) : null;
     if (!Number.isSafeInteger(deviceNow) || deviceNow <= 0) {
@@ -1933,13 +1934,15 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
         if (offerRelay && storedRelay && offerRelay !== storedRelay) {
           throw new SdkError("quote-refused", { step: "sell-record", why: "relay-changed" });
         }
-        const gateDecision = await sellEscrowGate((existing.escrow && existing.escrow.address) || offer.escrow, existing.expect || null, request.wallet);
+        const storedWindow = existing.readyWindow || existing.sellWindow || null;
+        const storedLead = storedWindow ? readyLateSec(readReadyWindow(storedWindow, { side: "bid", field: "readyWindow" })) : null;
+        const gateDecision = await sellEscrowGate((existing.escrow && existing.escrow.address) || offer.escrow,
+          existing.expect || null, request.wallet, storedLead);
         if (offerRelay && !storedRelay) {
           existing.relayUrl = offerRelay;
           try { engine.swap.saveSwap(existing, store); }
           catch { throw new SdkError("storage-unavailable", { step: "save-relay" }); }
         }
-        const storedWindow = existing.readyWindow || existing.sellWindow || null;
         if (offerWindow && storedWindow) {
           const a = readReadyWindow(storedWindow, { side: "bid", field: "readyWindow" });
           if (a.readyMinSeconds !== offerWindow.readyMinSeconds || a.readyMaxSeconds !== offerWindow.readyMaxSeconds) {
@@ -2071,7 +2074,8 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
       // order the SDK never checked.
       let gateDecision = null;
       try {
-        gateDecision = await sellEscrowGate(offer.escrow, swap.expect, request.wallet);
+        gateDecision = await sellEscrowGate(offer.escrow, swap.expect, request.wallet,
+          offerWindow ? readyLateSec(offerWindow) : null);
       } catch (error) {
         try { engine.swap.forgetSwap(swap.id, store); } catch { /* the gate's refusal is the actionable one */ }
         throw error;
@@ -2245,7 +2249,7 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
       // escrow's ready mark and both deadlines for EVERY sender, not once for the whole list: a slot can cross a
       // boundary while the previous sender is being polled.
       const CLAIM_MARGIN_SEC = 120;
-      const SELLER_CLAIM_SEC = 60;
+      const SELLER_CLAIM_SEC = ACTION_DECISION_DEFAULTS.claimMarginSec;
       const windowOf = async () => {
         let nowSec;
         try { nowSec = await chainNowSec(); }
@@ -2255,6 +2259,11 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
           return { ok: false, reason: "unreadable" };
         }
         observedNowSec = nowSec;
+        const deviceNowRaw = typeof now === "function" ? Number(now()) : Date.now();
+        const deviceNowSec = Number.isFinite(deviceNowRaw) ? Math.floor(deviceNowRaw / 1000) : null;
+        if (!Number.isSafeInteger(deviceNowSec) || deviceNowSec <= 0) {
+          return { ok: false, reason: "unreadable" };
+        }
         let deadlines;
         try { deadlines = await flow.orderDeadlines(escrow, { call: reader }); }
         catch { return { ok: false, reason: "unreadable" }; }
@@ -2276,22 +2285,20 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
           return { ok: false, reason: "settlement-margin" };
         }
         if (nowSec < readyBySec && !marked) return { ok: false, reason: "not-ready" };
-        // THE CONTRACT ALLOWS AN UNMARKED CLAIM AFTER readyBy; THE SDK DOES NOT DO IT ON THE CLOCK ALONE. The same
-        // decision as sellClaim needs the exact arrival. A marked order needs none, so the legal no-mark branch is
-        // still open when the caller brings the proof.
-        if (!marked) {
-          let decision = null;
-          try {
-            decision = actionDecision({ side: "sale",
-              escrow: { status: { isFunded: true, isClaimed: false, isRefunded: false },
-                ready: false, readyBy: readyBySec, t1: t1Sec, block: { timestamp: nowSec } },
-              arrival: request.arrival || null, deviceTimeSec: nowSec });
-          } catch {
-            return { ok: false, reason: "unreadable" };
-          }
-          if (decision.action !== "claim") return { ok: false, reason: decision.reason || "claim-not-proven" };
+        // THE SAME DECISION AS THE DIRECT CLAIM, WITH BOTH CLOCKS. A marked order needs no arrival proof, but it
+        // still has to pass the claim margin; an unmarked order needs the exact arrival. Neither branch gets a
+        // private window rule.
+        let decision = null;
+        try {
+          decision = actionDecision({ side: "sale",
+            escrow: { status: { isFunded: true, isClaimed: false, isRefunded: false },
+              ready: marked, readyBy: readyBySec, t1: t1Sec, block: { timestamp: nowSec } },
+            arrival: marked ? null : (request.arrival || null), deviceTimeSec: deviceNowSec });
+        } catch {
+          return { ok: false, reason: "unreadable" };
         }
-        return { ok: true, t1: t1Sec, readyBy: readyBySec, nowSec };
+        if (decision.action !== "claim") return { ok: false, reason: decision.reason || "claim-not-proven" };
+        return { ok: true, t1: t1Sec, readyBy: readyBySec, nowSec, deviceNowSec };
       };
       const windowResult = (reason, tried) => ({
         id, state: "claim-window", reason, provider: null, escrow, relayUrl,
@@ -2548,7 +2555,7 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
             // as a claim-window state instead of returning `ready` and letting the host promise a claim.
             const t1 = deadlines ? Number(deadlines.t1) : null;
             const at = nowSec();
-            if (Number.isSafeInteger(t1) && at !== null && at >= t1) {
+            if (Number.isSafeInteger(t1) && at !== null && at + ACTION_DECISION_DEFAULTS.claimMarginSec >= t1) {
               return { escrow, state: "claim-window-closed", funded: true, claimed: false, refunded: false,
                 ready: true, claimOpen: false, balanceWei: String(lastStatus.balance), waitedMs: Date.now() - started,
                 t1, secondsLeft: 0 };
@@ -2566,7 +2573,7 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
           const at = nowSec();
           if (Number.isSafeInteger(readyBy) && Number.isSafeInteger(t1) && at !== null && at >= readyBy) {
             const secondsLeft = Math.max(0, t1 - at);
-            if (at + 60 >= t1) {
+            if (at + ACTION_DECISION_DEFAULTS.claimMarginSec >= t1) {
               return { escrow, state: "claim-window-closed", funded: true, claimed: false, refunded: false,
                 ready: false, claimOpen: false, balanceWei: String(lastStatus.balance), waitedMs: Date.now() - started,
                 t1, secondsLeft };

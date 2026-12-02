@@ -91,6 +91,16 @@ function arrivalKindOf(arrival, arrivalError, requiredOperators) {
   if (state === "pool") return "pool";
   if (state === "one-node") return "one";
   if (state === "confirming" || state === "pending") {
+    // A PAYMENT SEEN BY ONE OPERATOR IS NOT A CONFIRMING PAYMENT. The amount is real only after the required
+    // operator quorum agrees; otherwise the protective refund window must stay open. The operator count is read
+    // from the verdict itself, so a txid/amount pair without outputs cannot bypass the guard.
+    const seenOperators = new Set([
+      ...(Array.isArray(arrival.operators) ? arrival.operators : []),
+      ...(Array.isArray(arrival.transfers) ? arrival.transfers.flatMap((transfer) => Array.isArray(transfer.operators) ? transfer.operators : []) : []),
+    ]);
+    if (seenOperators.size > 0 && seenOperators.size < requiredOperators) return "unknown";
+    const payment = paymentEvidence(arrival);
+    if (payment && payment.operators < requiredOperators) return "unknown";
     const amount = String(arrival.amountAtomic ?? "");
     if (arrival.txid && amount && amount !== "0") {
       if (arrival.amountComparison === "short") return "short";
