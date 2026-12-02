@@ -626,6 +626,7 @@ async function decisionAt({ side, status, window, arrival, deps, what, requiredO
       ...(margins && typeof margins === "object" ? margins : {}),
     });
   } catch (error) {
+    if (error instanceof SdkError) throw error;
     throw new SdkError("contract-reverted", { step: what, why: "decision-unread" });
   }
 }

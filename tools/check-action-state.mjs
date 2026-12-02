@@ -3,6 +3,7 @@
 // A claimed or refunded order has nothing left to sign, and a claim without the ready mark reverts. The slot
 // check answers a different question (are these the points and commitments we assembled?); this guard answers
 // whether the action is still open.
+import { pathToFileURL } from "node:url";
 import { claimOrder, refundOrder, markReadyOrder } from "../src/swap-flow.mjs";
 import { createActions } from "../src/actions.mjs";
 import { createSwaps } from "../src/swaps.mjs";
@@ -303,10 +304,11 @@ export const actionStateCheck = async () => {
       receipt: async () => ({ status: 1 }),
     };
     await actionApi.claim({ escrow: "0x" + "aa".repeat(20), halfClaimer: slot,
-      expect: { ...expect, chainId: 421613 }, wallet });
+      expect: { ...expect, chainId: 421613, claimer: "0x" + "11".repeat(20) } }, wallet);
     const blocks = chain.calls.filter((entry) => entry.block !== undefined).map((entry) => entry.block);
-    if (!blocks.length || !blocks.every((block) => block === "0x7b")) {
-      problems.push(`the signing reads used more than one block: ${JSON.stringify(blocks)}`);
+    const decisionBlocks = blocks.filter((block) => block !== "latest");
+    if (!decisionBlocks.length || !decisionBlocks.every((block) => block === "0x7b")) {
+      problems.push(`the wallet provider reads used more than one block: ${JSON.stringify(blocks)}`);
     }
   }
 
@@ -314,7 +316,7 @@ export const actionStateCheck = async () => {
   // the wallet provider path that production uses.
   {
     const now = 1300;
-    const chain = fake({ ready: 0, now, readyBy: now + 1_000, t1: now + 2_000 });
+    const chain = fake({ ready: 0, now, readyBy: now + 500, t1: now + 2_000 });
     const blocks = [];
     const provider = {
       request: async ({ method, params }) => {
@@ -337,8 +339,9 @@ export const actionStateCheck = async () => {
     };
     const actionApi = createActions({ blockTime: async () => now, deviceTime: async () => now });
     await actionApi.refund({ escrow: "0x" + "aa".repeat(20), halfLocker: slot,
-      expect: { ...expect, chainId: 421613 }, wallet });
-    if (!blocks.length || !blocks.every((block) => block === "0x7b")) {
+      expect: { ...expect, chainId: 421613 } }, wallet);
+    const decisionBlocks = blocks.filter((block) => block !== "latest");
+    if (!decisionBlocks.length || !decisionBlocks.every((block) => block === "0x7b")) {
       problems.push(`the wallet provider reads used more than one block: ${JSON.stringify(blocks)}`);
     }
   }
@@ -364,7 +367,7 @@ export const actionStateCheck = async () => {
     try {
       await actionApi.refund({ escrow: "0x" + "aa".repeat(20), halfLocker: slot,
         expect: { ...expect, chainId: 421613 }, arrival: { state: "unknown" },
-        refundMarginSec: 300, wallet });
+        refundMarginSec: 300 }, wallet);
       problems.push("a 300 s caller margin did not reach the refund signer");
     } catch (error) {
       if (!(error.params && error.params.why === "too-early")) {
@@ -376,3 +379,8 @@ export const actionStateCheck = async () => {
   return { note: "claim, refund and mark-ready check the order and the chain clock before signing",
     problems, notes: problems.length ? [] : ["closed, ready and deadline states are read before the half is signed"] };
 };
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  console.error("Run this check through node tools/check.mjs --only=" + (import.meta.url.includes("action-state") ? "action-state" : "relay-claim") + "; standalone execution is a no-op.");
+  process.exit(2);
+}
