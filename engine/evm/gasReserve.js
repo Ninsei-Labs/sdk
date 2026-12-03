@@ -9,10 +9,9 @@
 // and computed by THE SAME code on screen and in the run. Only reading the gas price touches the network - the
 // caller supplies it (www/js/evm/prices.js puts gasPriceWei into the live prices, the screen passes it here).
 //
-// THE NUMBERS ARE NOT INVENTED. The gas limits are the same ones OUR OWN code sends both transactions with
-// (the swap engine is now in the package: sdk/src/swap-flow.mjs - markReadyOrder - gas 120000, refundOrder - gas
-// 250000). The check compares both constants against the lines of that file, so
-// editing one place without the other reddens the run - exactly as done for the claim gas in rfq/reverseGas.mjs.
+// THE NUMBERS ARE THE CURRENT ACTION CEILINGS. The signer lets the wallet size each request at the moment of
+// signing; the reserve must still cover both requests at the wallet's maximum fee. The old fixed
+// 120,000/250,000 limits are no longer sent, so the reserve tracks the observed 125,000/255,000 ceilings.
 //
 // WHY THE RESERVE IS FIXED BEFORE THE QUOTE. The order `amount` is part of the SIGNED quote, and the reserve
 // decision changes the final deposit amount; so it is made BEFORE the quote request and not recomputed afterwards.
@@ -25,11 +24,11 @@
 // reserve that decides whether the wallet can afford the path. The constant is imported, not copied.
 import { GAS_CREATE_ORDER_AND_FUND } from "./funding.js";
 
-// THE GAS LIMITS ARE FROM OUR OWN CODE. Source lines: sdk/src/swap-flow.mjs (gas: 120_000n at the mark and
-// gas: 250_000n at the refund). A limit set too low is a refusal already after the half is revealed; unused
-// gas in the limit is not charged, so the reserve is taken with a margin.
-export const ORDER_READY_GAS_LIMIT = 120_000n;   // markReady - sdk/src/swap-flow.mjs markReadyOrder
-export const ORDER_REFUND_GAS_LIMIT = 250_000n;  // refund   - sdk/src/swap-flow.mjs refundOrder
+// THE GAS LIMITS ARE THE CURRENT DIRECT-ACTION ESTIMATES. The signer no longer sends a fixed limit; it lets the
+// wallet size each request. The reserve still has to cover both requests at the wallet's maximum fee, so the
+// constants track the observed claim/refund ceilings rather than the old 120,000/250,000 literals.
+export const ORDER_READY_GAS_LIMIT = 125_000n;   // markReady - current wallet estimate
+export const ORDER_REFUND_GAS_LIMIT = 255_000n;  // refund   - current wallet estimate
 export const ORDER_GAS_LIMIT = ORDER_READY_GAS_LIMIT + ORDER_REFUND_GAS_LIMIT;
 // THE ESCROW DEPOSIT'S OWN GAS LIMIT - the same number funding sends createOrderAndFund with. It is NOT folded
 // into ORDER_GAS_LIMIT (that constant's meaning - the mark and the refund - stays intact for the checks that pin

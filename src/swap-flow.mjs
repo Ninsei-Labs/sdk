@@ -54,7 +54,6 @@ const { liveOrderSlotsVerdict, counterpartyVerdict } = engine.guards;
 // and the package never keep a second copy of these rules.
 const { orderContextString } = engine.orderContext;
 const { requestOrderQuote, checkOrderQuoteShape } = engine.rfqSource;
-const { CLAIM_GAS_LIMIT } = engine.claimGas;
 
 // The factory address comes from the network registry: a second source of truth about addresses must not exist.
 export function escrowFactoryAddress(chainSlug) {
@@ -736,11 +735,10 @@ export async function claimOrder({ escrow, halfClaimer, expect, arrival = null, 
   // the order. No call carries the half until the send.
   await assertHalfMatchesCommit(escrow, halfClaimer, "commitHalfClaimer", "claim", sameCut);
   onStep?.("confirm-claim");
-  // THE CLAIM GAS LIMIT COMES FROM THE SHARED MODULE, NOT A LITERAL HERE: the node lays exactly
-  // this limit into the gas gift. It is set explicitly and with a margin: claim has the same trap as order
-  // creation - the wallet estimates gas over a state that no longer exists on the chain (the same reason is
-  // named in the contract, NinseiEscrow.sol:137-138), and the call costs tens of thousands of gas.
-  const hash = await (deps.send || sendTransaction)({ to: escrow, data: encodeClaim(halfClaimer), gas: CLAIM_GAS_LIMIT });
+  // THE WALLET SIZES THE CLAIM AT ITS OWN REQUEST. A fixed limit ignored Arbitrum's variable L1 posting cost;
+  // the signing wallet estimates the transaction it is about to show, including the calldata it already holds.
+  // The SDK must not make a preliminary fee request with the half, so it passes no limit at all.
+  const hash = await (deps.send || sendTransaction)({ to: escrow, data: encodeClaim(halfClaimer) });
   return { hash };
 }
 
@@ -803,7 +801,7 @@ export async function refundOrder({ escrow, halfLocker, onStep, expect = null, a
   await assertHalfMatchesCommit(escrow, halfLocker, "commitHalfLocker", "refund", sameCut);
   await simulateRefundWithoutHalf(escrow, deps);
   onStep?.("confirm-refund");
-  const hash = await (deps.send || sendTransaction)({ to: escrow, data: encodeRefund(halfLocker), gas: 250_000n });
+  const hash = await (deps.send || sendTransaction)({ to: escrow, data: encodeRefund(halfLocker) });
   return { hash };
 }
 
@@ -826,6 +824,6 @@ export async function markReadyOrder({ escrow, expect, onStep, arrival = null, d
   await assertOrderSlots(escrow, expect, "mark-ready", { ...deps, blockTag: cut.blockTag });
   await simulateAction(escrow, encodeMarkReady(), "mark-ready", deps);
   onStep?.("confirm-mark-ready");
-  const hash = await (deps.send || sendTransaction)({ to: escrow, data: encodeMarkReady(), gas: 120_000n });
+  const hash = await (deps.send || sendTransaction)({ to: escrow, data: encodeMarkReady() });
   return { hash };
 }
