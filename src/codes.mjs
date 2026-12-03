@@ -91,8 +91,8 @@ export const ERROR_CODES = [
   // THE FACTORY THAT WILL VERIFY THE QUOTE AND WHERE ITS FEE GOES. The factory is taken from
   // the provider's REGISTRY RECORD and its CODE is checked against the interface's known builds (extcodehash):
   //   quote-factory-unchecked    - no way to read the factory / its code, so the claim stays unproven;
-  //   quote-factory-unknown      - the record names no factory (zero);
-  //   quote-factory-mismatch     - the signed quote names a DIFFERENT factory than the record;
+  //   quote-factory-unknown      - the record names no factory (zero), or the manifest has no current factory;
+  //   quote-factory-mismatch     - the quote/order does not name the manifest current factory, or two records disagree;
   //   quote-factory-code-unknown - the factory's code is not a build this interface knows.
   //   quote-cashier-mismatch - the signed quote names a cashier other than the network's vault.
   "quote-factory-unchecked",

@@ -10,6 +10,7 @@ import { primitives, keccak256, secp256k1 } from "../src/primitives.mjs";
 import { quoteDigest, signQuoteDigest } from "../src/quoteEip712Spec.mjs";
 import { createSwaps } from "../src/swaps.mjs";
 import { encodeRead, encodeStatus } from "../engine/evm/escrow.js";
+import { FACTORY_METHODS } from "../engine/evm/factory.js";
 
 const XMR_NETWORK = "stagenet";
 const order = {
@@ -141,6 +142,28 @@ await refuseOffer("a changed order claimer", { ...offer, order: { ...order, clai
   (error) => error && error.code === "quote-refused" && error.params && error.params.why === "terms");
 await refuseOffer("a changed order factory", { ...offer, order: { ...order, factory: "0x" + "19".repeat(20) } },
   (error) => error && error.code === "quote-refused" && error.params && error.params.why === "terms");
+// A NEW SALE MAY ONLY USE THE FACTORY THE MANIFEST NAMES. A valid offer for another factory is not a new order;
+// the refusal is named before a record or an XMR instruction exists.
+{
+  const foreignFactory = "0x" + "12".repeat(20);
+  const foreign = createSwaps({ config: { settlement: { chain: { escrow: { address: foreignFactory } } } }, call: read });
+  let refused = null;
+  try {
+    await foreign.startSell({ offer: { ...offer, escrow: "0x" + "fc".repeat(20),
+      quote: { ...quote, id: "oq_foreign_factory" }, jointAddress: jointText },
+      recoveryKey: mnemonic, onRecoveryKey: accept });
+  } catch (error) { refused = error; }
+  check(refused && refused.code === "quote-factory-mismatch" && refused.params && refused.params.step === "factory",
+    "a new sale at a factory outside the manifest is refused");
+  // The same offer at the manifest factory passes only when the factory predicts THIS escrow for the order.
+  const pinned = createSwaps({ config: { settlement: { chain: { escrow: { address: order.factory } } } },
+    call: async (args) => args.data.startsWith(FACTORY_METHODS.predict) ? "0x" + bytes("0x" + "fd".repeat(20)) : read(args) });
+  const pinnedOffer = { ...offer, escrow: "0x" + "fd".repeat(20), quote: { ...quote, id: "oq_current_factory" },
+    jointAddress: jointText };
+  const accepted = await pinned.startSell({ offer: pinnedOffer, recoveryKey: mnemonic, onRecoveryKey: accept });
+  check(accepted && accepted.next === "send-xmr" && accepted.escrow === pinnedOffer.escrow,
+    "a sale at the manifest factory passes with its predicted escrow");
+}
 await refuseOffer("a changed order deadline", { ...offer, order: { ...order, readyBy: order.readyBy + 1 } },
   (error) => error && error.code === "quote-refused" && error.params && error.params.why === "terms");
 await refuseOffer("a changed order t1", { ...offer, order: { ...order, t1: order.t1 + 1 } },

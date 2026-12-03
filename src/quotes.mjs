@@ -146,6 +146,21 @@ export function createQuotes({ config, now = () => Date.now(), evmCall = null, e
   const implementationPolicy = Array.isArray(knownImplementationCodes) && knownImplementationCodes.length
     ? knownImplementationCodes.map((h) => String(h).toLowerCase()).filter(Boolean)
     : null;
+  // ONE FACTORY PER NETWORK. The manifest bundled with this client names the only factory that may create a new
+  // order. A test fixture may omit the settlement projection; a real config always carries it, and a projection
+  // that exists without an address is an unknown current factory, not a licence to use the order's own value.
+  const escrowProjection = config && config.settlement && config.settlement.chain && config.settlement.chain.escrow;
+  const currentFactory = escrowProjection && typeof escrowProjection.address === "string"
+    ? escrowProjection.address.replace(/^0x/, "").toLowerCase() : null;
+  const requireCurrentFactory = (value, field = "order.factory") => {
+    if (!escrowProjection) return;
+    if (!currentFactory || !/^[0-9a-f]{40}$/.test(currentFactory)) {
+      fail("quote-factory-unknown", { step: "factory", why: "manifest-has-no-current-factory" });
+    }
+    if (String(value || "").replace(/^0x/, "").toLowerCase() !== currentFactory) {
+      fail("quote-factory-mismatch", { step: "factory", field, got: value, want: currentFactory });
+    }
+  };
   // THE CHAIN'S CLOCK, NOT THE DEVICE'S. A quote is signed for a timestamp; a device clock behind the chain lets
   // an expired quote pass. The block seam is optional for simulation/tests, where the injected clock is the only
   // clock available.
@@ -262,6 +277,7 @@ export function createQuotes({ config, now = () => Date.now(), evmCall = null, e
       if (!mnemonic) fail("bad-input", { field: "recoveryKey" });
       const saltRequested = request.recoverySalt !== undefined && request.recoverySalt !== null;
       if (!order.factory || !/^0x[0-9a-f]{40}$/i.test(String(order.factory))) fail("bad-input", { field: "order.factory" });
+      requireCurrentFactory(order.factory);
       let salt = null;
       try { salt = recoverySaltOf(saltRequested ? request.recoverySalt : order.salt); }
       catch { fail("bad-input", { field: "recoverySalt" }); }
@@ -311,6 +327,7 @@ export function createQuotes({ config, now = () => Date.now(), evmCall = null, e
         side,
       });
       const quote = result.quote;
+      requireCurrentFactory(quote.factory, "quote.factory");
       requirePinnedCashier(quote, "relay", config);
       // THE NODE HALF IS NOT A DECORATION. The answer's proof must stand in THIS order's context and the proven
       // point must be the one the quote commits to. For ask that is the claimer's commitment; for bid the node
