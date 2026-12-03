@@ -7,10 +7,10 @@
 // WHAT IS ONE HERE: the claim gas limit, the fee rule (2 x baseFee + tip) and the GIFT SIZE - the same claim
 // cost plus an EXPLICIT margin for base-fee growth between ticket and claim.
 
-// THE CLAIM GAS LIMIT IS ONE NUMBER ON BOTH SIDES. MEASURED: an honest claim costs 120 721 gas on a live chain,
-// more than the old 120 000, which cut off legitimate claims. The limit has a margin: 200 000. The Arbitrum L1
-// share of a tipped claim was not part of that measurement.
-export const CLAIM_GAS_LIMIT = 200_000n;
+// THE CLAIM GAS LIMIT IS THE NODE'S GIFT CEILING, NOT THE WALLET'S TRANSACTION LIMIT. MEASURED: an honest claim
+// costs 120 721 gas on a live chain; the observed Arbitrum claim with L1 posting reached 205,000. The wallet
+// estimates each direct transaction itself, while the gift must still cover that request at the quoted fee.
+export const CLAIM_GAS_LIMIT = 250_000n;
 
 // THE TIP FLOOR IS NETWORK POLICY, NOT A CONSTANT IN THE SENDING CODE. A fixed 1 gwei minimum inflated
 // maxFeePerGas ~50x on cheap-gas networks and broke exactly those the gas is for. Arbitrum needs no tip

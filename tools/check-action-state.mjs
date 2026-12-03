@@ -5,7 +5,7 @@
 // whether the action is still open.
 import { pathToFileURL } from "node:url";
 import { claimOrder, refundOrder, markReadyOrder } from "../src/swap-flow.mjs";
-import { createActions } from "../src/actions.mjs";
+import { createActions, walletError } from "../src/actions.mjs";
 import { createSwaps } from "../src/swaps.mjs";
 import * as engine from "../src/engine.mjs";
 import { halfCommitmentHex } from "../engine/atomic/orderHalfCommit.js";
@@ -74,6 +74,7 @@ export const actionStateCheck = async () => {
   const claimFake = fake({ ready: 1 });
   const claimed = await claimOrder({ escrow: "0x" + "aa".repeat(20), halfClaimer: slot, expect, deps: claimFake.deps });
   if (claimFake.sent.length !== 1 || !claimed.hash) problems.push("an open claim after readyBy did not send");
+  if (claimFake.sent[0] && claimFake.sent[0].gas !== undefined) problems.push("the claim still sends a fixed gas limit");
   const tooEarly = fake({ ready: 0, now: 1500, readyBy: 2000, t1: 3000 });
   const tooEarlyWhy = await why(() => claimOrder({ escrow: "0x" + "aa".repeat(20), halfClaimer: slot, expect, deps: tooEarly.deps }));
   if (tooEarlyWhy !== "not-ready" || tooEarly.sent.length) problems.push(`a claim before readyBy without the mark answered ${JSON.stringify(tooEarlyWhy)}`);
@@ -114,6 +115,7 @@ export const actionStateCheck = async () => {
   const mark = await markReadyOrder({ escrow: "0x" + "aa".repeat(20), expect,
     arrival: { state: "arrived", amountAtomic: "1000" }, deps: markFake.deps });
   if (markFake.sent.length !== 1 || !mark.hash) problems.push("an open ready mark did not send exactly one transaction");
+  if (markFake.sent[0] && markFake.sent[0].gas !== undefined) problems.push("the ready mark still sends a fixed gas limit");
   // AN UNREAD ARRIVAL IS NOT A READY MARK. The signing path uses the same decision as the card; no arrival is
   // unknown, not a reason to grant settlement.
   const noArrival = fake({ ready: 0 });
@@ -192,6 +194,7 @@ export const actionStateCheck = async () => {
     const f = fake({ ready: 0 });
     const done = await refundOrder({ escrow: "0x" + "aa".repeat(20), halfLocker: slot, expect, deps: f.deps });
     if (!done || !done.hash) problems.push("a refund with a BadHalf dry run did not send");
+    if (f.sent[0] && f.sent[0].gas !== undefined) problems.push("the refund still sends a fixed gas limit");
     if (!f.calls.some((entry) => entry.data === REFUND_WITHOUT_HALF)) problems.push("the refund did not dry-run refund(0)");
   }
   {
@@ -254,6 +257,16 @@ export const actionStateCheck = async () => {
     if (got !== "simulation" || f.sent.length) problems.push(`mark-ready simulation revert answered ${JSON.stringify(got)} and sent ${f.sent.length}`);
   }
 
+  // AN OUT-OF-GAS WALLET ERROR KEEPS ITS REASON. The wallet sizes the transaction; a limit that is too small
+  // must not be reported as a transport failure.
+  {
+    const error = Object.assign(new Error("out of gas"), { code: "CALL_EXCEPTION" });
+    const named = walletError(error, "claim");
+    if (named.code !== "unknown" || !named.params || named.params.why !== "out-of-gas") {
+      problems.push("an out-of-gas wallet error did not keep its reason: " + JSON.stringify(named && named.params));
+    }
+  }
+
   // THE OUTER DECISION AND THE SIGNING PATH MUST USE THE SAME LEAD. `refundIfXmrMissing` decides with the record's
   // window and then calls the real actions.refund; a second decision with the default 780 s used to turn that valid
   // offer into a rejected promise. This runs the actual refund path end to end against the fake chain.
@@ -305,9 +318,8 @@ export const actionStateCheck = async () => {
     };
     await actionApi.claim({ escrow: "0x" + "aa".repeat(20), halfClaimer: slot,
       expect: { ...expect, chainId: 421613, claimer: "0x" + "11".repeat(20) } }, wallet);
-    const blocks = chain.calls.filter((entry) => entry.block !== undefined).map((entry) => entry.block);
-    const decisionBlocks = blocks.filter((block) => block !== "latest");
-    if (!decisionBlocks.length || !decisionBlocks.every((block) => block === "0x7b")) {
+    const blocks = chain.calls.filter((entry) => entry.block !== undefined);
+    if (!blocks.length || !blocks.every((entry) => entry.block === "0x7b")) {
       problems.push(`the wallet provider reads used more than one block: ${JSON.stringify(blocks)}`);
     }
   }
@@ -324,7 +336,7 @@ export const actionStateCheck = async () => {
           return { number: "0x7b", timestamp: "0x" + now.toString(16), hash: "0x" + "33".repeat(32) };
         }
         if (method === "eth_call") {
-          blocks.push(params[1]);
+          blocks.push({ block: params[1], data: params[0].data });
           return await chain.call({ data: params[0].data, block: params[1] });
         }
         throw new Error("unexpected provider call " + method);
@@ -340,8 +352,10 @@ export const actionStateCheck = async () => {
     const actionApi = createActions({ blockTime: async () => now, deviceTime: async () => now });
     await actionApi.refund({ escrow: "0x" + "aa".repeat(20), halfLocker: slot,
       expect: { ...expect, chainId: 421613 } }, wallet);
-    const decisionBlocks = blocks.filter((block) => block !== "latest");
-    if (!decisionBlocks.length || !decisionBlocks.every((block) => block === "0x7b")) {
+    const decisionBlocks = blocks.filter((entry) => entry.block !== "latest");
+    const simulation = blocks.filter((entry) => entry.block === "latest");
+    if (!decisionBlocks.length || !decisionBlocks.every((entry) => entry.block === "0x7b")
+      || simulation.length !== 1 || simulation[0].data !== REFUND_WITHOUT_HALF) {
       problems.push(`the wallet provider reads used more than one block: ${JSON.stringify(blocks)}`);
     }
   }

@@ -207,6 +207,13 @@ const cases = [
   },
   {
     check: "action-state", source: "src/swap-flow.mjs",
+    name: "the claim's half read moves off the cut",
+    from: "await assertHalfMatchesCommit(escrow, halfClaimer, \"commitHalfClaimer\", \"claim\", sameCut);",
+    to: "await assertHalfMatchesCommit(escrow, halfClaimer, \"commitHalfClaimer\", \"claim\", deps);",
+    wants: "the wallet provider reads used more than one block",
+  },
+  {
+    check: "action-state", source: "src/swap-flow.mjs",
     name: "the claim's dry run carries the half again",
     from: "await assertHalfMatchesCommit(escrow, halfClaimer, \"commitHalfClaimer\", \"claim\", sameCut);",
     to: "await simulateAction(escrow, encodeClaim(halfClaimer), \"claim\", deps);",

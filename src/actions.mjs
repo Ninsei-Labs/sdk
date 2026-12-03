@@ -122,6 +122,13 @@ const actionFailure = (error, step) => {
   const receiptStatus = error && error.receipt && error.receipt.status;
   const explicitReject = code === 4001 || code === "ACTION_REJECTED"
     || /user rejected|user denied|rejected by user|denied by user|action_rejected/i.test(message);
+  // OUT OF GAS IS A NAMED OUTCOME, NOT A TRANSPORT FAILURE. The wallet now sizes each request itself; if that
+  // allowance is too small at inclusion, the person must see the gas reason instead of "wallet not connected".
+  const gasText = message + " " + String((error && (error.reason
+    || (error.info && error.info.error && error.info.error.message))) || "");
+  if (/out of gas|gas required exceeds allowance|exceeds block gas limit|intrinsic gas too low|gas limit reached/i.test(gasText)) {
+    throw new SdkError("unknown", { step, why: "out-of-gas" });
+  }
   // A NAMED REVERT WINS OVER A MESSAGE THAT MENTIONS "revert"; a wallet's own 4001 wins over generic
   // revert-shaped text, so a localized "cannot be reverted" refusal is not blamed on the escrow.
   const namedRevert = code === "contract-reverted" || code === 3
