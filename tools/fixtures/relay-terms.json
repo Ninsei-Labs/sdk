@@ -1,5 +1,5 @@
 {
-  "about": "FirmTerms typed-data vector computed independently in Go from the relay wire spec. The terms are the ask case from the relay firm vectors.",
+  "about": "FirmTerms typed-data vector from relay wire revision 77.",
   "terms": {
     "market": "42161:ETH",
     "side": "ask",
@@ -20,8 +20,15 @@
     "xmrAmount": "1000000000000",
     "claimTip": "0"
   },
-  "domain": "0xe9967aed8a3d31768d885758bacd7f491acd78e976f9d659416e9c0ae07935fc",
+  "domain": "0x411f63c8a41d0bb8581d63ad99909fff7e1d54dfbc65e09a3148b0ad38828779",
   "orderHash": "0xff87ec6c614912911ca125d218a7a244c2fb002d1cd0b1dd84b6185247657c28",
   "termsHash": "0x298377bea0a6dc53c9fc8f49720d5fd013c95ce47f1f3856d7a51368b00c6e58",
-  "digest": "0x34c63604356052e1ddfefe118774c3202ef47560d712c11bba4849631aeceb6a"
+  "digest": "0xd5e06662a6020ce981a32fbf27023daf85c73d8a5f8c49e8e366eb3903ab0b99",
+  "relayKey": "0xb38eccf10cfbf1d45c3fda57110f5833fa98ad84",
+  "source": {
+    "repo": "https://github.com/Ninsei-Labs/relay",
+    "commit": "1f89eb3",
+    "path": "internal/wire/testdata/firm-vectors.json",
+    "name": "ask"
+  }
 }

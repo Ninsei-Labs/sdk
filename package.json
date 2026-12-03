@@ -64,6 +64,7 @@
     "check:relay-view": "node tools/check-relay-view.mjs",
     "check:relay-terms": "node tools/check-relay-terms.mjs",
     "check:relay-features": "node tools/check-relay-features.mjs",
+    "check:relay-domain": "node tools/check-relay-domain.mjs",
     "check:relay-request": "node tools/check-relay-request.mjs",
     "check:relay-answer": "node tools/check-relay-answer.mjs",
     "check:relay-http": "node tools/check-relay-http.mjs",

@@ -23,6 +23,7 @@ import {
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = JSON.parse(readFileSync(join(here, "fixtures", "relay-terms.json"), "utf8"));
 const crypto = { keccak256 };
+const relayKey = fixture.relayKey;
 const hex = (bytes) => "0x" + Buffer.from(bytes).toString("hex");
 
 let pass = 0;
@@ -42,15 +43,32 @@ console.log("=== 2) THE INDEPENDENT VECTOR MATCHES ===");
 for (const [label, got, want] of [
   ["order struct", hex(firmOrderHash(crypto, fixture.terms.order)), fixture.orderHash],
   ["terms struct", hex(firmTermsStructHash({ crypto, terms: fixture.terms })), fixture.termsHash],
-  ["relay domain", hex(firmTermsDomainSeparator(crypto)), fixture.domain],
-  ["terms digest", hex(firmTermsDigest({ crypto, terms: fixture.terms })), fixture.digest],
+  ["relay domain", hex(firmTermsDomainSeparator(crypto, relayKey)), fixture.domain],
+  ["terms digest", hex(firmTermsDigest({ crypto, terms: fixture.terms, relayKey })), fixture.digest],
 ]) {
   if (got === want) ok(label + " matches the Go vector");
   else bad(label + ": " + got + ", expected " + want);
 }
 
+console.log("=== 2b) THE DOMAIN USES THE SELECTED RELAY KEY ===");
+{
+  const other = hex(firmTermsDigest({ crypto, terms: fixture.terms, relayKey: "0x" + "69".repeat(20) }));
+  const baseline = hex(firmTermsDigest({ crypto, terms: fixture.terms, relayKey }));
+  if (other !== baseline) ok("another relay key changes the terms digest");
+  else bad("another relay key did NOT change the terms digest");
+  for (const [label, missing] of [["absent", undefined], ["empty", ""], ["malformed", "0x1234"], ["zero", "0x" + "00".repeat(20)]]) {
+    try {
+      firmTermsDigest({ crypto, terms: fixture.terms, relayKey: missing });
+      bad("terms digest used a " + label + " relay key");
+    } catch (error) {
+      if (error?.code === "bad-input" && error.params?.field === "relayKey") ok("a " + label + " relay key is a named refusal");
+      else bad(label + " relay key gave " + JSON.stringify(error?.code || error?.message));
+    }
+  }
+}
+
 console.log("=== 3) EVERY FIELD IS BOUND ===");
-const baseline = hex(firmTermsDigest({ crypto, terms: fixture.terms }));
+const baseline = hex(firmTermsDigest({ crypto, terms: fixture.terms, relayKey }));
 const mutate = (name, value) => ({ ...fixture.terms, [name]: value });
 const mutations = [
   ["market", mutate("market", "42161:USDC")],
@@ -63,7 +81,7 @@ const mutations = [
   ["claimTip", mutate("claimTip", "1")],
 ];
 for (const [name, next] of mutations) {
-  const got = hex(firmTermsDigest({ crypto, terms: next }));
+  const got = hex(firmTermsDigest({ crypto, terms: next, relayKey }));
   if (got !== baseline) ok(name + " changes the digest");
   else bad(name + " does NOT change the digest");
 }
@@ -78,7 +96,7 @@ for (const [name, value] of [
   ["salt", "0x" + "07".repeat(32)],
 ]) {
   const next = { ...fixture.terms, order: { ...fixture.terms.order, [name]: value } };
-  const got = hex(firmTermsDigest({ crypto, terms: next }));
+  const got = hex(firmTermsDigest({ crypto, terms: next, relayKey }));
   if (got !== baseline) ok("order." + name + " changes the digest");
   else bad("order." + name + " does NOT change the digest");
 }

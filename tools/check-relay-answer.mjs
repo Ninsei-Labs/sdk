@@ -19,6 +19,7 @@ const fixturePath = join(here, "fixtures", "relay-answer.json");
 const seedPath = join(here, "fixtures", "relay-answer.seed.json");
 const fixture = JSON.parse(readFileSync(fixturePath, "utf8"));
 const answer = fixture.answer;
+const relayKey = fixture.relayKey;
 const quoteKey = (() => {
   const privateKey = String(fixture.keys.quote).replace(/^0x/, "");
   const publicKey = secp256k1.Point.BASE.multiply(BigInt("0x" + privateKey)).toBytes(false);
@@ -66,16 +67,16 @@ if (buildRelayAnswerFixture() === committed) {
 }
 
 console.log("=== 1) THE OUTER FRAME MATCHES THE VECTOR ===");
-if (hex(relayQuoteDigest(answer)) === fixture.answerExpected.digest) ok("the outer digest matches the SDK-generated regression pin");
-else bad("outer digest: " + hex(relayQuoteDigest(answer)));
+if (hex(relayQuoteDigest(answer, relayKey)) === fixture.answerExpected.digest) ok("the outer digest matches the SDK-generated regression pin");
+else bad("outer digest: " + hex(relayQuoteDigest(answer, relayKey)));
 try {
-  verifyRelayQuoteFrame(answer, quoteKey);
+  verifyRelayQuoteFrame(answer, quoteKey, relayKey);
   ok("the outer signature recovers the quote key");
 } catch (error) { bad("outer signature: " + JSON.stringify(error && (error.code || error.message))); }
 {
   const high = highSSignature(answer.signature);
   try {
-    verifyRelayQuoteFrame({ ...answer, signature: high }, quoteKey);
+    verifyRelayQuoteFrame({ ...answer, signature: high }, quoteKey, relayKey);
     bad("a high-s outer signature passed");
   } catch (error) {
     if (error?.code === "quote-refused" && error.params?.why === "signature") {
@@ -86,7 +87,7 @@ try {
 
 console.log("=== 2) THE ANSWER BINDS THE REQUEST ===");
 try {
-  const verified = verifyFirmAnswer({ answer, features, request, now: fixture.now });
+  const verified = verifyFirmAnswer({ answer, features, request, now: fixture.now, relayKey });
   if (verified.quote.xmrAmount === fixture.request.terms.xmrAmount
     && verified.orderQuote.quoteSignature === JSON.parse(answer.payload).quoteSignature) {
     ok("the inner quote is bound to the terms and its signature");
@@ -100,13 +101,13 @@ console.log("=== 2b) A BETTER XMR AMOUNT IS ACCEPTED, A WORSE ONE IS REFUSED ===
     terms: { ...request.terms, xmrAmount },
   });
   const better = verifyFirmAnswer({
-    answer, features, now: fixture.now,
+    answer, features, now: fixture.now, relayKey,
     request: withXmr("999999999999"),
   });
   if (better && better.quote.xmrAmount === fixture.request.terms.xmrAmount) ok("an ask accepts a signed amount above the request");
   else bad("an ask refused a better signed amount");
   try {
-    verifyFirmAnswer({ answer, features, now: fixture.now, request: withXmr("1000000000001") });
+    verifyFirmAnswer({ answer, features, now: fixture.now, request: withXmr("1000000000001"), relayKey });
     bad("an ask accepted a signed amount below the request");
   } catch (error) {
     if (error && error.code === "quote-refused" && error.params && error.params.field === "xmrAmount") ok("an ask refuses a signed amount below the request");
@@ -164,7 +165,7 @@ for (const [label, change] of [
   ["a changed signature", { signature: "0x" + "00".repeat(65) }],
   ["a changed payload", { payload: answer.payload + " " }],
 ]) {
-  try { verifyRelayQuoteFrame({ ...answer, ...change }, quoteKey); bad(label + " passed the outer check"); }
+  try { verifyRelayQuoteFrame({ ...answer, ...change }, quoteKey, relayKey); bad(label + " passed the outer check"); }
   catch (error) {
     if (error?.code === "quote-refused" && error.params?.why === "signature") ok(label + " is refused by the outer signature");
     else bad(label + " refused for the wrong reason: " + JSON.stringify(error?.params));
@@ -173,7 +174,7 @@ for (const [label, change] of [
 const changedQuote = JSON.parse(answer.payload);
 changedQuote.quote.amount = "1";
 try {
-  verifyFirmAnswer({ answer: { ...answer, payload: JSON.stringify(changedQuote) }, features, request, now: fixture.now });
+  verifyFirmAnswer({ answer: { ...answer, payload: JSON.stringify(changedQuote) }, features, request, now: fixture.now, relayKey });
   bad("a changed inner amount passed");
 } catch (error) {
   if (error?.code === "quote-refused" && error.params?.why === "signature") ok("a changed inner amount is refused by the outer signature");
@@ -182,7 +183,7 @@ try {
 const changedContext = JSON.parse(answer.payload);
 changedContext.context = "other";
 try {
-  verifyFirmAnswer({ answer: { ...answer, payload: JSON.stringify(changedContext) }, features, request, now: fixture.now });
+  verifyFirmAnswer({ answer: { ...answer, payload: JSON.stringify(changedContext) }, features, request, now: fixture.now, relayKey });
   bad("a changed context passed");
 } catch (error) {
   if (error?.code === "quote-refused" && error.params?.why === "signature") ok("a changed context is refused by the outer signature");
