@@ -15,7 +15,7 @@ import * as engine from "./engine.mjs";
 import * as recordModule from "./record.mjs";
 // The order: our own side is built by the engine's builder, the counterparty's side is verified and accepted, and
 // the joint address is assembled from the halves. There are no formulas of our own in the core - see order.mjs.
-import { buildOwnSideFromHalvesKnown, contextOf, halfHex, jointAddress, norm, normalizeCounterpartyView, orderStepChunked } from "./order.mjs";
+import { acceptCounterparty, buildOwnSideFromHalvesKnown, contextOf, halfHex, jointAddress, norm, normalizeCounterpartyView, orderStepChunked } from "./order.mjs";
 import { predictEscrow } from "./predictEscrow.mjs";
 // Locking the funds: sending goes through the already-finished step (`lock.send`), the wallet is an adapter from outside.
 import * as lock from "./lock.mjs";
@@ -1883,6 +1883,22 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
             throw new SdkError("quote-refused", { step: "sell-record", why: "offer-changed", field });
           }
         }
+      }
+      // THE MAKER'S SPEND POINT MUST BE PROVED FOR THIS ORDER. The quote signature binds the point it names, but
+      // not that the maker knows the half behind it; the DLEQ proof is the link. Without it the seller would pay
+      // XMR to an address the maker cannot open, and the maker could still take the ETH.
+      const makerProof = offer.nodeHalf && offer.nodeHalf.proof ? offer.nodeHalf.proof : null;
+      if (!makerProof) throw new SdkError("quote-refused", { step: "sell-record", why: "maker-proof" });
+      const makerSpendPoint = (offer.nodeHalf && (offer.nodeHalf.edPoint || offer.nodeHalf.edPointLocker)) || order.edPointLocker;
+      const makerViewPoint = offer.edViewPointLocker || order.edViewPointLocker;
+      try {
+        acceptCounterparty({ context: contextOf(order), side: "bid", counterparty: {
+          proof: makerProof, edPub: makerSpendPoint, viewPoint: makerViewPoint,
+          commitHalfClaimer: quote.commitHalfLocker,
+        } });
+      } catch (error) {
+        if (error instanceof SdkError) throw new SdkError("quote-refused", { step: "sell-record", why: "maker-proof" });
+        throw new SdkError("quote-refused", { step: "sell-record", why: "maker-proof" });
       }
       const xmrNet = xmrNetwork || (order && order.moneroNetwork) || null;
       await checkAddressOrThrow(offer.jointAddress, xmrNet, "offer.jointAddress");

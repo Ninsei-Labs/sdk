@@ -213,6 +213,25 @@ export const recoveryKeyCheck = async () => {
       evmLogs: async () => [firstNoIds, firstNoIds] });
     check(replayed.swaps.length === 1, "the same creation log without identifiers was not deduplicated");
   }
+  // ONE SALT WITH TWO ESCROWS IS NOT TWO RECOVERABLE ORDERS. The group is marked before any action material is
+  // offered; without a factory answer that names the owner, the row is unproven even when it is the only one.
+  {
+    const twinEscrow = address("ab");
+    const twin = { ...v2Log, topics: [TOPIC, pad(twinEscrow), ...v2Log.topics.slice(2)] };
+    const sameSalt = await recovery.findSwaps({ mnemonic: WORDS, chainId: CHAIN, factory,
+      evmLogs: async () => [v2Log, twin] });
+    check(sameSalt.swaps.length === 2 && sameSalt.swaps.every((row) => row.saltMatches === 2
+      && row.identified === false && row.identifiedReason === "ambiguous-salt"),
+      "two escrows under one salt were not marked ambiguous");
+    const unread = await recovery.findSwaps({ mnemonic: WORDS, chainId: CHAIN, factory,
+      evmLogs: async () => [v2Log] });
+    check(unread.swaps[0].identified === false && unread.swaps[0].identifiedReason === "not-read",
+      "a single key match was treated as identified without a factory read");
+    const owned = await recovery.findSwaps({ mnemonic: WORDS, chainId: CHAIN, factory,
+      evmLogs: async () => [v2Log], evmCall: async ({ data }) => "0x" + "00".repeat(12) + v2Log.topics[1].slice(-40) });
+    check(owned.swaps[0].identified === true && owned.swaps[0].identifiedReason === null,
+      "the factory's salt owner did not identify the order");
+  }
   const mixed = await recovery.findSwaps({ mnemonic: WORDS, chainId: CHAIN, factory, address: address("bb"),
     evmLogs: async () => [v2Log, secondLog], evmBlockTime: async (block) => { if (block === 101) throw new Error("rpc down"); return 1_000_000; } });
   const failed = mixed.swaps.find((row) => row.blockNumber === 101);

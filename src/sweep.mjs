@@ -8,6 +8,7 @@ import { SdkError } from "./errors.mjs";
 import { checkAddressOrThrow } from "./addressGuard.mjs";
 import { assertSameKeyImages, normalizeKeyImages, signedKeyImages } from "./sweep-inputs.mjs";
 import { actionMaterialOf } from "./sweep-action.mjs";
+import { acceptCounterparty, contextOf } from "./order.mjs";
 import { primitives } from "./primitives.mjs";
 import * as engine from "./engine.mjs";
 import { restoreWallet } from "./sweep-restore.mjs";
@@ -107,6 +108,22 @@ const payloadFromOrder = async (request) => {
 
   const side = order.side === "locker" ? "buy" : order.side === "claimer" ? "sell" : null;
   if (!side) throw new SdkError("bad-input", { field: "order.side" });
+  // A KEY MATCH ALONE DOES NOT PROVE THE MAKER'S POINT. A sale pays XMR to an address assembled from the maker's
+  // spend point; without the DLEQ proof that the point belongs to `commitHalfLocker`, a key-only row must expose
+  // neither an address nor action material. The proof travels only with a verified offer, never in `OrderCreated`.
+  if (side === "sell") {
+    if (Number(order.saltMatches) > 1) throw new SdkError("recovery-failed", { step: "ambiguous-salt" });
+    const proof = order.makerProof || order.proof || null;
+    if (!proof) throw new SdkError("recovery-failed", { step: "order-proof" });
+    try {
+      acceptCounterparty({ context: contextOf({ ...order, chainId }), side: "bid", counterparty: {
+        proof, edPub: order.edPointLocker, viewPoint: order.edViewPointLocker,
+        commitHalfClaimer: order.commitHalfLocker,
+      } });
+    } catch {
+      throw new SdkError("recovery-failed", { step: "order-proof" });
+    }
+  }
   // TWO DERIVATIONS, BOTH LIVE. A v1 order has an index; a v2 order has the public salt from OrderCreated and
   // the factory in its binding. The page may hand either shape back; reading `index` from a v2 order would invent
   // a number and rebuild the wrong address.

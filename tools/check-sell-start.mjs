@@ -10,6 +10,7 @@ import { primitives, keccak256, secp256k1 } from "../src/primitives.mjs";
 import { quoteDigest, signQuoteDigest } from "../src/quoteEip712Spec.mjs";
 import { createSwaps } from "../src/swaps.mjs";
 import { encodeRead, encodeStatus } from "../engine/evm/escrow.js";
+import { halfCommitmentHex } from "../engine/atomic/orderHalfCommit.js";
 
 const XMR_NETWORK = "stagenet";
 const order = {
@@ -29,9 +30,12 @@ const derived = takerHalvesV2({ mnemonic, chainId: order.chainId, factory: order
 const own = buildOwnSideFromHalves(order, { spendHalf: derived.spendHalf, viewHalf: derived.viewHalf });
 const ownCommit = "0x" + Buffer.from(keccak256(secp256k1.Point.fromHex(own.side.proof.XA).toBytes(false).slice(1))).toString("hex");
 const escrow = "0x" + "dd".repeat(20);
-const nodeHalf = { commitHalf: "0x" + "77".repeat(32),
-  edPoint: primitives.ed25519.Point.BASE.multiply(12_345n).toHex() };
-const edViewPointLocker = primitives.ed25519.Point.BASE.multiply(67_890n).toHex();
+// THE MAKER'S DLEQ PROOF IS PART OF A VALID OFFER. A hand-written commitment without the proof is exactly the
+// unproved sale #501 refuses; the fixture now builds the side that can be verified for this order.
+const makerSide = buildOwnSideFromHalves(order, { spendHalf: "0x3039", viewHalf: "0x10932" });
+const nodeHalf = { commitHalf: halfCommitmentHex(12_345n, secp256k1, keccak256),
+  edPoint: makerSide.spendPoint, proof: makerSide.side.proof };
+const edViewPointLocker = makerSide.viewPoint;
 const joint = jointAddress({
   ownSpendHalf: derived.spendHalf, ownViewHalf: derived.viewHalf,
   otherSpendPoint: nodeHalf.edPoint, otherViewPoint: edViewPointLocker, network: XMR_NETWORK,
@@ -133,6 +137,10 @@ await refuseOffer("a valid but different joint address",
   { ...offer, escrow: "0x" + "e5".repeat(20),
     jointAddress: "59DnddZzVBCevVg9YB3zCs24DSRH4ByS2FMBafPpYxSEB6FMegQNEbtNzbLjrrEUPNAg9NhK5uMiiAZpAvENBS4D4mEPcRq" },
   (error) => error && error.code === "quote-refused" && error.params && error.params.why === "joint-address");
+await refuseOffer("a sale offer without the maker proof",
+  { ...offer, escrow: "0x" + "fa".repeat(20), quote: { ...quote, id: "oq_unproved_maker" },
+    jointAddress: jointText, nodeHalf: { ...nodeHalf, proof: undefined } },
+  (error) => error && error.code === "quote-refused" && error.params && error.params.why === "maker-proof");
 await refuseOffer("a changed order amount", { ...offer, order: { ...order, amount: "2" } },
   (error) => error && error.code === "quote-refused" && error.params && error.params.why === "terms");
 await refuseOffer("a changed order locker", { ...offer, order: { ...order, locker: "0x" + "a9".repeat(20) } },

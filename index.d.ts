@@ -2121,6 +2121,9 @@ export interface SweepFromOrderRequest {
     readonly factory?: string;
     readonly salt?: string;
     readonly side: "locker" | "claimer";
+    readonly saltMatches?: number;
+    readonly identified?: boolean;
+    readonly makerProof?: unknown;
     readonly startHeight?: number | null;
     readonly blockTime?: number | null;
     readonly readyBy?: number;
