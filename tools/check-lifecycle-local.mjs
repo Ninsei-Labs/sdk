@@ -11,6 +11,7 @@ import { quoteDigest, signQuoteDigest } from "../src/quoteEip712Spec.mjs";
 import { createSwaps } from "../src/swaps.mjs";
 import { memoryStorage, setStorage } from "../engine/core/store.js";
 import { encodeRead, encodeStatus } from "../engine/evm/escrow.js";
+import { halfCommitmentHex } from "../engine/atomic/orderHalfCommit.js";
 
 const XMR_NETWORK = "stagenet";
 const order = {
@@ -30,9 +31,11 @@ const derived = takerHalvesV2({ mnemonic, chainId: order.chainId, factory: order
 const own = buildOwnSideFromHalves(order, { spendHalf: derived.spendHalf, viewHalf: derived.viewHalf });
 const ownCommit = "0x" + Buffer.from(keccak256(secp256k1.Point.fromHex(own.side.proof.XA).toBytes(false).slice(1))).toString("hex");
 const escrow = "0x" + "dd".repeat(20);
-const nodeHalf = { commitHalf: "0x" + "77".repeat(32),
-  edPoint: primitives.ed25519.Point.BASE.multiply(12_345n).toHex() };
-const edViewPointLocker = primitives.ed25519.Point.BASE.multiply(67_890n).toHex();
+// A VALID OFFER CARRIES THE MAKER'S DLEQ PROOF; a hand-written point is the unproved sale the SDK must refuse.
+const makerSide = buildOwnSideFromHalves(order, { spendHalf: "0x3039", viewHalf: "0x10932" });
+const nodeHalf = { commitHalf: halfCommitmentHex(12_345n, secp256k1, keccak256),
+  edPoint: makerSide.spendPoint, proof: makerSide.side.proof };
+const edViewPointLocker = makerSide.viewPoint;
 const joint = jointAddress({ ownSpendHalf: derived.spendHalf, ownViewHalf: derived.viewHalf,
   otherSpendPoint: nodeHalf.edPoint, otherViewPoint: edViewPointLocker, network: XMR_NETWORK });
 const jointText = joint && joint.address ? joint.address : joint;
