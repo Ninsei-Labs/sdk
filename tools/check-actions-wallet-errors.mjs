@@ -122,7 +122,10 @@ export const actionsWalletErrorsCheck = async () => {
   // `unknown/bad-answer` is the honest code, and this path is exercised without an explicit `call` seam.
   const readWallet = {
     ...walletFor(new Error("send must not run")),
-    driver: () => ({ request: async () => "not-hex" }),
+    driver: () => ({ request: async ({ method }) => {
+      if (method === "eth_getBlockByNumber") return { number: "0x1", timestamp: "0x3e8", hash: "0x" + "11".repeat(32) };
+      return "not-hex";
+    } }),
   };
   let readCaught = null;
   try {

@@ -290,7 +290,7 @@ export const chainGuardCheck = async () => {
     const provider = {
       request: async (request) => {
         if (request.method === "eth_call") { reads += 1; return "0x" + "00".repeat(32); }
-        if (request.method === "eth_getBlockByNumber") return { timestamp: "0x3e8" };
+        if (request.method === "eth_getBlockByNumber") return { number: "0x1", hash: "0x" + "11".repeat(32), timestamp: "0x3e8" };
         throw new Error("unexpected " + request.method);
       },
     };
