@@ -1,3 +1,7 @@
+## Unreleased — 2026-12-03
+
+- `startSell` now uses only the node's signed sale lead: a missing window is `sale-lead-unknown` before any `send-xmr`, and an arrival or ready mark does not ask for a second transfer. `claimViaRelay` and `sellWatch` apply the same closing margins and clocks.
+
 ## 0.64.0 — 2026-12-02
 
 - **BREAKING:** the action decision is now the signing rule on every path: `actions.markReady` needs an arrival, an early `actions.refund` needs the decision's window, and `refundIfXmrMissing` signs nothing without an escrow cut. A sale without its node lead is `unknown` rather than a request to send, and the same decision closes a stale block, an exact unmarked claim and the sale's send window. The arrival states and what a client of the old walk must replace are in `docs/arrival-states.md`.

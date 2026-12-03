@@ -783,7 +783,7 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
   // A SELL SENDS XMR ONLY INTO AN ESCROW THE CHAIN ALREADY HOLDS. The relay answer proves the maker signed the
   // terms; it does not prove that the maker funded them. Read the escrow itself (code, status, slots and
   // deadlines), compare the slots with the halves this offer verified, and refuse before `send-xmr`.
-  async function sellEscrowGate(escrow, expect, wallet = null, nodeLeadSec = null) {
+  async function sellEscrowGate(escrow, expect, wallet = null, nodeLeadSec = null, arrival = null) {
     if (!escrow || !expect) throw new SdkError("bad-input", { field: "escrow" });
     let snapshot = null;
     try { snapshot = await chainSnapshot(wallet); }
@@ -812,13 +812,10 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
     if (Number(deadlines.readyBy) !== Number(expect.readyBy) || Number(deadlines.t1) !== Number(expect.t1)) {
       throw new SdkError("quote-refused", { step: "send-xmr", why: "terms-mismatch" });
     }
-    // THE NODE'S LEAD WINS. The quote carries the window the maker signed; a local confirmation estimate is only
-    // the fallback for a record that predates it.
-    const confirmations = Math.max(1, Number(limitOf("xmrConfirmations", 10)));
-    const blockTimeSec = Math.max(1, Number(limitOf("xmrBlockTimeSec", 120)));
-    const configuredLead = Number(limitOf("sellReadyLeadSec", 0));
-    const leadSec = Number.isFinite(Number(nodeLeadSec)) && Number(nodeLeadSec) > 0 ? Number(nodeLeadSec)
-      : (Number.isFinite(configuredLead) && configuredLead > 0 ? configuredLead : confirmations * blockTimeSec);
+    // THE NODE'S LEAD IS THE ONLY LEAD. The quote carries the window the maker signed; a missing window is
+    // `sale-lead-unknown` when the send could still happen, never a local confirmation estimate. A marked order or
+    // an arrival has nothing to send, so the decision returns before it needs the lead.
+    const leadSec = Number.isFinite(Number(nodeLeadSec)) && Number(nodeLeadSec) > 0 ? Number(nodeLeadSec) : null;
     const deviceNowRaw = typeof now === "function" ? Number(now()) : Date.now();
     const deviceNow = Number.isFinite(deviceNowRaw) ? Math.floor(deviceNowRaw / 1000) : null;
     if (!Number.isSafeInteger(deviceNow) || deviceNow <= 0) {
@@ -837,12 +834,13 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
       decision = actionDecision({ side: "sale",
         escrow: { status, ready, readyBy: Number(deadlines.readyBy), t1: Number(deadlines.t1),
           block: { timestamp: chainNow } },
-        arrival: null, deviceTimeSec: deviceNow, saleLeadSec: leadSec });
+        arrival, deviceTimeSec: deviceNow, saleLeadSec: leadSec });
     } catch (e) {
       throw new SdkError("quote-refused", { step: "send-xmr", why: "decision-unreadable" });
     }
     if (decision.action !== "sendXmr" && decision.action !== "claim") {
-      const why = decision.reason === "escrow-stale" ? "escrow-stale" : "deadline-too-close";
+      const why = decision.reason === "escrow-stale" ? "escrow-stale"
+        : decision.reason === "sale-lead-unknown" ? "sale-lead-unknown" : "deadline-too-close";
       throw new SdkError("quote-refused", { step: "send-xmr", why, decision });
     }
     try { await flow.assertOrderSlots(escrow, expect, "send-xmr", gate); }
@@ -1965,7 +1963,7 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
         const storedWindow = existing.readyWindow || existing.sellWindow || null;
         const storedLead = storedWindow ? readyLateSec(readReadyWindow(storedWindow, { side: "bid", field: "readyWindow" })) : null;
         const gateDecision = await sellEscrowGate((existing.escrow && existing.escrow.address) || offer.escrow,
-          existing.expect || null, request.wallet, storedLead);
+          existing.expect || null, request.wallet, storedLead, request.arrival || null);
         if (offerRelay && !storedRelay) {
           existing.relayUrl = offerRelay;
           try { engine.swap.saveSwap(existing, store); }
@@ -2103,7 +2101,7 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
       let gateDecision = null;
       try {
         gateDecision = await sellEscrowGate(offer.escrow, swap.expect, request.wallet,
-          offerWindow ? readyLateSec(offerWindow) : null);
+          offerWindow ? readyLateSec(offerWindow) : null, request.arrival || null);
       } catch (error) {
         try { engine.swap.forgetSwap(swap.id, store); } catch { /* the gate's refusal is the actionable one */ }
         throw error;

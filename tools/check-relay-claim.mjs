@@ -901,6 +901,24 @@ export const relayClaimCheck = async () => {
       "the closing window did not carry the chain-derived time left: " + JSON.stringify(result));
   }
 
+  // (9a2) A STALE ESCROW CUT CLOSES A MARKED CLAIM. Block 8,000 with a device clock at 8,601 is older than the
+  // 600 s bound, even though the device time is still before t1 = 9,000.
+  {
+    resetChain();
+    resetAttempts();
+    readyMark = 1;
+    t1Sec = 9_000;
+    readyBySec = 8_500;
+    statusUnreadable = false;
+    clockMs = 8_601 * 1000;
+    chainTimestamp = 8_000;
+    let calls = 0;
+    const result = await swaps.claimViaRelay({ id: record.id, claimSenders: [relaySender],
+      fetchImpl: async () => { calls += 1; chainStatus.claimed = true; return answer(relaySender, "0x" + "f3".repeat(32)); } });
+    check(result && result.state === "claim-window" && result.reason === "escrow-stale" && calls === 0,
+      "a stale marked escrow did not stop the relay claim: " + JSON.stringify({ result, calls }));
+  }
+
   // (9b) WITHOUT A CHAIN CLOCK AND WITHOUT AN EXPLICIT TEST SEAM, THE SEND IS REFUSED. It must not fall back to
   // Date.now() just because the device clock exists.
   {
