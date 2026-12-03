@@ -116,6 +116,20 @@ function arrivalKindOf(arrival, arrivalError, requiredOperators) {
 const exactArrival = (arrival, kind) =>
   kind === "arrived" && arrival.amountRule === "exact" && arrival.amountComparison === "exact";
 
+// A SALE PAID IN PARTS IS NOT SHORT WHILE THE REST IS STILL CONFIRMING. The counted amount is the confirmed,
+// unlocked, agreed part; the seen amount includes the rest. When the seen amount reaches the signed amount, the
+// sale waits for confirmations instead of refusing the claim as unproven. The pool case stays unchanged.
+const splitSaleStillConfirming = (arrival, kind) => {
+  if (kind !== "short" || !arrival || arrival.state !== "confirming" || arrival.amountRule !== "exact") return false;
+  if (arrival.seenAtomic === null || arrival.seenAtomic === undefined) return false;
+  // `amountAtomic` is the displayed (counted or confirming) amount and `shortfallAtomic` is measured from it, so
+  // their sum is the signed amount. `countedAtomic` is 0 before the first confirmation and cannot be used here.
+  if (arrival.amountAtomic === null || arrival.amountAtomic === undefined
+    || arrival.shortfallAtomic === null || arrival.shortfallAtomic === undefined) return false;
+  try { return BigInt(arrival.seenAtomic) >= BigInt(arrival.amountAtomic) + BigInt(arrival.shortfallAtomic); }
+  catch { return false; }
+};
+
 const knownArrival = (kind) => ["arrived", "short", "locked", "absent"].includes(kind);
 
 export function actionDecision(request) {
@@ -206,7 +220,7 @@ export function actionDecision(request) {
     if (kind === "unknown" || kind === "one" || kind === "confirming" || kind === "pool") {
       return answer("unknown", "arrival-unknown");
     }
-    if (kind === "seen") return answer("later", "confirmations");
+    if (kind === "seen" || splitSaleStillConfirming(arrival, kind)) return answer("later", "confirmations");
     return answer("none", "claim-not-proven");
   }
 

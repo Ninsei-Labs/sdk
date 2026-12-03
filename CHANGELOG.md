@@ -1,3 +1,7 @@
+## Unreleased — 2026-12-03
+
+- A sale paid in parts now reports every transfer it found, with `countedAtomic` (confirmed, unlocked, agreed) and `seenAtomic` (every transfer, including confirming, pool and one-operator parts). A split payment whose seen amount reaches the signed amount waits for confirmations instead of being refused as short. An output-key point refusal no longer makes a complete range unknown; a derivation-input refusal does unless a second operator covers the payment.
+
 ## 0.64.0 — 2026-12-02
 
 - **BREAKING:** the action decision is now the signing rule on every path: `actions.markReady` needs an arrival, an early `actions.refund` needs the decision's window, and `refundIfXmrMissing` signs nothing without an escrow cut. A sale without its node lead is `unknown` rather than a request to send, and the same decision closes a stale block, an exact unmarked claim and the sale's send window. The arrival states and what a client of the old walk must replace are in `docs/arrival-states.md`.

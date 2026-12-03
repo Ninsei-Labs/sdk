@@ -1219,6 +1219,9 @@ export interface XmrRecoveryVerdict extends XmrRecoveryTotals {
   /** False when any read failed; a caller must not treat the list as exhaustive. */
   readonly complete: boolean;
   readonly completedOperators?: readonly string[];
+  /** Named point refusals. An output-key refusal does not block the range; an uncorroborated derivation refusal does. */
+  readonly pointRefusals?: readonly { readonly url: string; readonly operator: string; readonly code: string;
+    readonly why?: string | null; readonly field?: string | null; readonly height?: number | null; readonly txid?: string }[];
   /** Pinned checkpoint roots compared across operators; absent or empty when no operator key is pinned. */
   readonly checkpoints?: {
     readonly operators: readonly string[];
@@ -1312,6 +1315,11 @@ export interface XmrArrivalVerdict {
   readonly height?: number | null;
   readonly blockHash?: string | null;
   readonly amountAtomic?: string | null;
+  /** Confirmed, unlocked, agreed atomic amount used for the exact rule; null when the read is unknown. */
+  readonly countedAtomic?: string | null;
+  /** Every transfer the read found, including confirming, pool, locked and one-operator transfers; null when an
+   * unverified amount makes the total unknown. */
+  readonly seenAtomic?: string | null;
   /** The displayed amount against the signed amount: exact, short or over; null when the read is unknown. */
   readonly amountComparison?: "exact" | "short" | "over" | null;
   readonly shortfallAtomic?: string | null;
@@ -1324,6 +1332,9 @@ export interface XmrArrivalVerdict {
   readonly operators?: readonly string[];
   readonly checked?: readonly { readonly url: string; readonly operator: string; readonly height?: number; readonly synchronized?: boolean; readonly state?: string }[];
   readonly failed?: readonly { readonly url: string; readonly operator: string; readonly code?: string; readonly why?: string; readonly status?: number }[];
+  /** Named point refusals. An output-key refusal does not block the range; an uncorroborated derivation refusal does. */
+  readonly pointRefusals?: readonly { readonly url: string; readonly operator: string; readonly code: string;
+    readonly why?: string | null; readonly field?: string | null; readonly height?: number | null; readonly txid?: string }[];
   /** The node that reported the pool match. Present only for `state: "pool"`. */
   readonly poolFrom?: { readonly url: string; readonly operator: string };
   /** Whether the transaction's `unlock_time` bars the outputs at the reported tip. */

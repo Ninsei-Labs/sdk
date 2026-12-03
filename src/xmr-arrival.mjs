@@ -255,6 +255,12 @@ const sumOutputs = (hit) => hit.outputs.reduce((n, o) => n + (o.amountVerified ?
 // A REFUSED POINT IS NOT AN EMPTY ADDRESS. The scanner keeps the named refusals on the result even when no output
 // matched; the arrival/recovery readers must turn that into unknown, not into absence or zero.
 const pointRefusalOf = (hit) => (Array.isArray(hit && hit.refusals) && hit.refusals.length ? hit.refusals[0] : null);
+const pointRefusalsOf = (hit) => (Array.isArray(hit && hit.refusals) ? hit.refusals : []);
+// A MALFORMED DERIVATION KEY IS NOT THE SAME AS A MALFORMED OUTPUT KEY. The derivation inputs decide which outputs
+// the scanner is able to derive; a bad `txPublicKey`/`additionalPublicKey` can hide our output. An output key that
+// cannot be our prime-order key is simply not ours, so it must not hold the whole range unknown.
+const DERIVATION_FIELDS = new Set(["txPublicKey", "txPublicKeys", "additionalPublicKey", "additionalPublicKeys"]);
+const isDerivationRefusal = (refusal) => DERIVATION_FIELDS.has(String((refusal && refusal.field) || ""));
 const pointFailure = (node, refusal, height = null) => ({
   url: node.url, operator: node.operator,
   code: (refusal && refusal.code) || "xmr-point-invalid",
@@ -858,6 +864,7 @@ async function scanRecoveryBlocks(node, { watched, fromHeight, toHeight, nowSec,
 }
 
 async function scanRecoveryPoolState(node, { watched, tracked, tip, nowSec, fetchImpl, timeoutMs, txid = null }) {
+  const refusals = [];
   const body = await call(node, "/get_transaction_pool_hashes", {}, fetchImpl, timeoutMs);
   const hashes = Array.isArray(body.tx_hashes)
     ? body.tx_hashes.map((hash) => String(hash).replace(/^0x/, "").toLowerCase()).filter((hash) => /^[0-9a-f]{64}$/.test(hash))
@@ -873,13 +880,15 @@ async function scanRecoveryPoolState(node, { watched, tracked, tip, nowSec, fetc
     }
     spends.push(...spendsOfTx(tx, tracked, node, { height: null, blockHash: null, pool: true }));
     const hit = engine.xmrScan.matchTransaction(tx, [watched], { height: null, tipHeight: Math.max(0, tip), nowSec });
-    const refused = pointRefusalOf(hit);
-    if (refused) throw new SdkError("xmr-no-nodes", { node: node.url, why: "point-refused",
-      field: refused.field || null, reason: refused.reason || null, height: null });
-    if (!hit.length) continue;
+    if (!hit.length) {
+      for (const refusal of pointRefusalsOf(hit)) {
+        refusals.push({ ...pointFailure(node, refusal, null), txid: normalizedHash(tx.tx_hash) });
+      }
+      continue;
+    }
     transfers.push(recoveryObservation(tx, hit, node, { height: null, blockHash: null, confirmations: 0, pool: true }));
   }
-  return { transfers, spends, target };
+  return { transfers, spends, target, refusals };
 }
 
 async function scanRecoveryPool(node, { watched, tip, nowSec, fetchImpl, timeoutMs }) {
@@ -1184,6 +1193,7 @@ export async function readRecovery(request) {
   const spentStatus = request.spentStatus !== false;
   const targetTxid = request.txid === undefined || request.txid === null ? null : normalizedHash(request.txid);
   if (targetTxid !== null && !hash64(targetTxid)) throw new SdkError("bad-input", { field: "txid" });
+  const pointRefusals = [];
   let target = null;
   let info;
   try { info = await getInfo(node, fetchImpl, timeoutMs, { signal }); }
@@ -1325,14 +1335,14 @@ export async function readRecovery(request) {
         }
         addSpends(spendMap, spendsOfTx(tx, tracked, node, { height, blockHash: block.hash }));
         const hit = engine.xmrScan.matchTransaction(tx, [watched], { height, tipHeight: tipTop, nowSec: request.nowSec });
-        const refused = pointRefusalOf(hit);
-        if (refused) {
-          return { transfers, tip: info.height, fromHeight, toHeight, minConfirmations, ...UNKNOWN_TOTALS, complete: false, through,
-            target, spends: [...spendMap.values()],
-            checkpoint: through ? checkpointRecord({ ...identity, through, transfers, spends: [...spendMap.values()] }) : null,
-            blocked: false, failed: [pointFailure(node, refused, height)] };
+        // A REFUSED OUTPUT KEY IS NOT OURS; a refused derivation key is different. Only the latter can hide our
+        // output, so it is carried to the cross-operator decision instead of stopping this node's whole range.
+        if (!hit.length) {
+          for (const refusal of pointRefusalsOf(hit)) {
+            pointRefusals.push({ ...pointFailure(node, refusal, height), txid: normalizedHash(tx.tx_hash) });
+          }
+          continue;
         }
-        if (!hit.length) continue;
         const confirmations = confirmationsOf(tx, height, tipTop);
         transfers.push(recoveryObservation(tx, hit, node, { height, blockHash: block.hash, confirmations }));
       }
@@ -1363,6 +1373,7 @@ export async function readRecovery(request) {
           transfers.push(transfer);
         }
         addSpends(spendMap, pool.spends);
+        pointRefusals.push(...(pool.refusals || []));
       } catch (error) {
         poolFailure = { ...failureOf(error, node), why: "pool-read" };
         failures = [poolFailure];
@@ -1385,12 +1396,13 @@ export async function readRecovery(request) {
     const confirmedTransfers = transfers.filter((transfer) => transfer.pool !== true);
     if (poolFailure) {
       return { transfers, tip: info.height, fromHeight, toHeight, minConfirmations, ...UNKNOWN_TOTALS, complete: false, through,
-        target, spends, ...totals,
+        target, spends, pointRefusals, ...totals,
         checkpoint: through ? checkpointRecord({ ...identity, through, transfers: confirmedTransfers, spends: confirmedSpends }) : null,
         blocked: false, failed: failures };
     }
     return { transfers, tip: info.height, fromHeight, toHeight, minConfirmations, complete: true, through,
-      target, spends, ...totals, availableAtomic: availableAtomicOf(transfers, tracked, spends, minConfirmations),
+      target, spends, ...totals, pointRefusals,
+      availableAtomic: availableAtomicOf(transfers, tracked, spends, minConfirmations),
       availableSource: { url: node.url, operator: node.operator },
       checkpoint: through ? checkpointRecord({ ...identity, through, transfers: confirmedTransfers, spends: confirmedSpends }) : null,
       blocked: false, failed: [] };
@@ -1604,6 +1616,7 @@ export async function readRecoveryWitness(request) {
     let previousHash = null;
     let blocksVerified = 0;
     const roots = [];
+    const pointRefusals = [];
     let servedAhead = false;
     const priorThrough = startRecord ? startRecord.through : null;
     const emit = () => {
@@ -1677,14 +1690,13 @@ export async function readRecoveryWitness(request) {
         for (const tx of txs) {
           addSpends(spendMap, spendsOfTx(tx, tracked, node, { height, blockHash: block.hash }));
           const hit = engine.xmrScan.matchTransaction(tx, [watched], { height, tipHeight: observedTip, nowSec: request.nowSec });
-          const refused = pointRefusalOf(hit);
-          if (refused) {
-            return { transfers, tip: info.height, fromHeight, toHeight, ...UNKNOWN_TOTALS, complete: false, through,
-              spends: [...spendMap.values()], roots,
-              checkpoint: through ? checkpointRecord({ ...identity, through, transfers, spends: [...spendMap.values()], kind: "witness" }) : null,
-              blocked: false, failed: [pointFailure(node, refused, height)] };
+          if (!hit.length) {
+            for (const refusal of pointRefusalsOf(hit)) {
+              pointRefusals.push({ ...pointFailure(node, refusal, height), txid: normalizedHash(tx.tx_hash) });
+            }
+            continue;
           }
-          if (!hit.length || height < fromHeight) continue;
+          if (height < fromHeight) continue;
           const confirmations = confirmationsOf(tx, height, observedTip);
           transfers.push(recoveryObservation(tx, hit, node, { height, blockHash: block.hash, confirmations }));
         }
@@ -1700,7 +1712,7 @@ export async function readRecoveryWitness(request) {
     }
     spends = [...spendMap.values()];
     refreshTransferState(transfers, { tipHeight: observedTip, nowSec: request.nowSec ?? Math.floor(Date.now() / 1000) });
-    return { transfers, tip: info.height, fromHeight, toHeight, complete: !servedAhead, through, spends, roots,
+    return { transfers, tip: info.height, fromHeight, toHeight, complete: !servedAhead, through, spends, roots, pointRefusals,
       ...recoveryTotals(transfers, tracked, spends),
       availableAtomic: availableAtomicOf(transfers, tracked, spends, minConfirmations),
       checkpoint: through ? checkpointRecord({ ...identity, through, transfers, spends, kind: "witness" }) : null,
@@ -1801,6 +1813,24 @@ export async function verifyArrivalFromRead(request) {
     }
     if (contributed) displayed.push(transfer);
   }
+  // THE SEEN AMOUNT INCLUDES EVERY TRANSFER THE READ FOUND, whatever its state. A second part in the pool or still
+  // confirming is money on its way, not a reason to report the payment as short. A single unverified amount makes
+  // the total unknown: the reader must not invent a zero or a partial sum.
+  let seenTotal = 0n;
+  let seenKnown = true;
+  const seenAllOutputs = new Set();
+  for (const transfer of transfers) {
+    for (const output of transfer.outputs || []) {
+      if (!output.amountVerified || output.amountAtomic === null || output.amountAtomic === undefined) {
+        seenKnown = false;
+        continue;
+      }
+      const id = output.key ? String(output.key) + ":" + String(output.amountAtomic) : transfer.txid + ":" + output.index;
+      if (seenAllOutputs.has(id)) continue;
+      seenAllOutputs.add(id);
+      seenTotal += BigInt(output.amountAtomic);
+    }
+  }
   const seenByAmount = (rule === "exact" ? total === expectedAtomic : total >= expectedAtomic)
     && (rule !== "exact" || transfers.every((transfer) => transfer.agreed === true));
   const unagreed = transfers.some((transfer) => transfer.agreed !== true);
@@ -1808,6 +1838,9 @@ export async function verifyArrivalFromRead(request) {
   const completedOperators = recovery.completedOperators || [];
   const requiredOperators = Number(recovery.requiredOperators) || 2;
   const quorate = completedOperators.length >= requiredOperators;
+  // A DERIVATION REFUSAL WITHOUT A SECOND CLEAN OPERATOR IS AN UNKNOWN READ, not pending or absent. The point may
+  // belong to our address and the refusing node could be hiding it.
+  const refusalUnknown = (recovery.pointRefusals || []).some(isDerivationRefusal) && !quorate;
   // A SIGNED ROOT QUORUM IS PART OF THE ARRIVAL, NOT DECORATION. With no pinned operator the legacy observation
   // quorum is unchanged; one pinned operator, a mixed pair, or two operators that signed different slices is not
   // a signed quorum and cannot open ready or absence.
@@ -1825,7 +1858,7 @@ export async function verifyArrivalFromRead(request) {
   if (seen) state = "arrived";
   else if (poolHit) state = "pool";
   else if (!signedOk) state = "one-node";
-  else if (recovery.complete !== true) state = "unknown";
+  else if (recovery.complete !== true || refusalUnknown) state = "unknown";
   else if (source.length === 0) state = "pending";
   else if (rule === "exact" && unagreed) state = "unknown";
   else if (lockedTransfer) state = "locked";
@@ -1851,7 +1884,8 @@ export async function verifyArrivalFromRead(request) {
   const first = (answer[0] || poolHit || null);
   // A NUMBER THAT DEPENDS ON AN UNREAD OR UNVERIFIED PART IS UNKNOWN, NOT ZERO. The state already says so; the
   // figures must not contradict it with an amount or a shortfall from a read that did not finish.
-  const figuresKnown = signedOk && state !== "unknown" && (recovery.complete === true || (rule === "at-least" && quorate));
+  const figuresKnown = signedOk && state !== "unknown"
+    && (recovery.complete === true || (rule === "at-least" && quorate));
   return {
     seen, state,
     absent,
@@ -1860,6 +1894,8 @@ export async function verifyArrivalFromRead(request) {
     height: figuresKnown && first ? first.height : null,
     blockHash: figuresKnown && first ? first.blockHash : null,
     amountAtomic: figuresKnown ? answerTotal.toString() : null,
+    countedAtomic: figuresKnown ? total.toString() : null,
+    seenAtomic: figuresKnown && seenKnown ? seenTotal.toString() : null,
     amountVerified: figuresKnown && answer.length > 0
       && answer.every((transfer) => transfer.outputs.every((output) => output.amountVerified === true)),
     amountRule: rule,
@@ -1872,8 +1908,9 @@ export async function verifyArrivalFromRead(request) {
     operators: [...new Set(answer.flatMap((transfer) => transfer.operators || []))],
     checked: recovery.checked,
     failed: recovery.failed,
+    pointRefusals: recovery.pointRefusals,
     outputs: figuresKnown ? outputs : [],
-    transfers: answer,
+    transfers,
     locked: lockedTransfer !== null,
     unlock: lockedTransfer ? lockedTransfer.unlock : null,
     agreedBy: answer.flatMap((transfer) => transfer.agreedBy || []),
@@ -1964,6 +2001,8 @@ export async function verifyRecovery(request) {
   // the operator quorum; `exact` and absence may not.
   let complete = failed.length === 0;
   const completedOperators = new Set();
+  const refusedOperators = new Set();
+  const pointRefusals = [];
   let availableAtomic = null;
   let primarySpends = [];
 
@@ -2017,6 +2056,7 @@ export async function verifyRecovery(request) {
           observations.get(transfer.txid).push(transfer);
         }
         addSpends(spendMap, pool.spends);
+        if (Array.isArray(read.pointRefusals)) read.pointRefusals.push(...(pool.refusals || []));
       } catch (error) {
         failed.push({ ...failureOf(error, node), why: "pool-read" });
         complete = false;
@@ -2038,7 +2078,10 @@ export async function verifyRecovery(request) {
       availableAtomic = read.availableAtomic;
     }
     failed.push(...(read.failed || []));
+    const readRefusals = Array.isArray(read.pointRefusals) ? read.pointRefusals : [];
+    pointRefusals.push(...readRefusals);
     if (read.complete !== true) complete = false;
+    else if (readRefusals.some(isDerivationRefusal)) refusedOperators.add(node.operator);
     else if (poolComplete) completedOperators.add(node.operator);
   }
 
@@ -2091,7 +2134,14 @@ export async function verifyRecovery(request) {
   const spends = [...spendMap.values()];
   const primarySpendSet = new Set(primarySpends.map((spend) => spend.keyImage));
   const spendsDisagreements = spends.filter((spend) => !primarySpendSet.has(spend.keyImage));
-  const completeVerdict = complete && spendsDisagreements.length === 0 && signedQuorum;
+  // A DERIVATION REFUSAL THAT NO OTHER OPERATOR COVERED IS AN UNKNOWN RANGE. One clean operator is enough to
+  // disprove a false absence, but it is not enough to make an empty read complete when another operator could not
+  // derive the outputs at all.
+  const blockingRefusals = pointRefusals.filter(isDerivationRefusal);
+  const refusalUnresolved = blockingRefusals.length > 0 && refusedOperators.size > 0
+    && completedOperators.size === 0;
+  if (refusalUnresolved) failed.push(...blockingRefusals);
+  const completeVerdict = complete && spendsDisagreements.length === 0 && signedQuorum && !refusalUnresolved;
   // A SPEND ONLY A WITNESS SAW IS NOT A SETTLED FIGURE. The same conservatism that withholds `availableAtomic`
   // makes the window totals unknown rather than including a disputed spend. A signed root disagreement is not a
   // complete read either: two operators that signed different slices did not agree on the evidence.
@@ -2125,6 +2175,7 @@ export async function verifyRecovery(request) {
     availableSource: primaryLive ? { url: primaryLive.node.url, operator: primaryLive.node.operator } : null,
     checked,
     failed,
+    pointRefusals,
   };
 }
 
