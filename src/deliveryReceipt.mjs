@@ -40,8 +40,12 @@ export const DELIVERY_RECEIPT_FIELDS = [
   ["nonce", "uint256"],
 ];
 
+// THE DIGEST READS THIS COPY, NEVER THE EXPORTED ARRAY. A caller that reverses or edits the public constant must
+// not change the bytes of a receipt that is already signed.
+const RECEIPT_FIELDS = Object.freeze(DELIVERY_RECEIPT_FIELDS.map(([name, type]) => Object.freeze([name, type])));
+
 export const DELIVERY_RECEIPT_TYPE = "DeliveryReceipt("
-  + DELIVERY_RECEIPT_FIELDS.map(([name, type]) => type + " " + name).join(",")
+  + RECEIPT_FIELDS.map(([name, type]) => type + " " + name).join(",")
   + ")";
 
 const DOMAIN_TYPE_PARTS = ["EIP712Domain(", "string name,", "string version,", "uint256 chainId,", "address verifyingContract)"];
@@ -54,6 +58,7 @@ const MAX_UINT64 = (1n << 64n) - 1n;
 const MAX_UINT256 = (1n << 256n) - 1n;
 
 const bad = (field) => new SdkError("bad-input", { field });
+const badReceipt = (field) => new SdkError("delivery-receipt-bad", { field });
 const utf8 = (value) => new TextEncoder().encode(String(value));
 const concat = (...arrays) => {
   const total = arrays.reduce((n, a) => n + a.length, 0);
@@ -127,7 +132,9 @@ const amountText = (value) => {
   if (typeof value !== "string") throw bad("amountAtomic");
   const text = value.trim();
   if (!DECIMAL_RE.test(text)) throw bad("amountAtomic");
-  return BigInt(text).toString();
+  const n = BigInt(text);
+  if (n > MAX_UINT256) throw badReceipt("amountAtomic");
+  return n.toString();
 };
 const chainIdOf = (value) => {
   const n = decimalOf(value, "chainId");
@@ -157,7 +164,7 @@ export function deliveryReceiptTypedData(facts) {
   return {
     types: {
       EIP712Domain: DOMAIN_FIELDS.map((field) => ({ ...field })),
-      DeliveryReceipt: DELIVERY_RECEIPT_FIELDS.map(([name, type]) => ({ name, type })),
+      DeliveryReceipt: RECEIPT_FIELDS.map(([name, type]) => ({ name, type })),
     },
     primaryType: "DeliveryReceipt",
     domain: {
@@ -190,7 +197,7 @@ function typedFacts(typedData) {
   if (typedData.primaryType !== "DeliveryReceipt") throw bad("primaryType");
   const types = typedData.types && typeof typedData.types === "object" ? typedData.types : null;
   if (!types || !fieldsEqual(types.EIP712Domain, DOMAIN_FIELDS)) throw bad("types");
-  if (!fieldsEqual(types.DeliveryReceipt, DELIVERY_RECEIPT_FIELDS.map(([name, type]) => ({ name, type })))) {
+  if (!fieldsEqual(types.DeliveryReceipt, RECEIPT_FIELDS.map(([name, type]) => ({ name, type })))) {
     throw bad("types");
   }
   const domain = typedData.domain && typeof typedData.domain === "object" ? typedData.domain : null;
@@ -229,7 +236,7 @@ const encodeField = (type, value) => {
 
 function structHash(f) {
   const parts = [keccak256(utf8(DELIVERY_RECEIPT_TYPE))];
-  for (const [name, type] of DELIVERY_RECEIPT_FIELDS) parts.push(encodeField(type, f[name]));
+  for (const [name, type] of RECEIPT_FIELDS) parts.push(encodeField(type, f[name]));
   return keccak256(concat(...parts));
 }
 
@@ -326,7 +333,7 @@ export function verifyDeliveryReceipt({ typedData, signature, expected = null, o
     catch (error) {
       return refusal("delivery-receipt-bad", { field: "expected." + ((error && error.params && error.params.field) || "receipt") });
     }
-    for (const [name] of DELIVERY_RECEIPT_FIELDS) {
+    for (const [name] of RECEIPT_FIELDS) {
       if (want[name] !== facts[name]) {
         return refusal("delivery-receipt-field-mismatch", { field: name, expected: want[name], actual: facts[name] });
       }
