@@ -13,12 +13,3 @@ export function saleAcceptanceLimit(signedAtomic) {
   if (signed === null || signed <= 0n) return null;
   return signed + (signed * SALE_OVERPAYMENT_BPS) / BPS_DENOMINATOR;
 }
-
-export function saleAmountWithinAllowance({ signedAtomic, receivedAtomic } = {}) {
-  const limit = saleAcceptanceLimit(signedAtomic);
-  let signed = null;
-  let received = null;
-  try { signed = BigInt(signedAtomic); received = BigInt(receivedAtomic); } catch { return null; }
-  if (limit === null || received < signed) return false;
-  return received <= limit;
-}

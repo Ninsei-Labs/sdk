@@ -121,12 +121,17 @@ const saleArrivalProof = (arrival, kind) => {
   if (arrival.amountRule === "exact") return arrival.amountComparison === "exact";
   if (arrival.amountRule !== SALE_AMOUNT_RULE) return false;
   if (arrival.amountComparison !== "exact" && arrival.amountComparison !== "over") return false;
+  // AN OVERPAYMENT MUST NAME ITS EXCESS. Without the figure, `signed := total` and any amount would look exact;
+  // the read always fills it for `over`, so this only refuses a hand-built or truncated verdict.
+  if (arrival.amountComparison === "over"
+    && (arrival.overageAtomic === undefined || arrival.overageAtomic === null)) return false;
   try {
     const total = BigInt(arrival.amountAtomic);
     const overage = BigInt(arrival.overageAtomic === undefined || arrival.overageAtomic === null ? 0 : arrival.overageAtomic);
     const signed = total - overage;
     const limit = saleAcceptanceLimit(signed);
-    return overage >= 0n && signed > 0n && total >= signed && limit !== null && total <= limit;
+    return overage >= 0n && signed > 0n && total >= signed && limit !== null && total <= limit
+      && (arrival.amountComparison !== "over" || overage > 0n);
   } catch {
     return false;
   }

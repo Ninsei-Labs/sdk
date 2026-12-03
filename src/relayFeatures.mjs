@@ -2,19 +2,19 @@
 //
 // A relay price answer carries a `node_features` string signed by the maker's quote key. The client must check
 // that signature before it uses the `hpkeKey`, the registry or the firm windows: an unsigned or substituted key
-// would receive view material for another maker. This module owns the EIP-712 type, the relay domain and the
-// verification; the request builder takes only the verified result.
+// would receive view material for another maker. This module owns the EIP-712 type, the relay domain keyed by
+// the selected relay's published `relayKey` and the verification; the request builder takes only the verified
+// result.
 //
 // The public object has no contact fields. The relay forwards the exact string it received; this module hashes
 // the decoded values, not a reconstructed subset.
 import { SdkError } from "./errors.mjs";
 import { keccak256, secp256k1 } from "./primitives.mjs";
+import { relayDomainSeparator } from "./relayDomain.mjs";
+
+export { RELAY_DOMAIN_NAME, RELAY_DOMAIN_VERSION } from "./relayDomain.mjs";
 
 export const RELAY_FEATURES_TYPE_NAME = "NodeFeatures";
-export const RELAY_DOMAIN_NAME = "Ninsei Relay";
-export const RELAY_DOMAIN_VERSION = "1";
-
-const DOMAIN_TYPE = "EIP712Domain(string name,string version)";
 export const FIRM_WINDOW_TYPE =
   "FirmWindow(string market,string side,string xmrNetwork,uint32 readyMinSeconds,uint32 readyMaxSeconds,uint32 settlementMinSeconds,uint32 settlementMaxSeconds,uint32 quoteTtlSeconds)";
 export const NODE_FEATURES_TYPE =
@@ -117,16 +117,12 @@ export function nodeFeaturesStructHash(features) {
   return keccak256(concat(...parts));
 }
 
-export function nodeFeaturesDomainSeparator() {
-  return keccak256(concat(
-    keccak256(utf8(DOMAIN_TYPE)),
-    keccak256(utf8(RELAY_DOMAIN_NAME)),
-    keccak256(utf8(RELAY_DOMAIN_VERSION)),
-  ));
+export function nodeFeaturesDomainSeparator(relayKey) {
+  return relayDomainSeparator({ keccak256 }, relayKey);
 }
 
-export function nodeFeaturesDigest(features) {
-  return keccak256(concat(Uint8Array.from([0x19, 0x01]), nodeFeaturesDomainSeparator(), nodeFeaturesStructHash(features)));
+export function nodeFeaturesDigest(features, relayKey) {
+  return keccak256(concat(Uint8Array.from([0x19, 0x01]), nodeFeaturesDomainSeparator(relayKey), nodeFeaturesStructHash(features)));
 }
 
 const bytesToHex = (bytes) => {
@@ -157,12 +153,12 @@ function recoverAddress(digest, signature) {
  * registry, the market, the side and the Monero network must agree. A zero key, a short key, a missing or empty
  * window list, or a signature from another key is a refusal.
  */
-export function verifyNodeFeatures({ features, terms = null } = {}) {
+export function verifyNodeFeatures({ features, terms = null, relayKey } = {}) {
   if (!features || typeof features !== "object") throw new SdkError("bad-input", { field: "features" });
   if (features.type !== "node_features" || wireNumber(features.version, "features.version") !== 1) {
     throw new SdkError("quote-refused", { step: "features", why: "version" });
   }
-  const digest = nodeFeaturesDigest(features);
+  const digest = nodeFeaturesDigest(features, relayKey);
   const recovered = recoverAddress(digest, features.signature);
   const quoteKey = wireText(features.quoteKey === undefined || features.quoteKey === null ? "" : features.quoteKey, "features.quoteKey").toLowerCase();
   if (recovered === null || recovered !== quoteKey) {

@@ -6,6 +6,7 @@
 // registry mapping one at a time.
 //
 // Run: node tools/check-relay-adapter.mjs
+import { readFileSync } from "node:fs";
 import { CipherSuite, DhkemX25519HkdfSha256, HkdfSha256 } from "@hpke/core";
 import { Chacha20Poly1305 } from "@hpke/chacha20poly1305";
 import { keccak256, secp256k1 } from "../src/primitives.mjs";
@@ -37,6 +38,7 @@ const relayKey = (() => {
   const publicKey = secp256k1.Point.BASE.multiply(BigInt("0x" + Buffer.from(relayPrivate).toString("hex"))).toBytes(false);
   return "0x" + Buffer.from(keccak256(publicKey.slice(1)).slice(12)).toString("hex");
 })();
+const otherRelayKey = JSON.parse(readFileSync(new URL("./fixtures/relay-rev77.json", import.meta.url), "utf8")).otherRelayRetry.domain.verifyingContract;
 const provider = "0x" + "a1".repeat(20);
 const registry = "0x" + "c3".repeat(20);
 const user = "0x" + "b2".repeat(20);
@@ -71,7 +73,7 @@ const nodeFeatures = (overrides = {}) => {
     time: nowSec - 10, nonce: "0x" + "07".repeat(32),
     ...overrides,
   };
-  const sig = secp256k1.sign(nodeFeaturesDigest(base), quotePrivate, { format: "recovered", prehash: false });
+  const sig = secp256k1.sign(nodeFeaturesDigest(base, relayKey), quotePrivate, { format: "recovered", prehash: false });
   return {
     ...base,
     signature: "0x" + Buffer.from(sig.slice(1, 33)).toString("hex")
@@ -94,13 +96,13 @@ const order = {
 const derived = takerHalvesV2({ mnemonic, chainId: order.chainId, factory, salt: order.salt });
 
 function signRelay(answer) {
-  const sig = secp256k1.sign(relayQuoteDigest(answer), quotePrivate, { format: "recovered", prehash: false });
+  const sig = secp256k1.sign(relayQuoteDigest(answer, relayKey), quotePrivate, { format: "recovered", prehash: false });
   return "0x" + Buffer.from(sig.slice(1, 33)).toString("hex")
     + Buffer.from(sig.slice(33, 65)).toString("hex")
     + (27 + sig[0]).toString(16);
 }
 function signRelayRequest(request) {
-  const sig = secp256k1.sign(relayRequestDigest(request), relayPrivate, { format: "recovered", prehash: false });
+  const sig = secp256k1.sign(relayRequestDigest(request, relayKey), relayPrivate, { format: "recovered", prehash: false });
   return "0x" + Buffer.from(sig.slice(1, 33)).toString("hex")
     + Buffer.from(sig.slice(33, 65)).toString("hex")
     + (27 + sig[0]).toString(16);
@@ -173,7 +175,7 @@ function answerFor(payload, { tamperProof = false, cashierAddress = cashier, val
   const answer = {
     type: "quote", version: 1, relayId: "test-relay", provider: payload.terms.maker,
     session: "0x" + "01".repeat(32), requestId: "0x" + "02".repeat(32), counter: "7",
-    requestHash: "0x" + Buffer.from(relayRequestDigest(forwarded)).toString("hex"),
+    requestHash: "0x" + Buffer.from(relayRequestDigest(forwarded, relayKey)).toString("hex"),
     payload: JSON.stringify(inner), time: nowSec,
   };
   answer.signature = signRelay(answer);
@@ -338,6 +340,27 @@ console.log("=== 1b2) THE ADAPTER PASSES ITS CLOCK TO THE QUOTE VERIFIER ===");
   }
 }
 
+console.log("=== 1c) ANOTHER RELAY'S KEY SENDS NO FIRM REQUEST ===");
+{
+  const foreignRelayKey = otherRelayKey;
+  let quoteCalls = 0;
+  const fetchImpl = async (url, init) => {
+    if (String(url).endsWith("/v1/relay")) {
+      return { ok: true, status: 200, json: async () => ({ version: 1, relayId: "test-relay", relayKey: foreignRelayKey, feeRecipient: "0x" + "99".repeat(20), feeBps: "0" }) };
+    }
+    quoteCalls += 1;
+    return relayFetch().fetchImpl(url, init);
+  };
+  try {
+    await call(makeQuotes(), { fetchImpl });
+    bad("features signed for another relay key produced a quote");
+  } catch (error) {
+    if (error?.code === "quote-refused" && error.params?.step === "features" && error.params?.why === "signature" && quoteCalls === 0) {
+      ok("features signed for another relay key are refused before any firm request");
+    } else bad("another relay key gave " + JSON.stringify({ code: error?.code, params: error?.params, quoteCalls }));
+  }
+}
+
 console.log("=== 1a) THE REGISTRY IS PINNED TO THE NETWORK ===");
 {
   const foreign = makeQuotes({ registryPin: "0x" + "aa".repeat(20) });
@@ -471,7 +494,7 @@ try {
 
 console.log("=== 6) THE ADAPTER DOES NOT TAKE A REFUSAL AS A QUOTE ===");
 const refusal = { fetchImpl: async (url) => String(url).endsWith("/v1/relay")
-  ? { ok: true, status: 200, json: async () => ({ version: 1, relayId: "test-relay", feeRecipient: "0x" + "99".repeat(20), feeBps: "0" }) }
+  ? { ok: true, status: 200, json: async () => ({ version: 1, relayId: "test-relay", relayKey, feeRecipient: "0x" + "99".repeat(20), feeBps: "0" }) }
   : { ok: false, status: 409, json: async () => ({ version: 1, code: "price_changed" }) } };
 try {
   await call(makeQuotes(), refusal);

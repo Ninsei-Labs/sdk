@@ -747,6 +747,15 @@ console.log("=== 6a) THE SALE 105% BAND, INCLUDING ITS UPPER EDGE ===");
     && splitConfirming.countedAtomic === "40000000000" && splitConfirming.seenAtomic === "51000000000"
     && splitDecision.action === "later" && splitDecision.reason === "confirmations",
     "a split sale in the 105% band waits for the confirming part");
+  // A HAND-BUILT OVERPAYMENT WITHOUT ITS EXCESS CANNOT WIDEN THE BAND. The read always fills `overageAtomic` for
+  // `over`; a truncated verdict must not treat the whole amount as the signed figure.
+  for (const overage of [null, "0"]) {
+    const fabricated = { state: "arrived", seen: true, amountRule: "sale-105", amountComparison: "over",
+      amountAtomic: "100000000000000", overageAtomic: overage };
+    const decision = decide(fabricated);
+    okIf(decision.action === "none" && decision.reason === "claim-not-proven",
+      "an overpayment verdict without a positive excess opens no claim (" + String(overage) + ")");
+  }
   // THE OLD EXACT RULE KEEPS ITS OWN BAND AFTER AN UPGRADE. The same one-piconero excess is not a claim.
   const oldExact = await read([signed + 1n], signed, "exact");
   okIf(oldExact.state === "over" && oldExact.seen === false && decide(oldExact).action === "none",
