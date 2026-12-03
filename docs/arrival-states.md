@@ -17,3 +17,18 @@ The default rule is `exact` for a sale. A caller that needs the old `at-least` r
 | `xmr-locked` error | A matching transfer exists but `unlock_time` bars its outputs. The action decision names it `locked`. | The old locked refusal; it is not an arrival and never a ready mark. |
 | `state: "unknown"` | The read cannot answer. It is unread, even when `absent: true` is also present; the person may be offered a refund but no wallet is called. | The old `unknown`; the old code could label an unknown-plus-absent answer complete, which it no longer does. |
 | `amountAtomic: "0"` on a read that saw nothing | Zero is the sum of no verified outputs, not evidence that a payment was absent. Read `absent` and `read` before using the number. | The old zero figure had no absence marker of its own; consumers must branch on the verdict, not on the amount. |
+
+## A sale paid in parts
+
+For an exact sale, `transfers` lists every transfer the read found from the start height: confirmed, confirming, in the
+pool, locked, agreed, or seen by one operator only. Each transfer keeps its verified amount, confirmations and flags.
+
+`countedAtomic` is the confirmed, unlocked, agreed part used by the exact rule. `seenAtomic` is every transfer the read
+found, whatever its state. Both are atomic decimal strings, or null when the read is not complete or an amount is not
+verified. A payment whose `seenAtomic` reaches the signed amount while part is still confirming is waiting for
+confirmations, not short; `actionDecision` reports `later / confirmations`.
+
+A point refusal keeps `code: "xmr-point-invalid"` in `pointRefusals`. A refused output key cannot match our prime-order
+key and does not block a complete range. A refused derivation input (`txPublicKey` or `additionalPublicKey`) can hide
+our output; it leaves the range unknown unless another operator covers the payment. A witness that served a block above
+the primary tip still leaves the read incomplete rather than raising the target.

@@ -1,6 +1,7 @@
 ## Unreleased — 2026-12-03
 
 - `startSell` now uses only the node's signed sale lead: a missing window is `sale-lead-unknown` before any `send-xmr`, and an arrival or ready mark does not ask for a second transfer. `claimViaRelay` and `sellWatch` apply the same closing margins and clocks.
+- A sale paid in parts now reports every transfer it found, with `countedAtomic` (confirmed, unlocked, agreed) and `seenAtomic` (every transfer, including confirming, pool and one-operator parts). A split payment whose seen amount reaches the signed amount waits for confirmations instead of being refused as short. An output-key point refusal no longer makes a complete range unknown; a derivation-input refusal does unless a second operator covers the payment.
 
 ## 0.64.0 — 2026-12-02
 

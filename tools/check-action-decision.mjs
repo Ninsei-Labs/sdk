@@ -206,6 +206,20 @@ console.log("=== 10) SALE: NO MARK AFTER readyBy NEEDS THE EXACT ARRIVAL ===");
   const shortRead = decide({ side: "sale", escrow: escrow({ block: { ...escrow().block, timestamp: at } }), arrival: short(), deviceTimeSec: at });
   equal(shortRead.action, "none", "a short arrival cannot claim");
   equal(shortRead.reason, "claim-not-proven", "the refusal names the missing proof");
+  const splitConfirming = decide({ side: "sale", escrow: escrow({ block: { ...escrow().block, timestamp: at } }),
+    arrival: { ...short(), state: "confirming", amountAtomic: "400", shortfallAtomic: "100",
+      countedAtomic: "400", seenAtomic: "500", confirmations: 2, needConfirmations: 10,
+      operators: ["a", "b"], outputs: [{ index: 0, key: "33".repeat(32), amountAtomic: "400", amountVerified: true, derivation: "44".repeat(32) }] },
+    deviceTimeSec: at });
+  equal(splitConfirming.action, "later", "a split sale whose full amount is still confirming waits");
+  equal(splitConfirming.reason, "confirmations", "the split sale names the confirmations, not a missing proof");
+  const partialConfirming = decide({ side: "sale", escrow: escrow({ block: { ...escrow().block, timestamp: at } }),
+    arrival: { ...short(), state: "confirming", amountAtomic: "300", shortfallAtomic: "200",
+      countedAtomic: "0", seenAtomic: "300", confirmations: 2, needConfirmations: 10,
+      operators: ["a", "b"], outputs: [{ index: 0, key: "55".repeat(32), amountAtomic: "300", amountVerified: true, derivation: "66".repeat(32) }] },
+    deviceTimeSec: at });
+  equal(partialConfirming.action, "none", "a confirming part below the signed amount cannot claim");
+  equal(partialConfirming.reason, "claim-not-proven", "the below-signed confirming part keeps the missing proof");
 }
 
 console.log("=== 11) SALE: THE CLAIM MARGIN AND t1 ARE BOTH CLOSED ===");

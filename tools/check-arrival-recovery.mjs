@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { ed25519, keccak256 } from "../src/primitives.mjs";
 import { ED25519_TORSION_SUBGROUP } from "@noble/curves/ed25519.js";
 import { readRecovery, verifyArrival, verifyRecovery } from "../src/xmr-arrival.mjs";
+import { actionDecision } from "../src/action-decision.mjs";
 import { createSweep } from "../src/sweep.mjs";
 import { keyImageFromSpendKey } from "../engine/monero/keyImage.js";
 import {
@@ -79,14 +80,15 @@ const T4 = "d".repeat(64);
 const T5 = "e".repeat(64);
 const T6 = "f".repeat(64);
 
-function rpc({ blockTxids = [], poolHashes = [], poolFails = false, txs = {}, poolTxs = {}, failAt = null, network = "stagenet" } = {}) {
+function rpc({ blockTxids = [], blocks = {}, poolHashes = [], poolFails = false, txs = {}, poolTxs = {}, failAt = null, network = "stagenet" } = {}) {
+  const blockHashes = new Set([...blockTxids, ...Object.values(blocks).flat()]);
   return async (url, init) => {
     const body = JSON.parse(init.body);
     if (body.method === "get_info") return { ok: true, json: async () => ({ result: { height: 121, synchronized: true, nettype: network } }) };
     if (body.method === "get_block") {
       const height = Number(body.params.height);
       if (height === failAt) return { ok: false, status: 503 };
-      const hashes = height === 105 ? blockTxids : [];
+      const hashes = blocks[height] || (height === 105 ? blockTxids : []);
       return { ok: true, json: async () => ({ result: {
         block_header: {
           height, hash: (height < 0 ? "00" : height.toString(16).padStart(2, "0")).repeat(32),
@@ -105,10 +107,11 @@ function rpc({ blockTxids = [], poolHashes = [], poolFails = false, txs = {}, po
       return { ok: true, json: async () => ({ status: "OK", spent_status: images.map(() => 0) }) };
     }
     const hashes = body.txs_hashes || [];
-    const inPool = !hashes.some((hash) => blockTxids.includes(hash));
+    const inPool = !hashes.some((hash) => blockHashes.has(hash));
     const source = inPool ? (Object.keys(poolTxs).length ? poolTxs : txs) : txs;
     return { ok: true, json: async () => ({
-      txs: hashes.map((hash) => ({ tx_hash: hash, block_height: inPool ? null : 105, confirmations: inPool ? 0 : 16 })),
+      txs: hashes.map((hash) => ({ tx_hash: hash, block_height: inPool ? null : 105,
+        confirmations: inPool ? 0 : 16 })),
       txs_as_json: hashes.map((hash) => JSON.stringify(source[hash] || { extra: [], vout: [] })),
     }) };
   };
@@ -158,17 +161,180 @@ console.log("=== 1b) A SPLIT PAYMENT IS TWO TRANSFERS, NOT ONE REFUSAL ===");
   } else bad("split recovery: " + JSON.stringify(verdict));
 }
 
-console.log("=== 1d) A REFUSED OUTPUT POINT IS UNKNOWN, NOT ABSENT ===");
+console.log("=== 1e) A SPLIT SALE LISTS EVERY TRANSFER AND BOTH TOTALS ===");
+{
+  const first = 40_000_000_000n;
+  const second = 10_000_000_000n;
+  const txs = { [T5]: fixture(first), [T6]: fixture(second) };
+  const exact = { amountRule: "exact", expectedAtomic: 50_000_000_000n, minConfirmations: 10 };
+
+  const confirming = await verifyArrival({
+    ...request(rpc({ blockTxids: [T5], blocks: { 119: [T6] }, txs }), undefined, exact),
+  });
+  const confirmingList = confirming.transfers || [];
+  const confirmingFirst = confirmingList.find((transfer) => transfer.txid === T5);
+  const confirmingSecond = confirmingList.find((transfer) => transfer.txid === T6);
+  okIf(confirmingList.length === 2 && confirmingFirst && confirmingFirst.confirmed === true
+    && confirmingFirst.agreed === true && confirmingSecond && confirmingSecond.confirmed === false
+    && confirmingSecond.agreed === true && confirmingSecond.confirmations === 2
+    && confirming.countedAtomic === first.toString() && confirming.seenAtomic === "50000000000"
+    && confirming.amountAtomic === first.toString() && confirming.amountComparison === "short"
+    && confirming.state === "confirming",
+    "a split sale with the second transfer confirming lists both and keeps counted/short separate from seen");
+  const decision = actionDecision({
+    side: "sale", arrival: confirming, deviceTimeSec: 1_001,
+    escrow: { status: { isFunded: true, isClaimed: false, isRefunded: false }, ready: false, readyBy: 1_000, t1: 2_000,
+      block: { number: 1, hash: "0x" + "11".repeat(32), timestamp: 1_001 } },
+  });
+  okIf(decision.action === "later" && decision.reason === "confirmations",
+    "the split sale reaches the decision as waiting for confirmations");
+
+  const pool = await verifyArrival({
+    ...request(rpc({ blockTxids: [T5], poolHashes: [T6], txs: { [T5]: fixture(first) }, poolTxs: { [T6]: fixture(second) } }), undefined, exact),
+  });
+  const poolList = pool.transfers || [];
+  okIf(poolList.length === 2 && poolList.some((transfer) => transfer.txid === T6 && transfer.pool === true)
+    && pool.countedAtomic === first.toString() && pool.seenAtomic === "50000000000" && pool.state === "pool",
+    "a split sale with the second transfer in the pool lists both");
+
+  const arrivedVerdict = await verifyArrival({
+    ...request(rpc({ blockTxids: [T5, T6], txs }), undefined, exact),
+  });
+  okIf((arrivedVerdict.transfers || []).length === 2 && arrivedVerdict.countedAtomic === "50000000000"
+    && arrivedVerdict.seenAtomic === "50000000000" && arrivedVerdict.state === "arrived"
+    && arrivedVerdict.amountComparison === "exact",
+    "two confirmed transfers make the exact sale arrived");
+
+  const early = await verifyArrival({
+    ...request(rpc({ blockTxids: [], blocks: { 114: [T5], 119: [T6] }, txs }), undefined, exact),
+  });
+  okIf((early.transfers || []).length === 2 && early.countedAtomic === "0"
+    && early.seenAtomic === "50000000000" && early.state === "confirming"
+    && early.amountComparison === "exact",
+    "a split sale before either transfer reaches the confirmation count still sees the full amount");
+
+  const basePool = rpc({ blocks: { 114: [T5] }, poolHashes: [], txs: { [T5]: fixture(first), [T6]: fixture(second) } });
+  const primaryPoolOnly = async (url, init) => {
+    if (new URL(url).hostname === "a.example" && url.endsWith("/get_transaction_pool_hashes")) {
+      return { ok: true, json: async () => ({ tx_hashes: [T6] }) };
+    }
+    return basePool(url, init);
+  };
+  const oneOperatorPool = await verifyArrival({
+    ...request(primaryPoolOnly, undefined, exact),
+  });
+  const oneOperatorPoolList = oneOperatorPool.transfers || [];
+  okIf(oneOperatorPoolList.length === 2 && oneOperatorPoolList.some((transfer) => transfer.txid === T6
+    && transfer.pool === true && transfer.agreed === false)
+    && oneOperatorPool.countedAtomic === "0" && oneOperatorPool.seenAtomic === "50000000000"
+    && oneOperatorPool.state === "pool",
+    "a pool part seen by one operator is listed and keeps the pool answer");
+
+  const incomplete = await verifyArrival({
+    ...request(rpc({ blockTxids: [T5], poolHashes: [T6], poolFails: true, txs: { [T5]: fixture(first) } }), undefined, exact),
+  });
+  okIf(incomplete.state === "unknown" && incomplete.countedAtomic === null && incomplete.seenAtomic === null,
+    "an incomplete split-sale read leaves both totals unknown");
+}
+
+console.log("=== 1d) A REFUSED DERIVATION POINT IS UNKNOWN, NOT ABSENT ===");
 {
   const torsion = ED25519_TORSION_SUBGROUP[1];
   const mixed = G.add(ed25519.Point.fromHex(torsion)).toHex();
   const forged = fixture(ATOMIC_QUOTE);
-  forged.vout[0].target.tagged_key.key = mixed;
+  forged.extra = [1, ...hexToBytes(mixed)];
   const verdict = await verifyRecovery(request(rpc({ blockTxids: [T2], txs: { [T2]: forged } })));
   if (verdict.complete === false && verdict.absent !== true && verdict.transfers.length === 0
     && (verdict.failed || []).some((failure) => failure.code === "xmr-point-invalid" || failure.why === "not-prime-order")) {
-    ok("a refused output point leaves the recovery read unknown");
-  } else bad("refused point recovery: " + JSON.stringify(verdict));
+    ok("a refused derivation point leaves the recovery read unknown");
+  } else bad("refused derivation point recovery: " + JSON.stringify(verdict));
+  const arrival = await verifyArrival({
+    ...request(rpc({ blockTxids: [T2], txs: { [T2]: forged } }), undefined,
+      { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE }),
+  });
+  okIf(arrival.absent === false && arrival.state === "unknown" && arrival.countedAtomic === null
+    && arrival.seenAtomic === null, "a refused derivation point does not become absence in the arrival answer");
+}
+
+console.log("=== 1d2) A MALFORMED OUTPUT IN AN UNRELATED TRANSACTION DOES NOT HIDE A VALID PAYMENT ===");
+{
+  const torsion = ED25519_TORSION_SUBGROUP[1];
+  const mixed = G.add(ed25519.Point.fromHex(torsion)).toHex();
+  const unrelated = fixture(ATOMIC_QUOTE);
+  unrelated.vout[0].target.tagged_key.key = mixed;
+  const verdict = await verifyRecovery(request(rpc({ blockTxids: [T2, T3], txs: { [T2]: fixture(ATOMIC_QUOTE), [T3]: unrelated } })));
+  if (verdict.complete === true && verdict.state === "ready" && verdict.transfers.length === 1
+    && verdict.transfers[0].txid === T2 && (verdict.pointRefusals || []).some((refusal) => refusal.code === "xmr-point-invalid")) {
+    ok("an unrelated malformed output is named but leaves the valid payment complete");
+  } else bad("unrelated refused output: " + JSON.stringify(verdict));
+  const arrival = await verifyArrival({
+    ...request(rpc({ blockTxids: [T2, T3], txs: { [T2]: fixture(ATOMIC_QUOTE), [T3]: unrelated } }), undefined,
+      { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE }),
+  });
+  okIf(arrival.state === "arrived" && arrival.seen === true && arrival.absent === false
+    && (arrival.transfers || []).length === 1, "an unrelated refused output does not hide the arrival payment");
+}
+
+console.log("=== 1d3) A SECOND OPERATOR COVERS A DERIVATION REFUSAL ===");
+{
+  const torsion = ED25519_TORSION_SUBGROUP[1];
+  const mixed = G.add(ed25519.Point.fromHex(torsion)).toHex();
+  const forged = fixture(ATOMIC_QUOTE);
+  forged.extra = [1, ...hexToBytes(mixed)];
+  const base = rpc({ blockTxids: [T2], txs: { [T2]: fixture(ATOMIC_QUOTE) } });
+  const primaryRefuses = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (new URL(url).hostname === "a.example" && Array.isArray(body.txs_hashes)) {
+      return { ok: true, json: async () => ({
+        txs: (body.txs_hashes || []).map((hash) => ({ tx_hash: hash, block_height: 105, confirmations: 16 })),
+        txs_as_json: (body.txs_hashes || []).map(() => JSON.stringify(forged)),
+      }) };
+    }
+    return base(url, init);
+  };
+  const verdict = await verifyRecovery(request(primaryRefuses));
+  if (verdict.complete === true && verdict.absent !== true && verdict.transfers.length === 1
+    && verdict.transfers[0].txid === T2 && (verdict.pointRefusals || []).length === 1) {
+    ok("a second operator that finds the payment covers the primary's derivation refusal");
+  } else bad("cross-operator derivation refusal: " + JSON.stringify(verdict));
+}
+
+
+console.log("=== 1d4) AN UNRELATED DERIVATION REFUSAL DOES NOT NULL AN ARRIVED PAYMENT ===");
+{
+  const torsion = ED25519_TORSION_SUBGROUP[1];
+  const mixed = G.add(ed25519.Point.fromHex(torsion)).toHex();
+  const forged = fixture(ATOMIC_QUOTE);
+  forged.extra = [1, ...hexToBytes(mixed)];
+  const valid = fixture(ATOMIC_QUOTE);
+  const base = rpc({ blockTxids: [T2], txs: { [T2]: valid } });
+  const primaryExtra = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (new URL(url).hostname !== "a.example") return base(url, init);
+    if (body.method === "get_block") {
+      const height = Number(body.params.height);
+      const hashes = height === 105 ? [T2, T3] : [];
+      return { ok: true, json: async () => ({ result: {
+        block_header: { height, hash: (height < 0 ? "00" : height.toString(16).padStart(2, "0")).repeat(32),
+          prev_hash: (height <= 0 ? "00" : (height - 1).toString(16).padStart(2, "0")).repeat(32), num_txes: hashes.length },
+        tx_hashes: hashes,
+      } }) };
+    }
+    if (Array.isArray(body.txs_hashes)) {
+      return { ok: true, json: async () => ({
+        txs: body.txs_hashes.map((hash) => ({ tx_hash: hash, block_height: 105, confirmations: 16 })),
+        txs_as_json: body.txs_hashes.map((hash) => JSON.stringify(hash === T3 ? forged : valid)),
+      }) };
+    }
+    return base(url, init);
+  };
+  const verdict = await verifyArrival({
+    ...request(primaryExtra, undefined, { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE }),
+  });
+  okIf(verdict.state === "arrived" && verdict.seen === true && verdict.amountAtomic === ATOMIC_QUOTE.toString()
+    && verdict.countedAtomic === ATOMIC_QUOTE.toString() && verdict.seenAtomic === ATOMIC_QUOTE.toString()
+    && (verdict.pointRefusals || []).length === 1,
+    "an arrived payment keeps its figures when another transaction has a derivation refusal");
 }
 
 console.log("=== 1c) A WITNESS BELOW THE PRIMARY TOP MAKES THE READ INCOMPLETE ===");
@@ -336,11 +502,11 @@ console.log("=== 5) BREAKING RUN: AN AMOUNT FILTER DROPS THE SHORT TRANSFER ==="
   const sourceFile = join(dirname(fileURLToPath(import.meta.url)), "..", "src", "xmr-arrival.mjs");
   const mutantFile = join(dirname(sourceFile), ".recovery-mutant-" + process.pid + ".mjs");
   const source = readFileSync(sourceFile, "utf8").replace(/\r\n/g, "\n");
-  const from = "if (!hit.length) continue;\n        const confirmations = confirmationsOf(tx, height, tipTop);";
+  const from = "const confirmations = confirmationsOf(tx, height, tipTop);";
   if (!source.includes(from)) {
     bad("the breaking-run mutation did not apply");
   } else {
-    const changed = source.split(from).join("if (!hit.length || sumOutputs(hit[0]) < 300000000000n) continue;\n        const confirmations = confirmationsOf(tx, height, top);");
+    const changed = source.split(from).join("if (sumOutputs(hit[0]) < 300000000000n) continue;\n        const confirmations = confirmationsOf(tx, height, tipTop);");
     writeFileSync(mutantFile, changed, "utf8");
     try {
       const mutant = await import(pathToFileURL(mutantFile).href + "?v=" + process.pid);
