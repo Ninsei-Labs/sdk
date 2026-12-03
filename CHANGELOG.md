@@ -1,5 +1,6 @@
 ## Unreleased — 2026-12-03
 
+- Direct `claim`, `refund` and `markReady` now let the signing wallet size each transaction at its own request, including Arbitrum's L1 posting cost, instead of sending the fixed 200,000/250,000/120,000 limits. The buyer's mark/refund reserve is 125,000 + 255,000 gas, and an out-of-gas wallet error keeps `why: "out-of-gas"`.
 - A sale paid in parts now reports every transfer it found, with `countedAtomic` (confirmed, unlocked, agreed) and `seenAtomic` (every transfer, including confirming, pool and one-operator parts). A split payment whose seen amount reaches the signed amount waits for confirmations instead of being refused as short. An output-key point refusal no longer makes a complete range unknown; a derivation-input refusal does unless a second operator covers the payment.
 
 ## 0.64.0 — 2026-12-02
