@@ -114,7 +114,11 @@ const sdk = createNinsei({
 });
 ```
 
-The override is refused for a public network. `testnet` and `fakechain` have an empty node map by default; pass
+The factory in `config.settlement.chain.escrow.address` is the only factory a new public-network buy or sale may
+name. A quote, a buy start or a sale record naming another factory is refused (`quote-factory-mismatch`, or
+`quote-factory-unknown` when the manifest has no current factory) before the relay request, the deposit or the XMR
+instruction; records already created at an older factory still resume and settle. The override is refused for a
+public network. `testnet` and `fakechain` have an empty node map by default; pass
 `nodes: { testnet: [...] }` or `addNodes: [...]` to name the nodes that witness the arrival.
 
 ## Code tables

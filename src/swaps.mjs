@@ -417,6 +417,36 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
   // substitute your own. Otherwise the lock step could not be checked beyond predicting the address - and "the address
   // from the receipt" would remain an argument on trust, not a verified property.
   const reader = typeof call === "function" ? call : engine.evm.readContract;
+  // ONE FACTORY PER NETWORK. The settlement projection is the manifest this client runs; a new buy or sale may only
+  // name that factory. A resumed record is allowed to keep the factory it was created at, so the guard is called on
+  // the new-record path only.
+  const escrowProjection = config && config.settlement && config.settlement.chain && config.settlement.chain.escrow;
+  const currentFactory = escrowProjection && typeof escrowProjection.address === "string"
+    ? escrowProjection.address.replace(/^0x/, "").toLowerCase() : null;
+  const requireCurrentFactory = (value, field = "order.factory") => {
+    if (!escrowProjection) return;
+    if (!currentFactory || !/^[0-9a-f]{40}$/.test(currentFactory)) {
+      throw new SdkError("quote-factory-unknown", { step: "factory", why: "manifest-has-no-current-factory" });
+    }
+    if (String(value || "").replace(/^0x/, "").toLowerCase() !== currentFactory) {
+      throw new SdkError("quote-factory-mismatch", { step: "factory", field, got: value || null, want: currentFactory });
+    }
+  };
+  // A SUPPLIED SALE ESCROW IS ONLY PAYABLE WHEN THE CURRENT FACTORY CREATED IT FOR THIS ORDER. The order terms and
+  // the signed quote are the factory's own inputs; another funded escrow with the same shape is not this order.
+  const requireFactoryEscrow = async (quote, order, escrowAddress) => {
+    if (!escrowProjection || !currentFactory) return;
+    let predicted = null;
+    try { predicted = await predictEscrow({ quote, order, call: reader }); }
+    catch (error) {
+      if (error instanceof SdkError) throw error;
+      throw new SdkError("quote-unchecked", { step: "factory", why: "predict-failed" });
+    }
+    if (String(predicted || "").replace(/^0x/, "").toLowerCase()
+      !== String(escrowAddress || "").replace(/^0x/, "").toLowerCase()) {
+      throw new SdkError("quote-refused", { step: "sell-record", why: "escrow-not-from-factory" });
+    }
+  };
   // A RELOADED RETRY DOES NOT CARRY THE ESCROW. It still carries the signed order quote and the order terms, so the
   // same factory predict() the send would use can name the address before the pending row is compared. A missing
   // quote or a failed read is a refusal by name, never permission to send a second deposit.
@@ -1243,6 +1273,10 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
         const resumed = await resumePendingFunding(pendingRecord, request);
         if (resumed) return resumed;
       }
+      // A NEW BUY TAKES ITS FACTORY FROM THE ORDER IT WILL FUND. Refuse a missing order before the factory gate, so
+      // an integration error is named as one instead of looking like a wrong factory.
+      if (!request.order || typeof request.order !== "object") throw new SdkError("bad-input", { field: "order" });
+      requireCurrentFactory(request.order.factory);
       // A NEW START USES A PER-ORDER SALT. When the caller brings no `recoverySalt`, the order's own salt is the
       // client salt; a missing salt is drawn here and written into the order before its context is built.
       if (request.recoverySalt === undefined || request.recoverySalt === null) {
@@ -1993,6 +2027,8 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
           readyWindow: existing.readyWindow || existing.sellWindow || null,
           resumed: true, next: gateDecision && gateDecision.action === "claim" ? "claim" : "send-xmr" };
       }
+      requireCurrentFactory(order.factory);
+      await requireFactoryEscrow(quote, order, offer.escrow);
       const storage = store.storage();
       const supplied = typeof request.recoveryKey === "string"
         ? request.recoveryKey
