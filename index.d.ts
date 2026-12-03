@@ -1459,6 +1459,8 @@ export interface SellStartRequest {
   readonly claimSenders?: readonly string[];
   /** The twelve-word key; required only when no key is stored yet. */
   readonly recoveryKey?: string | { readonly mnemonic: string };
+  /** A sighting of the XMR at the joint address. When present, the send gate does not ask for another transfer. */
+  readonly arrival?: XmrArrivalVerdict | null;
   /** The recovery file's passphrase. In memory; the interface puts it on disk if it deems fit. */
   readonly passphrase?: string;
   /** Asked when the key is new or not yet confirmed. Returning anything but `true` refuses before `send-xmr`. */

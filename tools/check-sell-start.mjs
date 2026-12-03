@@ -69,6 +69,7 @@ const offer = {
   edViewPointLocker,
   jointAddress: jointText,
   escrow,
+  readyWindow: { side: "bid", readyMinSeconds: 2_400, readyMaxSeconds: 3_000 },
   context: "sell-record",
   recovery: { kind: "salt-v2", salt: order.salt },
   viewHalfClaimer: derived.makerViewHalf,
@@ -249,6 +250,50 @@ try {
       "the node's lead closes the sale send window");
   }
 }
+// A MISSING NODE WINDOW IS NOT A LOCAL LEAD. A fresh sale with no signed window must refuse by name before send-xmr.
+{
+  const missing = { ...offer, escrow: "0x" + "f8".repeat(20), quote: { ...quote, id: "oq_gate_no_window" },
+    jointAddress: jointText };
+  delete missing.readyWindow;
+  const noWindow = createSwaps({ config: {}, call: gateRead(1), now: () => (order.readyBy - 1_500) * 1000 });
+  try {
+    await noWindow.startSell({ offer: missing, recoveryKey: mnemonic, onRecoveryKey: accept });
+    check(false, "a sale without the node's window produced send-xmr");
+  } catch (error) {
+    check(error && error.code === "quote-refused" && error.params && error.params.why === "sale-lead-unknown",
+      "a missing node lead is refused by name");
+  }
+  check(!(await noWindow.list()).some((swap) => swap.escrow === missing.escrow), "a missing lead left no record");
+}
+
+// A SIGHTING CLOSES THE SEND INSTRUCTION, fresh or resumed. The decision already has the payment; no second send.
+{
+  const arrival = { seen: true, state: "arrived", txid: "ab".repeat(32), amountAtomic: order.amount,
+    amountRule: "exact", amountComparison: "exact", confirmations: 10, needConfirmations: 10 };
+  const sighted = createSwaps({ config: {}, call: gateRead(1), now: () => (order.readyBy - 2_000) * 1000 });
+  const sightedOffer = { ...offer, escrow: "0x" + "f7".repeat(20), quote: { ...offer.quote, id: "oq_gate_sighted" },
+    jointAddress: jointText };
+  const first = await sighted.startSell({ offer: sightedOffer, recoveryKey: mnemonic, onRecoveryKey: accept });
+  check(first.next === "send-xmr", "a sale without a sighting still asks for the first send");
+  try {
+    await sighted.startSell({ offer: sightedOffer, arrival, recoveryKey: mnemonic, onRecoveryKey: accept });
+    check(false, "a resumed sighted sale produced send-xmr");
+  } catch (error) {
+    check(error && error.code === "quote-refused" && error.params && error.params.why === "claim-window-opens"
+      && error.params.decision && error.params.decision.untilSec === order.readyBy,
+      "a resumed sighted sale waits for the claim window");
+  }
+  const fresh = createSwaps({ config: {}, call: gateRead(1), now: () => (order.readyBy - 2_000) * 1000 });
+  try {
+    await fresh.startSell({ offer: { ...offer, escrow: "0x" + "f5".repeat(20), quote: { ...offer.quote, id: "oq_gate_fresh_sighted" },
+      jointAddress: jointText }, arrival, recoveryKey: mnemonic, onRecoveryKey: accept });
+    check(false, "a fresh sighted sale produced send-xmr");
+  } catch (error) {
+    check(error && error.code === "quote-refused" && error.params && error.params.why === "claim-window-opens",
+      "a fresh sighted sale waits for the claim window");
+  }
+}
+
 // A MARKED ORDER HAS NOTHING TO SEND, and a device clock ahead of the chain narrows the same send window.
 {
   const marked = createSwaps({ config: {}, call: gateRead(1, { [encodeRead("ready")]: word(1) }) });
