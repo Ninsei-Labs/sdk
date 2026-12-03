@@ -61,7 +61,7 @@ const baseFeatures = {
 };
 function signedFeatures() {
   const features = { ...baseFeatures };
-  const sig = secp256k1.sign(nodeFeaturesDigest(features), quotePrivate, { format: "recovered", prehash: false });
+  const sig = secp256k1.sign(nodeFeaturesDigest(features, relayKey), quotePrivate, { format: "recovered", prehash: false });
   return {
     ...features,
     signature: "0x" + Buffer.from(sig.slice(1, 33)).toString("hex")
@@ -97,7 +97,7 @@ const terms = {
   side: "ask",
   maker: provider,
   registry,
-  featuresHash: hex(nodeFeaturesDigest(features)),
+  featuresHash: hex(nodeFeaturesDigest(features, relayKey)),
   xmrNetwork: "stagenet",
   order: {
     chainId: String(order.chainId), factory: order.factory, locker: order.locker, claimer: provider,
@@ -106,7 +106,7 @@ const terms = {
   xmrAmount: "1000000000000",
   claimTip: "0",
 };
-const built = await buildFirmRequest({
+const built = await buildFirmRequest({ relayKey,
   features,
   terms,
   clientHalf: askSide.clientHalf,
@@ -131,7 +131,7 @@ const bidTerms = {
   side: "bid",
   order: { ...terms.order, locker: provider, claimer: order.claimer },
 };
-const bidBuilt = await buildFirmRequest({
+const bidBuilt = await buildFirmRequest({ relayKey,
   features,
   terms: bidTerms,
   clientHalf: bidSide.clientHalf,
@@ -144,13 +144,13 @@ const bidBuilt = await buildFirmRequest({
 
 const crypto = { keccak256, secp256k1 };
 function signRelay(answer) {
-  const sig = secp256k1.sign(relayQuoteDigest(answer), quotePrivate, { format: "recovered", prehash: false });
+  const sig = secp256k1.sign(relayQuoteDigest(answer, relayKey), quotePrivate, { format: "recovered", prehash: false });
   return "0x" + Buffer.from(sig.slice(1, 33)).toString("hex")
     + Buffer.from(sig.slice(33, 65)).toString("hex")
     + (27 + sig[0]).toString(16);
 }
 function signRelayRequest(request) {
-  const sig = secp256k1.sign(relayRequestDigest(request), relayPrivate, { format: "recovered", prehash: false });
+  const sig = secp256k1.sign(relayRequestDigest(request, relayKey), relayPrivate, { format: "recovered", prehash: false });
   return "0x" + Buffer.from(sig.slice(1, 33)).toString("hex")
     + Buffer.from(sig.slice(33, 65)).toString("hex")
     + (27 + sig[0]).toString(16);
@@ -237,7 +237,7 @@ function makeForwarded(payload, answer) {
 
 function withForwarded(body, payload) {
   const forwarded = makeForwarded(payload, body.answer);
-  const answer = { ...body.answer, requestHash: "0x" + Buffer.from(relayRequestDigest(forwarded)).toString("hex"), signature: null };
+  const answer = { ...body.answer, requestHash: "0x" + Buffer.from(relayRequestDigest(forwarded, relayKey)).toString("hex"), signature: null };
   answer.signature = signRelay(answer);
   return { ...body, forwarded, answer };
 }
@@ -533,7 +533,7 @@ console.log("=== 3d) THE FORWARDED FRAME IS SIGNED, BOUND TO THE PAYLOAD AND HAS
   const payload = "forwarded-payload";
   const provider = built.terms.maker;
   const forwarded = makeForwarded(payload, { provider });
-  const requestHash = "0x" + Buffer.from(relayRequestDigest(forwarded)).toString("hex");
+  const requestHash = "0x" + Buffer.from(relayRequestDigest(forwarded, relayKey)).toString("hex");
   try {
     verifyRelayForwarded({ forwarded, relayKey, payload, provider, requestHash });
     ok("a valid forwarded frame verifies");

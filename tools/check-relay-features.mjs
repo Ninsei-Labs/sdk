@@ -14,6 +14,7 @@ import {
   FIRM_WINDOW_TYPE,
   NODE_FEATURES_TYPE,
   nodeFeaturesDigest,
+  nodeFeaturesDomainSeparator,
   nodeFeaturesMissingFields,
   nodeFeaturesStructHash,
   verifyNodeFeatures,
@@ -22,6 +23,8 @@ import {
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = JSON.parse(readFileSync(join(here, "fixtures", "relay-features.json"), "utf8"));
 const features = fixture.features;
+const relayKey = fixture.relayKey;
+const otherRelayKey = "0x" + "69".repeat(20);
 
 // THE FIXTURE IS A COPY; THE DEPLOYED REPOSITORY IS THE SOURCE. When a relay checkout is available, read the
 // vector from its origin/main instead of trusting the copy. This is the check that catches a stale local clone:
@@ -97,7 +100,8 @@ else bad("type hash mismatch");
 console.log("=== 2) THE INDEPENDENT VECTOR MATCHES ===");
 for (const [label, got, want] of [
   ["struct hash", hex(nodeFeaturesStructHash(features)), fixture.structHash],
-  ["digest", hex(nodeFeaturesDigest(features)), fixture.digest],
+  ["domain separator", hex(nodeFeaturesDomainSeparator(relayKey)), fixture.domain],
+  ["digest", hex(nodeFeaturesDigest(features, relayKey)), fixture.digest],
 ]) {
   if (got === want) ok(label + " matches the relay vector");
   else bad(label + ": " + got + ", expected " + want);
@@ -105,7 +109,7 @@ for (const [label, got, want] of [
 
 console.log("=== 3) THE SIGNATURE AND THE REQUEST BINDING ===");
 try {
-  const verdict = verifyNodeFeatures({ features, terms });
+  const verdict = verifyNodeFeatures({ features, terms, relayKey });
   if (verdict.featuresHash === fixture.digest && verdict.hpkeKey === features.hpkeKey && verdict.window?.side === "ask") {
     ok("the verified features name the provider, key and ask window");
   } else bad("verified features: " + JSON.stringify(verdict));
@@ -117,16 +121,34 @@ for (const [label, changed] of [
   ["a changed side", { ...features, firmWindows: [{ ...features.firmWindows[0], side: "bid" }] }],
   ["a changed network", { ...features, firmWindows: [{ ...features.firmWindows[0], xmrNetwork: "mainnet" }] }],
 ]) {
-  if (hex(nodeFeaturesDigest(changed)) !== fixture.digest) ok(label + " changes the digest");
+  if (hex(nodeFeaturesDigest(changed, relayKey)) !== fixture.digest) ok(label + " changes the digest");
   else bad(label + " does NOT change the digest");
-  try { verifyNodeFeatures({ features: changed, terms }); bad(label + " passed verification"); }
+  try { verifyNodeFeatures({ features: changed, terms, relayKey }); bad(label + " passed verification"); }
   catch { ok(label + " is refused"); }
+}
+
+console.log("=== 3b) THE DOMAIN KEY IS THE RELAY'S PUBLISHED KEY ===");
+try {
+  verifyNodeFeatures({ features, terms, relayKey: otherRelayKey });
+  bad("features signed for one relay key passed under another");
+} catch (error) {
+  if (error?.code === "quote-refused" && error.params?.why === "signature") ok("the same features are refused under another relay key");
+  else bad("another relay key gave " + JSON.stringify(error?.code || error?.message));
+}
+for (const [label, missing] of [["absent", undefined], ["empty", ""], ["malformed", "0x1234"], ["zero", "0x" + "00".repeat(20)]]) {
+  try {
+    verifyNodeFeatures({ features, terms, relayKey: missing });
+    bad("features verified with " + label + " relay key");
+  } catch (error) {
+    if (error?.code === "bad-input" && error.params?.field === "relayKey") ok("a " + label + " relay key is a named refusal");
+    else bad(label + " relay key gave " + JSON.stringify(error?.code || error?.message));
+  }
 }
 
 console.log("=== 4) MALFORMED OR UNSIGNED FEATURES ARE REFUSED ===");
 {
   const poisoned = { ...features, version: { toString: null } };
-  try { verifyNodeFeatures({ features: poisoned, terms }); bad("a non-primitive feature version passed"); }
+  try { verifyNodeFeatures({ features: poisoned, terms, relayKey }); bad("a non-primitive feature version passed"); }
   catch (error) {
     if (error && error.code === "bad-input") ok("a non-primitive feature version is a named refusal");
     else bad("non-primitive feature version gave " + JSON.stringify(error && (error.code || error.constructor && error.constructor.name || error.message)));
@@ -142,7 +164,7 @@ const mutations = [
   ["another type", { ...features, type: "features" }],
 ];
 for (const [label, changed] of mutations) {
-  try { verifyNodeFeatures({ features: changed, terms }); bad(label + " was accepted"); }
+  try { verifyNodeFeatures({ features: changed, terms, relayKey }); bad(label + " was accepted"); }
   catch (error) {
     if (error && (error.code === "quote-refused" || (label === "a short hpke key" && error.code === "bad-input"))) {
       ok(label + " is refused");

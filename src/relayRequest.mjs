@@ -9,6 +9,7 @@
 import { SdkError } from "./errors.mjs";
 import { ed25519, keccak256 } from "./primitives.mjs";
 import { verifyNodeFeatures } from "./relayFeatures.mjs";
+import { requireRelayKey } from "./relayDomain.mjs";
 import { relayViewInfo, sealViewEnvelope } from "./relayView.mjs";
 import { firmTermsDigest, firmTermsMissingFields } from "./relayTerms.mjs";
 
@@ -96,9 +97,10 @@ function normaliseProof(proof) {
  */
 export async function buildFirmRequest({
   features, terms, clientHalf, edViewPointClient, edViewPointNode,
-  nodeViewScalar, clientViewScalar = null, side = null,
+  nodeViewScalar, clientViewScalar = null, side = null, relayKey,
 } = {}) {
-  const verdict = verifyNodeFeatures({ features, terms });
+  const key = requireRelayKey(relayKey);
+  const verdict = verifyNodeFeatures({ features, terms, relayKey: key });
   const requestSide = String(side || terms?.side || "");
   if (requestSide !== "ask" && requestSide !== "bid") throw new SdkError("bad-input", { field: "side" });
   if (terms?.side !== undefined && terms.side !== requestSide) throw new SdkError("bad-input", { field: "terms.side" });
@@ -166,7 +168,7 @@ export async function buildFirmRequest({
   };
   const missing = firmTermsMissingFields(requestTerms);
   if (missing.length) throw new SdkError("bad-input", { field: "terms", missing });
-  const termsDigest = hex(firmTermsDigest({ crypto: { keccak256 }, terms: requestTerms }));
+  const termsDigest = hex(firmTermsDigest({ crypto: { keccak256 }, terms: requestTerms, relayKey: key }));
   const info = relayViewInfo({
     termsDigest,
     commitHalf,

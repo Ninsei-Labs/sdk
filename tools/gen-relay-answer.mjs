@@ -57,6 +57,7 @@ export function buildRelayAnswerFixture({ seed: seedOverride = null } = {}) {
   const client = side("2");
   const node = side("3");
   const quoteKey = "0x" + Buffer.from(keccak256(secp256k1.Point.BASE.multiply(BigInt(seed.keys.quote)).toBytes(false).slice(1)).slice(12)).toString("hex");
+  const relayKey = "0x" + Buffer.from(keccak256(secp256k1.Point.BASE.multiply(BigInt(seed.keys.relay)).toBytes(false).slice(1)).slice(12)).toString("hex");
   const quote = {
     provider: terms.maker,
     quoteKey,
@@ -115,7 +116,7 @@ export function buildRelayAnswerFixture({ seed: seedOverride = null } = {}) {
   payload.quoteSignature = quoteSignature;
   answer.payload = JSON.stringify(payload);
 
-  const relaySig = secp256k1.sign(relayQuoteDigest(answer),
+  const relaySig = secp256k1.sign(relayQuoteDigest(answer, relayKey),
     Buffer.from(String(seed.keys.quote).replace(/^0x/, ""), "hex"),
     { format: "recovered", prehash: false });
   answer.signature = "0x" + Buffer.from(relaySig.slice(1, 33)).toString("hex")
@@ -125,6 +126,7 @@ export function buildRelayAnswerFixture({ seed: seedOverride = null } = {}) {
     about: seed.about,
     now: seed.now,
     keys: seed.keys,
+    relayKey,
     request: {
       terms,
       clientHalf: { commitHalf: client.commitHalf, edPoint: client.pub.ed, proof: client.proof },
@@ -137,7 +139,7 @@ export function buildRelayAnswerFixture({ seed: seedOverride = null } = {}) {
     answerExpected: {
       typeString: RELAY_QUOTE_TYPE,
       structHash: "0x" + Buffer.from(relayQuoteStructHash(answer)).toString("hex"),
-      digest: "0x" + Buffer.from(relayQuoteDigest(answer)).toString("hex"),
+      digest: "0x" + Buffer.from(relayQuoteDigest(answer, relayKey)).toString("hex"),
       signature: answer.signature,
     },
     quoteExpected: {

@@ -4,18 +4,20 @@
 // also the HPKE context: `relayViewInfo` takes this digest, so a ciphertext is bound to the amounts, roles,
 // deadlines and salt in the request rather than to a separately supplied label.
 //
-// The domain is the relay domain, not the factory domain: `{name: "Ninsei Relay", version: "1"}` has no
-// chainId and no verifyingContract. The inner `OrderQuote` keeps its own factory domain; the two signatures
-// are deliberately separate.
+// The domain is the relay domain, not the factory domain: `{name: "Ninsei Relay", version: "1",
+// verifyingContract: relayKey}` has no chainId. The inner `OrderQuote` keeps its own factory domain; the two
+// signatures are deliberately separate.
 //
 // The type strings and field order are wire format. A rearrangement produces another digest, and the node
 // refuses the request before it decrypts anything.
 import { SdkError } from "./errors.mjs";
+import { relayDomainSeparator } from "./relayDomain.mjs";
 
-export const FIRM_DOMAIN_NAME = "Ninsei Relay";
-export const FIRM_DOMAIN_VERSION = "1";
-const DOMAIN_TYPE_PARTS = ["EIP712Domain(", "string name,", "string version)"];
-export const FIRM_DOMAIN_TYPE = DOMAIN_TYPE_PARTS.join("");
+export {
+  RELAY_DOMAIN_NAME as FIRM_DOMAIN_NAME,
+  RELAY_DOMAIN_VERSION as FIRM_DOMAIN_VERSION,
+  RELAY_DOMAIN_TYPE as FIRM_DOMAIN_TYPE,
+} from "./relayDomain.mjs";
 
 export const FIRM_ORDER_FIELDS = [
   ["chainId", "uint256"],
@@ -107,12 +109,8 @@ export function firmOrderHash(crypto, order) {
   return structHash(crypto, FIRM_ORDER_TYPE, FIRM_ORDER_FIELDS, order, "terms.order");
 }
 
-export function firmTermsDomainSeparator(crypto) {
-  return crypto.keccak256(concat(
-    crypto.keccak256(utf8(FIRM_DOMAIN_TYPE)),
-    crypto.keccak256(utf8(FIRM_DOMAIN_NAME)),
-    crypto.keccak256(utf8(FIRM_DOMAIN_VERSION)),
-  ));
+export function firmTermsDomainSeparator(crypto, relayKey) {
+  return relayDomainSeparator(crypto, relayKey);
 }
 
 export function firmTermsStructHash({ crypto, terms } = {}) {
@@ -120,9 +118,9 @@ export function firmTermsStructHash({ crypto, terms } = {}) {
   return structHash(crypto, FIRM_TERMS_TYPE, FIRM_TERMS_FIELDS, terms, "terms");
 }
 
-export function firmTermsDigest({ crypto, terms } = {}) {
+export function firmTermsDigest({ crypto, terms, relayKey } = {}) {
   if (!crypto || typeof crypto.keccak256 !== "function") throw new SdkError("bad-input", { field: "crypto" });
-  return crypto.keccak256(concat(Uint8Array.from([0x19, 0x01]), firmTermsDomainSeparator(crypto), firmTermsStructHash({ crypto, terms })));
+  return crypto.keccak256(concat(Uint8Array.from([0x19, 0x01]), firmTermsDomainSeparator(crypto, relayKey), firmTermsStructHash({ crypto, terms })));
 }
 
 // Absent fields are named, not treated as zero. The relay client builds a request only from a complete set.

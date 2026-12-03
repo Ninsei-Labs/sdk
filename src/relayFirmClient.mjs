@@ -6,6 +6,7 @@
 import { SdkError } from "./errors.mjs";
 import { createHttp } from "./http.mjs";
 import { buildFirmRequest } from "./relayRequest.mjs";
+import { requireRelayKey } from "./relayDomain.mjs";
 import { verifyFirmAnswer, verifyRelayForwarded } from "./relayQuote.mjs";
 
 const REFUSAL_CODES = new Set([
@@ -49,14 +50,10 @@ export async function requestFirmQuote({
   // the sealed view material and change the relay's answer before the signature check.
   if (!/^https:\/\//i.test(base)) throw new SdkError("bad-input", { field: "relayUrl", why: "not-https" });
 
-  const built = await buildFirmRequest(request);
-  const body = JSON.stringify({
-    version: 1,
-    payload: built.payload,
-    ...(partner ? { partner: String(partner) } : {}),
-  });
-
   const http = createHttp({ apiBase: base, fetchImpl, timeoutMs });
+  // THE SELECTED RELAY'S KEY COMES BEFORE ANY SIGNED CHECK. `GET /v1/relay` publishes the key that owns every
+  // relay-domain signature; without it this client cannot distinguish the relay's features from another
+  // relay's, so the request is refused before the expensive proof is built or sent.
   // THE RELAY'S PUBLISHED FEE IS PART OF THE VERDICT. `GET /v1/relay` is unauthenticated and names the operator's
   // recipient and rate; without comparing the signed quote with it, a relay can put an arbitrary fee recipient into
   // the escrow terms. Partner rates are private, so only the recipient is compared when a partner key is used.
@@ -71,6 +68,17 @@ export async function requestFirmQuote({
     if (error instanceof SdkError) throw error;
     throw new SdkError("quote-refused", { step: "relay-info", why: "unavailable" });
   }
+  let publishedKey = null;
+  try { publishedKey = requireRelayKey(published.relayKey); }
+  catch { throw new SdkError("quote-refused", { step: "relay-info", why: "key" }); }
+
+  const built = await buildFirmRequest({ ...request, relayKey: publishedKey });
+  const body = JSON.stringify({
+    version: 1,
+    payload: built.payload,
+    ...(partner ? { partner: String(partner) } : {}),
+  });
+
   const sendQuote = () => http.tryJson("/v1/quote", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -115,7 +123,7 @@ export async function requestFirmQuote({
   // answer for another request.
   verifyRelayForwarded({
     forwarded: response.body.forwarded,
-    relayKey: published.relayKey,
+    relayKey: publishedKey,
     payload: built.payload,
     provider: request.features.provider,
     requestHash: answer.requestHash === undefined || answer.requestHash === null ? "" : answer.requestHash,
@@ -124,6 +132,7 @@ export async function requestFirmQuote({
     answer,
     features: request.features,
     request: built,
+    relayKey: publishedKey,
     // THE VERIFICATION USES THE CALLER'S CLOCK. A real Date.now here turns a slow run into `quote-expired`
     // even when the caller injected a fixed clock for the rest of the quote path.
     now: typeof now === "function" ? now() : now,
