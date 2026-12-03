@@ -1930,8 +1930,7 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
           proof: makerProof, edPub: makerSpendPoint, viewPoint: makerViewPoint,
           commitHalfClaimer: quote.commitHalfLocker,
         } });
-      } catch (error) {
-        if (error instanceof SdkError) throw new SdkError("quote-refused", { step: "sell-record", why: "maker-proof" });
+      } catch {
         throw new SdkError("quote-refused", { step: "sell-record", why: "maker-proof" });
       }
       const xmrNet = xmrNetwork || (order && order.moneroNetwork) || null;
