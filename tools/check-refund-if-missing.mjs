@@ -10,6 +10,7 @@
 import { SdkError } from "../src/errors.mjs";
 import { createSwaps, recordInputOf } from "../src/swaps.mjs";
 import { verifyArrivalLegacy as verifyArrival } from "../src/xmr-arrival.mjs";
+import { encodeRead, encodeStatus, encodeT1 } from "../engine/evm/escrow.js";
 import { ed25519, keccak256 } from "../src/primitives.mjs";
 import { addressFromKeys } from "../engine/monero/address.js";
 
@@ -249,6 +250,37 @@ export const refundIfMissingCheck = async () => {
     const late = await run({ seen: false, state: "pending", absent: true }, { request: { readyBySec: now - 1 } });
     check(late.result && late.result.state === "claim-window", "a passed readyBy did not report claim-window");
     check(late.checks === 0 && late.refunds === 0, "a passed readyBy checked or refunded");
+  }
+
+  // THE WALLET'S PROVIDER IS THE ESCROW READER. With no `orderRead` and no explicit block seam the helper must
+  // still ask the wallet for the block and the escrow fields, then reach the same refund decision.
+  {
+    const word = (value) => "0x" + BigInt(value).toString(16).padStart(64, "0");
+    const funded = "0x" + [1, 0, 0, 0].map((value) => BigInt(value).toString(16).padStart(64, "0")).join("");
+    let reads = 0;
+    const provider = {
+      request: async ({ method, params }) => {
+        if (method === "eth_getBlockByNumber") {
+          return { number: "0x1", timestamp: "0x" + Math.floor(now).toString(16), hash: "0x" + "44".repeat(32) };
+        }
+        if (method === "eth_call") {
+          reads += 1;
+          const data = params[0] && params[0].data;
+          if (data === encodeStatus()) return funded;
+          if (data === encodeRead("ready")) return word(0);
+          if (data === encodeT1()) return word(now + 1_000);
+          if (data === encodeRead("readyBy")) return word(now + 250);
+          return "0x" + "00".repeat(32);
+        }
+        throw new Error("unexpected " + method);
+      },
+    };
+    const wallet = { driver: () => provider };
+    const got = await run({ seen: false, state: "pending", absent: true }, {
+      request: { wallet, readyBySec: now + 250, leadSec: 300 },
+    });
+    check(got.result && got.result.refunded === true && got.refunds === 1 && reads > 0,
+      "a wallet-only reader did not reach the refund through its own provider");
   }
 
   return {

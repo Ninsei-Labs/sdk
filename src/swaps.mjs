@@ -1072,13 +1072,41 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
       }
       // ONE ESCROW CUT FOR THE DECISION, ONLY AFTER THE ARRIVAL GUARDS. An arrived payment must report `arrived`
       // even when the EVM read is down; an absent read is the case that needs the cut's margin and age.
+      //
+      // THE WALLET IS A CHAIN READER TOO. A caller that passed only `wallet` has a provider behind `driver()`, and
+      // that is the same provider the signing path will use. Without this seam the helper used to return
+      // `escrow-unknown` after zero reads even though the wallet could answer the block and the escrow.
+      let walletReads = null;
+      if (request.wallet && typeof request.wallet.driver === "function") {
+        try {
+          const provider = request.wallet.driver();
+          if (provider && typeof provider.request === "function") {
+            walletReads = {
+              call: async ({ to, data, from, block }) => {
+                const tx = from ? { to, data, from } : { to, data };
+                const answer = await provider.request({ method: "eth_call", params: [tx, block || "latest"] });
+                if (typeof answer !== "string" || !answer.startsWith("0x")) {
+                  throw new SdkError("unknown", { surface: "actions.read", why: "bad-answer" });
+                }
+                return answer;
+              },
+              block: async (tag) => {
+                const tagText = typeof tag === "number" ? "0x" + tag.toString(16) : tag;
+                return await provider.request({ method: "eth_getBlockByNumber", params: [tagText, false] });
+              },
+            };
+          }
+        } catch { walletReads = null; }
+      }
       let escrowCut = null;
       try {
         if (typeof deps.orderRead === "function") {
           escrowCut = await deps.orderRead({ escrow, request });
         } else {
-          const readBlock = request.readBlock || deps.block || (typeof evmBlock === "function" ? evmBlock : null);
-          if (readBlock) escrowCut = await flow.orderRead(escrow, { call: reader, block: readBlock, blockTag: request.blockTag });
+          const readBlock = request.readBlock || deps.block
+            || (walletReads ? walletReads.block : (typeof evmBlock === "function" ? evmBlock : null));
+          const readCall = deps.call || (walletReads ? walletReads.call : reader);
+          if (readBlock) escrowCut = await flow.orderRead(escrow, { call: readCall, block: readBlock, blockTag: request.blockTag });
         }
       } catch (error) {
         return { refunded: false, state: "escrow-unread", leftSec, verdict,

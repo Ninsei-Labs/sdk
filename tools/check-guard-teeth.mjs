@@ -192,6 +192,13 @@ const cases = [
     wants: "foreign cashier",
   },
   {
+    check: "refund-if-missing", source: "src/swaps.mjs",
+    name: "the wallet provider is no longer used as the escrow reader",
+    from: "if (request.wallet && typeof request.wallet.driver === \"function\") {",
+    to: "if (false) {",
+    wants: "wallet-only reader did not reach",
+  },
+  {
     check: "action-state", source: "src/swap-flow.mjs",
     name: "the claim's dry run carries the half again",
     from: "await assertHalfMatchesCommit(escrow, halfClaimer, \"commitHalfClaimer\", \"claim\", sameCut);",
