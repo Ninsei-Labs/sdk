@@ -109,7 +109,12 @@ function answerFor(payload, { tamperProof = false, cashierAddress = cashier, val
   const orderTerm = payload.terms.order;
   const context = engine.orderContext.orderContextString(orderTerm);
   const ask = payload.terms.side === "ask";
-  const nodeSide = buildOwnSideFromHalves(orderTerm, { spendHalf: "0x05", viewHalf: derived.makerViewHalf });
+  // THE NODE'S HALF FOLLOWS THE ORDER'S FACTORY. A deployed-factory case derives a different maker view half
+  // than the fixture factory; using the module-level value would make its perfectly valid answer look changed.
+  // Reuse the fixture derivation while the order names the fixture factory; a deployed-factory case derives its own.
+  const nodeDerived = String(orderTerm.factory).toLowerCase() === String(factory).toLowerCase()
+    ? derived : takerHalvesV2({ mnemonic, chainId: orderTerm.chainId, factory: orderTerm.factory, salt: orderTerm.salt });
+  const nodeSide = buildOwnSideFromHalves(orderTerm, { spendHalf: "0x05", viewHalf: nodeDerived.makerViewHalf });
   const nodeProofPoint = secp256k1.Point.fromHex(nodeSide.side.proof.XA.replace(/^0x/, ""));
   const nodeHalf = {
     commitHalf: "0x" + Buffer.from(keccak256(nodeProofPoint.toBytes(false).slice(1))).toString("hex"),
@@ -194,12 +199,12 @@ function relayFetch({ tamperProof = false, cashierAddress = cashier, validUntil 
   };
 }
 
-function makeQuotes({ providerWord = provider, factoryWord = factory, cashierPin = cashier, registryPin = null, denylist = null, now = null, chunkOptions = null, blockTimestamp = null, recipientRefuses = false } = {}) {
+function makeQuotes({ providerWord = provider, factoryWord = factory, factoryPin = factory, cashierPin = cashier, registryPin = null, denylist = null, now = null, chunkOptions = null, blockTimestamp = null, recipientRefuses = false } = {}) {
   const clock = now || (() => nowSec * 1000);
   return createQuotes({
     denylist,
     chunkOptions,
-    config: { settlement: { chain: { escrow: { ...(cashierPin ? { cashier: cashierPin } : {}), ...(registryPin ? { registry: registryPin } : {}) } } } },
+    config: { settlement: { chain: { escrow: { ...(factoryPin ? { address: factoryPin } : {}), ...(cashierPin ? { cashier: cashierPin } : {}), ...(registryPin ? { registry: registryPin } : {}) } } } },
     now: clock,
     evmCall: chainReads({ providerWord, factoryWord, recipientRefuses }),
     // THE DECLARED BLOCK SHAPE CARRIES THE CHAIN CLOCK. The adapter's injected `now` and the block timestamp are
@@ -504,7 +509,7 @@ console.log("=== 8b) A CLIENT BUILT FROM THE NETWORK NAME CARRIES THE NETWORK'S 
   const facade = createNinsei({
     settlement: { chain: "arbitrum-sepolia" },
     xmrNetwork: "stagenet",
-    evmCall: chainReads(),
+    evmCall: chainReads({ factoryWord: deployed.address }),
     // THE FACTORY AND IMPLEMENTATION POLICY IS NOT THIS CASE'S SUBJECT: an explicit empty list means "no policy"
     // on purpose, so the vault pin is the only thing the answer is judged by here.
     knownFactoryCodes: [],
@@ -517,7 +522,7 @@ console.log("=== 8b) A CLIENT BUILT FROM THE NETWORK NAME CARRIES THE NETWORK'S 
     bad("a client built from the chain name has cashier " + JSON.stringify(projected));
   }
   const networkFeatures = nodeFeatures({ registry: deployed.registry });
-  const relayCall = (fetchImpl) => facade.quotes.firmRelay({ ...baseRequest, features: networkFeatures, order, fetchImpl });
+  const relayCall = (fetchImpl) => facade.quotes.firmRelay({ ...baseRequest, features: networkFeatures, order: { ...order, factory: deployed.address }, fetchImpl });
   try {
     await relayCall(relayFetch().fetchImpl);
     ok("a valid relay answer is accepted by a client built from the chain name");
@@ -553,17 +558,37 @@ console.log("=== 9b) A DEFAULT CLIENT APPLIES THE NETWORK FACTORY POLICY ===");
   const facade = createNinsei({
     settlement: { chain: "arbitrum-sepolia" },
     xmrNetwork: "stagenet",
-    evmCall: chainReads(),
+    evmCall: chainReads({ factoryWord: deploymentFor("arbitrum-sepolia").escrow.address }),
     evmCode: async () => "0x6000",
   });
   try {
-    await facade.quotes.firmRelay({ ...baseRequest, features: nodeFeatures({ registry: deployedRegistry }), order,
+    await facade.quotes.firmRelay({ ...baseRequest, features: nodeFeatures({ registry: deployedRegistry }), order: { ...order, factory: deploymentFor("arbitrum-sepolia").escrow.address },
       fetchImpl: relayFetch().fetchImpl });
     bad("a default client accepted a factory code outside the policy");
   } catch (error) {
     if (error && error.code === "quote-factory-code-unknown") ok("a default client applies the network factory policy");
     else bad("a default client gave " + JSON.stringify(error && (error.code || error.message)) + " " + JSON.stringify(error && error.params));
   }
+}
+
+console.log("=== 10) THE MANIFEST NAMES THE ONLY FACTORY FOR A NEW QUOTE ===");
+{
+  let refused = null;
+  try {
+    await call(makeQuotes({ factoryPin: "0x" + "22".repeat(20) }), {
+      fetchImpl: async () => { throw new Error("the relay must not be asked for a foreign factory"); },
+    });
+  } catch (error) { refused = error; }
+  if (refused && refused.code === "quote-factory-mismatch" && refused.params && refused.params.step === "factory") {
+    ok("a quote for another factory is refused before the relay request");
+  } else bad("a foreign manifest factory gave " + JSON.stringify(refused && (refused.code || refused.message)));
+  let unknown = null;
+  try {
+    await call(makeQuotes({ factoryPin: null }), { fetchImpl: async () => { throw new Error("no request expected"); } });
+  } catch (error) { unknown = error; }
+  if (unknown && unknown.code === "quote-factory-unknown" && unknown.params && unknown.params.why === "manifest-has-no-current-factory") {
+    ok("a manifest without a current factory refuses a new quote");
+  } else bad("a manifest without a current factory gave " + JSON.stringify(unknown && (unknown.code || unknown.message)));
 }
 
 console.log("");
