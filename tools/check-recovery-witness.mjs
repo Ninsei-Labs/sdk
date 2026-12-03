@@ -201,6 +201,15 @@ const short = await readRecoveryWitness(request(daemon({ shortAt: 6 }).fetch));
 check(short.complete === false && short.failed.length === 1, "a short transaction body makes the witness answer incomplete");
 
 {
+  const ahead = sliceDaemon({ height: 12 });
+  const aheadVerdict = await readRecoveryWitness({ ...request(ahead.fetch), tipHeight: 10,
+    node: { url: "https://witness.example", operator: "witness", protocol: "witness-v1" } });
+  check(aheadVerdict.complete === false
+    && aheadVerdict.failed.some((failure) => failure.why === "witness-ahead"),
+    "a witness that served a block above the primary tip makes the answer incomplete");
+}
+
+{
   const reorg = daemon({ failAt: 8 });
   const reorgCheckpoint = memoryCheckpoint();
   await readRecoveryWitness(request(reorg.fetch, reorgCheckpoint));
