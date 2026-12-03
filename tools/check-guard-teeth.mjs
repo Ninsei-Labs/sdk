@@ -243,6 +243,13 @@ const cases = [
     from: "if (accountMoved) {", to: "if (false) {",
     wants: "an account change between the native and token replies",
   },
+  {
+    check: "arrival-recovery", source: "src/xmr-arrival.mjs",
+    name: "an output-key refusal blocks the whole range",
+    from: "const isDerivationRefusal = (refusal) => DERIVATION_FIELDS.has(String((refusal && refusal.field) || \"\"));",
+    to: "const isDerivationRefusal = () => true;",
+    wants: "unrelated refused output",
+  },
 ];
 
 const originals = new Map();
