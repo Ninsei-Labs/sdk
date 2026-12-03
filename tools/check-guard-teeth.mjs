@@ -140,6 +140,13 @@ const cases = [
     wants: "replaced quote signature",
   },
   {
+    check: "sell-start", source: "src/swaps.mjs",
+    name: "a missing sale lead falls back to a local estimate",
+    from: "const leadSec = Number.isFinite(Number(nodeLeadSec)) && Number(nodeLeadSec) > 0 ? Number(nodeLeadSec) : null;",
+    to: "const leadSec = Number.isFinite(Number(nodeLeadSec)) && Number(nodeLeadSec) > 0 ? Number(nodeLeadSec) : 60;",
+    wants: "a sale without the node's window produced send-xmr",
+  },
+  {
     check: "sell-watch", source: "src/swaps.mjs",
     name: "the claim-open report is removed",
     from: "if (Number.isSafeInteger(readyBy) && Number.isSafeInteger(t1) && at !== null && at >= readyBy) {", to: "if (false) {",

@@ -58,6 +58,7 @@ const quote = signQuote();
 const offer = {
   order, quote, orderQuote: quote, nodeHalf,
   edViewPointClaimer: own.viewPoint, edViewPointLocker, jointAddress: jointText, escrow,
+  readyWindow: { side: "bid", readyMinSeconds: 2_400, readyMaxSeconds: 3_000 },
   context: "sell-record", recovery: { kind: "salt-v2", salt: order.salt },
   viewHalfClaimer: derived.makerViewHalf,
 };
