@@ -1273,7 +1273,10 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
         const resumed = await resumePendingFunding(pendingRecord, request);
         if (resumed) return resumed;
       }
-      requireCurrentFactory(request.order && request.order.factory);
+      // A NEW BUY TAKES ITS FACTORY FROM THE ORDER IT WILL FUND. Refuse a missing order before the factory gate, so
+      // an integration error is named as one instead of looking like a wrong factory.
+      if (!request.order || typeof request.order !== "object") throw new SdkError("bad-input", { field: "order" });
+      requireCurrentFactory(request.order.factory);
       // A NEW START USES A PER-ORDER SALT. When the caller brings no `recoverySalt`, the order's own salt is the
       // client salt; a missing salt is drawn here and written into the order before its context is built.
       if (request.recoverySalt === undefined || request.recoverySalt === null) {

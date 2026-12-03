@@ -163,6 +163,31 @@ await refuseOffer("a changed order factory", { ...offer, order: { ...order, fact
   const accepted = await pinned.startSell({ offer: pinnedOffer, recoveryKey: mnemonic, onRecoveryKey: accept });
   check(accepted && accepted.next === "send-xmr" && accepted.escrow === pinnedOffer.escrow,
     "a sale at the manifest factory passes with its predicted escrow");
+  let wrongEscrow = null;
+  const wrongPredict = createSwaps({ config: { settlement: { chain: { escrow: { address: order.factory } } } },
+    call: async (args) => args.data.startsWith(FACTORY_METHODS.predict) ? "0x" + bytes("0x" + "ee".repeat(20)) : read(args) });
+  try {
+    await wrongPredict.startSell({ offer: { ...offer, escrow: "0x" + "fb".repeat(20),
+      quote: { ...quote, id: "oq_wrong_factory_escrow" }, jointAddress: jointText },
+      recoveryKey: mnemonic, onRecoveryKey: accept });
+  } catch (error) { wrongEscrow = error; }
+  check(wrongEscrow && wrongEscrow.code === "quote-refused" && wrongEscrow.params
+    && wrongEscrow.params.why === "escrow-not-from-factory",
+    "a funded escrow the current factory did not predict is refused");
+}
+// THE BUY PATH HAS THE SAME GATE. A buyer that obtained a quote out of band must not fund an order whose factory
+// the manifest does not name.
+{
+  const foreignFactory = "0x" + "12".repeat(20);
+  const buyer = createSwaps({ config: { settlement: { chain: { escrow: { address: order.factory } } } },
+    xmrNetwork: XMR_NETWORK, call: read });
+  let refused = null;
+  try {
+    await buyer.start({ side: "buy", receiveTo: jointText, quote, orderQuote: quote, recoveryKey: mnemonic,
+      recoverySalt: order.salt, order: { ...order, factory: foreignFactory } });
+  } catch (error) { refused = error; }
+  check(refused && refused.code === "quote-factory-mismatch" && refused.params && refused.params.step === "factory",
+    "a new buy at a factory outside the manifest is refused");
 }
 await refuseOffer("a changed order deadline", { ...offer, order: { ...order, readyBy: order.readyBy + 1 } },
   (error) => error && error.code === "quote-refused" && error.params && error.params.why === "terms");
