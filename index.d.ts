@@ -1375,6 +1375,8 @@ export interface AutoRefundRequest {
   readonly escrow?: string;
   readonly halfLocker?: string;
   readonly expect?: unknown;
+  /** The refund wallet. When it exposes `driver()`, that provider is also used to read the escrow cut if no explicit
+   * `orderRead`, `readBlock` or deps `block` is supplied. */
   readonly wallet?: unknown;
   readonly address?: string;
   readonly viewSecret?: string | bigint;
@@ -1407,6 +1409,9 @@ export interface AutoRefundDeps {
   readonly refund?: (request: unknown, wallet: unknown) => Promise<{ hash?: string | null }>;
   readonly now?: () => number;
   readonly orderRead?: (request: { escrow: string; request: unknown }) => Promise<unknown>;
+  /** The escrow read seam. Without `orderRead`, it is used together with `block`; a caller that passes only `wallet`
+   * reads through `wallet.driver()`. */
+  readonly call?: (request: { readonly to: string; readonly data: string; readonly from?: string; readonly block?: string }) => Promise<string>;
   readonly block?: (tag: number | string) => Promise<{ readonly number: number; readonly timestamp: number; readonly hash: string }>;
 }
 
