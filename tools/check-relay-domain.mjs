@@ -24,7 +24,8 @@ import { relayDomainSeparator } from "../src/relayDomain.mjs";
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = JSON.parse(readFileSync(join(here, "fixtures", "relay-rev77.json"), "utf8"));
 const relayKey = fixture.domain.verifyingContract;
-const otherRelayKey = "0x" + "69".repeat(20);
+const otherRelay = fixture.otherRelayRetry;
+const otherRelayKey = otherRelay.domain.verifyingContract;
 const hex = (bytes) => "0x" + Buffer.from(bytes).toString("hex");
 
 let pass = 0;
@@ -41,6 +42,9 @@ if (hex(relayDomainSeparator({ keccak256 }, relayKey)) === fixture.domain.separa
 if (hex(relayQuoteDomainSeparator(relayKey)) === fixture.domain.separator) {
   ok("the exported quote-domain separator uses the same key");
 } else bad("quote-domain separator: " + hex(relayQuoteDomainSeparator(relayKey)));
+if (hex(relayDomainSeparator({ keccak256 }, otherRelayKey)) === otherRelay.domain.separator) {
+  ok("the other relay's domain separator matches its retry vector");
+} else bad("other relay domain separator: " + hex(relayDomainSeparator({ keccak256 }, otherRelayKey)));
 for (const [label, missing] of [["absent", undefined], ["empty", ""], ["malformed", "0x1234"], ["zero", "0x" + "00".repeat(20)]]) {
   try {
     relayDomainSeparator({ keccak256 }, missing);

@@ -45,5 +45,19 @@
     "commit": "1f89eb3",
     "path": "internal/wire/testdata/vectors.json",
     "name": "public features, two sides"
+  },
+  "negative": {
+    "name": "public features signed for another relay key",
+    "frameFrom": "public features, two sides",
+    "domain": {
+      "name": "Ninsei Relay",
+      "version": "1",
+      "verifyingContract": "0xbe643084f48fb1ff2a5c14d182d43f3ffd77b405",
+      "separator": "0x3336656cb05d9950ebddbbfe47d24e60dfee956c93a078e6897ea717a3d349ac"
+    },
+    "digest": "0x3e24489e3a3d1baa95327f80d36fa19d8a13d4051c3fd7a7f517f2cde7f451ed",
+    "signature": "0x3b0c7483a6a558a6d0d341cc8abe064950cb2b4f3285d8e3c3be02bcc99c4f886e7c9ff0339cb40ac88e8fdb28233243fda8f84a559cc8b96bbd57ab2fd7be511b",
+    "verifiesUnderSigningDomain": true,
+    "verifiesUnderFileDomain": false
   }
 }

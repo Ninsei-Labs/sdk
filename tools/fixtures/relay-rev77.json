@@ -54,5 +54,15 @@
     "structHash": "0x41bfd46e4e83689e1dc6c119ea2a91c64dfa1d30756cd3bef7c87d704be1a21d",
     "digest": "0x88a3f2a7280d7f52728a6d61c936923ddd15442b4e2f24e61b29eb7f5d1eef84",
     "signature": "0x867686a2b7947f60353a44d38d115c49f1100696906ef61a92d4fb890499dc1e4c6107ae70a93f50b0378327238e8033cb636a2a534b4f1c9ee72943780f47db1b"
+  },
+  "otherRelayRetry": {
+    "side": "ask",
+    "domain": {
+      "name": "Ninsei Relay",
+      "version": "1",
+      "verifyingContract": "0x200f7cd26e7ac612c87a20ad89e47ee2cb1f58da",
+      "separator": "0x003be0b54768407558a69ef1a486752b715fe88de86cb25b0b00c4627bb51652"
+    },
+    "fingerprint": "0x22c9ed8d41e2e54acfcbfab0dacf2de163eb9bc52920495a04de8ac24895087c"
   }
 }

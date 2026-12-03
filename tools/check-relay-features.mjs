@@ -24,7 +24,9 @@ const here = dirname(fileURLToPath(import.meta.url));
 const fixture = JSON.parse(readFileSync(join(here, "fixtures", "relay-features.json"), "utf8"));
 const features = fixture.features;
 const relayKey = fixture.relayKey;
-const otherRelayKey = "0x" + "69".repeat(20);
+const negative = fixture.negative;
+const negativeKey = negative.domain.verifyingContract;
+const negativeFeatures = { ...features, signature: negative.signature };
 
 // THE FIXTURE IS A COPY; THE DEPLOYED REPOSITORY IS THE SOURCE. When a relay checkout is available, read the
 // vector from its origin/main instead of trusting the copy. This is the check that catches a stale local clone:
@@ -127,13 +129,28 @@ for (const [label, changed] of [
   catch { ok(label + " is refused"); }
 }
 
-console.log("=== 3b) THE DOMAIN KEY IS THE RELAY'S PUBLISHED KEY ===");
+console.log("=== 3b) THE RELAY'S NEGATIVE VECTOR: A SIGNATURE FOR ANOTHER KEY ===");
+if (negative.name === "public features signed for another relay key" && negative.frameFrom === "public features, two sides") {
+  ok("the negative vector names the frame and the signing domain it uses");
+} else bad("the negative vector does not describe a cross-key features case");
+if (hex(nodeFeaturesDomainSeparator(negativeKey)) === negative.domain.separator) {
+  ok("the signing domain separator matches the relay's negative vector");
+} else bad("negative domain separator: " + hex(nodeFeaturesDomainSeparator(negativeKey)));
+if (hex(nodeFeaturesDigest(negativeFeatures, negativeKey)) === negative.digest) {
+  ok("the cross-key features digest matches the relay's negative vector");
+} else bad("negative digest: " + hex(nodeFeaturesDigest(negativeFeatures, negativeKey)));
 try {
-  verifyNodeFeatures({ features, terms, relayKey: otherRelayKey });
-  bad("features signed for one relay key passed under another");
+  verifyNodeFeatures({ features: negativeFeatures, terms, relayKey: negativeKey });
+  ok("the relay's cross-key features verify under their signing domain");
 } catch (error) {
-  if (error?.code === "quote-refused" && error.params?.why === "signature") ok("the same features are refused under another relay key");
-  else bad("another relay key gave " + JSON.stringify(error?.code || error?.message));
+  bad("the negative vector was refused under its signing domain: " + JSON.stringify(error?.code || error?.message));
+}
+try {
+  verifyNodeFeatures({ features: negativeFeatures, terms, relayKey });
+  bad("features signed for another relay key passed under the file's relay key");
+} catch (error) {
+  if (error?.code === "quote-refused" && error.params?.why === "signature") ok("the same features are refused under the file's relay key");
+  else bad("the file's relay key gave " + JSON.stringify(error?.code || error?.message));
 }
 for (const [label, missing] of [["absent", undefined], ["empty", ""], ["malformed", "0x1234"], ["zero", "0x" + "00".repeat(20)]]) {
   try {

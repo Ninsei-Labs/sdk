@@ -6,6 +6,7 @@
 // registry mapping one at a time.
 //
 // Run: node tools/check-relay-adapter.mjs
+import { readFileSync } from "node:fs";
 import { CipherSuite, DhkemX25519HkdfSha256, HkdfSha256 } from "@hpke/core";
 import { Chacha20Poly1305 } from "@hpke/chacha20poly1305";
 import { keccak256, secp256k1 } from "../src/primitives.mjs";
@@ -37,6 +38,7 @@ const relayKey = (() => {
   const publicKey = secp256k1.Point.BASE.multiply(BigInt("0x" + Buffer.from(relayPrivate).toString("hex"))).toBytes(false);
   return "0x" + Buffer.from(keccak256(publicKey.slice(1)).slice(12)).toString("hex");
 })();
+const otherRelayKey = JSON.parse(readFileSync(new URL("./fixtures/relay-rev77.json", import.meta.url), "utf8")).otherRelayRetry.domain.verifyingContract;
 const provider = "0x" + "a1".repeat(20);
 const registry = "0x" + "c3".repeat(20);
 const user = "0x" + "b2".repeat(20);
@@ -340,7 +342,7 @@ console.log("=== 1b2) THE ADAPTER PASSES ITS CLOCK TO THE QUOTE VERIFIER ===");
 
 console.log("=== 1c) ANOTHER RELAY'S KEY SENDS NO FIRM REQUEST ===");
 {
-  const foreignRelayKey = "0x" + "69".repeat(20);
+  const foreignRelayKey = otherRelayKey;
   let quoteCalls = 0;
   const fetchImpl = async (url, init) => {
     if (String(url).endsWith("/v1/relay")) {
