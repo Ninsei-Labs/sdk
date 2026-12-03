@@ -146,6 +146,33 @@ console.log("=== 2) THE DIGEST MATCHES AN INDEPENDENT ENCODING ===");
   else bad("facts and typed data diverged");
 }
 
+console.log("=== 2a) THE DIGEST IS FROZEN AGAINST THE EXPORTED FIELD ARRAY ===");
+{
+  const before = deliveryReceiptDigest(FACTS);
+  const original = DELIVERY_RECEIPT_FIELDS.map(([name, type]) => [name, type]);
+  DELIVERY_RECEIPT_FIELDS.reverse();
+  const afterReverse = deliveryReceiptDigest(FACTS);
+  const typedAfter = deliveryReceiptTypedData(FACTS);
+  DELIVERY_RECEIPT_FIELDS.splice(0, DELIVERY_RECEIPT_FIELDS.length, ...original);
+  if (before === afterReverse && typedAfter.types.DeliveryReceipt.map((field) => field.name).join(",")
+    === original.map(([name]) => name).join(",")) {
+    ok("reversing DELIVERY_RECEIPT_FIELDS does not change the digest or the typed-data order");
+  } else bad("the exported field array drives the digest: " + JSON.stringify({ before, afterReverse, typedAfter }));
+}
+
+console.log("=== 2b) AN AMOUNT ABOVE uint256 IS A NAMED REFUSAL ===");
+{
+  const overflow = (1n << 256n).toString();
+  const result = verifyDeliveryReceipt({ typedData: { ...FACTS, amountAtomic: overflow }, signature: "0x" + "00".repeat(65) });
+  let builder = null;
+  try { deliveryReceiptTypedData({ ...FACTS, amountAtomic: overflow }); }
+  catch (error) { builder = error; }
+  if (refused(result, "delivery-receipt-bad", "amountAtomic") && builder && builder.code === "delivery-receipt-bad"
+    && builder.params.field === "amountAtomic") {
+    ok("the verifier returns delivery-receipt-bad and the builder names the same refusal");
+  } else bad("overflow: " + JSON.stringify({ result, builder: builder && { code: builder.code, params: builder.params } }));
+}
+
 console.log("=== 3) AN ORDER KEY SIGNS AND THE BINDING COMES BACK ===");
 {
   const data = deliveryReceiptTypedData(FACTS);
