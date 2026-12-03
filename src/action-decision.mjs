@@ -4,6 +4,7 @@
 // and never reads a wallet, a chain or a configuration. The SDK paths that sign, the site and the recovery page can
 // therefore agree on one answer before any of them asks a person to confirm.
 import { SdkError } from "./errors.mjs";
+import { SALE_AMOUNT_RULE, saleAcceptanceLimit } from "./saleAmount.mjs";
 
 export const ACTION_DECISION_DEFAULTS = Object.freeze({
   refundLeadSec: 780,
@@ -83,8 +84,8 @@ function arrivalKindOf(arrival, arrivalError, requiredOperators) {
   }
   if (arrival.absent === true) return "absent";
   if (state === "arrived") return "arrived";
-  // `over` is an at-least payment that passed the signed amount; a buy may mark it ready. An exact sale claim still
-  // refuses it through `exactArrival` because the comparison is not `"exact"`.
+  // `over` is a payment that passed the signed amount. A buy may mark it ready. A sale accepts only the band its
+  // own rule names: exact for an old sale, the signed amount through 105% for a new one.
   if (state === "over") return "arrived";
   if (state === "short") return "short";
   if (state === "locked") return "locked";
@@ -111,16 +112,32 @@ function arrivalKindOf(arrival, arrivalError, requiredOperators) {
   return "unknown";
 }
 
-// THE UNMARKED CLAIM NEEDS THE EXACT RULE'S OWN COMPARISON. An `at-least` verdict can also sum to the signed amount,
-// and a legacy verdict may carry no comparison at all; neither proves a sale's exact arrival.
-const exactArrival = (arrival, kind) =>
-  kind === "arrived" && arrival.amountRule === "exact" && arrival.amountComparison === "exact";
+// THE UNMARKED CLAIM NEEDS THE SALE'S OWN AMOUNT PROOF. An `at-least` verdict can also sum to the signed amount,
+// and a legacy verdict may carry no comparison at all. The old exact rule takes only `exact`; a sale signed under the
+// 105% rule takes `exact` or an `over` that is still inside its own uppercase bound. A hand-built verdict cannot
+// widen the band by claiming an overpayment without the figures that prove it.
+const saleArrivalProof = (arrival, kind) => {
+  if (kind !== "arrived" || !arrival || typeof arrival !== "object") return false;
+  if (arrival.amountRule === "exact") return arrival.amountComparison === "exact";
+  if (arrival.amountRule !== SALE_AMOUNT_RULE) return false;
+  if (arrival.amountComparison !== "exact" && arrival.amountComparison !== "over") return false;
+  try {
+    const total = BigInt(arrival.amountAtomic);
+    const overage = BigInt(arrival.overageAtomic === undefined || arrival.overageAtomic === null ? 0 : arrival.overageAtomic);
+    const signed = total - overage;
+    const limit = saleAcceptanceLimit(signed);
+    return overage >= 0n && signed > 0n && total >= signed && limit !== null && total <= limit;
+  } catch {
+    return false;
+  }
+};
 
 // A SALE PAID IN PARTS IS NOT SHORT WHILE THE REST IS STILL CONFIRMING. The counted amount is the confirmed,
 // unlocked, agreed part; the seen amount includes the rest. When the seen amount reaches the signed amount, the
 // sale waits for confirmations instead of refusing the claim as unproven. The pool case stays unchanged.
 const splitSaleStillConfirming = (arrival, kind) => {
-  if (kind !== "short" || !arrival || arrival.state !== "confirming" || arrival.amountRule !== "exact") return false;
+  if (kind !== "short" || !arrival || arrival.state !== "confirming"
+    || (arrival.amountRule !== "exact" && arrival.amountRule !== SALE_AMOUNT_RULE)) return false;
   if (arrival.seenAtomic === null || arrival.seenAtomic === undefined) return false;
   // `amountAtomic` is the displayed (counted or confirming) amount and `shortfallAtomic` is measured from it, so
   // their sum is the signed amount. `countedAtomic` is 0 before the first confirmation and cannot be used here.
@@ -213,7 +230,7 @@ export function actionDecision(request) {
     return answer("none", "claim-margin");
   }
   if (blockTimeSec >= readyBy) {
-    if (exactArrival(arrival, kind)) {
+    if (saleArrivalProof(arrival, kind)) {
       if (closingNow < claimClosesAt) return answer("claim", "claim-proof", claimClosesAt);
       return answer("none", "claim-margin");
     }

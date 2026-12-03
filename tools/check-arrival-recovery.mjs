@@ -693,6 +693,70 @@ console.log("=== 6) THE AMOUNT RULES OVER THE SAME READ ===");
     "a complete exact read is the only one that offers the sale arrival");
 }
 
+console.log("=== 6a) THE SALE 105% BAND, INCLUDING ITS UPPER EDGE ===");
+{
+  const signed = 50_000_000_000n;
+  const allowance = 2_500_000_000n;
+  const escrow = { status: { isFunded: true, isClaimed: false, isRefunded: false }, ready: false,
+    readyBy: 2_000, t1: 4_000, block: { number: 1, hash: "0x" + "11".repeat(32), timestamp: 2_001 } };
+  const read = async (amounts, expected = signed, rule = "sale-105") => {
+    const txids = [T1, T2, T3, T4].slice(0, amounts.length);
+    const txs = Object.fromEntries(txids.map((txid, index) => [txid, fixture(amounts[index])]));
+    return verifyArrival({
+      ...request(rpc({ blockTxids: txids, txs }), undefined,
+        { amountRule: rule, expectedAtomic: expected, minConfirmations: 1 }),
+    });
+  };
+  const decide = (arrival) => actionDecision({ side: "sale", arrival, deviceTimeSec: 2_001, escrow });
+  const rows = [
+    ["short by one", [signed - 1n], "short", null, "none", "claim-not-proven"],
+    ["exact", [signed], "arrived", 0n, "claim", "claim-proof"],
+    ["one piconero over", [signed + 1n], "arrived", 1n, "claim", "claim-proof"],
+    ["split", [40_000_000_000n, 11_000_000_000n], "arrived", 1_000_000_000n, "claim", "claim-proof"],
+    ["upper edge", [signed + allowance], "arrived", allowance, "claim", "claim-proof"],
+    ["one piconero above the edge", [signed + allowance + 1n], "over", allowance + 1n, "none", "claim-not-proven"],
+  ];
+  for (const [label, amounts, state, excess, action, reason] of rows) {
+    const verdict = await read(amounts);
+    const decision = decide(verdict);
+    okIf(verdict.state === state && verdict.seen === (state === "arrived") && verdict.amountRule === "sale-105"
+      && verdict.overageAtomic === (excess === null ? null : excess.toString())
+      && decision.action === action && decision.reason === reason,
+      "sale 105% " + label + ": " + JSON.stringify({ state: verdict.state, seen: verdict.seen,
+        overage: verdict.overageAtomic, action: decision.action, reason: decision.reason }));
+  }
+  // A FRACTIONAL ALLOWANCE NEVER ROUNDS UP. 19 piconero signed gives 0.95 piconero of allowance, so only 19 is added.
+  const fractional = 50_000_000_019n;
+  const fractionEdge = 52_500_000_019n;
+  const fractionOver = await read([fractionEdge + 1n], fractional);
+  okIf(fractionOver.state === "over" && fractionOver.seen === false
+    && decide(fractionOver).action === "none",
+    "a fractional 5% allowance is floored: one piconero above it is over");
+  const fractionOk = await read([fractionEdge], fractional);
+  okIf(fractionOk.state === "arrived" && fractionOk.overageAtomic === (allowance).toString()
+    && decide(fractionOk).action === "claim",
+    "a fractional 5% allowance accepts its floor");
+  // A SALE IN THE BAND WHOSE SECOND PART IS STILL CONFIRMING WAITS, EXACTLY LIKE THE OLD EXACT RULE.
+  const splitConfirming = await verifyArrival({
+    ...request(rpc({ blockTxids: [T5], blocks: { 119: [T6] },
+      txs: { [T5]: fixture(40_000_000_000n), [T6]: fixture(11_000_000_000n) } }), undefined,
+    { amountRule: "sale-105", expectedAtomic: signed, minConfirmations: 10 }),
+  });
+  const splitDecision = decide(splitConfirming);
+  okIf(splitConfirming.state === "confirming" && splitConfirming.seen === false
+    && splitConfirming.countedAtomic === "40000000000" && splitConfirming.seenAtomic === "51000000000"
+    && splitDecision.action === "later" && splitDecision.reason === "confirmations",
+    "a split sale in the 105% band waits for the confirming part");
+  // THE OLD EXACT RULE KEEPS ITS OWN BAND AFTER AN UPGRADE. The same one-piconero excess is not a claim.
+  const oldExact = await read([signed + 1n], signed, "exact");
+  okIf(oldExact.state === "over" && oldExact.seen === false && decide(oldExact).action === "none",
+    "a sale signed under the old exact rule still refuses one piconero over");
+  // A SALE'S OVERPAYMENT DOES NOT CHANGE THE BUY'S AT-LEAST RULE.
+  const buy = await read([signed + allowance + 1n], signed, "at-least");
+  okIf(buy.state === "arrived" && buy.seen === true,
+    "the buy at-least rule still accepts a payment above 105%");
+}
+
 console.log("=== 6b) MAINNET READY NEEDS THREE OPERATORS, NOT TWO ===");
 {
   const nodes4 = [

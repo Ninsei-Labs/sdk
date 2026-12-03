@@ -944,7 +944,7 @@ export interface XmrArrivalRequest {
   readonly spendPub?: string;
   readonly expectedAtomic: string | number | bigint;
   /** `at-least` (buy) or `exact` (sale). The default arrival uses `exact`. */
-  readonly amountRule?: "at-least" | "exact";
+  readonly amountRule?: "at-least" | "exact" | "sale-105";
   readonly minConfirmations?: number;
   readonly txid?: string | null;
   /** Required: the order's start height. An explicit derived genesis start is still passed as `0`. */
@@ -1344,7 +1344,7 @@ export interface XmrArrivalVerdict {
   readonly unlock?: { readonly locked: boolean; readonly untilHeight: number | null; readonly untilTime: number | null } | null;
   readonly agreedBy?: readonly { readonly url: string; readonly operator: string; readonly blockHash: string; readonly confirmations: number }[];
   /** Present when the one-read amount path was selected. */
-  readonly amountRule?: "at-least" | "exact";
+  readonly amountRule?: "at-least" | "exact" | "sale-105";
   readonly transfers?: readonly XmrRecoveryTransfer[];
 }
 
