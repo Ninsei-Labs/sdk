@@ -13,6 +13,7 @@ import { createNinsei } from "../src/index.mjs";
 import * as engine from "../src/engine.mjs";
 import { createStore, memoryStorage } from "../engine/core/store.js";
 import { encodeRead, encodeStatus } from "../engine/evm/escrow.js";
+import { halfCommitmentHex } from "../engine/atomic/orderHalfCommit.js";
 
 const XMR_NETWORK = "stagenet";
 const order = {
@@ -40,9 +41,11 @@ const quoteKeyOwner = "0x" + Buffer.from(keccak256(quoteKeyPub.slice(1)).slice(1
 const storedSender = "0x" + "c3".repeat(20);
 const relaySender = "0x" + "f1".repeat(20);
 const secondSender = "0x" + "f2".repeat(20);
-const nodeHalf = { commitHalf: "0x" + "77".repeat(32),
-  edPoint: primitives.ed25519.Point.BASE.multiply(12_345n).toHex() };
-const edViewPointLocker = primitives.ed25519.Point.BASE.multiply(67_890n).toHex();
+// THE MAKER'S DLEQ PROOF IS PART OF A VALID OFFER. The quote alone binds the point; the proof binds the half.
+const makerSide = buildOwnSideFromHalves(order, { spendHalf: "0x3039", viewHalf: "0x10932" });
+const nodeHalf = { commitHalf: halfCommitmentHex(12_345n, secp256k1, keccak256),
+  edPoint: makerSide.spendPoint, proof: makerSide.side.proof };
+const edViewPointLocker = makerSide.viewPoint;
 const joint = jointAddress({ ownSpendHalf: derived.spendHalf, ownViewHalf: derived.viewHalf,
   otherSpendPoint: nodeHalf.edPoint, otherViewPoint: edViewPointLocker, network: XMR_NETWORK });
 const jointText = joint && joint.address ? joint.address : joint;

@@ -965,7 +965,7 @@ async function recoveredStartHeight(order, { evmBlockTime, moneroTip, moneroBloc
  */
 export async function findSwaps({ mnemonic, chainId, factory = null, factories = null, address = null, evmLogs,
   fromBlock = null, deploymentBlock = null, madeBlock = null, startAt = null, head = null, blockAt = null, toBlock = "latest",
-  evmBlockTime = null, evmBlockTimes = null, evmCode = null, moneroTip = null, moneroBlockTimestamp = null,
+  evmBlockTime = null, evmBlockTimes = null, evmCode = null, evmCall = null, moneroTip = null, moneroBlockTimestamp = null,
   xmrNodes = null, moneroNetwork = null, fetchImpl = globalThis.fetch } = {}) {
   // FACTORY HISTORY IS PART OF THE SEARCH. A chain can have more than one factory after a contract change;
   // searching only the newest one hides every older order. Callers may pass `factories` as addresses or as
@@ -1049,6 +1049,36 @@ export async function findSwaps({ mnemonic, chainId, factory = null, factories =
     foundKeys.add(key);
     found.push({ ...order, derivation: "salt-v2", side });
   }
+  // ONE SALT, AT MOST ONE ORDER. The event carries no DLEQ proof and no factory-generation marker, so a key
+  // match alone is first grouped by (factory, salt). Two distinct escrows under one salt are ambiguous by
+  // construction; a single escrow is identified only when the factory answers `escrowBySalt(salt)` with it.
+  // The optional `evmCall` is the same read seam as the rest of the SDK; without it the row stays unproven.
+  const saltGroups = new Map();
+  for (const order of found) {
+    const key = String(order.factory).toLowerCase() + ":" + String(order.salt).toLowerCase();
+    if (!saltGroups.has(key)) saltGroups.set(key, []);
+    saltGroups.get(key).push(order);
+  }
+  for (const order of found) {
+    const group = saltGroups.get(String(order.factory).toLowerCase() + ":" + String(order.salt).toLowerCase());
+    order.saltMatches = group.length;
+    order.identified = false;
+    order.identifiedReason = group.length > 1 ? "ambiguous-salt" : "not-read";
+    if (group.length !== 1 || typeof evmCall !== "function") continue;
+    let owner = null;
+    try {
+      const raw = await evmCall({ to: order.factory, data: "0xacfa990d" + String(order.salt).replace(/^0x/, "") });
+      const text = String(raw || "").replace(/^0x/, "");
+      if (/^[0-9a-fA-F]{64}$/.test(text)) owner = "0x" + text.slice(-40).toLowerCase();
+    } catch { owner = null; }
+    if (owner !== null) {
+      order.identified = owner === String(order.escrow).toLowerCase();
+      order.identifiedReason = order.identified ? null : "salt-owner";
+    } else {
+      order.identifiedReason = "factory-read";
+    }
+  }
+
   // EACH FOUND ORDER CARRIES THE MONERO HEIGHT ITS WITHDRAWAL MAY START FROM. The rule lives here, not in a
   // page: a widget and the recovery page must not derive two different answers from one chain.
   const cache = new Map();

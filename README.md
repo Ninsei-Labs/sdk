@@ -380,6 +380,12 @@ another device or at another factory produce a different half and no number is r
 read once, and an unreadable log request is a refusal, not a partial answer. `madeBlock` moves the shared
 `recoverySearchStart` line, not a per-key range.
 
+A key match is not automatically an identified order. Results carry `saltMatches`, `identified` and
+`identifiedReason`: two escrows under one factory and salt are `ambiguous-salt`, and a single match is identified
+only when the factory's `escrowBySalt(salt)` returns that escrow through the optional `evmCall` seam. A sale also
+needs the maker's DLEQ proof before `sweep.fromOrder` or `startSell` returns an XMR address or action material;
+the proof is never in `OrderCreated`, so a key-only sale withholds it.
+
 `readEscrowEventsByTopic` reads the same three settlement events (`HalfRevealed`, `Ready` and `Declined`) without
 an address filter: the caller receives every event in the block range and filters by `escrow`. This is the
 privacy-preserving path for a recovery page, because the RPC does not learn which escrows belong to the visitor.

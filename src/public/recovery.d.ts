@@ -372,6 +372,13 @@ export interface FoundSwap {
   /** The factory the order was read from; the v2 binding needs it. */
   readonly factory: string;
   readonly side: "locker" | "claimer";
+  /** How many distinct escrows the search found under this factory and salt. More than one is ambiguous. */
+  readonly saltMatches?: number;
+  /** True only when the factory's `escrowBySalt(salt)` names this escrow; a key match alone is not identity. */
+  readonly identified?: boolean;
+  readonly identifiedReason?: "ambiguous-salt" | "not-read" | "factory-read" | "salt-owner" | null;
+  /** The maker's DLEQ proof, when an offer supplied it. Never present on a log-only search. */
+  readonly makerProof?: unknown;
   /** The Monero height a withdrawal may start from, derived from the order's block time. Null when the caller did
    * not pass the readers; `startHeightReason` then names why. */
   readonly startHeight: number | null;
@@ -537,6 +544,8 @@ export declare function findSwaps(request: {
   evmBlockTimes?: (blockNumbers: readonly number[]) => Promise<ReadonlyMap<number, number | null | Error>>;
   /** Reads contract code: (address) -> 0x-hex. Used to read the XMR amount from an order clone. */
   evmCode?: (address: string) => Promise<string>;
+  /** Reads the factory's `escrowBySalt(bytes32)` for the one-salt generation: ({ to, data }) -> 0x-hex. */
+  evmCall?: (request: { to: string; data: string }) => Promise<string>;
   /** The Monero tip at the time of the search: () -> height. */
   moneroTip?: () => Promise<number>;
   /** A Monero block header timestamp, in seconds: (height) -> seconds. */
