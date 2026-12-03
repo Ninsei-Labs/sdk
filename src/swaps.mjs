@@ -839,8 +839,13 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
       throw new SdkError("quote-refused", { step: "send-xmr", why: "decision-unreadable" });
     }
     if (decision.action !== "sendXmr" && decision.action !== "claim") {
+      // A sighting is not a missed send deadline: the payment is already at the address and the seller waits for
+      // the claim window. An empty record with the send lead closed keeps `deadline-too-close`.
+      const sighted = Boolean(arrival && (arrival.seen === true
+        || ["arrived", "short", "locked", "pool", "confirming", "one-node"].includes(String(arrival.state || ""))));
       const why = decision.reason === "escrow-stale" ? "escrow-stale"
-        : decision.reason === "sale-lead-unknown" ? "sale-lead-unknown" : "deadline-too-close";
+        : decision.reason === "sale-lead-unknown" ? "sale-lead-unknown"
+          : decision.reason === "claim-window-opens" && sighted ? "claim-window-opens" : "deadline-too-close";
       throw new SdkError("quote-refused", { step: "send-xmr", why, decision });
     }
     try { await flow.assertOrderSlots(escrow, expect, "send-xmr", gate); }

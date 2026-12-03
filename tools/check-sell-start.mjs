@@ -279,8 +279,18 @@ try {
     await sighted.startSell({ offer: sightedOffer, arrival, recoveryKey: mnemonic, onRecoveryKey: accept });
     check(false, "a resumed sighted sale produced send-xmr");
   } catch (error) {
-    check(error && error.code === "quote-refused" && error.params && error.params.why === "deadline-too-close",
-      "a resumed sighted sale does not ask for another send");
+    check(error && error.code === "quote-refused" && error.params && error.params.why === "claim-window-opens"
+      && error.params.decision && error.params.decision.untilSec === order.readyBy,
+      "a resumed sighted sale waits for the claim window");
+  }
+  const fresh = createSwaps({ config: {}, call: gateRead(1), now: () => (order.readyBy - 2_000) * 1000 });
+  try {
+    await fresh.startSell({ offer: { ...offer, escrow: "0x" + "f5".repeat(20), quote: { ...offer.quote, id: "oq_gate_fresh_sighted" },
+      jointAddress: jointText }, arrival, recoveryKey: mnemonic, onRecoveryKey: accept });
+    check(false, "a fresh sighted sale produced send-xmr");
+  } catch (error) {
+    check(error && error.code === "quote-refused" && error.params && error.params.why === "claim-window-opens",
+      "a fresh sighted sale waits for the claim window");
   }
 }
 
