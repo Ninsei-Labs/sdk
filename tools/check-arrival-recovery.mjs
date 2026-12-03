@@ -175,7 +175,8 @@ console.log("=== 1e) A SPLIT SALE LISTS EVERY TRANSFER AND BOTH TOTALS ===");
   const confirmingFirst = confirmingList.find((transfer) => transfer.txid === T5);
   const confirmingSecond = confirmingList.find((transfer) => transfer.txid === T6);
   okIf(confirmingList.length === 2 && confirmingFirst && confirmingFirst.confirmed === true
-    && confirmingSecond && confirmingSecond.confirmed === false && confirmingSecond.confirmations === 2
+    && confirmingFirst.agreed === true && confirmingSecond && confirmingSecond.confirmed === false
+    && confirmingSecond.agreed === true && confirmingSecond.confirmations === 2
     && confirming.countedAtomic === first.toString() && confirming.seenAtomic === "50000000000"
     && confirming.amountAtomic === first.toString() && confirming.amountComparison === "short"
     && confirming.state === "confirming",
@@ -211,6 +212,23 @@ console.log("=== 1e) A SPLIT SALE LISTS EVERY TRANSFER AND BOTH TOTALS ===");
     && early.seenAtomic === "50000000000" && early.state === "confirming"
     && early.amountComparison === "exact",
     "a split sale before either transfer reaches the confirmation count still sees the full amount");
+
+  const basePool = rpc({ blocks: { 114: [T5] }, poolHashes: [], txs: { [T5]: fixture(first), [T6]: fixture(second) } });
+  const primaryPoolOnly = async (url, init) => {
+    if (new URL(url).hostname === "a.example" && url.endsWith("/get_transaction_pool_hashes")) {
+      return { ok: true, json: async () => ({ tx_hashes: [T6] }) };
+    }
+    return basePool(url, init);
+  };
+  const oneOperatorPool = await verifyArrival({
+    ...request(primaryPoolOnly, undefined, exact),
+  });
+  const oneOperatorPoolList = oneOperatorPool.transfers || [];
+  okIf(oneOperatorPoolList.length === 2 && oneOperatorPoolList.some((transfer) => transfer.txid === T6
+    && transfer.pool === true && transfer.agreed === false)
+    && oneOperatorPool.countedAtomic === "0" && oneOperatorPool.seenAtomic === "50000000000"
+    && oneOperatorPool.state === "pool",
+    "a pool part seen by one operator is listed and keeps the pool answer");
 
   const incomplete = await verifyArrival({
     ...request(rpc({ blockTxids: [T5], poolHashes: [T6], poolFails: true, txs: { [T5]: fixture(first) } }), undefined, exact),
@@ -279,6 +297,44 @@ console.log("=== 1d3) A SECOND OPERATOR COVERS A DERIVATION REFUSAL ===");
     && verdict.transfers[0].txid === T2 && (verdict.pointRefusals || []).length === 1) {
     ok("a second operator that finds the payment covers the primary's derivation refusal");
   } else bad("cross-operator derivation refusal: " + JSON.stringify(verdict));
+}
+
+
+console.log("=== 1d4) AN UNRELATED DERIVATION REFUSAL DOES NOT NULL AN ARRIVED PAYMENT ===");
+{
+  const torsion = ED25519_TORSION_SUBGROUP[1];
+  const mixed = G.add(ed25519.Point.fromHex(torsion)).toHex();
+  const forged = fixture(ATOMIC_QUOTE);
+  forged.extra = [1, ...hexToBytes(mixed)];
+  const valid = fixture(ATOMIC_QUOTE);
+  const base = rpc({ blockTxids: [T2], txs: { [T2]: valid } });
+  const primaryExtra = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (new URL(url).hostname !== "a.example") return base(url, init);
+    if (body.method === "get_block") {
+      const height = Number(body.params.height);
+      const hashes = height === 105 ? [T2, T3] : [];
+      return { ok: true, json: async () => ({ result: {
+        block_header: { height, hash: (height < 0 ? "00" : height.toString(16).padStart(2, "0")).repeat(32),
+          prev_hash: (height <= 0 ? "00" : (height - 1).toString(16).padStart(2, "0")).repeat(32), num_txes: hashes.length },
+        tx_hashes: hashes,
+      } }) };
+    }
+    if (Array.isArray(body.txs_hashes)) {
+      return { ok: true, json: async () => ({
+        txs: body.txs_hashes.map((hash) => ({ tx_hash: hash, block_height: 105, confirmations: 16 })),
+        txs_as_json: body.txs_hashes.map((hash) => JSON.stringify(hash === T3 ? forged : valid)),
+      }) };
+    }
+    return base(url, init);
+  };
+  const verdict = await verifyArrival({
+    ...request(primaryExtra, undefined, { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE }),
+  });
+  okIf(verdict.state === "arrived" && verdict.seen === true && verdict.amountAtomic === ATOMIC_QUOTE.toString()
+    && verdict.countedAtomic === ATOMIC_QUOTE.toString() && verdict.seenAtomic === ATOMIC_QUOTE.toString()
+    && (verdict.pointRefusals || []).length === 1,
+    "an arrived payment keeps its figures when another transaction has a derivation refusal");
 }
 
 console.log("=== 1c) A WITNESS BELOW THE PRIMARY TOP MAKES THE READ INCOMPLETE ===");

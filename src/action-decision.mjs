@@ -122,9 +122,11 @@ const exactArrival = (arrival, kind) =>
 const splitSaleStillConfirming = (arrival, kind) => {
   if (kind !== "short" || !arrival || arrival.state !== "confirming" || arrival.amountRule !== "exact") return false;
   if (arrival.seenAtomic === null || arrival.seenAtomic === undefined) return false;
-  const counted = arrival.countedAtomic ?? arrival.amountAtomic;
-  if (counted === null || counted === undefined || arrival.shortfallAtomic === null || arrival.shortfallAtomic === undefined) return false;
-  try { return BigInt(arrival.seenAtomic) >= BigInt(counted) + BigInt(arrival.shortfallAtomic); }
+  // `amountAtomic` is the displayed (counted or confirming) amount and `shortfallAtomic` is measured from it, so
+  // their sum is the signed amount. `countedAtomic` is 0 before the first confirmation and cannot be used here.
+  if (arrival.amountAtomic === null || arrival.amountAtomic === undefined
+    || arrival.shortfallAtomic === null || arrival.shortfallAtomic === undefined) return false;
+  try { return BigInt(arrival.seenAtomic) >= BigInt(arrival.amountAtomic) + BigInt(arrival.shortfallAtomic); }
   catch { return false; }
 };
 

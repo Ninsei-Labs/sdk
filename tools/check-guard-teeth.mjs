@@ -250,6 +250,13 @@ const cases = [
     to: "const isDerivationRefusal = () => true;",
     wants: "unrelated refused output",
   },
+  {
+    check: "action-decision", source: "src/action-decision.mjs",
+    name: "the split-sale confirmation rule is removed",
+    from: "try { return BigInt(arrival.seenAtomic) >= BigInt(arrival.amountAtomic) + BigInt(arrival.shortfallAtomic); }",
+    to: "try { return false; }",
+    wants: "a split sale whose full amount is still confirming waits",
+  },
 ];
 
 const originals = new Map();

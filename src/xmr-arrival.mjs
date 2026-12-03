@@ -1884,7 +1884,7 @@ export async function verifyArrivalFromRead(request) {
   const first = (answer[0] || poolHit || null);
   // A NUMBER THAT DEPENDS ON AN UNREAD OR UNVERIFIED PART IS UNKNOWN, NOT ZERO. The state already says so; the
   // figures must not contradict it with an amount or a shortfall from a read that did not finish.
-  const figuresKnown = signedOk && state !== "unknown" && !refusalUnknown
+  const figuresKnown = signedOk && state !== "unknown"
     && (recovery.complete === true || (rule === "at-least" && quorate));
   return {
     seen, state,
@@ -2138,7 +2138,8 @@ export async function verifyRecovery(request) {
   // disprove a false absence, but it is not enough to make an empty read complete when another operator could not
   // derive the outputs at all.
   const blockingRefusals = pointRefusals.filter(isDerivationRefusal);
-  const refusalUnresolved = blockingRefusals.length > 0 && completedOperators.size === 0;
+  const refusalUnresolved = blockingRefusals.length > 0 && refusedOperators.size > 0
+    && completedOperators.size === 0;
   if (refusalUnresolved) failed.push(...blockingRefusals);
   const completeVerdict = complete && spendsDisagreements.length === 0 && signedQuorum && !refusalUnresolved;
   // A SPEND ONLY A WITNESS SAW IS NOT A SETTLED FIGURE. The same conservatism that withholds `availableAtomic`
