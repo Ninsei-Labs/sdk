@@ -108,20 +108,27 @@ const payloadFromOrder = async (request) => {
 
   const side = order.side === "locker" ? "buy" : order.side === "claimer" ? "sell" : null;
   if (!side) throw new SdkError("bad-input", { field: "order.side" });
-  // A KEY MATCH ALONE DOES NOT PROVE THE MAKER'S POINT. A sale pays XMR to an address assembled from the maker's
-  // spend point; without the DLEQ proof that the point belongs to `commitHalfLocker`, a key-only row must expose
-  // neither an address nor action material. The proof travels only with a verified offer, never in `OrderCreated`.
+  // A KEY MATCH ALONE DOES NOT PROVE THE MAKER'S POINT. The proof is required before this function exposes a
+  // payment address; it is not required to build the claim or the withdrawal wallet. A sale found from the chain
+  // has no proof (OrderCreated cannot carry it), but an identified sale must still let its taker claim ETH and
+  // withdraw XMR. An invalid proof remains a refusal.
+  let makerProofVerified = side === "buy";
   if (side === "sell") {
     if (Number(order.saltMatches) > 1) throw new SdkError("recovery-failed", { step: "ambiguous-salt" });
     const proof = order.makerProof || order.proof || null;
-    if (!proof) throw new SdkError("recovery-failed", { step: "order-proof" });
-    try {
-      acceptCounterparty({ context: contextOf({ ...order, chainId }), side: "bid", counterparty: {
-        proof, edPub: order.edPointLocker, viewPoint: order.edViewPointLocker,
-        commitHalfClaimer: order.commitHalfLocker,
-      } });
-    } catch {
-      throw new SdkError("recovery-failed", { step: "order-proof" });
+    if (!proof && order.identified !== true) {
+      throw new SdkError("recovery-failed", { step: "order-identified" });
+    }
+    if (proof) {
+      try {
+        acceptCounterparty({ context: contextOf({ ...order, chainId }), side: "bid", counterparty: {
+          proof, edPub: order.edPointLocker, viewPoint: order.edViewPointLocker,
+          commitHalfClaimer: order.commitHalfLocker,
+        } });
+        makerProofVerified = true;
+      } catch {
+        throw new SdkError("recovery-failed", { step: "order-proof" });
+      }
     }
   }
   // TWO DERIVATIONS, BOTH LIVE. A v1 order has an index; a v2 order has the public salt from OrderCreated and
@@ -184,6 +191,9 @@ const payloadFromOrder = async (request) => {
     payload,
     contents: await engine.recoveryFile.createRecoveryFile(payload, passphrase),
     address: joint.address,
+    // A payment instruction is not the same thing as a withdrawal address. Only a verified maker point may be
+    // shown as the place to send XMR; a key-found sale still gets the address it needs to claim or withdraw.
+    paymentAddress: makerProofVerified ? joint.address : null,
     viewSecret,
     ...action,
   };

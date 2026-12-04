@@ -170,16 +170,29 @@ export const sweepFromOrderCheck = async () => {
     === viewPubOf(sell.address).toLowerCase(), "the sell view secret does not open the returned address");
   check(sell.side === "claimer" && sell.kind === "claim" && sell.half === halves.spendHalf,
     "a sell did not return the claimer's claim action and recovered half");
-  // NO PROOF, NO ADDRESS: the same key-found sale without the maker's DLEQ evidence must not hand out a payment
-  // instruction or a half, even when the single escrow looks valid.
-  const unproved = { ...saleOrder };
+  check(sell.paymentAddress === sell.address,
+    "a proved sale did not expose the same address as its payment address");
+  // A KEY-FOUND SALE HAS NO PROOF. It may still claim ETH and withdraw XMR, but its joint address is not a payment
+  // instruction: only a verified maker point may be shown to the next seller.
+  const unproved = { ...saleOrder, identified: true };
   delete unproved.makerProof;
-  let unprovedError = null;
+  const unprovedResult = await sweep.fromOrder({ mnemonic: WORDS, chainId: CHAIN, network: "arbitrum-sepolia",
+    moneroNetwork: "stagenet", order: unproved });
+  check(unprovedResult.paymentAddress === null,
+    "a key-found sale without the maker proof exposed a payment address");
+  check(unprovedResult.address === unprovedResult.payload.moneroWallet.address
+    && unprovedResult.half === halves.spendHalf && typeof unprovedResult.contents === "string",
+    "a key-found sale without the maker proof did not keep its withdrawal and claim material");
+  // A SALE THAT IS NOT IDENTIFIED HAS NO CLAIM EITHER. The proof is the only other evidence that this is the
+  // person's order; without both there is no safe row to act on.
+  const unidentified = { ...saleOrder };
+  delete unidentified.makerProof;
+  let unidentifiedError = null;
   try { await sweep.fromOrder({ mnemonic: WORDS, chainId: CHAIN, network: "arbitrum-sepolia",
-    moneroNetwork: "stagenet", order: unproved }); } catch (error) { unprovedError = error; }
-  check(unprovedError && unprovedError.code === "recovery-failed" && unprovedError.params
-    && unprovedError.params.step === "order-proof",
-    "a key-found sale without the maker proof returned an address or action material");
+    moneroNetwork: "stagenet", order: unidentified }); } catch (error) { unidentifiedError = error; }
+  check(unidentifiedError && unidentifiedError.code === "recovery-failed" && unidentifiedError.params
+    && unidentifiedError.params.step === "order-identified",
+    "a sale that was neither proved nor identified produced withdrawal or claim material");
 
   // THE SAME SECRET AFTER THE OTHER HALF IS REVEALED. `sweep.keys` is the post-reveal path; a secret that differs
   // from it would make the page watch one key now and another key after settlement.
