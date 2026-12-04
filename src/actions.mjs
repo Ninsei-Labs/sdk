@@ -229,6 +229,10 @@ export function createActions({ call = null, blockTime = null, deviceTime = null
   // wallet provider is the same one the contract reads go through.
   const blockFor = (wallet) => {
     if (typeof block === "function") return block;
+    // A CALLER'S CONTRACT READER DOES NOT BORROW THE WALLET'S BLOCK. Mixing the two is the defect this seam
+    // exists to remove; without an explicit block reader the old split read stays at `latest` through the same
+    // caller reader, rather than pinning its height with a different provider.
+    if (typeof call === "function") return null;
     const provider = providerOf(wallet);
     if (!provider || typeof provider.request !== "function") return null;
     return async (tag) => {
