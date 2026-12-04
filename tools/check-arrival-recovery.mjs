@@ -823,6 +823,27 @@ console.log("=== 6c) AN UNKNOWN READ KEEPS THE MONEY FIGURES UNKNOWN ===");
     "an unread block left a numeric amount, shortfall or confirmation count");
 }
 
+console.log("=== 6c2) AN UNKNOWN READ KEEPS THE AGREED TOTAL FOR A DECISION ===");
+{
+  const perNode = (handlers) => async (url, init) => {
+    const host = new URL(url).hostname;
+    if (!handlers[host]) throw new Error("unreachable");
+    return handlers[host](url, init);
+  };
+  const full = rpc({ blockTxids: [T2], txs: { [T2]: fixture(ATOMIC_QUOTE) } });
+  const failedC = rpc({ blockTxids: [T2], txs: { [T2]: fixture(ATOMIC_QUOTE) }, failAt: 110 });
+  const read = await verifyArrival({
+    ...request(perNode({ "a.example": full, "b.example": full, "c.example": failedC }), [
+      { url: "https://a.example", operator: "A" }, { url: "https://b.example", operator: "B" },
+      { url: "https://c.example", operator: "C" },
+    ], { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE }),
+  });
+  okIf(read.state === "unknown" && read.amountAtomic === null
+    && read.signedAtomic === ATOMIC_QUOTE.toString()
+    && read.agreedAtomic === ATOMIC_QUOTE.toString(),
+    "an incomplete read kept its display figures null but named the agreed total");
+}
+
 console.log("=== 6d) CANCELLATION ENDS THE READ AND DOES NOT MOVE TO THE NEXT NODE ===");
 {
   const controller = new AbortController();

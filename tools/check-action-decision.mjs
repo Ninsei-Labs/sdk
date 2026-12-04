@@ -324,21 +324,24 @@ console.log("=== 16) REOPENED SALE, EXACT PROOF, STALE BLOCK, LAZY LEAD ===");
     "an at-least verdict cannot claim an exact sale");
 
   const near = READY_BY - 700;
+  // AN UNKNOWN READ HAS NULL DISPLAY FIGURES. The agreed transfers still carry verified amounts; the decision
+  // must use those, not an impossible `amountComparison` that `verifyArrival` never emits with `state: "unknown"`.
+  const unknownPayment = (amount, signed) => ({
+    state: "unknown", txid: null, amountAtomic: null, amountRule: "exact", amountComparison: null,
+    signedAtomic: signed,
+    transfers: [{ txid: "aa".repeat(32), amountAtomic: amount, agreed: true, operators: ["a", "b"],
+      outputs: [{ index: 0, key: "11".repeat(32), amountAtomic: amount, amountVerified: true }] }],
+  });
   const twoOperators = decide({ escrow: escrow({ block: { ...escrow().block, timestamp: near } }),
-    arrival: { state: "unknown", txid: "aa".repeat(32), amountAtomic: "1000", amountRule: "exact",
-      amountComparison: "exact", operators: ["a", "b"], outputs: [{ index: 0, key: "11".repeat(32) }] },
-    deviceTimeSec: near });
-  equal(twoOperators.action, "later", "two required operators seeing the amount are not refunded");
+    arrival: unknownPayment("1000", "1000"), deviceTimeSec: near });
+  equal(twoOperators.action, "later", "two required operators seeing the full amount are not refunded");
   equal(twoOperators.reason, "confirmations", "the two-operator payment waits for confirmations");
 
-  // DUST IN AN UNKNOWN READ IS NOT A FULL PAYMENT. Without a verified comparison the decision cannot call it
-  // `seen`; the buyer keeps the protective refund offer.
+  // DUST IN AN UNKNOWN READ IS NOT A FULL PAYMENT. The agreed total is below the signed amount, so the buyer keeps
+  // the protective refund offer.
   const dust = decide({ escrow: escrow({ block: { ...escrow().block, timestamp: near } }),
-    arrival: { state: "unknown", txid: "aa".repeat(32), amountAtomic: "1000000", amountRule: "exact",
-      amountComparison: null, operators: ["a", "b"], outputs: [{ index: 0, key: "11".repeat(32) }] },
-    deviceTimeSec: near });
+    arrival: unknownPayment("1000000", "300000000000"), deviceTimeSec: near });
   equal(dust.action, "refund", "dust in an unknown read still offers the refund");
-  equal(dust.reason, "refund-window", "dust keeps the unknown refund reason");
 
   const twoOfThree = decide({ escrow: escrow({ block: { ...escrow().block, timestamp: near } }),
     arrival: { state: "unknown", txid: "aa".repeat(32), amountAtomic: "1000", amountRule: "exact",

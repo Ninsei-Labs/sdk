@@ -60,7 +60,29 @@ function paymentEvidence(arrival) {
     ...(Array.isArray(arrival.operators) ? arrival.operators : []),
     ...transfers.flatMap((transfer) => (Array.isArray(transfer.operators) ? transfer.operators : [])),
   ]);
-  return { amount: Number(arrival.amountAtomic), operators: operators.size, comparison: arrival.amountComparison };
+  // AN INCOMPLETE READ HAS NO amountAtomic, BUT ITS AGREED TRANSFERS STILL HAVE VERIFIED FIGURES. Use the explicit
+  // agreed sum (or the same sum from the transfers) and the signed amount, rather than treating null as zero.
+  let agreed = arrival.agreedAtomic === undefined || arrival.agreedAtomic === null
+    ? null : Number(arrival.agreedAtomic);
+  if (agreed === null) {
+    let sum = 0n;
+    let known = true;
+    for (const transfer of transfers) {
+      if (transfer.agreed !== true) continue;
+      for (const output of transfer.outputs || []) {
+        if (!output.amountVerified || output.amountAtomic === null || output.amountAtomic === undefined) {
+          known = false;
+          continue;
+        }
+        sum += BigInt(output.amountAtomic);
+      }
+    }
+    agreed = known ? Number(sum) : null;
+  }
+  return { amount: Number(arrival.amountAtomic), agreed,
+    signed: arrival.signedAtomic === undefined || arrival.signedAtomic === null
+      ? null : Number(arrival.signedAtomic),
+    operators: operators.size, comparison: arrival.amountComparison };
 }
 
 // The arrival's kind is the part the decision needs. An error code is kept as the same kind the returned verdict
@@ -80,11 +102,14 @@ function arrivalKindOf(arrival, arrivalError, requiredOperators) {
     // The required operators saw the amount while confirmations accrue. An incomplete extra node does not turn
     // that into a refund offer; a single operator does. An unknown read with no verified comparison has no amount
     // evidence at all: a dust transfer there must not become `seen` and close the buyer's refund.
-    if (payment && payment.operators >= requiredOperators
-      && Number.isFinite(payment.amount) && payment.amount > 0
-      && (payment.comparison === "exact" || payment.comparison === "over"
-        || payment.comparison === "in-band")) return "seen";
-    if (payment && payment.comparison === "short") return "short";
+    if (payment && payment.operators >= requiredOperators) {
+      const comparison = payment.comparison
+        ?? (Number.isFinite(payment.agreed) && Number.isFinite(payment.signed) && payment.signed > 0
+          ? (payment.agreed === payment.signed ? "exact" : payment.agreed > payment.signed ? "over" : "short")
+          : null);
+      if (comparison === "short") return "short";
+      if (comparison === "exact" || comparison === "over" || comparison === "in-band") return "seen";
+    }
     return "unknown";
   }
   if (arrival.absent === true) return "absent";

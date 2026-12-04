@@ -1338,6 +1338,11 @@ export interface XmrArrivalVerdict {
   readonly height?: number | null;
   readonly blockHash?: string | null;
   readonly amountAtomic?: string | null;
+  /** The signed atomic amount the rule compares against; present even when the displayed figures are unknown. */
+  readonly signedAtomic?: string | null;
+  /** The verified sum of the agreed transfers, even when the whole read is unknown; null when an agreed output's
+   * amount is unverified. A consumer uses this to tell a full payment from dust without re-reading the chain. */
+  readonly agreedAtomic?: string | null;
   /** Confirmed, unlocked, agreed atomic amount used for the exact rule; null when the read is unknown. */
   readonly countedAtomic?: string | null;
   /** Every transfer the read found, including confirming, pool, locked and one-operator transfers; null when an
