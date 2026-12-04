@@ -1,5 +1,6 @@
 ## 0.65.0 — 2026-12-04
 
+- A witness slice served without a verified signed root now keeps the signed quorum closed: the read records the missing slice in `checkpoints.missingSlices` and the other windows alone cannot open `ready`, a known balance or an arrival.
 - The supported Node.js floor is now `24.23.0`; `engines`, CI, the Docker build and the support docs name the same line.
 - **BREAKING:** every relay-domain digest now uses revision 77 of the relay domain: the selected relay's published `relayKey` is the EIP-712 `verifyingContract`. The public-features digest, the forwarded `quote_request`, the maker's `quote` and the firm-terms digest all take that key; a call without one fails instead of falling back to the former two-field domain. `requestFirmQuote` reads `GET /v1/relay` before it checks features or builds the request, so a feature set or quote signed for another relay key is refused before any firm request is sent.
 - `verifyArrival` returns `operatorAnswers`: one row per configured operator with `outcome` (`saw`, `saw-differently`, `saw-nothing`, `failed` or `unknown`), that operator's own txid, amount, confirmations, pool and locked state, and a failed operator's code and the txid it named before it stopped answering. The combined verdict and every existing field are unchanged.
@@ -21,7 +22,6 @@
 - The one recovery root can derive purpose-separated subkeys for order, session and authorization use, each bound to chain, factory, order and role; the derived key stays local and a shareable order link carries only the public order identifier.
 - A witness slice is accepted only after its Ed25519 checkpoint verifies against the pinned operator key. The SDK recomputes the Merkle root of `(height, block hash)`, binds network, slice, range, completion and tip in the signed bytes, and refuses an unsigned or key-mismatched slice by name. Two signed operators must also agree on the root of a shared fixed slice before the witness quorum is `ok`.
 - The signed root quorum is now part of the production `verifyRecovery`/`verifyArrival` path, not only the shadow: two distinct pinned operators must sign the same root of a shared fixed slice before `state` can be `ready`, absence can be returned, or the window totals and balance become known. One pinned operator, a mixed pinned/unpinned pair, a duplicate operator or different roots is `one-node` and leaves the figures unknown; with no pins the legacy observation quorum is unchanged.
-- A witness slice served without a verified signed root now keeps the signed quorum closed: the read records the missing slice in `checkpoints.missingSlices` and the other windows alone cannot open `ready`, a known balance or an arrival.
 
 ## 0.63.0 — 2026-11-29
 
