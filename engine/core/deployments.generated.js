@@ -17,36 +17,36 @@ const DATA = {
     "chainRef": "421614",
     "status": "live",
     "release": {
-      "tag": "contracts-testnet-2026.11.04",
-      "commit": "930366a387c0c696bda6f5c038f23617447ebb78",
+      "tag": "contracts-testnet-2026.12.04",
+      "commit": "8b66dea8c84116dcbd9016c7a18dac9dfcd63542",
       "toolchain": "0.8.38",
-      "deployedAt": "2026-11-04T15:00:55.822Z"
+      "deployedAt": "2026-12-04T15:36:06.370Z"
     },
     "anchor": {
       "kind": "block",
-      "value": "326005419"
+      "value": "334985675"
     },
     "artifacts": {
       "factory": {
         "role": "factory",
         "kind": "contract",
-        "address": "0x245d3a4ac4b98d713f6c5130b56cd5d550f8cefe",
+        "address": "0xa7f6931ab502eed2f33797d29f872324104e149b",
         "addressFormat": "hex-20",
-        "codeHash": "0x1fdfa1c922f660506243cab4c889aa83e22ce27d818bac9c5e4ecbccbdd04906",
+        "codeHash": "0x26a50544055c36ac71fba341b5b7d29dae30ce3c615860a6da372da4353ff856",
         "hashKind": "keccak256",
         "tx": {
           "kind": "hash",
-          "value": "0xf62f54cbb0c236edc467652fce8c746c903a5d0ab4ecdd492649d57a92862296"
+          "value": "0x5a19f7937bf14efa93004c0d38558ed38c24a6d59ffd60bf15d3eb65d7c26aeb"
         }
       },
       "cashier": {
         "role": "cashier",
         "kind": "contract",
-        "address": "0x40515449159EfbCb5eF5eB9e2E08ba432E150a1C",
+        "address": "0xF41E49f90687B6eCCb2CB2887BA9805DE5eE4f3a",
         "addressFormat": "hex-20",
         "tx": {
           "kind": "hash",
-          "value": "0xf62f54cbb0c236edc467652fce8c746c903a5d0ab4ecdd492649d57a92862296"
+          "value": "0x5a19f7937bf14efa93004c0d38558ed38c24a6d59ffd60bf15d3eb65d7c26aeb"
         }
       },
       "registry": {
@@ -62,39 +62,39 @@ const DATA = {
       "implementation": {
         "role": "implementation",
         "kind": "contract",
-        "address": "0xF88658b53FcB965E580638bbFe048E8f587d6D11",
+        "address": "0x0c2d166BedfE69b1895aE6236B9158Eb1Af89fB8",
         "addressFormat": "hex-20",
-        "codeHash": "0x7020a1017adbb4d4ce4710f7c632d48a5469a6f3076608e77d5675dee125653c",
+        "codeHash": "0x9715e61fe70c00dee1cc185e9fc0044aacc1bf94a27edf3db463bc9648e1fefb",
         "hashKind": "keccak256",
         "tx": {
           "kind": "hash",
-          "value": "0xf62f54cbb0c236edc467652fce8c746c903a5d0ab4ecdd492649d57a92862296"
+          "value": "0x5a19f7937bf14efa93004c0d38558ed38c24a6d59ffd60bf15d3eb65d7c26aeb"
         }
       }
     },
     "escrow": {
-      "address": "0x245d3a4ac4b98d713f6c5130b56cd5d550f8cefe",
+      "address": "0xa7f6931ab502eed2f33797d29f872324104e149b",
       "mode": "live",
-      "deploymentBlock": 326005419,
-      "cashier": "0x40515449159EfbCb5eF5eB9e2E08ba432E150a1C",
+      "deploymentBlock": 334985675,
+      "cashier": "0xF41E49f90687B6eCCb2CB2887BA9805DE5eE4f3a",
       "registry": "0x92191dc3517e15db6468628b1a493576728a9798",
-      "implementationCodeHash": "0x7020a1017adbb4d4ce4710f7c632d48a5469a6f3076608e77d5675dee125653c"
+      "implementationCodeHash": "0x9715e61fe70c00dee1cc185e9fc0044aacc1bf94a27edf3db463bc9648e1fefb"
     },
     "knownFactoryCodes": [
-      "0x1fdfa1c922f660506243cab4c889aa83e22ce27d818bac9c5e4ecbccbdd04906"
+      "0x26a50544055c36ac71fba341b5b7d29dae30ce3c615860a6da372da4353ff856"
     ]
   }
 };
 const HISTORY_DATA = {
   "arbitrum-sepolia": [
     {
-      "address": "0x245d3a4ac4b98d713f6c5130b56cd5d550f8cefe",
-      "deploymentBlock": 326005419,
+      "address": "0xa7f6931ab502eed2f33797d29f872324104e149b",
+      "deploymentBlock": 334985675,
       "release": {
-        "tag": "contracts-testnet-2026.11.04",
-        "commit": "930366a387c0c696bda6f5c038f23617447ebb78",
+        "tag": "contracts-testnet-2026.12.04",
+        "commit": "8b66dea8c84116dcbd9016c7a18dac9dfcd63542",
         "toolchain": "0.8.38",
-        "deployedAt": "2026-11-04T15:00:55.822Z"
+        "deployedAt": "2026-12-04T15:36:06.370Z"
       },
       "status": "live"
     }
