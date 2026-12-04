@@ -261,6 +261,24 @@ console.log("=== 1d2) A MALFORMED TRANSACTION KEY IN AN UNRELATED TRANSACTION DO
 {
   const torsion = ED25519_TORSION_SUBGROUP[1];
   const mixed = G.add(ed25519.Point.fromHex(torsion)).toHex();
+  // AN OUTPUT KEY IS NOT A DERIVATION KEY. A malformed output key in another transaction cannot be ours, so it
+  // must not block the complete payment; this is also the negative control for the guard teeth.
+  const unrelatedOutput = fixture(ATOMIC_QUOTE);
+  unrelatedOutput.vout[0].target.tagged_key.key = mixed;
+  const outputVerdict = await verifyRecovery(request(rpc({ blockTxids: [T2, T3],
+    txs: { [T2]: fixture(ATOMIC_QUOTE), [T3]: unrelatedOutput } })));
+  if (outputVerdict.complete === true && outputVerdict.state === "ready" && outputVerdict.transfers.length === 1
+    && outputVerdict.transfers[0].txid === T2
+    && (outputVerdict.pointRefusals || []).some((refusal) => refusal.code === "xmr-point-invalid")) {
+    ok("an unrelated malformed output is named but leaves the valid payment complete");
+  } else bad("unrelated refused output: " + JSON.stringify(outputVerdict));
+  const outputArrival = await verifyArrival({
+    ...request(rpc({ blockTxids: [T2, T3], txs: { [T2]: fixture(ATOMIC_QUOTE), [T3]: unrelatedOutput } }), undefined,
+      { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE }),
+  });
+  okIf(outputArrival.state === "arrived" && outputArrival.seen === true && outputArrival.absent === false
+    && (outputArrival.transfers || []).length === 1, "an unrelated refused output does not hide the arrival payment");
+
   const unrelated = fixture(ATOMIC_QUOTE);
   // The transaction key, not an output key: a node can relay this extra field without consensus checking it.
   unrelated.extra = [1, ...hexToBytes(mixed)];
