@@ -1439,7 +1439,11 @@ function signedRootVerdict(entries) {
   const namesByKey = new Map();
   const aliasNames = new Set();
   const rows = [];
-  for (const { operator, roots } of entries) {
+  const missingSlices = new Set();
+  for (const { operator, roots, missing } of entries) {
+    for (const item of Array.isArray(missing) ? missing : []) {
+      if (item && item.slice !== undefined) missingSlices.add(Number(item.slice));
+    }
     if (!Array.isArray(roots) || !roots.length) continue;
     const name = String(operator || "").toLowerCase();
     for (const item of roots) {
@@ -1476,7 +1480,7 @@ function signedRootVerdict(entries) {
     bySigner.set(signer, row.root);
   }
   let commonRoots = 0;
-  let rootsAgree = !sameOperatorConflict;
+  let rootsAgree = !sameOperatorConflict && missingSlices.size === 0;
   for (const [slice, bySigner] of rootsBySlice) {
     if (bySigner.size < 2) continue;
     const pairs = [...bySigner.entries()];
@@ -1488,11 +1492,12 @@ function signedRootVerdict(entries) {
       }
     }
   }
-  return { operators: [...signers], commonRoots, rootsBySlice: rootsBySlice.size, rootsAgree, disagreements };
+  return { operators: [...signers], commonRoots, rootsBySlice: rootsBySlice.size,
+    missingSlices: [...missingSlices], rootsAgree, disagreements };
 }
 
 const signedRootQuorum = (verdict, pinned) => pinned !== true
-  || (verdict.operators.length >= 2 && verdict.rootsAgree
+  || (verdict.operators.length >= 2 && verdict.rootsAgree && verdict.missingSlices.length === 0
     && verdict.rootsBySlice > 0 && verdict.commonRoots === verdict.rootsBySlice);
 
 /**
@@ -1619,6 +1624,7 @@ export async function readRecoveryWitness(request) {
     const roots = [];
     const pointRefusals = [];
     let servedAhead = false;
+    const rootMissing = [];
     const priorThrough = startRecord ? startRecord.through : null;
     const emit = () => {
       try {
@@ -1639,8 +1645,13 @@ export async function readRecoveryWitness(request) {
           sliceTxs = await readSliceTransactions(node, slice, { fetchImpl, timeoutMs });
           if (slice.to > targetTop) servedAhead = true;
           if (slice.checkpoint) roots.push({ slice: window, root: slice.checkpoint.root, operatorKey: slice.checkpoint.operatorKey });
+          else if (node.operatorKey) rootMissing.push({ slice: window, from: slice.from, to: slice.to });
         } catch (error) {
           sliceError = error;
+          // A SLICE THAT WAS SERVED BUT CARRIES NO VERIFIED ROOT IS NOT EVIDENCE. Record the window so the signed
+          // quorum cannot pass on the other windows alone.
+          const why = String((error && error.params && error.params.why) || (error && error.why) || "");
+          if (node.operatorKey && why.startsWith("witness-checkpoint")) rootMissing.push({ slice: window });
         }
       }
       const end = slice === null ? Math.min(witnessSliceEnd(window), targetTop) : Math.min(slice.to, targetTop);
@@ -1683,7 +1694,7 @@ export async function readRecoveryWitness(request) {
           const keptTransfers = through ? transfers : (startRecord ? startRecord.transfers : transfers);
           const keptSpends = through ? [...spendMap.values()] : (startRecord ? startRecord.spends : []);
           return { transfers: keptTransfers, tip: info.height, fromHeight, toHeight, ...UNKNOWN_TOTALS, complete: false, through: keptThrough,
-            spends: keptSpends, roots,
+            spends: keptSpends, roots, rootMissing,
             checkpoint: keptThrough ? checkpointRecord({ ...identity, through: keptThrough, transfers: keptTransfers, spends: keptSpends, kind: "witness" }) : null,
             blocked: false, failed: [failure] };
         }
@@ -1713,7 +1724,7 @@ export async function readRecoveryWitness(request) {
     }
     spends = [...spendMap.values()];
     refreshTransferState(transfers, { tipHeight: observedTip, nowSec: request.nowSec ?? Math.floor(Date.now() / 1000) });
-    return { transfers, tip: info.height, fromHeight, toHeight, complete: !servedAhead, through, spends, roots, pointRefusals,
+    return { transfers, tip: info.height, fromHeight, toHeight, complete: !servedAhead, through, spends, roots, rootMissing, pointRefusals,
       ...recoveryTotals(transfers, tracked, spends),
       availableAtomic: availableAtomicOf(transfers, tracked, spends, minConfirmations),
       checkpoint: through ? checkpointRecord({ ...identity, through, transfers, spends, kind: "witness" }) : null,
@@ -2072,10 +2083,11 @@ export async function verifyRecovery(request) {
         poolComplete = false;
       }
     }
-    if (!isPrimary && Array.isArray(read.roots) && read.roots.length) {
+    if (!isPrimary && ((Array.isArray(read.roots) && read.roots.length)
+      || (Array.isArray(read.rootMissing) && read.rootMissing.length))) {
       // ONLY A PINNED, VERIFIED CHECKPOINT CONTRIBUTES A ROOT. A plain daemon has no signed root and cannot
       // supply the second opinion a signed quorum requires.
-      rootEvidence.push({ operator: node.operator, roots: read.roots });
+      rootEvidence.push({ operator: node.operator, roots: read.roots, missing: read.rootMissing || [] });
     }
     for (const transfer of read.transfers) {
       if (!observations.has(transfer.txid)) observations.set(transfer.txid, []);
@@ -2175,7 +2187,8 @@ export async function verifyRecovery(request) {
     requiredOperators,
     complete: completeVerdict,
     completedOperators: [...completedOperators],
-    checkpoints: { operators: signedRoots.operators, slices: signedRoots.rootsBySlice, commonRoots: signedRoots.commonRoots, rootsAgree: signedRoots.rootsAgree,
+    checkpoints: { operators: signedRoots.operators, slices: signedRoots.rootsBySlice, commonRoots: signedRoots.commonRoots,
+      missingSlices: signedRoots.missingSlices, rootsAgree: signedRoots.rootsAgree,
       signedQuorum, disagreements: signedRoots.disagreements },
     spends,
     spendsDisagreements,

@@ -1226,6 +1226,8 @@ export interface XmrRecoveryVerdict extends XmrRecoveryTotals {
   readonly checkpoints?: {
     readonly operators: readonly string[];
     readonly commonRoots: number;
+    /** Served slices with no signed root; any entry keeps the signed quorum closed. */
+    readonly missingSlices?: readonly number[];
     readonly rootsAgree: boolean;
     readonly signedQuorum: boolean;
     readonly disagreements?: readonly {
