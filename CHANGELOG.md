@@ -1,5 +1,6 @@
-## Unreleased — 2026-12-03
+## 0.65.0 — 2026-12-04
 
+- The supported Node.js floor is now `24.23.0`; `engines`, CI, the Docker build and the support docs name the same line.
 - **BREAKING:** every relay-domain digest now uses revision 77 of the relay domain: the selected relay's published `relayKey` is the EIP-712 `verifyingContract`. The public-features digest, the forwarded `quote_request`, the maker's `quote` and the firm-terms digest all take that key; a call without one fails instead of falling back to the former two-field domain. `requestFirmQuote` reads `GET /v1/relay` before it checks features or builds the request, so a feature set or quote signed for another relay key is refused before any firm request is sent.
 - `verifyArrival` returns `operatorAnswers`: one row per configured operator with `outcome` (`saw`, `saw-differently`, `saw-nothing`, `failed` or `unknown`), that operator's own txid, amount, confirmations, pool and locked state, and a failed operator's code and the txid it named before it stopped answering. The combined verdict and every existing field are unchanged.
 - A sale signed under the node's 105% acceptance rule can pass `amountRule: "sale-105"`. The signed amount through `floor(signed * 105 / 100)`, inclusive, is `arrived` with the actual excess in `overageAtomic`; one piconero above the band is `over` and opens no unmarked claim. `actionDecision` accepts an exact or in-band overpayment for that rule, while a sale signed under the old exact rule still refuses any excess. Buys keep the `at-least` rule.
