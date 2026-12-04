@@ -183,6 +183,15 @@ export const sweepFromOrderCheck = async () => {
   check(unprovedResult.address === unprovedResult.payload.moneroWallet.address
     && unprovedResult.half === halves.spendHalf && typeof unprovedResult.contents === "string",
     "a key-found sale without the maker proof did not keep its withdrawal and claim material");
+  // A PROOF THAT IS PRESENT BUT DOES NOT VERIFY IS STILL A REFUSAL. This is the branch that must not be dropped:
+  // a forged point must never become a payment address just because the proof object is non-empty.
+  let invalidProofError = null;
+  try { await sweep.fromOrder({ mnemonic: WORDS, chainId: CHAIN, network: "arbitrum-sepolia",
+    moneroNetwork: "stagenet", order: { ...saleOrder, makerProof: "0xdeadbeef" } }); }
+  catch (error) { invalidProofError = error; }
+  check(invalidProofError && invalidProofError.code === "recovery-failed" && invalidProofError.params
+    && invalidProofError.params.step === "order-proof",
+    "an invalid maker proof was not refused by name");
   // A SALE THAT IS NOT IDENTIFIED HAS NO CLAIM EITHER. The proof is the only other evidence that this is the
   // person's order; without both there is no safe row to act on.
   const unidentified = { ...saleOrder };
