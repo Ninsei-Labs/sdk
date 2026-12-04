@@ -1244,6 +1244,8 @@ export interface XmrRecoveryVerdict extends XmrRecoveryTotals {
   readonly availableSource?: { readonly url: string; readonly operator: string } | null;
   readonly checked: readonly { readonly url: string; readonly operator: string; readonly height: number; readonly synchronized: boolean }[];
   readonly failed: readonly { readonly url: string; readonly operator: string; readonly code?: string; readonly why?: string; readonly height?: number; readonly status?: number }[];
+  /** Per-operator raw answers used to build the public arrival rows. */
+  readonly operatorReads?: readonly XmrOperatorAnswer[];
 }
 
 /** The slice check's extra input: independent witnesses that serve witness-v1. */

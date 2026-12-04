@@ -58,11 +58,6 @@ const failureOf = (error, node) => {
   const out = { url: node.url, operator: node.operator, code };
   if (params.status !== undefined && params.status !== null) out.status = params.status;
   if (why) out.why = why;
-  // A FAILURE CAN CARRY THE TXID THE NODE NAMED BEFORE IT STOPPED ANSWERING. The per-operator answer keeps that
-  // id; without it a failed row would look like a node that never saw the transaction.
-  const namedTxid = params.txid === undefined || params.txid === null
-    ? null : String(params.txid).replace(/^0x/, "").toLowerCase();
-  if (namedTxid && /^[0-9a-f]{64}$/.test(namedTxid)) out.namedTxid = namedTxid;
   // A PARTIAL BATCH NAMES WHICH REQUEST FAILED. The outer failure list is what a caller sees; dropping the offset
   // here would make a multi-batch block look like one anonymous partial answer.
   for (const key of ["batchStart", "batchEnd", "total"]) {
@@ -2029,7 +2024,6 @@ export async function verifyRecovery(request) {
       const answer = answerFor(node);
       answer.outcome = "failed";
       answer.code = failure.code;
-      if (failure.namedTxid) answer.namedTxid = failure.namedTxid;
     }
   }
   if (!live.length) throw new SdkError("xmr-no-nodes", { tried: nodes.map((n) => n.url), nodes: failed });
@@ -2118,11 +2112,11 @@ export async function verifyRecovery(request) {
       const answer = answerFor(node);
       answer.outcome = "failed";
       answer.code = failure.code;
-      if (failure.namedTxid) answer.namedTxid = failure.namedTxid;
       complete = false;
       continue;
     }
     const nodeTransfers = [...read.transfers];
+    let poolFailure = null;
     if (!isPrimary && !(toHeight !== null && toHeight < top)) {
       try {
         const pool = await scanRecoveryPoolState(node, {
@@ -2139,6 +2133,7 @@ export async function verifyRecovery(request) {
         failed.push({ ...failureOf(error, node), why: "pool-read" });
         complete = false;
         poolComplete = false;
+        poolFailure = "pool-read";
       }
     }
     if (!isPrimary && Array.isArray(read.roots) && read.roots.length) {
@@ -2148,13 +2143,25 @@ export async function verifyRecovery(request) {
     }
     const answer = answerFor(node);
     const readFailures = Array.isArray(read.failed) ? read.failed : [];
-    if (read.complete !== true) {
+    if (poolFailure) {
+      // THE BLOCK WALK IS NOT THE WHOLE ANSWER: a pool read that failed leaves the operator unable to say it
+      // found nothing, even when its block range was empty.
+      answer.outcome = "failed";
+      answer.code = poolFailure;
+      const named = nodeTransfers[0]?.txid || null;
+      if (named) {
+        answer.txid = named;
+        answer.namedTxid = named;
+      }
+    } else if (read.complete !== true) {
       const failure = readFailures[0] || null;
       if (failure) {
         answer.outcome = "failed";
         answer.code = failure.code || "network";
-        if (failure.namedTxid) answer.namedTxid = failure.namedTxid;
-        else if (nodeTransfers.length) answer.namedTxid = nodeTransfers[0].txid;
+        if (nodeTransfers.length) {
+          answer.txid = nodeTransfers[0].txid;
+          answer.namedTxid = nodeTransfers[0].txid;
+        }
       } else {
         // A PARTIAL READ WITHOUT A NAMED FAILURE CANNOT BE CALLED EMPTY. It is an unanswered operator, not a node
         // that looked and found nothing.
