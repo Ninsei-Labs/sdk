@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 import { claimOrder, refundOrder, markReadyOrder } from "../src/swap-flow.mjs";
 import { createActions, walletError } from "../src/actions.mjs";
 import { createSwaps } from "../src/swaps.mjs";
+import { createNinsei } from "../src/index.mjs";
 import * as engine from "../src/engine.mjs";
 import { halfCommitmentHex } from "../engine/atomic/orderHalfCommit.js";
 import { keccak256, secp256k1 } from "../src/primitives.mjs";
@@ -321,6 +322,36 @@ export const actionStateCheck = async () => {
     const blocks = chain.calls.filter((entry) => entry.block !== undefined);
     if (!blocks.length || !blocks.every((entry) => entry.block === "0x7b")) {
       problems.push(`the wallet provider reads used more than one block: ${JSON.stringify(blocks)}`);
+    }
+  }
+
+  // THE FACADE MUST NOT MIX THE CALLER'S READER WITH THE WALLET'S CLOCK. A wallet provider several blocks ahead
+  // used to supply the block for an escrow read that went through the caller's evmCall, so the action could read a
+  // height the caller's node did not have. The facade now passes evmBlock to the same action object.
+  {
+    const now = Math.floor(Date.now() / 1000);
+    const chain = fake({ ready: 0, now, readyBy: now + 500, t1: now + 2_000 });
+    let walletBlockReads = 0;
+    const wallet = {
+      driver: () => ({ request: async ({ method }) => {
+        if (method === "eth_getBlockByNumber") { walletBlockReads += 1; throw new Error("wallet provider must not choose the action block"); }
+        throw new Error("unexpected provider call " + method);
+      } }),
+      address: async () => "0x" + "11".repeat(20),
+      chainId: async () => 421613,
+      send: async () => "0x" + "cd".repeat(32),
+      receipt: async () => ({ status: 1 }),
+    };
+    const sdk = createNinsei({
+      settlement: { chain: "arbitrum-sepolia" }, xmrNetwork: "stagenet",
+      evmCall: chain.call,
+      evmBlock: async () => ({ number: 123, timestamp: now, hash: "0x" + "55".repeat(32) }),
+    });
+    await sdk.actions.refund({ escrow: "0x" + "aa".repeat(20), halfLocker: slot,
+      expect: { ...expect, chainId: 421613 } }, wallet);
+    const reads = chain.calls.filter((entry) => entry.block !== undefined);
+    if (walletBlockReads || !reads.length || !reads.every((entry) => entry.block === "0x7b")) {
+      problems.push(`the facade mixed the wallet block with the caller reader: ${JSON.stringify({ walletBlockReads, reads })}`);
     }
   }
 
