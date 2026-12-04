@@ -1645,7 +1645,6 @@ export async function readRecoveryWitness(request) {
           sliceTxs = await readSliceTransactions(node, slice, { fetchImpl, timeoutMs });
           if (slice.to > targetTop) servedAhead = true;
           if (slice.checkpoint) roots.push({ slice: window, root: slice.checkpoint.root, operatorKey: slice.checkpoint.operatorKey });
-          else if (node.operatorKey) rootMissing.push({ slice: window, from: slice.from, to: slice.to });
         } catch (error) {
           sliceError = error;
           // A SLICE THAT WAS SERVED BUT CARRIES NO VERIFIED ROOT IS NOT EVIDENCE. Record the window so the signed
@@ -2268,6 +2267,7 @@ async function locateInSlices(node, { expectedAtomic, address, viewSecret, spend
   let servedTop = null;
   let failure = null;
   const roots = [];
+  const rootMissing = [];
   for (let index = first; index <= last; index++) {
     let slice;
     let txs;
@@ -2281,6 +2281,8 @@ async function locateInSlices(node, { expectedAtomic, address, viewSecret, spend
       // refused slice does not erase the transaction already read from an earlier one. The caller records the
       // failure beside the located candidate; an absence still requires the whole walk.
       failure = error;
+      const why = String((error && error.params && error.params.why) || (error && error.why) || "");
+      if (node.operatorKey && why.startsWith("witness-checkpoint")) rootMissing.push({ slice: index });
       break;
     }
     // A CHECKPOINT NAMES THE FIXED WINDOW. Only a pinned, verified checkpoint contributes a root for the
@@ -2318,7 +2320,7 @@ async function locateInSlices(node, { expectedAtomic, address, viewSecret, spend
     // target and still be behind it.
     if (index === last) completed = slice.to >= target;
   }
-  return { located: best, completed, servedTop, failure, roots };
+  return { located: best, completed, servedTop, failure, roots, rootMissing };
 }
 
 /**
@@ -2487,7 +2489,7 @@ export async function verifyArrivalShadow(request) {
   // TWO OPERATORS MUST AGREE ON THE SLICE ROOT, NOT ONLY ON THE TRANSACTION THEY EACH HAPPEN TO RETURN. A root is
   // compared only for the same fixed slice window; a missing overlapping window cannot become agreement.
   const signedRoots = signedRootVerdict(walkResults.map(({ node, found }) => ({
-    operator: String(node.operator || node.url), roots: found.roots || [],
+    operator: String(node.operator || node.url), roots: found.roots || [], missing: found.rootMissing || [],
   })));
   const signedOperators = signedRoots.operators;
   const commonRoots = signedRoots.commonRoots;

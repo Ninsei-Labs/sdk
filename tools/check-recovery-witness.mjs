@@ -339,7 +339,7 @@ check(behind.complete === false && behind.failed.some((failure) => failure.why =
   ], { height: 30 });
   check(bothMissingRoot.state === "one-node" && bothMissingRoot.complete === false
     && bothMissingRoot.checkpoints && bothMissingRoot.checkpoints.missingSlices.includes(1)
-    && bothMissingRoot.checkpoints.signedQuorum === false,
+    && bothMissingRoot.checkpoints.signedQuorum === false && bothMissingRoot.availableAtomic === null,
     "a served slice with no signed root at all cannot complete the quorum");
 
   const partialSlices = await recovery([
