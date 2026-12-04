@@ -2938,6 +2938,20 @@ export const runCheck = async (name) => {
   return { name, note: result.note || "", problems: result.problems || [], notes: result.notes || [] };
 };
 
+const PREFLIGHT = ["version", "vendor-bundles", "factory-policy", "deployment-pins"];
+
+const report = (name, result) => {
+  if (result.problems.length) {
+    console.log(`  FAIL  ${name}  - ${result.problems.length} problem(s)`);
+    for (const problem of result.problems) console.log(`          ${problem}`);
+    for (const line of result.notes) console.log(`          note: ${line}`);
+    return 1;
+  }
+  console.log(`  ok    ${name}  - ${result.note}`);
+  for (const line of result.notes) console.log(`          note: ${line}`);
+  return 0;
+};
+
 const main = async () => {
   const args = process.argv.slice(2);
   if (args.includes("--list")) {
@@ -2949,17 +2963,16 @@ const main = async () => {
 
   console.log(`SDK CHECKS  (${ROOT})`);
   let failed = 0;
-  for (const name of names) {
-    const result = await runCheck(name);
-    if (result.problems.length) {
-      failed += 1;
-      console.log(`  FAIL  ${name}  - ${result.problems.length} problem(s)`);
-      for (const problem of result.problems) console.log(`          ${problem}`);
-    } else {
-      console.log(`  ok    ${name}  - ${result.note}`);
+  if (!only.length) {
+    for (const name of PREFLIGHT) failed += report(name, await runCheck(name));
+    if (failed) {
+      console.log(`PREFLIGHT FAILED: ${failed}/${PREFLIGHT.length} checks red; full suite not started`);
+      process.exitCode = 1;
+      return;
     }
-    for (const line of result.notes) console.log(`          note: ${line}`);
   }
+  const rest = only.length ? names : names.filter((name) => !PREFLIGHT.includes(name));
+  for (const name of rest) failed += report(name, await runCheck(name));
   console.log(failed ? `FAILED: ${failed}/${names.length} checks red` : `PASSED: all ${names.length} checks green`);
   process.exitCode = failed ? 1 : 0;
 };
