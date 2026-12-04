@@ -1246,6 +1246,8 @@ export interface XmrRecoveryVerdict extends XmrRecoveryTotals {
   readonly availableSource?: { readonly url: string; readonly operator: string } | null;
   readonly checked: readonly { readonly url: string; readonly operator: string; readonly height: number; readonly synchronized: boolean }[];
   readonly failed: readonly { readonly url: string; readonly operator: string; readonly code?: string; readonly why?: string; readonly height?: number; readonly status?: number }[];
+  /** Per-operator raw answers used to build the public arrival rows. */
+  readonly operatorReads?: readonly XmrOperatorAnswer[];
 }
 
 /** The slice check's extra input: independent witnesses that serve witness-v1. */
@@ -1303,6 +1305,25 @@ export interface XmrArrivalShadowResult {
   readonly problems: readonly string[];
 }
 
+/** One operator's own answer to the arrival read. The outcome is about that operator, not the combined verdict. */
+export interface XmrOperatorAnswer {
+  readonly url: string;
+  readonly operator: string;
+  /** `saw` is a transfer the verdict counts; `saw-differently` is a transfer or amount it does not count. */
+  readonly outcome: "saw" | "saw-differently" | "saw-nothing" | "failed" | "unknown";
+  /** The operator's own transaction, when it named one. */
+  readonly txid?: string | null;
+  /** The operator's own verified atomic amount; null when it named no transfer or could not verify it. */
+  readonly amountAtomic?: string | null;
+  /** The operator's own confirmations; 0 for a pool transfer. */
+  readonly confirmations?: number | null;
+  readonly pool?: boolean;
+  readonly locked?: boolean;
+  /** A failed operator's code, and the txid it named before it stopped answering. */
+  readonly code?: string;
+  readonly namedTxid?: string | null;
+}
+
 /** The XMR state the watch hands to the interface: the fact, the waiting state, or a refusal with a code. */
 export interface XmrArrivalVerdict {
   /** True when the amount rule is met: `at-least` may settle on the required operator quorum; `exact` needs the complete read and no unagreed transfer. */
@@ -1332,6 +1353,8 @@ export interface XmrArrivalVerdict {
   readonly needConfirmations?: number;
   readonly tip?: number;
   readonly operators?: readonly string[];
+  /** One row per configured operator: what that operator itself answered, including `saw-nothing` and failures. */
+  readonly operatorAnswers?: readonly XmrOperatorAnswer[];
   readonly checked?: readonly { readonly url: string; readonly operator: string; readonly height?: number; readonly synchronized?: boolean; readonly state?: string }[];
   readonly failed?: readonly { readonly url: string; readonly operator: string; readonly code?: string; readonly why?: string; readonly status?: number }[];
   /** Named point refusals. An output-key refusal does not block the range; an uncorroborated derivation refusal does. */

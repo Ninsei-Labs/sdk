@@ -66,6 +66,12 @@ const failureOf = (error, node) => {
   return out;
 };
 
+const operatorAnswerKey = (node) => node.url + "\n" + node.operator;
+const blankOperatorAnswer = (node) => ({
+  url: node.url, operator: node.operator, outcome: "unknown",
+  txid: null, amountAtomic: null, confirmations: null, pool: false, locked: false,
+});
+
 // A NODE LIST IS A LIST OF {url, operator}. The operator is what makes two nodes two witnesses: two nodes of one
 // operator are one opinion. A plain string is accepted and its operator is the host - a user who adds their own
 // node is the operator of it.
@@ -1750,6 +1756,41 @@ export async function readRecoveryWitness(request) {
   }
 }
 
+const sameOperatorTransfer = (own, selected) => own && selected
+  && String(own.txid) === String(selected.txid)
+  && String(own.amountAtomic) === String(selected.amountAtomic)
+  && own.pool === selected.pool
+  && own.locked === selected.locked
+  && String(own.height) === String(selected.height);
+
+// EACH OPERATOR'S OWN ANSWER, NOT AN INFERENCE FROM `checked`. A complete read with no transfer is
+// `saw-nothing`; a read that failed is `failed` with its code and the txid it named; a transfer the verdict does
+// not count is `saw-differently`, with that operator's own amount and confirmations.
+const operatorAnswersOf = (recovery, answer) => {
+  const reads = Array.isArray(recovery.operatorReads) ? recovery.operatorReads : [];
+  return reads.map((read) => {
+    const row = {
+      url: read.url, operator: read.operator, outcome: read.outcome,
+      txid: read.txid ?? null, amountAtomic: read.amountAtomic ?? null,
+      confirmations: read.confirmations ?? null, pool: read.pool === true, locked: read.locked === true,
+    };
+    if (read.outcome === "failed" && read.code) row.code = read.code;
+    if (read.outcome === "failed" && read.namedTxid) {
+      row.txid = read.namedTxid;
+      row.namedTxid = read.namedTxid;
+    }
+    if (read.outcome !== "saw" || !Array.isArray(read.transfers) || !read.transfers.length) return row;
+    const picked = read.transfers.find((own) => answer.some((selected) => sameOperatorTransfer(own, selected)));
+    const transfer = picked || read.transfers[0];
+    return {
+      ...row,
+      outcome: picked ? "saw" : "saw-differently",
+      txid: transfer.txid, amountAtomic: transfer.amountAtomic, confirmations: transfer.confirmations,
+      pool: transfer.pool === true, locked: transfer.locked === true,
+    };
+  });
+};
+
 /**
  * THE ARRIVAL DECISION OVER ONE READ. It uses `verifyRecovery` (primary read plus plain-daemon witnesses) and applies
  * the owner's amount rule to the same observations:
@@ -1933,6 +1974,7 @@ export async function verifyArrivalFromRead(request) {
     locked: lockedTransfer !== null,
     unlock: lockedTransfer ? lockedTransfer.unlock : null,
     agreedBy: answer.flatMap((transfer) => transfer.agreedBy || []),
+    operatorAnswers: operatorAnswersOf(recovery, chosen.length ? chosen : answer.slice(0, 1)),
   };
 }
 
@@ -1982,9 +2024,17 @@ export async function verifyRecovery(request) {
   const tracked = normalizeKeyImages(request.keyImages);
   const live = [];
   const failed = [];
+  const operatorAnswers = new Map(nodes.map((node) => [operatorAnswerKey(node), blankOperatorAnswer(node)]));
+  const answerFor = (node) => operatorAnswers.get(operatorAnswerKey(node));
   for (const node of nodes) {
     try { live.push({ node, info: await getInfo(node, fetchImpl, timeoutMs) }); }
-    catch (error) { failed.push(failureOf(error, node)); }
+    catch (error) {
+      const failure = failureOf(error, node);
+      failed.push(failure);
+      const answer = answerFor(node);
+      answer.outcome = "failed";
+      answer.code = failure.code;
+    }
   }
   if (!live.length) throw new SdkError("xmr-no-nodes", { tried: nodes.map((n) => n.url), nodes: failed });
   const checked = live.map((entry) => ({ url: entry.node.url, operator: entry.node.operator,
@@ -2003,7 +2053,7 @@ export async function verifyRecovery(request) {
   if (!primaryLive && witnessCandidates.length < earlyRequired) {
     return { state: "none", transfers: [], tip: null, fromHeight, toHeight, minConfirmations, complete: false,
       completedOperators: [], spends: [], spendsDisagreements: [], ...UNKNOWN_TOTALS, availableAtomic: null,
-      availableSource: null, network: earlyNetwork,
+      availableSource: null, network: earlyNetwork, operatorReads: [...operatorAnswers.values()],
       requiredOperators: earlyRequired, checked, failed };
   }
   const tip = primaryLive ? primaryLive.info.height
@@ -2030,6 +2080,9 @@ export async function verifyRecovery(request) {
     const isPrimary = node === primaryNode;
     if (!info.synced) {
       failed.push({ url: node.url, operator: node.operator, code: "stale", why: "not-synchronized" });
+      const answer = answerFor(node);
+      answer.outcome = "failed";
+      answer.code = "stale";
       complete = false;
       continue;
     }
@@ -2038,6 +2091,9 @@ export async function verifyRecovery(request) {
     // one-block propagation skew therefore yields unknown until the next poll: safe, and self-healing.
     if (primaryLive && !isPrimary && Number(info.height) > Number(tip)) {
       failed.push({ url: node.url, operator: node.operator, code: "stale", why: "witness-ahead" });
+      const answer = answerFor(node);
+      answer.outcome = "failed";
+      answer.code = "stale";
       complete = false;
       continue;
     }
@@ -2061,16 +2117,23 @@ export async function verifyRecovery(request) {
     } catch (error) {
       if (signal && signal.aborted) throw error;
       if (error && error.caller) throw error;
-      failed.push(failureOf(error, node));
+      const failure = failureOf(error, node);
+      failed.push(failure);
+      const answer = answerFor(node);
+      answer.outcome = "failed";
+      answer.code = failure.code;
       complete = false;
       continue;
     }
+    const nodeTransfers = [...read.transfers];
+    let poolFailure = null;
     if (!isPrimary && !(toHeight !== null && toHeight < top)) {
       try {
         const pool = await scanRecoveryPoolState(node, {
           watched, tracked, tip: nodeTop, nowSec, fetchImpl, timeoutMs,
         });
         for (const transfer of pool.transfers) {
+          nodeTransfers.push(transfer);
           if (!observations.has(transfer.txid)) observations.set(transfer.txid, []);
           observations.get(transfer.txid).push(transfer);
         }
@@ -2080,6 +2143,7 @@ export async function verifyRecovery(request) {
         failed.push({ ...failureOf(error, node), why: "pool-read" });
         complete = false;
         poolComplete = false;
+        poolFailure = "pool-read";
       }
     }
     if (!isPrimary && ((Array.isArray(read.roots) && read.roots.length)
@@ -2087,6 +2151,47 @@ export async function verifyRecovery(request) {
       // ONLY A PINNED, VERIFIED CHECKPOINT CONTRIBUTES A ROOT. A plain daemon has no signed root and cannot
       // supply the second opinion a signed quorum requires.
       rootEvidence.push({ operator: node.operator, roots: read.roots, missing: read.rootMissing || [] });
+    }
+    const answer = answerFor(node);
+    const readFailures = Array.isArray(read.failed) ? read.failed : [];
+    if (poolFailure) {
+      // THE BLOCK WALK IS NOT THE WHOLE ANSWER: a pool read that failed leaves the operator unable to say it
+      // found nothing, even when its block range was empty.
+      answer.outcome = "failed";
+      answer.code = poolFailure;
+      const named = nodeTransfers[0]?.txid || null;
+      if (named) {
+        answer.txid = named;
+        answer.namedTxid = named;
+      }
+    } else if (read.complete !== true) {
+      const failure = readFailures[0] || null;
+      if (failure) {
+        answer.outcome = "failed";
+        answer.code = failure.code || "network";
+        if (nodeTransfers.length) {
+          answer.txid = nodeTransfers[0].txid;
+          answer.namedTxid = nodeTransfers[0].txid;
+        }
+      } else {
+        // A PARTIAL READ WITHOUT A NAMED FAILURE CANNOT BE CALLED EMPTY. It is an unanswered operator, not a node
+        // that looked and found nothing.
+        answer.outcome = "unknown";
+      }
+    } else if (!nodeTransfers.length) {
+      answer.outcome = "saw-nothing";
+    } else {
+      answer.outcome = "saw";
+      answer.transfers = nodeTransfers.map((transfer) => ({
+        txid: transfer.txid, amountAtomic: transfer.amountAtomic, confirmations: transfer.confirmations,
+        pool: transfer.pool === true, locked: transfer.locked === true, height: transfer.height,
+      }));
+      const first = nodeTransfers[0];
+      answer.txid = first.txid;
+      answer.amountAtomic = first.amountAtomic;
+      answer.confirmations = first.confirmations;
+      answer.pool = first.pool === true;
+      answer.locked = first.locked === true;
     }
     for (const transfer of read.transfers) {
       if (!observations.has(transfer.txid)) observations.set(transfer.txid, []);
@@ -2196,6 +2301,7 @@ export async function verifyRecovery(request) {
     availableSource: primaryLive ? { url: primaryLive.node.url, operator: primaryLive.node.operator } : null,
     checked,
     failed,
+    operatorReads: [...operatorAnswers.values()],
     pointRefusals,
   };
 }

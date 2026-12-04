@@ -4,7 +4,8 @@
 // The seller can send less than the quote (an exchange fee), more, or several transfers. `verifyArrival` still
 // applies the quote's amount to the ready gate; this separate read returns every transfer with its verified outputs
 // so recovery can sweep what is actually there. A pool transfer is returned with `pool: true` and `confirmed: false`.
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ed25519, keccak256 } from "../src/primitives.mjs";
@@ -853,6 +854,108 @@ console.log("=== 7) SPENT STATUS GOES ONLY TO THE TRUSTED PRIMARY AND CAN BE TUR
   });
   okIf(statusCalls.length === 1 && statusCalls[0] === "a.example",
     "spentStatus: true asked only the primary for key images");
+}
+
+console.log("=== 8) EACH OPERATOR'S OWN ANSWER IS LISTED, NOT INFERRED FROM `checked` ===");
+{
+  const perNode = (handlers) => async (url, init) => {
+    const host = new URL(url).hostname;
+    if (!handlers[host]) throw new Error("unreachable");
+    return handlers[host](url, init);
+  };
+  const answerOf = (verdict, operator) => (verdict.operatorAnswers || []).find((row) => row.operator === operator);
+  const seenA = rpc({ blockTxids: [T1], txs: { [T1]: fixture(ATOMIC_QUOTE) } });
+  const emptyB = rpc();
+  const differingB = rpc({ blockTxids: [T1], txs: { [T1]: fixture(ATOMIC_QUOTE + 1n) } });
+  const failedA = rpc({ blockTxids: [T1], txs: { [T1]: fixture(ATOMIC_QUOTE) }, failAt: 106 });
+
+  for (const amountRule of ["at-least", "exact"]) {
+    const one = await verifyArrival({
+      ...request(perNode({ "a.example": seenA, "b.example": emptyB }), undefined,
+        { amountRule, expectedAtomic: ATOMIC_QUOTE }),
+    });
+    const a = answerOf(one, "A");
+    const b = answerOf(one, "B");
+    okIf(a && a.outcome === "saw" && a.txid === T1 && a.amountAtomic === ATOMIC_QUOTE.toString()
+      && a.confirmations > 0 && b && b.outcome === "saw-nothing" && b.txid === null,
+      `${amountRule}: A saw its own transfer and B saw nothing`);
+  }
+
+  const both = await verifyArrival({
+    ...request(rpc({ blockTxids: [T1], txs: { [T1]: fixture(ATOMIC_QUOTE) } }), undefined,
+      { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE }),
+  });
+  const bothA = answerOf(both, "A");
+  const bothB = answerOf(both, "B");
+  okIf(bothA && bothA.outcome === "saw" && bothB && bothB.outcome === "saw"
+    && bothA.confirmations === bothB.confirmations,
+    "two operators that saw the same transfer are both `saw`, each with its own confirmations");
+
+  const differing = await verifyArrival({
+    ...request(perNode({ "a.example": seenA, "b.example": differingB }), undefined,
+      { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE }),
+  });
+  const differingA = answerOf(differing, "A");
+  const differingBAnswer = answerOf(differing, "B");
+  okIf(differingA && differingA.outcome === "saw" && differingA.amountAtomic === ATOMIC_QUOTE.toString()
+    && differingBAnswer && differingBAnswer.outcome === "saw-differently"
+    && differingBAnswer.txid === T1 && differingBAnswer.amountAtomic === (ATOMIC_QUOTE + 1n).toString(),
+    "a different amount on the same address is `saw-differently` with that node's own figures");
+
+  const failed = await verifyArrival({
+    ...request(perNode({ "a.example": failedA, "b.example": emptyB }), undefined,
+      { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE }),
+  });
+  const failedAnswer = answerOf(failed, "A");
+  okIf(failedAnswer && failedAnswer.outcome === "failed" && failedAnswer.code
+    && failedAnswer.namedTxid === T1,
+    "a node that named a txid and then failed keeps the code and the named txid");
+
+  const down = await verifyArrival({
+    ...request(perNode({ "b.example": seenA, "c.example": emptyB }),
+      [{ url: "https://a.example", operator: "A" }, { url: "https://b.example", operator: "B" },
+        { url: "https://c.example", operator: "C" }], { amountRule: "at-least", expectedAtomic: ATOMIC_QUOTE }),
+  });
+  const downA = answerOf(down, "A");
+  const downB = answerOf(down, "B");
+  const downC = answerOf(down, "C");
+  okIf(downA && downA.outcome === "failed" && downA.code
+    && downB && downB.outcome === "saw" && downC && downC.outcome === "saw-nothing",
+    "an unreachable A is failed; B and C keep their own answers");
+
+  const poolFailed = await verifyArrival({
+    ...request(perNode({ "a.example": seenA, "b.example": rpc({ poolFails: true }) }), undefined,
+      { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE }),
+  });
+  const poolB = answerOf(poolFailed, "B");
+  okIf(poolB && poolB.outcome === "failed" && poolB.code === "pool-read",
+    "a witness whose pool read failed is failed, not saw-nothing");
+
+  // THE BREAKING RUN FOR THE NEW ROW. Without the saw-nothing branch the same fixture would claim a completed
+  // empty answer; the mutant must not produce `saw-nothing`.
+  {
+    const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+    const sourcePath = join(root, "src", "xmr-arrival.mjs");
+    const original = readFileSync(sourcePath, "utf8").replace(/\r\n/g, "\n");
+    const mutated = original.replace('answer.outcome = "saw-nothing";', 'answer.outcome = "unknown";');
+    const dir = mkdtempSync(join(tmpdir(), "sdk-operator-answers-teeth-"));
+    try {
+      const rewritten = mutated.replace(/from\s+"(\.{1,2}\/[^"]+)"/g,
+        (whole, rel) => `from "${pathToFileURL(join(root, "src", rel)).href}"`);
+      const file = join(dir, "arrival-no-saw-nothing.mjs");
+      writeFileSync(file, rewritten, "utf8");
+      const mutant = await import(pathToFileURL(file).href + "?v=teeth");
+      const verdict = await mutant.verifyArrival({
+        ...request(perNode({ "a.example": seenA, "b.example": emptyB }), undefined,
+          { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE }),
+      });
+      const answer = answerOf(verdict, "B");
+      okIf(answer && answer.outcome !== "saw-nothing",
+        "removing saw-nothing reddens the per-operator answer (the guard is load-bearing)");
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  }
 }
 
 return { note: "recovery reads every transfer without the quoted amount", problems: fails, notes: fails.length ? [] : ["short, over, split and pool transfers are returned"] };
