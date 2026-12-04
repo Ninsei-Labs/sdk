@@ -2206,8 +2206,13 @@ export async function verifyRecovery(request) {
     const readRefusals = Array.isArray(read.pointRefusals) ? read.pointRefusals : [];
     pointRefusals.push(...readRefusals);
     if (read.complete !== true) complete = false;
-    else if (readRefusals.some(isDerivationRefusal)) refusedOperators.add(node.operator);
-    else if (poolComplete) completedOperators.add(node.operator);
+    else if (readRefusals.some(isDerivationRefusal)) {
+      refusedOperators.add(node.operator);
+      // A MALFORMED TRANSACTION KEY IN A DIFFERENT TRANSACTION IS NOT A FAILED PAYMENT READ. The operator
+      // completed the range and saw the payment; the refusal stays named for the no-payment / absence decision,
+      // but it must not erase an agreed payment's figures or its quorum.
+      if (read.transfers.length > 0) completedOperators.add(node.operator);
+    } else if (poolComplete) completedOperators.add(node.operator);
   }
 
   const signedRoots = signedRootVerdict(rootEvidence);

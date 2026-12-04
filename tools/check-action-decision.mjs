@@ -331,6 +331,15 @@ console.log("=== 16) REOPENED SALE, EXACT PROOF, STALE BLOCK, LAZY LEAD ===");
   equal(twoOperators.action, "later", "two required operators seeing the amount are not refunded");
   equal(twoOperators.reason, "confirmations", "the two-operator payment waits for confirmations");
 
+  // DUST IN AN UNKNOWN READ IS NOT A FULL PAYMENT. Without a verified comparison the decision cannot call it
+  // `seen`; the buyer keeps the protective refund offer.
+  const dust = decide({ escrow: escrow({ block: { ...escrow().block, timestamp: near } }),
+    arrival: { state: "unknown", txid: "aa".repeat(32), amountAtomic: "1000000", amountRule: "exact",
+      amountComparison: null, operators: ["a", "b"], outputs: [{ index: 0, key: "11".repeat(32) }] },
+    deviceTimeSec: near });
+  equal(dust.action, "refund", "dust in an unknown read still offers the refund");
+  equal(dust.reason, "refund-window", "dust keeps the unknown refund reason");
+
   const twoOfThree = decide({ escrow: escrow({ block: { ...escrow().block, timestamp: near } }),
     arrival: { state: "unknown", txid: "aa".repeat(32), amountAtomic: "1000", amountRule: "exact",
       amountComparison: "exact", operators: ["a", "b"], outputs: [{ index: 0, key: "11".repeat(32) }] },

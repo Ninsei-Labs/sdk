@@ -257,23 +257,24 @@ console.log("=== 1d) A REFUSED DERIVATION POINT IS UNKNOWN, NOT ABSENT ===");
     && arrival.seenAtomic === null, "a refused derivation point does not become absence in the arrival answer");
 }
 
-console.log("=== 1d2) A MALFORMED OUTPUT IN AN UNRELATED TRANSACTION DOES NOT HIDE A VALID PAYMENT ===");
+console.log("=== 1d2) A MALFORMED TRANSACTION KEY IN AN UNRELATED TRANSACTION DOES NOT HIDE A VALID PAYMENT ===");
 {
   const torsion = ED25519_TORSION_SUBGROUP[1];
   const mixed = G.add(ed25519.Point.fromHex(torsion)).toHex();
   const unrelated = fixture(ATOMIC_QUOTE);
-  unrelated.vout[0].target.tagged_key.key = mixed;
+  // The transaction key, not an output key: a node can relay this extra field without consensus checking it.
+  unrelated.extra = [1, ...hexToBytes(mixed)];
   const verdict = await verifyRecovery(request(rpc({ blockTxids: [T2, T3], txs: { [T2]: fixture(ATOMIC_QUOTE), [T3]: unrelated } })));
   if (verdict.complete === true && verdict.state === "ready" && verdict.transfers.length === 1
     && verdict.transfers[0].txid === T2 && (verdict.pointRefusals || []).some((refusal) => refusal.code === "xmr-point-invalid")) {
-    ok("an unrelated malformed output is named but leaves the valid payment complete");
-  } else bad("unrelated refused output: " + JSON.stringify(verdict));
+    ok("an unrelated malformed transaction key is named but leaves the valid payment complete");
+  } else bad("unrelated refused transaction key: " + JSON.stringify(verdict));
   const arrival = await verifyArrival({
     ...request(rpc({ blockTxids: [T2, T3], txs: { [T2]: fixture(ATOMIC_QUOTE), [T3]: unrelated } }), undefined,
       { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE }),
   });
   okIf(arrival.state === "arrived" && arrival.seen === true && arrival.absent === false
-    && (arrival.transfers || []).length === 1, "an unrelated refused output does not hide the arrival payment");
+    && (arrival.transfers || []).length === 1, "an unrelated refused transaction key does not hide the arrival payment");
 }
 
 console.log("=== 1d3) A SECOND OPERATOR COVERS A DERIVATION REFUSAL ===");

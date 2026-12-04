@@ -78,8 +78,13 @@ function arrivalKindOf(arrival, arrivalError, requiredOperators) {
     if (arrival.absent === true) return "unknown";
     const payment = paymentEvidence(arrival);
     // The required operators saw the amount while confirmations accrue. An incomplete extra node does not turn
-    // that into a refund offer; a single operator does.
-    if (payment && payment.operators >= requiredOperators) return payment.comparison === "short" ? "short" : "seen";
+    // that into a refund offer; a single operator does. An unknown read with no verified comparison has no amount
+    // evidence at all: a dust transfer there must not become `seen` and close the buyer's refund.
+    if (payment && payment.operators >= requiredOperators
+      && Number.isFinite(payment.amount) && payment.amount > 0
+      && (payment.comparison === "exact" || payment.comparison === "over"
+        || payment.comparison === "in-band")) return "seen";
+    if (payment && payment.comparison === "short") return "short";
     return "unknown";
   }
   if (arrival.absent === true) return "absent";
