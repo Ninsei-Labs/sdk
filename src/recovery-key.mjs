@@ -17,6 +17,8 @@ import { generateMnemonic, mnemonicToSeedSync, validateMnemonic } from "@scure/b
 import { wordlist } from "@scure/bip39/wordlists/english.js";
 import { createHalves } from "../engine/atomic/halves.js";
 import { halfCommitmentHex } from "../engine/atomic/orderHalfCommit.js";
+import { RECOVERY_SUBKEY_DOMAIN, RECOVERY_SUBKEY_PURPOSES, recoverySubkeyBinding } from "./recovery-subkey.mjs";
+export { RECOVERY_SUBKEY_DOMAIN, RECOVERY_SUBKEY_PURPOSES };
 import { ORDER_CREATED_TOPIC, ORDER_CREATED_TOPICS } from "../engine/evm/factory.js";
 import { ORDER_TERMS_TOPIC } from "../engine/evm/escrow.js";
 import { SdkError } from "./errors.mjs";
@@ -132,6 +134,29 @@ export function takerHalvesV2({ mnemonic, chainId, factory, role = "taker", salt
     factory: factory.toLowerCase(),
     role,
     salt: normalized,
+  };
+}
+
+/**
+ * A key derived from the one recovery root for a purpose and a public order scope. The same words and the same
+ * scope reproduce the same key; another purpose, chain, factory, order or role reproduces a different one.
+ *
+ * `order` is the public escrow/order identifier, never a secret. The returned `key` is secret: keep it in client
+ * memory or a local store, never in a URL, referrer, log or request body. A shareable order link carries `order`
+ * only.
+ */
+export function recoverySubkey({ mnemonic, purpose, chainId, factory, order, role = "taker" } = {}) {
+  const binding = recoverySubkeyBinding({ purpose, chainId, factory, order, role });
+  const bytes = halves.subkeyFromSeed(seedOf(mnemonic), binding);
+  return {
+    purpose,
+    scope: Object.freeze({
+      chainId: Number(chainId),
+      factory: factory.toLowerCase(),
+      order: order.toLowerCase(),
+      role,
+    }),
+    key: "0x" + Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join(""),
   };
 }
 
@@ -490,7 +515,7 @@ async function withEventBlockTimes(events, logs, evmBlockTimes) {
     const block = Number(event.blockNumber);
     if (!Number.isSafeInteger(block)) return attach(null, "no-block-number")(event);
     const value = times.get(block);
-    if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) return attach(value, null)(event);
+    if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return attach(value, null)(event);
     return attach(null, value === undefined || value === null ? "block-time-missing" : "block-time-read")(event);
   });
 }
@@ -548,7 +573,9 @@ function decodeEscrowEvents(logs, allowedEscrows = null) {
     const escrow = String(log.address || "").toLowerCase();
     if (!ADDRESS_RE.test(escrow)) continue;
     if (allowedEscrows !== null && !allowedEscrows.has(escrow)) continue;
-    const common = { escrow, event: name, blockNumber: log.blockNumber ?? null, transactionHash: log.transactionHash || null,
+    const common = { escrow, event: name, blockNumber: log.blockNumber ?? null,
+      blockHash: typeof log.blockHash === "string" ? log.blockHash.toLowerCase() : null,
+      transactionHash: log.transactionHash || null,
       logIndex: log.logIndex ?? null };
     if (name === "HalfRevealed") {
       const half = wordOf(log.data, 0);
@@ -561,6 +588,22 @@ function decodeEscrowEvents(logs, allowedEscrows = null) {
     }
   }
   return events.sort((a, b) => Number(a.blockNumber || 0) - Number(b.blockNumber || 0) || Number(a.logIndex || 0) - Number(b.logIndex || 0));
+}
+
+// TWO LOGS WITHOUT RPC IDENTIFIERS ARE NOT THE SAME LOG. A standard `eth_getLogs` answer carries
+// `transactionHash` and `logIndex`; a provider that omits either must not make every event share the key `"|"`.
+// The fallback names the block and the event's own fields, so a Ready and a HalfRevealed in one answer stay two
+// events while a replay of the same event still deduplicates on resume. It deliberately does not use `blockHash`:
+// an older `previous` row may not carry one, and the same event must keep one key across SDK versions.
+function escrowEventKey(event) {
+  const tx = String(event.transactionHash || "").toLowerCase();
+  const index = event.logIndex === null || event.logIndex === undefined ? "" : String(event.logIndex);
+  if (tx && index !== "") return `tx:${tx}:${index}`;
+  const block = event.blockNumber === null || event.blockNumber === undefined ? "" : String(event.blockNumber);
+  const payload = event.event === "HalfRevealed"
+    ? `${event.half || ""}:${event.byClaimer === true ? "1" : "0"}`
+    : String(event.by || "").toLowerCase();
+  return `log:${tx}:${index}:${block}:${event.event}:${payload}`;
 }
 
 const ORDER_TERMS_WORDS = 15;
@@ -741,12 +784,11 @@ export async function readEscrowHistory({ escrows, evmLogs, fromBlock = 0, toBlo
     if (!row.terms) throw bad("terms", "unread");
   }
   const settlement = await withEventBlockTimes(decodeEscrowEvents(logs, new Set(addresses)), logs, evmBlockTimes);
-  const seen = new Map([...byEscrow].map(([escrow, row]) => [escrow, new Set(row.events.map((event) =>
-    `${String(event.transactionHash || "").toLowerCase()}|${String(event.logIndex ?? "")}`))]));
+  const seen = new Map([...byEscrow].map(([escrow, row]) => [escrow, new Set(row.events.map(escrowEventKey))]));
   for (const event of settlement) {
     const row = byEscrow.get(event.escrow);
     if (!row) continue;
-    const key = `${String(event.transactionHash || "").toLowerCase()}|${String(event.logIndex ?? "")}`;
+    const key = escrowEventKey(event);
     if (seen.get(event.escrow).has(key)) continue;
     seen.get(event.escrow).add(key);
     row.events.push(event);
@@ -923,7 +965,7 @@ async function recoveredStartHeight(order, { evmBlockTime, moneroTip, moneroBloc
  */
 export async function findSwaps({ mnemonic, chainId, factory = null, factories = null, address = null, evmLogs,
   fromBlock = null, deploymentBlock = null, madeBlock = null, startAt = null, head = null, blockAt = null, toBlock = "latest",
-  evmBlockTime = null, evmBlockTimes = null, evmCode = null, moneroTip = null, moneroBlockTimestamp = null,
+  evmBlockTime = null, evmBlockTimes = null, evmCode = null, evmCall = null, moneroTip = null, moneroBlockTimestamp = null,
   xmrNodes = null, moneroNetwork = null, fetchImpl = globalThis.fetch } = {}) {
   // FACTORY HISTORY IS PART OF THE SEARCH. A chain can have more than one factory after a contract change;
   // searching only the newest one hides every older order. Callers may pass `factories` as addresses or as
@@ -971,19 +1013,19 @@ export async function findSwaps({ mnemonic, chainId, factory = null, factories =
       // A REMOVED CREATION LOG IS NOT AN ORDER. The site already drops removed settlement logs; the creation
       // search must do the same, or a reorged OrderCreated can resurrect an escrow that never existed.
       if (log.removed === true) continue;
-      const logAddress = typeof log.address === "string" ? log.address : "";
-      const logTx = typeof log.transactionHash === "string" ? log.transactionHash : "";
-      const logIndex = typeof log.logIndex === "number" || typeof log.logIndex === "string" ? log.logIndex : "";
-      const id = `${target.factory}:${logAddress}:${logTx}:${logIndex}`;
-      if (seenLogs.has(id)) continue;
       let order = null;
       try { order = decodeOrderLog(log); } catch { order = null; }
       if (!order) continue;
+      // THE ESCROW IS THE ORDER'S IDENTITY. `transactionHash`/`logIndex` are optional in a log object; when a
+      // provider omits them, the old `factory:tx:index` key made every creation log the same order. An escrow can
+      // be created once per factory, so this key still collapses the same log returned by both topic queries.
+      const id = `${target.factory}:${order.escrow}`;
+      if (seenLogs.has(id)) continue;
       seenLogs.add(id);
       orders.push({ ...order, factory: target.factory });
     }
   }
-  const orderKey = (order) => `${order.factory || ""}:${order.transactionHash || ""}:${order.logIndex ?? ""}`;
+  const orderKey = (order) => `${order.factory || ""}:${order.escrow || ""}`;
   const seed = seedOf(mnemonic);
   const found = [];
   const foundKeys = new Set();
@@ -1007,6 +1049,36 @@ export async function findSwaps({ mnemonic, chainId, factory = null, factories =
     foundKeys.add(key);
     found.push({ ...order, derivation: "salt-v2", side });
   }
+  // ONE SALT, AT MOST ONE ORDER. The event carries no DLEQ proof and no factory-generation marker, so a key
+  // match alone is first grouped by (factory, salt). Two distinct escrows under one salt are ambiguous by
+  // construction; a single escrow is identified only when the factory answers `escrowBySalt(salt)` with it.
+  // The optional `evmCall` is the same read seam as the rest of the SDK; without it the row stays unproven.
+  const saltGroups = new Map();
+  for (const order of found) {
+    const key = String(order.factory).toLowerCase() + ":" + String(order.salt).toLowerCase();
+    if (!saltGroups.has(key)) saltGroups.set(key, []);
+    saltGroups.get(key).push(order);
+  }
+  for (const order of found) {
+    const group = saltGroups.get(String(order.factory).toLowerCase() + ":" + String(order.salt).toLowerCase());
+    order.saltMatches = group.length;
+    order.identified = false;
+    order.identifiedReason = group.length > 1 ? "ambiguous-salt" : "not-read";
+    if (group.length !== 1 || typeof evmCall !== "function") continue;
+    let owner = null;
+    try {
+      const raw = await evmCall({ to: order.factory, data: "0xacfa990d" + String(order.salt).replace(/^0x/, "") });
+      const text = String(raw || "").replace(/^0x/, "");
+      if (/^[0-9a-fA-F]{64}$/.test(text)) owner = "0x" + text.slice(-40).toLowerCase();
+    } catch { owner = null; }
+    if (owner !== null) {
+      order.identified = owner === String(order.escrow).toLowerCase();
+      order.identifiedReason = order.identified ? null : "salt-owner";
+    } else {
+      order.identifiedReason = "factory-read";
+    }
+  }
+
   // EACH FOUND ORDER CARRIES THE MONERO HEIGHT ITS WITHDRAWAL MAY START FROM. The rule lives here, not in a
   // page: a widget and the recovery page must not derive two different answers from one chain.
   const cache = new Map();

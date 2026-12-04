@@ -1,8 +1,12 @@
 // THE WITNESS-V1 SLICE ANSWER. The parser lives apart from the arrival check so the wire format can be tested
 // against a real witness service without importing the wallet engine.
+import { ed25519 } from "@noble/curves/ed25519.js";
+import { sha256 } from "@noble/hashes/sha2.js";
 import { SdkError } from "./errors.mjs";
 
 export const WITNESS_SLICE_BLOCKS = 20;
+export const WITNESS_CHECKPOINT_VERSION = 1;
+export const WITNESS_CHECKPOINT_DOMAIN = "ninsei-witness-checkpoint-v1";
 
 export function witnessSliceIndex(height) {
   const value = Number(height);
@@ -24,6 +28,92 @@ const witnessHash = (value) => {
   const text = String(value || "").replace(/^0x/, "").toLowerCase();
   return /^[0-9a-f]{64}$/.test(text) ? text : null;
 };
+
+const checkpointFailure = (why, params = {}) => new SdkError("xmr-no-nodes", { why, ...params });
+const bytesOfHex = (value) => {
+  const text = String(value || "").replace(/^0x/, "");
+  if (!/^[0-9a-fA-F]*$/.test(text) || text.length % 2) return null;
+  const out = new Uint8Array(text.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = Number.parseInt(text.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+};
+
+/** The Merkle root over `(height, block hash)` leaves. The odd leaf is promoted unchanged. */
+export function witnessSliceRoot(blocks) {
+  if (!Array.isArray(blocks) || !blocks.length) throw checkpointFailure("witness-checkpoint-blocks");
+  let level = blocks.map((block) => sha256(new TextEncoder().encode(
+    WITNESS_CHECKPOINT_DOMAIN + ":leaf\n" + Number(block.height) + "\n" + String(block.hash).toLowerCase())));
+  while (level.length > 1) {
+    const next = [];
+    for (let i = 0; i < level.length; i += 2) {
+      if (i + 1 >= level.length) {
+        next.push(level[i]);
+      } else {
+        const pair = new Uint8Array(64);
+        pair.set(level[i], 0);
+        pair.set(level[i + 1], 32);
+        next.push(sha256(pair));
+      }
+    }
+    level = next;
+  }
+  return Array.from(level[0], (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** The exact canonical bytes the operator signs. Newline separation avoids JSON serialization differences. */
+export function witnessCheckpointMessage(slice) {
+  const tip = slice.tip === null || slice.tip === undefined ? "none"
+    : Number(slice.tip.height) + ":" + String(slice.tip.hash).toLowerCase();
+  return [
+    WITNESS_CHECKPOINT_DOMAIN,
+    String(slice.network),
+    String(slice.grid),
+    String(slice.slice),
+    String(slice.from),
+    String(slice.to),
+    slice.complete === true ? "1" : "0",
+    witnessSliceRoot(slice.blocks),
+    tip,
+  ].join("\n");
+}
+
+/**
+ * Verify the operator's checkpoint before any transaction from the slice is used. The operator key is a PIN: the
+ * key carried in the answer is compared with it, never trusted on its own.
+ */
+export function verifyWitnessCheckpoint(slice, { operatorKey } = {}) {
+  const pinned = String(operatorKey || "").replace(/^0x/, "").toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(pinned)) throw new SdkError("bad-input", { field: "operatorKey" });
+  const checkpoint = slice && slice.checkpoint;
+  if (!checkpoint || typeof checkpoint !== "object") throw checkpointFailure("witness-checkpoint-missing");
+  if (Number(checkpoint.version) !== WITNESS_CHECKPOINT_VERSION) throw checkpointFailure("witness-checkpoint-version");
+  if (String(checkpoint.network) !== String(slice.network) || Number(checkpoint.grid) !== Number(slice.grid)
+    || Number(checkpoint.slice) !== Number(slice.slice)) {
+    throw checkpointFailure("witness-checkpoint-scope");
+  }
+  const root = witnessSliceRoot(slice.blocks);
+  if (String(checkpoint.root || "").replace(/^0x/, "").toLowerCase() !== root) {
+    throw checkpointFailure("witness-checkpoint-root");
+  }
+  const expectedTip = slice.tip === null || slice.tip === undefined ? null
+    : { height: Number(slice.tip.height), hash: String(slice.tip.hash).toLowerCase() };
+  const actualTip = checkpoint.tip === null || checkpoint.tip === undefined ? null
+    : { height: Number(checkpoint.tip.height), hash: String(checkpoint.tip.hash).toLowerCase() };
+  if (JSON.stringify(expectedTip) !== JSON.stringify(actualTip)) throw checkpointFailure("witness-checkpoint-tip");
+  const carried = String(checkpoint.operatorKey || "").replace(/^0x/, "").toLowerCase();
+  if (carried !== pinned) throw checkpointFailure("witness-checkpoint-key", { wanted: pinned, got: carried });
+  const signature = bytesOfHex(checkpoint.signature);
+  if (!signature || signature.length !== 64) throw checkpointFailure("witness-checkpoint-signature");
+  let valid = false;
+  try {
+    valid = ed25519.verify(signature, new TextEncoder().encode(witnessCheckpointMessage(slice)), bytesOfHex(pinned));
+  } catch { valid = false; }
+  if (!valid) throw checkpointFailure("witness-checkpoint-signature-invalid");
+  return { version: WITNESS_CHECKPOINT_VERSION, root, operatorKey: pinned,
+    signature: String(checkpoint.signature).replace(/^0x/, "").toLowerCase(), tip: expectedTip };
+}
 
 /**
  * A full slice below the tip has `grid` blocks. The tip slice ends at the top block, sets `complete: false`, and
@@ -100,5 +190,6 @@ export function parseWitnessSliceBody(body, { network, index, tipHeight = null }
     tip = { height: Number(value.height), hash: witnessHash(value.hash) };
   }
   return { version: 1, network: String(network), grid: WITNESS_SLICE_BLOCKS, slice: index,
-    from: start, to, complete: body.complete, blocks, tip };
+    from: start, to, complete: body.complete, blocks, tip,
+    checkpoint: body.checkpoint === undefined ? null : body.checkpoint };
 }

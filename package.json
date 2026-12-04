@@ -1,6 +1,6 @@
 {
   "name": "@ninsei-labs/sdk",
-  "version": "0.62.0",
+  "version": "0.64.0",
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
@@ -64,6 +64,7 @@
     "check:relay-view": "node tools/check-relay-view.mjs",
     "check:relay-terms": "node tools/check-relay-terms.mjs",
     "check:relay-features": "node tools/check-relay-features.mjs",
+    "check:relay-domain": "node tools/check-relay-domain.mjs",
     "check:relay-request": "node tools/check-relay-request.mjs",
     "check:relay-answer": "node tools/check-relay-answer.mjs",
     "check:relay-http": "node tools/check-relay-http.mjs",
@@ -73,6 +74,7 @@
     "check:action-decision-teeth": "node tools/run-teeth-isolated.mjs tools/check-action-decision-teeth.mjs",
     "check:sell-start": "node tools/check-sell-start.mjs",
     "check:arrival-consensus": "node tools/check-arrival-consensus.mjs",
+    "check:arrival-points": "node tools/check-arrival-points.mjs",
     "check:arrival-recovery": "node tools/check-arrival-recovery.mjs",
     "check:recovery-read": "node tools/check.mjs --only=recovery-read",
     "check:settlement-logs": "node tools/check-settlement-logs.mjs",
@@ -95,6 +97,8 @@
     "check:deployment-pins": "node tools/check-deployment-pins.mjs",
     "check:node-probe": "node tools/check-node-probe.mjs",
     "check:recovery-key": "node tools/check.mjs --only=recovery-key",
+    "check:recovery-subkey": "node tools/check-recovery-subkey.mjs",
+    "check:delivery-receipt": "node tools/check-delivery-receipt.mjs",
     "check:monero-keys": "node tools/check.mjs --only=monero-keys",
     "check:recovery-open": "node tools/check-recovery-open.mjs",
     "check:contract-vectors": "node tools/check-contract-vectors.mjs",
@@ -210,7 +214,7 @@
   "devDependencies": {
     "esbuild": "0.28.2",
     "keccak256": "^1.0.6",
-    "monero-ts": "0.11.22",
+    "monero-ts": "0.11.23",
     "typescript": "7.0.2"
   },
   "allowScripts": {

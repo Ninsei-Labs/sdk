@@ -28,7 +28,7 @@
 import { SdkError } from "./errors.mjs";
 import * as engine from "./engine.mjs";
 import {
-  WITNESS_SLICE_BLOCKS, parseWitnessSliceBody, witnessSliceEnd, witnessSliceIndex, witnessSliceStart,
+  WITNESS_SLICE_BLOCKS, parseWitnessSliceBody, verifyWitnessCheckpoint, witnessSliceEnd, witnessSliceIndex, witnessSliceStart,
 } from "./witness-slice.mjs";
 
 const isStr = (v) => typeof v === "string" && v.length > 0;
@@ -81,6 +81,11 @@ export function normalizeNodes(nodes) {
     } else if (raw && typeof raw === "object" && isStr(raw.url)) {
       const url = raw.url.replace(/\/+$/, "");
       const node = { url, operator: isStr(raw.operator) ? raw.operator : hostOf(url) };
+      if (raw.operatorKey !== undefined && raw.operatorKey !== null) {
+        const key = String(raw.operatorKey).replace(/^0x/, "").toLowerCase();
+        if (!/^[0-9a-f]{64}$/.test(key)) throw new SdkError("bad-input", { field: "nodes.operatorKey" });
+        node.operatorKey = key;
+      }
       if (raw.protocol !== undefined && raw.protocol !== null) {
         if (!isStr(raw.protocol)) throw new SdkError("bad-input", { field: "nodes.protocol" });
         node.protocol = raw.protocol;
@@ -247,6 +252,23 @@ async function getBlockTxs(node, hashes, fetchImpl, timeoutMs, options = {}) {
 // amount did not match its Pedersen commitment is NOT money: it contributes zero, and the caller names it.
 const sumOutputs = (hit) => hit.outputs.reduce((n, o) => n + (o.amountVerified ? (o.amountAtomic || 0n) : 0n), 0n);
 
+// A REFUSED POINT IS NOT AN EMPTY ADDRESS. The scanner keeps the named refusals on the result even when no output
+// matched; the arrival/recovery readers must turn that into unknown, not into absence or zero.
+const pointRefusalOf = (hit) => (Array.isArray(hit && hit.refusals) && hit.refusals.length ? hit.refusals[0] : null);
+const pointRefusalsOf = (hit) => (Array.isArray(hit && hit.refusals) ? hit.refusals : []);
+// A MALFORMED DERIVATION KEY IS NOT THE SAME AS A MALFORMED OUTPUT KEY. The derivation inputs decide which outputs
+// the scanner is able to derive; a bad `txPublicKey`/`additionalPublicKey` can hide our output. An output key that
+// cannot be our prime-order key is simply not ours, so it must not hold the whole range unknown.
+const DERIVATION_FIELDS = new Set(["txPublicKey", "txPublicKeys", "additionalPublicKey", "additionalPublicKeys"]);
+const isDerivationRefusal = (refusal) => DERIVATION_FIELDS.has(String((refusal && refusal.field) || ""));
+const pointFailure = (node, refusal, height = null) => ({
+  url: node.url, operator: node.operator,
+  code: (refusal && refusal.code) || "xmr-point-invalid",
+  why: (refusal && refusal.reason) || (refusal && refusal.field) || "point-refused",
+  field: (refusal && refusal.field) || null,
+  height,
+});
+
 // `Number(null)` IS 0. A missing confirmation count is not a mined transfer with zero confirmations; it is a
 // missing field, so the block position supplies the fallback. This is used by every read that turns a daemon
 // wrapper into a transfer.
@@ -296,6 +318,9 @@ async function locate(node, { expectedAtomic, address, viewSecret, spendPub, fro
       const hit = engine.xmrScan.matchTransaction(tx, [{ address, viewSecret, spendPub }], {
         height: h, tipHeight: Math.max(0, to), nowSec,
       });
+      const refused = pointRefusalOf(hit);
+      if (refused) throw new SdkError("xmr-no-nodes", { node: node.url, why: "point-refused",
+        field: refused.field || null, reason: refused.reason || null, height: h });
       // LOCATE FINDS AN OUTPUT, NOT AN AMOUNT. The amount can be forged or unbacked; the verification step below
       // refuses it. Requiring a positive verified sum here made two nodes that agreed on a forged amount look like
       // "no transaction at all".
@@ -337,6 +362,9 @@ async function findPoolTransfer(node, { expectedAtomic, watched, tip, nowSec, fe
     // `height: null` is right here: the transaction has no block yet. The tip still decides whether its unlock
     // time has matured, exactly as the block walk does.
     const hit = engine.xmrScan.matchTransaction(tx, [watched], { height: null, tipHeight: Math.max(0, tip), nowSec });
+    const refused = pointRefusalOf(hit);
+    if (refused) throw new SdkError("xmr-no-nodes", { node: node.url, why: "point-refused",
+      field: refused.field || null, reason: refused.reason || null, height: null });
     if (!hit.length) continue;
     // AN UNVERIFIED AMOUNT IS NOT SHOWN AS A POOL PAYMENT. The same Pedersen check that guards `locate` must pass
     // before the report names an amount; otherwise a node could invent one without a key.
@@ -414,6 +442,7 @@ export async function verifyArrivalLegacy(request) {
 
   // 2. LOCATE: from the birth height, by whole blocks. The first reachable node does the walk.
   let located = null;
+  let pointRefused = false;
   const completedOperators = new Set();
   const staleWitnesses = [];
   for (const { node, info } of live) {
@@ -430,6 +459,7 @@ export async function verifyArrivalLegacy(request) {
       if (!located) completedOperators.add(node.operator);
     } catch (error) {
       failed.push(failureOf(error, node));
+      if (error && error.params && error.params.why === "point-refused") pointRefused = true;
       located = null;
     }
     if (located) break;
@@ -451,6 +481,7 @@ export async function verifyArrivalLegacy(request) {
         if (hit) { poolHit = hit; break; }
       } catch (error) {
         poolFailed.push({ ...failureOf(error, node), why: "pool-read" });
+        if (error && error.params && error.params.why === "point-refused") pointRefused = true;
       }
     }
     if (poolHit) {
@@ -468,6 +499,12 @@ export async function verifyArrivalLegacy(request) {
     }
     failed.push(...poolFailed);
     failed.push(...staleWitnesses);
+    // A REFUSED POINT IS UNKNOWN, NOT ABSENT. The malformed output could belong to this address; an absence would
+    // let the buyer take the ETH back from a payment the scanner could not read.
+    if (pointRefused) {
+      return { seen: false, state: "pending", absent: false, txid: txidHint, tip,
+        completedOperators: [], checked: live.map((l) => ({ url: l.node.url, operator: l.node.operator, height: l.info.height, synchronized: l.info.synced })), failed };
+    }
     // ABSENCE IS A CLAIM ABOUT MONEY, SO IT NEEDS TWO OPERATORS. One node can withhold a transaction and make
     // this walk look empty; a refund signed on that answer would take the depositor's ETH from a maker who paid.
     // ONLY A NODE WHOSE POOL WAS ALSO READ COUNTS. A completed block walk with a failed pool read is unknown
@@ -515,6 +552,14 @@ export async function verifyArrivalLegacy(request) {
       tipHeight: Math.max(0, info.height - 1),
       nowSec,
     });
+    const refused = pointRefusalOf(hit);
+    if (refused) {
+      record.state = "point-refused";
+      record.failure = pointFailure(node, refused, located.height);
+      failed.push(record.failure);
+      seen.push(record);
+      continue;
+    }
     if (!hit.length) { record.state = "no-output"; seen.push(record); continue; }
     record.state = "ok";
     record.amountAtomic = sumOutputs(hit[0]);
@@ -819,6 +864,7 @@ async function scanRecoveryBlocks(node, { watched, fromHeight, toHeight, nowSec,
 }
 
 async function scanRecoveryPoolState(node, { watched, tracked, tip, nowSec, fetchImpl, timeoutMs, txid = null }) {
+  const refusals = [];
   const body = await call(node, "/get_transaction_pool_hashes", {}, fetchImpl, timeoutMs);
   const hashes = Array.isArray(body.tx_hashes)
     ? body.tx_hashes.map((hash) => String(hash).replace(/^0x/, "").toLowerCase()).filter((hash) => /^[0-9a-f]{64}$/.test(hash))
@@ -834,10 +880,15 @@ async function scanRecoveryPoolState(node, { watched, tracked, tip, nowSec, fetc
     }
     spends.push(...spendsOfTx(tx, tracked, node, { height: null, blockHash: null, pool: true }));
     const hit = engine.xmrScan.matchTransaction(tx, [watched], { height: null, tipHeight: Math.max(0, tip), nowSec });
-    if (!hit.length) continue;
+    if (!hit.length) {
+      for (const refusal of pointRefusalsOf(hit)) {
+        refusals.push({ ...pointFailure(node, refusal, null), txid: normalizedHash(tx.tx_hash) });
+      }
+      continue;
+    }
     transfers.push(recoveryObservation(tx, hit, node, { height: null, blockHash: null, confirmations: 0, pool: true }));
   }
-  return { transfers, spends, target };
+  return { transfers, spends, target, refusals };
 }
 
 async function scanRecoveryPool(node, { watched, tip, nowSec, fetchImpl, timeoutMs }) {
@@ -1105,7 +1156,9 @@ export async function readRecovery(request) {
   const node = nodes[0];
   if (!isStr(request.address)) throw new SdkError("bad-input", { field: "address" });
   if (request.viewSecret === undefined || request.viewSecret === null) throw new SdkError("bad-input", { field: "viewSecret" });
-  if (!isStr(request.spendPub)) throw new SdkError("bad-input", { field: "spendPub" });
+  if (request.spendPub !== undefined && request.spendPub !== null && !isStr(request.spendPub)) {
+    throw new SdkError("bad-input", { field: "spendPub" });
+  }
   const fromHeight = intOf(request.fromHeight);
   if (fromHeight === null || fromHeight < 0) throw new SdkError("bad-input", { field: "fromHeight" });
   const toHeight = request.toHeight === null || request.toHeight === undefined ? null : intOf(request.toHeight);
@@ -1140,6 +1193,7 @@ export async function readRecovery(request) {
   const spentStatus = request.spentStatus !== false;
   const targetTxid = request.txid === undefined || request.txid === null ? null : normalizedHash(request.txid);
   if (targetTxid !== null && !hash64(targetTxid)) throw new SdkError("bad-input", { field: "txid" });
+  const pointRefusals = [];
   let target = null;
   let info;
   try { info = await getInfo(node, fetchImpl, timeoutMs, { signal }); }
@@ -1281,7 +1335,14 @@ export async function readRecovery(request) {
         }
         addSpends(spendMap, spendsOfTx(tx, tracked, node, { height, blockHash: block.hash }));
         const hit = engine.xmrScan.matchTransaction(tx, [watched], { height, tipHeight: tipTop, nowSec: request.nowSec });
-        if (!hit.length) continue;
+        // A REFUSED OUTPUT KEY IS NOT OURS; a refused derivation key is different. Only the latter can hide our
+        // output, so it is carried to the cross-operator decision instead of stopping this node's whole range.
+        if (!hit.length) {
+          for (const refusal of pointRefusalsOf(hit)) {
+            pointRefusals.push({ ...pointFailure(node, refusal, height), txid: normalizedHash(tx.tx_hash) });
+          }
+          continue;
+        }
         const confirmations = confirmationsOf(tx, height, tipTop);
         transfers.push(recoveryObservation(tx, hit, node, { height, blockHash: block.hash, confirmations }));
       }
@@ -1312,6 +1373,7 @@ export async function readRecovery(request) {
           transfers.push(transfer);
         }
         addSpends(spendMap, pool.spends);
+        pointRefusals.push(...(pool.refusals || []));
       } catch (error) {
         poolFailure = { ...failureOf(error, node), why: "pool-read" };
         failures = [poolFailure];
@@ -1334,12 +1396,13 @@ export async function readRecovery(request) {
     const confirmedTransfers = transfers.filter((transfer) => transfer.pool !== true);
     if (poolFailure) {
       return { transfers, tip: info.height, fromHeight, toHeight, minConfirmations, ...UNKNOWN_TOTALS, complete: false, through,
-        target, spends, ...totals,
+        target, spends, pointRefusals, ...totals,
         checkpoint: through ? checkpointRecord({ ...identity, through, transfers: confirmedTransfers, spends: confirmedSpends }) : null,
         blocked: false, failed: failures };
     }
     return { transfers, tip: info.height, fromHeight, toHeight, minConfirmations, complete: true, through,
-      target, spends, ...totals, availableAtomic: availableAtomicOf(transfers, tracked, spends, minConfirmations),
+      target, spends, ...totals, pointRefusals,
+      availableAtomic: availableAtomicOf(transfers, tracked, spends, minConfirmations),
       availableSource: { url: node.url, operator: node.operator },
       checkpoint: through ? checkpointRecord({ ...identity, through, transfers: confirmedTransfers, spends: confirmedSpends }) : null,
       blocked: false, failed: [] };
@@ -1367,6 +1430,71 @@ export async function readRecovery(request) {
 }
 
 /**
+ * A WITNESS CHECKPOINT NAMES ONE FIXED SLICE. Two operators may agree on a transfer and still disagree on the
+ * signed block root; the root is the evidence that neither answered a substituted slice. This helper is shared by
+ * the production recovery read and the shadow so both apply the same rule.
+ */
+function signedRootVerdict(entries) {
+  const namesByKey = new Map();
+  const aliasNames = new Set();
+  const rows = [];
+  for (const { operator, roots } of entries) {
+    if (!Array.isArray(roots) || !roots.length) continue;
+    const name = String(operator || "").toLowerCase();
+    for (const item of roots) {
+      if (!item || item.slice === undefined || item.root === undefined) continue;
+      // A ROOT WITHOUT A PINNED KEY IS NOT A SIGNED ROOT. The checkpoint verifier puts the pinned key on the
+      // verified root; an unsigned daemon answer cannot join a signed quorum.
+      const key = String(item.operatorKey || "").replace(/^0x/, "").toLowerCase();
+      if (!/^[0-9a-f]{64}$/.test(key)) continue;
+      if (!namesByKey.has(key)) namesByKey.set(key, []);
+      if (!namesByKey.get(key).includes(name)) namesByKey.get(key).push(name);
+      rows.push({ name, key, slice: item.slice, root: item.root });
+    }
+  }
+  // TWO NAMES THAT CARRY ONE KEY ARE ONE SIGNER. The key is the identity the signature proves; an operator name
+  // alone is only a label. A name that carries two keys is still one operator, and a contradictory root under
+  // that name poisons the verdict.
+  for (const names of namesByKey.values()) {
+    for (let i = 1; i < names.length; i += 1) aliasNames.add(names[i]);
+  }
+  const canonicalName = (row) => namesByKey.get(row.key)[0] || row.name;
+  const signers = new Set();
+  const rootsBySlice = new Map();
+  const disagreements = [];
+  let sameOperatorConflict = false;
+  for (const row of rows) {
+    const signer = canonicalName(row);
+    if (!aliasNames.has(row.name) || signer === row.name) signers.add(signer);
+    if (!rootsBySlice.has(row.slice)) rootsBySlice.set(row.slice, new Map());
+    const bySigner = rootsBySlice.get(row.slice);
+    if (bySigner.has(signer) && bySigner.get(signer) !== row.root) {
+      sameOperatorConflict = true;
+      disagreements.push({ operators: [signer], field: "sliceRoot", against: "same-operator", slice: row.slice });
+    }
+    bySigner.set(signer, row.root);
+  }
+  let commonRoots = 0;
+  let rootsAgree = !sameOperatorConflict;
+  for (const [slice, bySigner] of rootsBySlice) {
+    if (bySigner.size < 2) continue;
+    const pairs = [...bySigner.entries()];
+    commonRoots += 1;
+    for (let i = 1; i < pairs.length; i += 1) {
+      if (pairs[0][1] !== pairs[i][1]) {
+        rootsAgree = false;
+        disagreements.push({ operators: [pairs[0][0], pairs[i][0]], field: "sliceRoot", slice });
+      }
+    }
+  }
+  return { operators: [...signers], commonRoots, rootsBySlice: rootsBySlice.size, rootsAgree, disagreements };
+}
+
+const signedRootQuorum = (verdict, pinned) => pinned !== true
+  || (verdict.operators.length >= 2 && verdict.rootsAgree
+    && verdict.rootsBySlice > 0 && verdict.commonRoots === verdict.rootsBySlice);
+
+/**
  * THE WITNESS READ ON A PLAIN MONEROD.
  *
  * The witness is asked for whole fixed windows of the zero-aligned grid, never for the order's exact start, a payout
@@ -1383,7 +1511,9 @@ export async function readRecoveryWitness(request) {
   const node = nodes[0];
   if (!isStr(request.address)) throw new SdkError("bad-input", { field: "address" });
   if (request.viewSecret === undefined || request.viewSecret === null) throw new SdkError("bad-input", { field: "viewSecret" });
-  if (!isStr(request.spendPub)) throw new SdkError("bad-input", { field: "spendPub" });
+  if (request.spendPub !== undefined && request.spendPub !== null && !isStr(request.spendPub)) {
+    throw new SdkError("bad-input", { field: "spendPub" });
+  }
   const fromHeight = request.fromHeight === null || request.fromHeight === undefined ? null : intOf(request.fromHeight);
   if (fromHeight === null || fromHeight < 0) throw new SdkError("bad-input", { field: "fromHeight" });
   const toHeight = request.toHeight === null || request.toHeight === undefined ? null : intOf(request.toHeight);
@@ -1485,6 +1615,9 @@ export async function readRecoveryWitness(request) {
     let through = null;
     let previousHash = null;
     let blocksVerified = 0;
+    const roots = [];
+    const pointRefusals = [];
+    let servedAhead = false;
     const priorThrough = startRecord ? startRecord.through : null;
     const emit = () => {
       try {
@@ -1503,6 +1636,8 @@ export async function readRecoveryWitness(request) {
         try {
           slice = await readWitnessSlice(node, window, { network, fetchImpl, timeoutMs, tipHeight: targetTop });
           sliceTxs = await readSliceTransactions(node, slice, { fetchImpl, timeoutMs });
+          if (slice.to > targetTop) servedAhead = true;
+          if (slice.checkpoint) roots.push({ slice: window, root: slice.checkpoint.root, operatorKey: slice.checkpoint.operatorKey });
         } catch (error) {
           sliceError = error;
         }
@@ -1547,7 +1682,7 @@ export async function readRecoveryWitness(request) {
           const keptTransfers = through ? transfers : (startRecord ? startRecord.transfers : transfers);
           const keptSpends = through ? [...spendMap.values()] : (startRecord ? startRecord.spends : []);
           return { transfers: keptTransfers, tip: info.height, fromHeight, toHeight, ...UNKNOWN_TOTALS, complete: false, through: keptThrough,
-            spends: keptSpends,
+            spends: keptSpends, roots,
             checkpoint: keptThrough ? checkpointRecord({ ...identity, through: keptThrough, transfers: keptTransfers, spends: keptSpends, kind: "witness" }) : null,
             blocked: false, failed: [failure] };
         }
@@ -1555,7 +1690,13 @@ export async function readRecoveryWitness(request) {
         for (const tx of txs) {
           addSpends(spendMap, spendsOfTx(tx, tracked, node, { height, blockHash: block.hash }));
           const hit = engine.xmrScan.matchTransaction(tx, [watched], { height, tipHeight: observedTip, nowSec: request.nowSec });
-          if (!hit.length || height < fromHeight) continue;
+          if (!hit.length) {
+            for (const refusal of pointRefusalsOf(hit)) {
+              pointRefusals.push({ ...pointFailure(node, refusal, height), txid: normalizedHash(tx.tx_hash) });
+            }
+            continue;
+          }
+          if (height < fromHeight) continue;
           const confirmations = confirmationsOf(tx, height, observedTip);
           transfers.push(recoveryObservation(tx, hit, node, { height, blockHash: block.hash, confirmations }));
         }
@@ -1571,11 +1712,11 @@ export async function readRecoveryWitness(request) {
     }
     spends = [...spendMap.values()];
     refreshTransferState(transfers, { tipHeight: observedTip, nowSec: request.nowSec ?? Math.floor(Date.now() / 1000) });
-    return { transfers, tip: info.height, fromHeight, toHeight, complete: true, through, spends,
+    return { transfers, tip: info.height, fromHeight, toHeight, complete: !servedAhead, through, spends, roots, pointRefusals,
       ...recoveryTotals(transfers, tracked, spends),
       availableAtomic: availableAtomicOf(transfers, tracked, spends, minConfirmations),
       checkpoint: through ? checkpointRecord({ ...identity, through, transfers, spends, kind: "witness" }) : null,
-      blocked: false, failed: [] };
+      blocked: false, failed: servedAhead ? [{ url: node.url, operator: node.operator, code: "stale", why: "witness-ahead", height: targetTop }] : [] };
   };
   for (;;) {
     try {
@@ -1672,6 +1813,24 @@ export async function verifyArrivalFromRead(request) {
     }
     if (contributed) displayed.push(transfer);
   }
+  // THE SEEN AMOUNT INCLUDES EVERY TRANSFER THE READ FOUND, whatever its state. A second part in the pool or still
+  // confirming is money on its way, not a reason to report the payment as short. A single unverified amount makes
+  // the total unknown: the reader must not invent a zero or a partial sum.
+  let seenTotal = 0n;
+  let seenKnown = true;
+  const seenAllOutputs = new Set();
+  for (const transfer of transfers) {
+    for (const output of transfer.outputs || []) {
+      if (!output.amountVerified || output.amountAtomic === null || output.amountAtomic === undefined) {
+        seenKnown = false;
+        continue;
+      }
+      const id = output.key ? String(output.key) + ":" + String(output.amountAtomic) : transfer.txid + ":" + output.index;
+      if (seenAllOutputs.has(id)) continue;
+      seenAllOutputs.add(id);
+      seenTotal += BigInt(output.amountAtomic);
+    }
+  }
   const seenByAmount = (rule === "exact" ? total === expectedAtomic : total >= expectedAtomic)
     && (rule !== "exact" || transfers.every((transfer) => transfer.agreed === true));
   const unagreed = transfers.some((transfer) => transfer.agreed !== true);
@@ -1679,18 +1838,27 @@ export async function verifyArrivalFromRead(request) {
   const completedOperators = recovery.completedOperators || [];
   const requiredOperators = Number(recovery.requiredOperators) || 2;
   const quorate = completedOperators.length >= requiredOperators;
-  const seen = seenByAmount && (recovery.complete === true || (rule === "at-least" && quorate));
+  // A DERIVATION REFUSAL WITHOUT A SECOND CLEAN OPERATOR IS AN UNKNOWN READ, not pending or absent. The point may
+  // belong to our address and the refusing node could be hiding it.
+  const refusalUnknown = (recovery.pointRefusals || []).some(isDerivationRefusal) && !quorate;
+  // A SIGNED ROOT QUORUM IS PART OF THE ARRIVAL, NOT DECORATION. With no pinned operator the legacy observation
+  // quorum is unchanged; one pinned operator, a mixed pair, or two operators that signed different slices is not
+  // a signed quorum and cannot open ready or absence.
+  const checkpoints = recovery.checkpoints || null;
+  const signedOk = !checkpoints || checkpoints.signedQuorum !== false;
+  const seen = signedOk && seenByAmount && (recovery.complete === true || (rule === "at-least" && quorate));
   // ABSENCE IS THE STRONGEST ANSWER: it lets a buyer take the ETH back. It is allowed only when every configured
   // operator finished the range (and the pool, while the window is open), and there are enough operators to form a
   // quorum. A failing third operator or a one-node read must leave the answer unknown, never absent.
-  const absent = transfers.length === 0 && !poolHit && recovery.complete === true && quorate;
+  const absent = signedOk && transfers.length === 0 && !poolHit && recovery.complete === true && quorate;
   const lockedTransfer = source.find((transfer) => transfer.locked === true) || null;
   const need = Number(recovery.minConfirmations) || 1;
   const confirming = source.some((transfer) => !transfer.pool && !transfer.confirmed && Number(transfer.confirmations) < need);
   let state;
   if (seen) state = "arrived";
   else if (poolHit) state = "pool";
-  else if (recovery.complete !== true) state = "unknown";
+  else if (!signedOk) state = "one-node";
+  else if (recovery.complete !== true || refusalUnknown) state = "unknown";
   else if (source.length === 0) state = "pending";
   else if (rule === "exact" && unagreed) state = "unknown";
   else if (lockedTransfer) state = "locked";
@@ -1714,27 +1882,35 @@ export async function verifyArrivalFromRead(request) {
     }
   }
   const first = (answer[0] || poolHit || null);
+  // A NUMBER THAT DEPENDS ON AN UNREAD OR UNVERIFIED PART IS UNKNOWN, NOT ZERO. The state already says so; the
+  // figures must not contradict it with an amount or a shortfall from a read that did not finish.
+  const figuresKnown = signedOk && state !== "unknown"
+    && (recovery.complete === true || (rule === "at-least" && quorate));
   return {
     seen, state,
     absent,
     completedOperators: absent ? completedOperators : undefined,
-    txid: first ? first.txid : txidOf(request.txid),
-    height: first ? first.height : null,
-    blockHash: first ? first.blockHash : null,
-    amountAtomic: answerTotal.toString(),
-    amountVerified: answer.length > 0 && answer.every((transfer) => transfer.outputs.every((output) => output.amountVerified === true)),
+    txid: figuresKnown && first ? first.txid : null,
+    height: figuresKnown && first ? first.height : null,
+    blockHash: figuresKnown && first ? first.blockHash : null,
+    amountAtomic: figuresKnown ? answerTotal.toString() : null,
+    countedAtomic: figuresKnown ? total.toString() : null,
+    seenAtomic: figuresKnown && seenKnown ? seenTotal.toString() : null,
+    amountVerified: figuresKnown && answer.length > 0
+      && answer.every((transfer) => transfer.outputs.every((output) => output.amountVerified === true)),
     amountRule: rule,
-    amountComparison: comparison,
-    shortfallAtomic: answerTotal < expectedAtomic ? (expectedAtomic - answerTotal).toString() : "0",
-    overageAtomic: answerTotal > expectedAtomic ? (answerTotal - expectedAtomic).toString() : "0",
-    confirmations: answer.length ? Math.min(...answer.map((transfer) => Number(transfer.confirmations))) : 0,
+    amountComparison: figuresKnown ? comparison : null,
+    shortfallAtomic: figuresKnown && answerTotal < expectedAtomic ? (expectedAtomic - answerTotal).toString() : null,
+    overageAtomic: figuresKnown && answerTotal > expectedAtomic ? (answerTotal - expectedAtomic).toString() : null,
+    confirmations: figuresKnown && answer.length ? Math.min(...answer.map((transfer) => Number(transfer.confirmations))) : null,
     needConfirmations: recovery.minConfirmations,
     tip: recovery.tip,
     operators: [...new Set(answer.flatMap((transfer) => transfer.operators || []))],
     checked: recovery.checked,
     failed: recovery.failed,
-    outputs,
-    transfers: answer,
+    pointRefusals: recovery.pointRefusals,
+    outputs: figuresKnown ? outputs : [],
+    transfers,
     locked: lockedTransfer !== null,
     unlock: lockedTransfer ? lockedTransfer.unlock : null,
     agreedBy: answer.flatMap((transfer) => transfer.agreedBy || []),
@@ -1777,6 +1953,12 @@ export async function verifyRecovery(request) {
   }
   const watched = { address: request.address, viewSecret: bound.viewSecret, spendPub: bound.spendPub };
   const spendPub = bound.spendPub;
+  const addressNetwork = bound.keys && bound.keys.network ? bound.keys.network : null;
+  // THE REQUEST'S NETWORK IS A CALLER CLAIM, CHECKED BEFORE ANY NODE. A mismatch must be a named input refusal, not
+  // a node failure caught inside the loop (the quorum itself is derived from this value).
+  if (request.network !== undefined && request.network !== null && addressNetwork && request.network !== addressNetwork) {
+    throw new SdkError("bad-input", { field: "network", why: "address-network-mismatch" });
+  }
 
   const tracked = normalizeKeyImages(request.keyImages);
   const live = [];
@@ -1791,7 +1973,6 @@ export async function verifyRecovery(request) {
   // THE PRIMARY IS THE FIRST CONFIGURED NODE. A witness that happens to answer first is never promoted and never
   // receives the exact-start walk or key images; without the primary the read is incomplete.
   const primaryLive = live.find((entry) => entry.node === primaryNode);
-  const addressNetwork = bound.keys && bound.keys.network ? bound.keys.network : null;
   const observedNetwork = primaryLive && primaryLive.info.nettype ? primaryLive.info.nettype
     : (addressNetwork || (live.find((entry) => isStr(entry.info.nettype)) || {}).info?.nettype);
   const earlyNetwork = isStr(request.network) ? request.network : observedNetwork;
@@ -1814,10 +1995,14 @@ export async function verifyRecovery(request) {
   const requiredOperators = network === "mainnet" ? 3 : 2;
   const observations = new Map();
   const spendMap = new Map();
+  const rootEvidence = [];
+  const pinsConfigured = nodes.slice(1).some((node) => Boolean(node.operatorKey));
   // A CONFIGURED NODE THAT DID NOT ANSWER `get_info` IS NOT PART OF A COMPLETE READ. `at-least` may still settle on
   // the operator quorum; `exact` and absence may not.
   let complete = failed.length === 0;
   const completedOperators = new Set();
+  const refusedOperators = new Set();
+  const pointRefusals = [];
   let availableAtomic = null;
   let primarySpends = [];
 
@@ -1855,6 +2040,8 @@ export async function verifyRecovery(request) {
         ? await readRecovery({ ...common, node, keyImages: request.keyImages, checkpoint, onProgress, signal })
         : await readRecoveryWitness({ ...common, node, tipHeight: nodeTop, onProgress, signal });
     } catch (error) {
+      if (signal && signal.aborted) throw error;
+      if (error && error.caller) throw error;
       failed.push(failureOf(error, node));
       complete = false;
       continue;
@@ -1869,11 +2056,17 @@ export async function verifyRecovery(request) {
           observations.get(transfer.txid).push(transfer);
         }
         addSpends(spendMap, pool.spends);
+        if (Array.isArray(read.pointRefusals)) read.pointRefusals.push(...(pool.refusals || []));
       } catch (error) {
         failed.push({ ...failureOf(error, node), why: "pool-read" });
         complete = false;
         poolComplete = false;
       }
+    }
+    if (!isPrimary && Array.isArray(read.roots) && read.roots.length) {
+      // ONLY A PINNED, VERIFIED CHECKPOINT CONTRIBUTES A ROOT. A plain daemon has no signed root and cannot
+      // supply the second opinion a signed quorum requires.
+      rootEvidence.push({ operator: node.operator, roots: read.roots });
     }
     for (const transfer of read.transfers) {
       if (!observations.has(transfer.txid)) observations.set(transfer.txid, []);
@@ -1885,9 +2078,15 @@ export async function verifyRecovery(request) {
       availableAtomic = read.availableAtomic;
     }
     failed.push(...(read.failed || []));
+    const readRefusals = Array.isArray(read.pointRefusals) ? read.pointRefusals : [];
+    pointRefusals.push(...readRefusals);
     if (read.complete !== true) complete = false;
+    else if (readRefusals.some(isDerivationRefusal)) refusedOperators.add(node.operator);
     else if (poolComplete) completedOperators.add(node.operator);
   }
+
+  const signedRoots = signedRootVerdict(rootEvidence);
+  const signedQuorum = signedRootQuorum(signedRoots, pinsConfigured);
 
   const transfers = [];
   for (const [txid, list] of observations) {
@@ -1922,7 +2121,7 @@ export async function verifyRecovery(request) {
       locked: best.observation.locked,
       unlock: best.observation.unlock,
       operators,
-      agreed: operators.length >= 2,
+      agreed: operators.length >= requiredOperators,
       agreedBy: best.nodes.map((entry) => ({ url: entry.url, operator: entry.operator, confirmations: entry.confirmations })),
       disagreements: ranked.length > 1
         ? ranked.slice(1).map((entry) => ({ operators: [...new Set(entry.nodes.map((node) => node.operator))], amountAtomic: entry.observation.amountAtomic }))
@@ -1935,19 +2134,29 @@ export async function verifyRecovery(request) {
   const spends = [...spendMap.values()];
   const primarySpendSet = new Set(primarySpends.map((spend) => spend.keyImage));
   const spendsDisagreements = spends.filter((spend) => !primarySpendSet.has(spend.keyImage));
-  const completeVerdict = complete && spendsDisagreements.length === 0;
+  // A DERIVATION REFUSAL THAT NO OTHER OPERATOR COVERED IS AN UNKNOWN RANGE. One clean operator is enough to
+  // disprove a false absence, but it is not enough to make an empty read complete when another operator could not
+  // derive the outputs at all.
+  const blockingRefusals = pointRefusals.filter(isDerivationRefusal);
+  const refusalUnresolved = blockingRefusals.length > 0 && refusedOperators.size > 0
+    && completedOperators.size === 0;
+  if (refusalUnresolved) failed.push(...blockingRefusals);
+  const completeVerdict = complete && spendsDisagreements.length === 0 && signedQuorum && !refusalUnresolved;
   // A SPEND ONLY A WITNESS SAW IS NOT A SETTLED FIGURE. The same conservatism that withholds `availableAtomic`
-  // makes the window totals unknown rather than including a disputed spend.
+  // makes the window totals unknown rather than including a disputed spend. A signed root disagreement is not a
+  // complete read either: two operators that signed different slices did not agree on the evidence.
   const totals = completeVerdict
     ? recoveryTotals(transfers, tracked, spends)
     : { receivedAtomic: null, spentAtomic: null, unspentAtomic: null, withdrawalState: "unknown" };
-  const availableForVerdict = spendsDisagreements.length ? null : availableAtomic;
+  const availableForVerdict = signedQuorum && !spendsDisagreements.length ? availableAtomic : null;
   // A WITNESS-ONLY READ CAN SETTLE `at-least`, BUT IT IS NOT THE PRIMARY'S READY STATE. The ready mark stays with the
   // primary and the required operators; without the primary the caller gets the transfers, not a ready verdict.
-  const ready = primaryLive !== undefined && transfers.some((transfer) => transfer.agreed && transfer.confirmed && !transfer.locked);
+  // A single pinned operator (or two that signed different roots) is one opinion, never ready.
+  const ready = signedQuorum && primaryLive !== undefined && completedOperators.size >= requiredOperators
+    && transfers.some((transfer) => transfer.agreed && transfer.confirmed && !transfer.locked);
   const agreed = transfers.some((transfer) => transfer.agreed);
   return {
-    state: ready ? "ready" : (agreed ? "pending" : (transfers.length ? "one-node" : "none")),
+    state: ready ? "ready" : (!signedQuorum ? "one-node" : (agreed ? "pending" : (transfers.length ? "one-node" : "none"))),
     transfers,
     tip,
     fromHeight,
@@ -1957,6 +2166,8 @@ export async function verifyRecovery(request) {
     requiredOperators,
     complete: completeVerdict,
     completedOperators: [...completedOperators],
+    checkpoints: { operators: signedRoots.operators, slices: signedRoots.rootsBySlice, commonRoots: signedRoots.commonRoots, rootsAgree: signedRoots.rootsAgree,
+      signedQuorum, disagreements: signedRoots.disagreements },
     spends,
     spendsDisagreements,
     ...totals,
@@ -1964,6 +2175,7 @@ export async function verifyRecovery(request) {
     availableSource: primaryLive ? { url: primaryLive.node.url, operator: primaryLive.node.operator } : null,
     checked,
     failed,
+    pointRefusals,
   };
 }
 
@@ -1975,13 +2187,16 @@ export async function verifyRecovery(request) {
 // `verifyArrival`: the production decision still uses the exact walk until an independent operator serves
 // witness-v1. `verifyArrivalShadow` runs both and compares them without changing ready, refund or any swap state.
 
-export { WITNESS_SLICE_BLOCKS, witnessSliceEnd, witnessSliceIndex, witnessSliceStart, parseWitnessSliceBody };
+export { WITNESS_SLICE_BLOCKS, witnessSliceEnd, witnessSliceIndex, witnessSliceStart, parseWitnessSliceBody, verifyWitnessCheckpoint };
 
 async function readWitnessSlice(node, index, { network, fetchImpl, timeoutMs, tipHeight = null }) {
   if (node.protocol !== "witness-v1") throw new SdkError("xmr-no-nodes", { node: node.url, why: "no-slice-witness" });
   const body = await call(node, "/v1/witness/slice",
     { version: 1, network, grid: WITNESS_SLICE_BLOCKS, slice: index }, fetchImpl, timeoutMs);
-  return parseWitnessSliceBody(body, { network, index, tipHeight });
+  const slice = parseWitnessSliceBody(body, { network, index, tipHeight });
+  if (node.operatorKey) slice.checkpoint = verifyWitnessCheckpoint(slice, { operatorKey: node.operatorKey });
+  else slice.checkpoint = null;
+  return slice;
 }
 
 // ALL THE TRANSACTIONS OF A SLICE, IN ONE REQUEST. The request names the whole slice's txids, not the one
@@ -2023,13 +2238,14 @@ async function locateInSlices(node, { expectedAtomic, address, viewSecret, spend
   if (target === null) throw new SdkError("bad-input", { field: "targetTop" });
   // A WITNESS BEHIND THE FIRST BLOCK HAS NOT READ THE RANGE. The slice walk below would otherwise mark its last
   // slice complete and let a lagging witness vouch for a payment it never saw.
-  if (target < fromHeight || toHeight < fromHeight) return { located: null, completed: false };
+  if (target < fromHeight || toHeight < fromHeight) return { located: null, completed: false, roots: [] };
   const first = witnessSliceIndex(fromHeight);
   const last = witnessSliceIndex(Math.min(toHeight, target));
   let best = null;
   let completed = false;
   let servedTop = null;
   let failure = null;
+  const roots = [];
   for (let index = first; index <= last; index++) {
     let slice;
     let txs;
@@ -2045,6 +2261,9 @@ async function locateInSlices(node, { expectedAtomic, address, viewSecret, spend
       failure = error;
       break;
     }
+    // A CHECKPOINT NAMES THE FIXED WINDOW. Only a pinned, verified checkpoint contributes a root for the
+    // cross-operator comparison.
+    if (slice.checkpoint) roots.push({ slice: index, root: slice.checkpoint.root, operatorKey: slice.checkpoint.operatorKey });
     // THE HIGHEST BLOCK THE WITNESS ACTUALLY SERVED. A newer tip can arrive inside the last slice; the caller
     // uses this to raise the common target, so a walk that stopped at 115 cannot complete a target of 116.
     servedTop = servedTop === null ? slice.to : Math.max(servedTop, slice.to);
@@ -2059,6 +2278,9 @@ async function locateInSlices(node, { expectedAtomic, address, viewSecret, spend
         const hit = engine.xmrScan.matchTransaction(tx, [{ address, viewSecret, spendPub }], {
           height: block.height, tipHeight: Math.max(0, toHeight), nowSec,
         });
+        const refused = pointRefusalOf(hit[0]);
+        if (refused) throw new SdkError("xmr-no-nodes", { node: node.url, why: "point-refused",
+          field: refused.field || null, reason: refused.reason || null, height: block.height });
         if (!hit.length) continue;
         const amountAtomic = sumOutputs(hit[0]);
         const amountVerified = hit[0].outputs.every((o) => o.amountVerified === true);
@@ -2074,7 +2296,7 @@ async function locateInSlices(node, { expectedAtomic, address, viewSecret, spend
     // target and still be behind it.
     if (index === last) completed = slice.to >= target;
   }
-  return { located: best, completed, servedTop, failure };
+  return { located: best, completed, servedTop, failure, roots };
 }
 
 /**
@@ -2097,7 +2319,9 @@ export async function verifyArrivalShadow(request) {
   }
   // THE SAME ENGINE BINDING AS `verifyArrival`. The shadow path does not carry a second copy of the view/spend rule.
   if (!isStr(request.address)) throw new SdkError("bad-input", { field: "address" });
-  if (!isStr(request.spendPub)) throw new SdkError("bad-input", { field: "spendPub" });
+  if (request.spendPub !== undefined && request.spendPub !== null && !isStr(request.spendPub)) {
+    throw new SdkError("bad-input", { field: "spendPub" });
+  }
   if (request.viewSecret === undefined || request.viewSecret === null) throw new SdkError("bad-input", { field: "viewSecret" });
   const bound = engine.xmrScan.watchedAddressVerdict({
     address: request.address, viewSecret: request.viewSecret, spendPub: request.spendPub,
@@ -2238,6 +2462,16 @@ export async function verifyArrivalShadow(request) {
     groups.get(key).push(normalized);
   }
   const witnessDisagreements = [];
+  // TWO OPERATORS MUST AGREE ON THE SLICE ROOT, NOT ONLY ON THE TRANSACTION THEY EACH HAPPEN TO RETURN. A root is
+  // compared only for the same fixed slice window; a missing overlapping window cannot become agreement.
+  const signedRoots = signedRootVerdict(walkResults.map(({ node, found }) => ({
+    operator: String(node.operator || node.url), roots: found.roots || [],
+  })));
+  const signedOperators = signedRoots.operators;
+  const commonRoots = signedRoots.commonRoots;
+  const rootsAgree = signedRoots.rootsAgree;
+  witnessDisagreements.push(...signedRoots.disagreements);
+  const signedQuorum = signedRootQuorum(signedRoots, walkResults.some(({ node }) => Boolean(node.operatorKey)));
   for (const [operator, entries] of groups) {
     for (let i = 1; i < entries.length; i += 1) {
       const field = observationField(entries[0], entries[i]);
@@ -2253,9 +2487,11 @@ export async function verifyArrivalShadow(request) {
   // completed operators that disagree have not agreed on anything, even though each reached the target.
   const required = 2;
   const witnessQuorum = { required, completed: completedOperators, independent: independentOperators,
+    signed: { operators: [...signedOperators], commonRoots, rootsAgree },
     ok: (network === "mainnet" ? independentOperators.length : completedOperators.length) >= required
-      && witnessDisagreements.length === 0 };
-  const witnessEvidence = { observations: representatives, disagreements: witnessDisagreements };
+      && witnessDisagreements.length === 0 && signedQuorum };
+  const witnessEvidence = { observations: representatives, disagreements: witnessDisagreements,
+    checkpoints: { operators: [...signedOperators], commonRoots, rootsAgree } };
 
   const witness = located
     ? { state: "seen", txid: located.txid, height: located.height, blockHash: located.blockHash,

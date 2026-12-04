@@ -203,6 +203,10 @@ try {
   check(result.state === "claim-window-closed" && result.ready === true && result.claimOpen === false
     && result.secondsLeft === 0,
     "a ready mark after t1 is reported as a closed claim window: " + JSON.stringify(result));
+  const near = await swapsWith(reader, { now: () => (t1 - 59) * 1000 })
+    .sellWatch({ escrow, pollMs: 1, timeoutMs: 2_000 });
+  check(near.state === "claim-window-closed" && near.ready === true && near.claimOpen === false,
+    "a ready mark inside the final 60 s is not an open claim: " + JSON.stringify(near));
 } catch (error) { check(false, "ready-after-t1 path failed: " + JSON.stringify(error && (error.code || error.message))); }
 
 console.log("=== 5) THE ADDRESS IS REQUIRED ===");

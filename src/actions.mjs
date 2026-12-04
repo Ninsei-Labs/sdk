@@ -45,6 +45,16 @@ const requestOrFail = (request, extra) => {
   return request;
 };
 
+// THE CALLER'S MARGINS ARE PART OF THE DECISION. The signer must use the same values the caller used to read the
+// card; leaving them out silently falls back to the module defaults.
+const marginsOf = (request) => {
+  const margins = {};
+  for (const key of ["refundMarginSec", "claimMarginSec", "markReadyMarginSec", "maxBlockAgeSec"]) {
+    if (request[key] !== undefined && request[key] !== null) margins[key] = request[key];
+  }
+  return margins;
+};
+
 // A WALLET ERROR IS NOT A CONTRACT REVERT. EIP-1193 providers report a refusal, a missing permission, another
 // chain or a busy request with numeric codes; the old wrapper turned all of them into `contract-reverted`. The
 // interface then told the person the escrow had refused a transaction it never saw. A real revert is recognised
@@ -112,6 +122,13 @@ const actionFailure = (error, step) => {
   const receiptStatus = error && error.receipt && error.receipt.status;
   const explicitReject = code === 4001 || code === "ACTION_REJECTED"
     || /user rejected|user denied|rejected by user|denied by user|action_rejected/i.test(message);
+  // OUT OF GAS IS A NAMED OUTCOME, NOT A TRANSPORT FAILURE. The wallet now sizes each request itself; if that
+  // allowance is too small at inclusion, the person must see the gas reason instead of "wallet not connected".
+  const gasText = message + " " + String((error && (error.reason
+    || (error.info && error.info.error && error.info.error.message))) || "");
+  if (/out of gas|gas required exceeds allowance|exceeds block gas limit|intrinsic gas too low|gas limit reached/i.test(gasText)) {
+    throw new SdkError("unknown", { step, why: "out-of-gas" });
+  }
   // A NAMED REVERT WINS OVER A MESSAGE THAT MENTIONS "revert"; a wallet's own 4001 wins over generic
   // revert-shaped text, so a localized "cannot be reverted" refusal is not blamed on the escrow.
   const namedRevert = code === "contract-reverted" || code === 3
@@ -168,7 +185,7 @@ const withCodes = async (step, work) => {
   catch (error) { actionFailure(error, step); }
 };
 
-export function createActions({ call = null, blockTime = null } = {}) {
+export function createActions({ call = null, blockTime = null, deviceTime = null, block = null } = {}) {
   // WHAT READS THE CHAIN IS ALSO A SEAM, and not only for the checks: the slot check and the signature must go
   // ONE way, otherwise part of the check goes past the wallet and part does not. The caller's seam wins; otherwise
   // the action reads through the provider of THE WALLET IT WAS GIVEN, never through the process-wide engine
@@ -183,11 +200,11 @@ export function createActions({ call = null, blockTime = null } = {}) {
     if (!provider || typeof provider.request !== "function") {
       return async () => { throw new SdkError("wallet-not-connected", { surface: "actions.read" }); };
     }
-    return async ({ to, data, from }) => {
+    return async ({ to, data, from, block }) => {
       // The simulation needs the same sender as the transaction: mark-ready and claim are sender-bound. For a
-      // plain read the field is simply absent.
+      // plain read the field is simply absent. A block tag from the action cut wins over `latest`.
       const tx = from ? { to, data, from } : { to, data };
-      const result = await provider.request({ method: "eth_call", params: [tx, "latest"] });
+      const result = await provider.request({ method: "eth_call", params: [tx, block || "latest"] });
       if (typeof result !== "string" || !result.startsWith("0x")) {
         // A MALFORMED `eth_call` ANSWER IS A NODE FAILURE, NOT A WALLET STATE. `unknown` keeps it out of both
         // `contract-reverted` and the wallet-side codes; the reason names what was wrong.
@@ -208,6 +225,25 @@ export function createActions({ call = null, blockTime = null } = {}) {
       return Number.isSafeInteger(at) && at > 0 ? at : null;
     } catch { return null; }
   };
+  // ONE BLOCK FOR THE DECISION AND THE SIGNATURE. The block reader returns the identity the action cut uses; the
+  // wallet provider is the same one the contract reads go through.
+  const blockFor = (wallet) => {
+    if (typeof block === "function") return block;
+    const provider = providerOf(wallet);
+    if (!provider || typeof provider.request !== "function") return null;
+    return async (tag) => {
+      const tagText = typeof tag === "number" ? "0x" + tag.toString(16) : tag;
+      const answer = await provider.request({ method: "eth_getBlockByNumber", params: [tagText, false] });
+      const number = Number(answer && answer.number);
+      const timestamp = Number(answer && answer.timestamp);
+      const hash = String((answer && answer.hash) || "").replace(/^0x/, "").toLowerCase();
+      if (!Number.isSafeInteger(number) || number < 0 || !Number.isSafeInteger(timestamp) || timestamp <= 0
+        || !/^[0-9a-f]{64}$/.test(hash)) {
+        throw new SdkError("unknown", { surface: "actions.read", why: "block-unreadable" });
+      }
+      return { number, timestamp, hash: "0x" + hash };
+    };
+  };
   // THE SENDER IS CAPTURED WITH THE OTHER ACTION INPUTS. The adapter reads eth_accounts again at the send boundary,
   // so a wallet switch between this guard and the transaction is a refusal rather than a claim from a foreign
   // account. A wallet that cannot name its account cannot prove which key will reveal the half.
@@ -216,7 +252,8 @@ export function createActions({ call = null, blockTime = null } = {}) {
     if (typeof sender !== "string" || !sender.trim()) throw new SdkError("bad-input", { field: "wallet.address", step });
     return sender;
   };
-  const deps = (wallet, chainId, from) => ({ call: readerFor(wallet), from, send: (tx) => wallet.send({ ...tx, chainId, from }), receipt: (h) => wallet.receipt(h), blockTime: clockFor(wallet), deviceTime: () => Math.floor(Date.now() / 1000) });
+  const deps = (wallet, chainId, from) => ({ call: readerFor(wallet), block: blockFor(wallet), from, send: (tx) => wallet.send({ ...tx, chainId, from }), receipt: (h) => wallet.receipt(h), blockTime: clockFor(wallet),
+    deviceTime: typeof deviceTime === "function" ? deviceTime : () => Math.floor(Date.now() / 1000) });
   return {
     /** Marking "I saw the XMR on the shared address". Without it, claiming is forbidden by the contract. */
     async markReady(request, wallet) {
@@ -225,27 +262,28 @@ export function createActions({ call = null, blockTime = null } = {}) {
       const { escrow, expect, arrival, onStep } = request;
       const sender = await senderOf(wallet, "mark-ready");
       await assertWalletChain(wallet, expect.chainId, "mark-ready");
-      return await withCodes("mark-ready", () => flow.markReadyOrder({ escrow, expect, arrival, onStep, deps: deps(wallet, expect.chainId, sender) }));
+      return await withCodes("mark-ready", () => flow.markReadyOrder({ escrow, expect, arrival, onStep, deps: deps(wallet, expect.chainId, sender), margins: marginsOf(request) }));
     },
     /** Claiming: it reveals your own half, so expectations are mandatory. */
     async claim(request, wallet) {
       requestOrFail(request, ["halfClaimer"]);
       walletOrFail(wallet);
-      const { escrow, halfClaimer, expect, onStep } = request;
+      const { escrow, halfClaimer, expect, arrival = null, onStep } = request;
       const sender = await senderOf(wallet, "claim");
       const verdict = claimSenderVerdict({ sender, claimer: request.claimer || (expect && expect.claimer) });
       if (!verdict.ok) throw new SdkError(verdict.code, { field: verdict.field, why: verdict.why, surface: "actions.claim" });
       await assertWalletChain(wallet, expect.chainId, "claim");
-      return await withCodes("claim", () => flow.claimOrder({ escrow, halfClaimer, expect, onStep, deps: deps(wallet, expect.chainId, sender) }));
+      return await withCodes("claim", () => flow.claimOrder({ escrow, halfClaimer, expect, arrival, onStep, deps: deps(wallet, expect.chainId, sender), margins: marginsOf(request) }));
     },
     /** Refunding: it also reveals a half. The core passes the expectations ALWAYS, though the engine does not require them. */
     async refund(request, wallet) {
       requestOrFail(request, ["halfLocker"]);
       walletOrFail(wallet);
-      const { escrow, halfLocker, expect, onStep } = request;
+      const { escrow, halfLocker, expect, arrival = null, refundLeadSec = null, requiredOperators = undefined, onStep } = request;
       const sender = await senderOf(wallet, "refund");
       await assertWalletChain(wallet, expect.chainId, "refund");
-      return await withCodes("refund", () => flow.refundOrder({ escrow, halfLocker, expect, onStep, deps: deps(wallet, expect.chainId, sender) }));
+      return await withCodes("refund", () => flow.refundOrder({ escrow, halfLocker, expect, arrival, refundLeadSec,
+        requiredOperators, onStep, deps: deps(wallet, expect.chainId, sender), margins: marginsOf(request) }));
     },
   };
 }

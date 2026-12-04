@@ -277,8 +277,12 @@ export const recoverCowOrderSigner = ({ digest, signature }) => {
     let v = sig[64];
     if (v >= 27) v -= 27;
     if (v !== 0 && v !== 1) return null;
-    const pub = secp256k1.Signature.fromBytes(concat(sig.slice(0, 32), sig.slice(32, 64)))
-      .addRecoveryBit(v).recoverPublicKey(digest);
+    const parsed = secp256k1.Signature.fromBytes(concat(sig.slice(0, 32), sig.slice(32, 64)));
+    // THE CONTRACT REJECTS A HIGH-S SIGNATURE. ecrecover accepts its twin with the flipped recovery bit, so a
+    // permit or order the settlement would refuse must not pass the SDK's own gate. This is the same rule the
+    // quote and relay paths use.
+    if (parsed.hasHighS()) return null;
+    const pub = parsed.addRecoveryBit(v).recoverPublicKey(digest);
     return bytesToHex(keccak256(pub.toBytes(false).slice(1)).slice(12));
   } catch {
     return null;

@@ -91,6 +91,16 @@ function arrivalKindOf(arrival, arrivalError, requiredOperators) {
   if (state === "pool") return "pool";
   if (state === "one-node") return "one";
   if (state === "confirming" || state === "pending") {
+    // A PAYMENT SEEN BY ONE OPERATOR IS NOT A CONFIRMING PAYMENT. The amount is real only after the required
+    // operator quorum agrees; otherwise the protective refund window must stay open. The operator count is read
+    // from the verdict itself, so a txid/amount pair without outputs cannot bypass the guard.
+    const seenOperators = new Set([
+      ...(Array.isArray(arrival.operators) ? arrival.operators : []),
+      ...(Array.isArray(arrival.transfers) ? arrival.transfers.flatMap((transfer) => Array.isArray(transfer.operators) ? transfer.operators : []) : []),
+    ]);
+    if (seenOperators.size > 0 && seenOperators.size < requiredOperators) return "unknown";
+    const payment = paymentEvidence(arrival);
+    if (payment && payment.operators < requiredOperators) return "unknown";
     const amount = String(arrival.amountAtomic ?? "");
     if (arrival.txid && amount && amount !== "0") {
       if (arrival.amountComparison === "short") return "short";
@@ -105,6 +115,20 @@ function arrivalKindOf(arrival, arrivalError, requiredOperators) {
 // and a legacy verdict may carry no comparison at all; neither proves a sale's exact arrival.
 const exactArrival = (arrival, kind) =>
   kind === "arrived" && arrival.amountRule === "exact" && arrival.amountComparison === "exact";
+
+// A SALE PAID IN PARTS IS NOT SHORT WHILE THE REST IS STILL CONFIRMING. The counted amount is the confirmed,
+// unlocked, agreed part; the seen amount includes the rest. When the seen amount reaches the signed amount, the
+// sale waits for confirmations instead of refusing the claim as unproven. The pool case stays unchanged.
+const splitSaleStillConfirming = (arrival, kind) => {
+  if (kind !== "short" || !arrival || arrival.state !== "confirming" || arrival.amountRule !== "exact") return false;
+  if (arrival.seenAtomic === null || arrival.seenAtomic === undefined) return false;
+  // `amountAtomic` is the displayed (counted or confirming) amount and `shortfallAtomic` is measured from it, so
+  // their sum is the signed amount. `countedAtomic` is 0 before the first confirmation and cannot be used here.
+  if (arrival.amountAtomic === null || arrival.amountAtomic === undefined
+    || arrival.shortfallAtomic === null || arrival.shortfallAtomic === undefined) return false;
+  try { return BigInt(arrival.seenAtomic) >= BigInt(arrival.amountAtomic) + BigInt(arrival.shortfallAtomic); }
+  catch { return false; }
+};
 
 const knownArrival = (kind) => ["arrived", "short", "locked", "absent"].includes(kind);
 
@@ -196,7 +220,7 @@ export function actionDecision(request) {
     if (kind === "unknown" || kind === "one" || kind === "confirming" || kind === "pool") {
       return answer("unknown", "arrival-unknown");
     }
-    if (kind === "seen") return answer("later", "confirmations");
+    if (kind === "seen" || splitSaleStillConfirming(arrival, kind)) return answer("later", "confirmations");
     return answer("none", "claim-not-proven");
   }
 
@@ -206,8 +230,11 @@ export function actionDecision(request) {
     return answer("later", "claim-window-opens", readyBy);
   }
   // The lead is required only when XMR may still be sent. A marked claim, an exact unmarked one and an expired sale
-  // must answer without it.
-  const saleLeadSec = int(request.saleLeadSec, "saleLeadSec");
+  // must answer without it; a lead that is missing where a send is still possible is an unknown answer, never a
+  // request to send.
+  const saleLeadSec = request.saleLeadSec === undefined || request.saleLeadSec === null || request.saleLeadSec === ""
+    ? null : int(request.saleLeadSec, "saleLeadSec");
+  if (saleLeadSec === null) return answer("unknown", "sale-lead-unknown");
   const sendClosesAt = readyBy - saleLeadSec;
   if (blockTimeSec < sendClosesAt && closingNow < sendClosesAt) return answer("sendXmr", "send-window", sendClosesAt);
   // The ring is closed, but the claim may still open at readyBy if the exact amount is proven by then.

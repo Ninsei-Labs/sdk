@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { firmRequest, firmDeadlines, firmWindowFor } from "../src/firmRequest.mjs";
 import { MAX_FEE_BPS, feeWeiFor, principalForTotal, salePayoutBeforeClaim, salePayoutAfterClaim } from "../engine/evm/fees.js";
-import { claimMaxFeePerGasWei } from "../engine/evm/claimGas.js";
+import { claimMaxFeePerGasWei, claimRequiredWei } from "../engine/evm/claimGas.js";
 import { GAS_CREATE_ORDER_AND_FUND } from "../engine/evm/funding.js";
 import { fundingGasReserveWei, orderGasReserveWei } from "../engine/evm/gasReserve.js";
 import { balances } from "../src/legs/evm.mjs";
@@ -243,6 +243,12 @@ const OTHER = "0x" + "22".repeat(20);
   equal(GAS_CREATE_ORDER_AND_FUND, 700_000n, "the funding gas limit is the measured constant");
   equal(reserve, 700_000n * (2n * base + priority), "the Max reserve is the funding limit times the max fee");
   check(reserve !== orderGasReserveWei({ gasPriceWei: maxFee }), "it is not the mark/refund reserve");
+  // THE ACTION RESERVE COVERS THE CURRENT DIRECT-ACTION CEILINGS AT THE WALLET'S MAX FEE: 40,000,000 wei/gas
+  // requires 15,200,000,000,000 wei for a 125,000-gas mark and a 255,000-gas refund.
+  equal(orderGasReserveWei({ gasPriceWei: 40_000_000n }), 15_200_000_000_000n,
+    "the mark and refund reserve covers 380,000 gas at 40,000,000 wei/gas");
+  equal(claimRequiredWei({ maxFeePerGasWei: 40_000_000n }), 10_000_000_000_000n,
+    "the claim gift ceiling covers 250,000 gas at 40,000,000 wei/gas");
 }
 
 // --- 5. Balance answers have exact formats ----------------------------------------------------------------------

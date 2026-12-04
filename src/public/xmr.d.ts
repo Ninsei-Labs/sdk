@@ -134,6 +134,8 @@ export interface Halves {
    * the secret holder can compute it.
    */
   readonly halfFromSeed: (seedBytes: Uint8Array, binding: string | number | bigint, domain?: string) => bigint;
+  /** A 32-byte key derived from the seed and a public scope binding; not a scalar, not a curve half. */
+  readonly subkeyFromSeed: (seedBytes: Uint8Array, binding: string) => Uint8Array;
   /** The public halves on both curves. */
   readonly publicHalves: (half: bigint | string | number) => { readonly ed: string; readonly secp: string };
   /** The sum of two halves, privately. */
@@ -491,7 +493,8 @@ export declare function viewKeyFormForAddress(viewSecret: string, expectedViewPu
 export declare function watchedAddressVerdict(watched: {
   address: string;
   viewSecret: string | bigint;
-  spendPub: string;
+  /** Optional: the public spend key is read from the address; a supplied key is checked. */
+  spendPub?: string;
 }): { readonly ok: true; readonly viewSecret: bigint; readonly spendPub: string; readonly form: string }
   | { readonly ok: false; readonly code: string; readonly field?: string; readonly why?: string };
 

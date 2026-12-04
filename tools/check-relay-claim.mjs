@@ -3,15 +3,19 @@
 // The seller holds XMR and no ETH. The client passes the relay's own sender first, then other listed makers; the SDK
 // tries them one at a time, reads the escrow during each slot and only reports a claim when the escrow says claimed.
 // A refusal moves on at once, a txid is not success, and an exhausted list tells the seller to claim before t1.
+import { pathToFileURL } from "node:url";
 import { createRecoveryKey, takerHalvesV2 } from "../src/recovery-key.mjs";
-import { buildOwnSideFromHalves } from "../src/order.mjs";
-import { keccak256, secp256k1 } from "../src/primitives.mjs";
+import { buildOwnSideFromHalves, jointAddress } from "../src/order.mjs";
+import { primitives, keccak256, secp256k1 } from "../src/primitives.mjs";
+import { quoteDigest, signQuoteDigest } from "../src/quoteEip712Spec.mjs";
 import { createSwaps } from "../src/swaps.mjs";
 import { createNinsei } from "../src/index.mjs";
 import * as engine from "../src/engine.mjs";
 import { createStore, memoryStorage } from "../engine/core/store.js";
 import { encodeRead, encodeStatus } from "../engine/evm/escrow.js";
+import { halfCommitmentHex } from "../engine/atomic/orderHalfCommit.js";
 
+const XMR_NETWORK = "stagenet";
 const order = {
   chainId: 421614,
   factory: "0x" + "11".repeat(20),
@@ -21,6 +25,7 @@ const order = {
   readyBy: 2_000_000_000,
   t1: 2_000_003_600,
   salt: "0x" + "44".repeat(32),
+  moneroNetwork: XMR_NETWORK,
   asset: "ETH",
 };
 const mnemonic = createRecoveryKey().mnemonic;
@@ -30,30 +35,40 @@ const ownCommit = "0x" + Buffer.from(keccak256(secp256k1.Point.fromHex(own.side.
 const escrow = "0x" + "dd".repeat(20);
 const claimTip = "1000000000000000";
 const dealMaker = order.locker;
-const quoteKeyOwner = "0x" + "e4".repeat(20);
+const quoteKeyPrivate = "0x" + "11".repeat(32);
+const quoteKeyPub = secp256k1.getPublicKey(Buffer.from(quoteKeyPrivate.slice(2), "hex"), false);
+const quoteKeyOwner = "0x" + Buffer.from(keccak256(quoteKeyPub.slice(1)).slice(12)).toString("hex");
 const storedSender = "0x" + "c3".repeat(20);
 const relaySender = "0x" + "f1".repeat(20);
 const secondSender = "0x" + "f2".repeat(20);
-const quote = {
-  id: "oq_relay_claim",
-  provider: dealMaker, factory: order.factory,
-  quoteKey: quoteKeyOwner,
-  locker: dealMaker, claimer: order.claimer, chainId: order.chainId,
-  amount: order.amount, xmrAmount: "1000000000000", claimTip,
-  commitHalfLocker: "0x" + "a1".repeat(32), edPointLocker: "0x" + "a2".repeat(32), edViewPointLocker: "0x" + "a3".repeat(32),
+// THE MAKER'S DLEQ PROOF IS PART OF A VALID OFFER. The quote alone binds the point; the proof binds the half.
+const makerSide = buildOwnSideFromHalves(order, { spendHalf: "0x3039", viewHalf: "0x10932" });
+const nodeHalf = { commitHalf: halfCommitmentHex(12_345n, secp256k1, keccak256),
+  edPoint: makerSide.spendPoint, proof: makerSide.side.proof };
+const edViewPointLocker = makerSide.viewPoint;
+const joint = jointAddress({ ownSpendHalf: derived.spendHalf, ownViewHalf: derived.viewHalf,
+  otherSpendPoint: nodeHalf.edPoint, otherViewPoint: edViewPointLocker, network: XMR_NETWORK });
+const jointText = joint && joint.address ? joint.address : joint;
+const baseQuote = {
+  id: "oq_relay_claim", provider: dealMaker, quoteKey: quoteKeyOwner, registry: "0x" + "aa".repeat(20),
+  cashier: "0x" + "bb".repeat(20), locker: dealMaker, claimer: order.claimer, factory: order.factory,
+  chainId: order.chainId, amount: order.amount, readyBy: order.readyBy, t1: order.t1, salt: order.salt,
+  feeBps: 0, fee: "0", feeRecipient: "0x" + "cc".repeat(20), validUntil: order.readyBy + 600,
+  nonce: "1", xmrAmount: "1000000000000", claimTip,
+  commitHalfLocker: nodeHalf.commitHalf, edPointLocker: nodeHalf.edPoint, edViewPointLocker,
   edPointClaimer: own.spendPoint, commitHalfClaimer: ownCommit,
 };
+const signQuote = (changes = {}) => {
+  const unsigned = { ...baseQuote, ...changes };
+  delete unsigned.signature;
+  return { ...unsigned, signature: signQuoteDigest({ crypto: { keccak256, secp256k1 },
+    digest: quoteDigest({ crypto: { keccak256, secp256k1 }, quote: unsigned }), privateKey: quoteKeyPrivate }) };
+};
+const quote = signQuote();
 const offer = {
-  order,
-  quote,
-  orderQuote: { ...quote, signature: "0x" + "55".repeat(65) },
-  nodeHalf: { commitHalf: "0x" + "77".repeat(32), edPoint: "0x" + "88".repeat(32) },
-  edViewPointClaimer: own.viewPoint,
-  edViewPointLocker: "0x" + "99".repeat(32),
-  jointAddress: "52TsoaDECj3P6WFzmChWEq6WMLf9gYp831b76bRNzFN4EMDgNXuxDQXY8hRcmncmMMF3o5bYqFeTEbzPQ3joqdABAeGwY3z",
-  escrow,
-  context: "relay-claim",
-  recovery: { kind: "salt-v2", salt: order.salt },
+  order, quote, orderQuote: quote, nodeHalf,
+  edViewPointClaimer: own.viewPoint, edViewPointLocker, jointAddress: jointText, escrow,
+  context: "relay-claim", recovery: { kind: "salt-v2", salt: order.salt },
   viewHalfClaimer: derived.makerViewHalf,
   relayUrl: "https://relay.example/",
   readyWindow: { side: "bid", readyMinSeconds: 2400, readyMaxSeconds: 3000 },
@@ -121,9 +136,9 @@ const seed = async (overrides = {}) => {
     ...offer,
     ...overrides,
     escrow: escrowAddress,
-    quote: { ...quote, ...(overrides.quote || {}), id: "oq_relay_claim_" + sequence },
-    orderQuote: { ...quote, id: "oq_relay_claim_" + sequence, signature: "0x" + "55".repeat(65) },
-    jointAddress: offer.jointAddress.slice(0, -2) + String(sequence % 10) + String(sequence % 10),
+    quote: signQuote({ ...(overrides.quote || {}), id: "oq_relay_claim_" + sequence }),
+    orderQuote: signQuote({ ...(overrides.quote || {}), id: "oq_relay_claim_" + sequence }),
+    jointAddress: offer.jointAddress,
   };
   if (overrides.withoutRelay) { delete made.withoutRelay; delete made.relayUrl; }
   if (overrides.offerClaimSender) made.claimSender = overrides.offerClaimSender;
@@ -201,8 +216,8 @@ export const relayClaimCheck = async () => {
     let again = null;
     try {
       again = await swaps.startSell({ offer: { ...offer,
-        escrow: offered.escrow, quote: { ...quote, id: "oq_offer_only_again" },
-        orderQuote: { ...quote, id: "oq_offer_only_again", signature: "0x" + "55".repeat(65) },
+        escrow: offered.escrow, quote: signQuote({ id: "oq_offer_only_again" }),
+        orderQuote: signQuote({ id: "oq_offer_only_again" }),
         jointAddress: offered.address }, recoveryKey: mnemonic, onRecoveryKey: accept });
     } finally { readyMark = priorReady; }
     check(again && again.resumed === true
@@ -211,19 +226,19 @@ export const relayClaimCheck = async () => {
   }
   // THE OWN-WALLET PATH IS THE ORACLE FOR THE RELAY: at the same state and clock it must sign exactly when the
   // relay path is allowed to publish the half.
-  const selfClaimSigns = async (atSec) => {
+  const selfClaimSigns = async (atSec, arrival = null) => {
     const signatures = [];
     const wallet = {
       chainId: async () => order.chainId,
       address: async () => order.claimer,
       driver: () => ({ request: async ({ method }) => {
-        if (method === "eth_getBlockByNumber") return { timestamp: atSec };
+        if (method === "eth_getBlockByNumber") return { number: "0x1", timestamp: "0x" + Math.floor(atSec).toString(16), hash: "0x" + "12".repeat(32) };
         throw new Error("unexpected provider method " + method);
       } }),
       send: async (tx) => { signatures.push(tx); return "0x" + "ee".repeat(32); },
       receipt: async () => ({ status: "0x1" }),
     };
-    try { await swaps.sellClaim({ id: record.id }, wallet); return signatures.length === 1; }
+    try { await swaps.sellClaim({ id: record.id, arrival }, wallet); return signatures.length === 1; }
     catch { return false; }
   };
 
@@ -674,7 +689,7 @@ export const relayClaimCheck = async () => {
     resetAttempts();
     const signatures = [];
     const clock = { request: async ({ method }) => {
-      if (method === "eth_getBlockByNumber") return { timestamp: order.readyBy - 100 };
+      if (method === "eth_getBlockByNumber") return { number: "0x1", timestamp: "0x" + Math.floor(order.readyBy - 100).toString(16), hash: "0x" + "11".repeat(32) };
       throw new Error("unexpected provider method " + method);
     } };
     const wallet = {
@@ -730,14 +745,26 @@ export const relayClaimCheck = async () => {
     readyBySec = order.readyBy;
     statusUnreadable = false;
     clockMs = (order.readyBy + 10) * 1000;
-    const selfSigned = await selfClaimSigns(order.readyBy + 10);
+    // WITHOUT THE EXACT PROOF THE CLOCK ALONE DOES NOT OPEN THE CLAIM.
+    let noProofCalls = 0;
+    const noProof = await swaps.claimViaRelay({ id: record.id, claimSenders: [relaySender],
+      fetchImpl: async () => { noProofCalls += 1; chainStatus.claimed = true; return answer(relaySender, "0x" + "f0".repeat(32)); } });
+    check(noProof && noProof.state === "claim-window" && noProof.reason === "arrival-unknown" && noProofCalls === 0,
+      "an unmarked claim after readyBy without the exact proof did not stop: " + JSON.stringify({ noProof, noProofCalls }));
+    check(await selfClaimSigns(order.readyBy + 10) === false,
+      "sellClaim signed an unmarked claim without the exact proof");
+
+    // WITH THE EXACT PROOF THE LEGAL NO-MARK BRANCH IS OPEN ON BOTH PATHS.
+    const arrival = { state: "arrived", amountRule: "exact", amountComparison: "exact", amountAtomic: "1",
+      txid: "ab".repeat(32), outputs: [{}] };
+    const selfSigned = await selfClaimSigns(order.readyBy + 10, arrival);
     let calls = 0;
-    const open = await swaps.claimViaRelay({ id: record.id, claimSenders: [relaySender],
+    const open = await swaps.claimViaRelay({ id: record.id, claimSenders: [relaySender], arrival,
       fetchImpl: async () => { calls += 1; chainStatus.claimed = true; return answer(relaySender, "0x" + "f1".repeat(32)); } });
     check(open && open.state === "claimed" && calls === 1,
-      "a claim after readyBy without the mark was refused: " + JSON.stringify({ open, calls }));
+      "a claim with the exact proof was refused: " + JSON.stringify({ open, calls }));
     check(selfSigned === true && calls > 0,
-      "the relay posted where sellClaim would sign");
+      "the relay posted where sellClaim would sign with the exact proof");
 
     // A FAILED ESCROW READ BEFORE ANY SEND IS A PRE-SEND REFUSAL, NOT "THE CLAIM MAY HAVE LANDED".
     resetChain();
@@ -875,6 +902,24 @@ export const relayClaimCheck = async () => {
       "a device clock behind the chain posted the half: " + JSON.stringify({ result, calls }));
     check(result && result.secondsLeft === 0,
       "the closing window did not carry the chain-derived time left: " + JSON.stringify(result));
+  }
+
+  // (9a2) A STALE ESCROW CUT CLOSES A MARKED CLAIM. Block 8,000 with a device clock at 8,601 is older than the
+  // 600 s bound, even though the device time is still before t1 = 9,000.
+  {
+    resetChain();
+    resetAttempts();
+    readyMark = 1;
+    t1Sec = 9_000;
+    readyBySec = 8_500;
+    statusUnreadable = false;
+    clockMs = 8_601 * 1000;
+    chainTimestamp = 8_000;
+    let calls = 0;
+    const result = await swaps.claimViaRelay({ id: record.id, claimSenders: [relaySender],
+      fetchImpl: async () => { calls += 1; chainStatus.claimed = true; return answer(relaySender, "0x" + "f3".repeat(32)); } });
+    check(result && result.state === "claim-window" && result.reason === "escrow-stale" && calls === 0,
+      "a stale marked escrow did not stop the relay claim: " + JSON.stringify({ result, calls }));
   }
 
   // (9b) WITHOUT A CHAIN CLOCK AND WITHOUT AN EXPLICIT TEST SEAM, THE SEND IS REFUSED. It must not fall back to
@@ -1322,3 +1367,8 @@ export const relayClaimCheck = async () => {
   notes.push("the relay origin and the instance fetch rules are unchanged; sellClaim remains the own-wallet path");
   return { note: "the ordered relay claim reads the escrow and names the sender that landed it", problems, notes };
 };
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  console.error("Run this check through node tools/check.mjs --only=" + (import.meta.url.includes("action-state") ? "action-state" : "relay-claim") + "; standalone execution is a no-op.");
+  process.exit(2);
+}

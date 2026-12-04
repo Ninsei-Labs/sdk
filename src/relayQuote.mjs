@@ -1,20 +1,17 @@
 // THE SIGNED ANSWER A RELAY RETURNS.
 //
-// The relay's outer `quote` frame is signed by the maker's quote key in the relay domain. Its `payload` is a
-// JSON string with the factory, the signed `OrderQuote`, the node half and both view points. This module checks
-// both signatures and binds the answer to the request terms before the caller can fund anything.
+// The relay's outer `quote` frame is signed by the maker's quote key in the selected relay key's domain. Its
+// `payload` is a JSON string with the factory, the signed `OrderQuote`, the node half and both view points. This
+// module checks both signatures and binds the answer to the request terms before the caller can fund anything.
 import { SdkError } from "./errors.mjs";
 import { keccak256, secp256k1 } from "./primitives.mjs";
 import { recoverOrderQuoteKey } from "./quoteEip712.mjs";
 import { xmrAmountVerdict } from "./xmrAmountPolicy.mjs";
+import { requireRelayKey, relayDomainSeparator } from "./relayDomain.mjs";
 import * as engine from "./engine.mjs";
 
 export const RELAY_QUOTE_TYPE =
   "Quote(string relayId,address provider,bytes32 session,bytes32 requestId,uint64 counter,bytes32 requestHash,string payload,uint64 time)";
-
-const DOMAIN_TYPE = "EIP712Domain(string name,string version)";
-const DOMAIN_NAME = "Ninsei Relay";
-const DOMAIN_VERSION = "1";
 
 const wireText = (value, field) => {
   if (typeof value === "string") return value;
@@ -74,16 +71,12 @@ export function relayQuoteStructHash(answer) {
   ));
 }
 
-export function relayQuoteDomainSeparator() {
-  return keccak256(concat(
-    keccak256(utf8(DOMAIN_TYPE)),
-    keccak256(utf8(DOMAIN_NAME)),
-    keccak256(utf8(DOMAIN_VERSION)),
-  ));
+export function relayQuoteDomainSeparator(relayKey) {
+  return relayDomainSeparator({ keccak256 }, relayKey);
 }
 
-export function relayQuoteDigest(answer) {
-  return keccak256(concat(Uint8Array.from([0x19, 0x01]), relayQuoteDomainSeparator(), relayQuoteStructHash(answer)));
+export function relayQuoteDigest(answer, relayKey) {
+  return keccak256(concat(Uint8Array.from([0x19, 0x01]), relayQuoteDomainSeparator(relayKey), relayQuoteStructHash(answer)));
 }
 
 export const RELAY_REQUEST_TYPE =
@@ -105,8 +98,8 @@ export function relayRequestStructHash(request) {
   ));
 }
 
-export function relayRequestDigest(request) {
-  return keccak256(concat(Uint8Array.from([0x19, 0x01]), relayQuoteDomainSeparator(), relayRequestStructHash(request)));
+export function relayRequestDigest(request, relayKey) {
+  return keccak256(concat(Uint8Array.from([0x19, 0x01]), relayQuoteDomainSeparator(relayKey), relayRequestStructHash(request)));
 }
 
 /**
@@ -123,9 +116,9 @@ export function verifyRelayForwarded({ forwarded, relayKey, payload, provider, r
       wireNumber(forwarded.version, "forwarded.version") !== 1) {
     throw new SdkError("quote-refused", { step: "answer", why: "forwarded" });
   }
-  if (!/^0x[0-9a-fA-F]{40}$/.test(String(relayKey || ""))) {
-    throw new SdkError("quote-refused", { step: "relay-info", why: "key" });
-  }
+  let key = null;
+  try { key = requireRelayKey(relayKey); }
+  catch { throw new SdkError("quote-refused", { step: "relay-info", why: "key" }); }
   if (wireText(forwarded.payload === undefined || forwarded.payload === null ? "" : forwarded.payload,
     "forwarded.payload") !== payload) {
     throw new SdkError("quote-refused", { step: "answer", why: "forwarded-payload" });
@@ -133,12 +126,12 @@ export function verifyRelayForwarded({ forwarded, relayKey, payload, provider, r
   if (!same(forwarded.provider, provider)) {
     throw new SdkError("quote-refused", { step: "answer", why: "forwarded-provider" });
   }
-  const recovered = recoverAddress(relayRequestDigest(forwarded), forwarded.signature);
-  if (recovered === null || recovered !== String(relayKey).toLowerCase()) {
+  const recovered = recoverAddress(relayRequestDigest(forwarded, key), forwarded.signature);
+  if (recovered === null || recovered !== key) {
     throw new SdkError("quote-refused", { step: "answer", why: "forwarded-signature" });
   }
   if (requestHash !== null && requestHash !== undefined) {
-    const digest = hex(relayRequestDigest(forwarded));
+    const digest = hex(relayRequestDigest(forwarded, key));
     if (!same(digest, requestHash)) {
       throw new SdkError("quote-refused", { step: "answer", why: "forwarded-hash" });
     }
@@ -174,11 +167,11 @@ function recoverAddress(digest, signature) {
 }
 
 // The outer frame: signed by the quote key in the relay domain.
-export function verifyRelayQuoteFrame(answer, quoteKey) {
+export function verifyRelayQuoteFrame(answer, quoteKey, relayKey) {
   if (!answer || typeof answer !== "object" || answer.type !== "quote" || wireNumber(answer.version, "answer.version") !== 1) {
     throw new SdkError("quote-refused", { step: "answer", why: "frame" });
   }
-  const recovered = recoverAddress(relayQuoteDigest(answer), answer.signature);
+  const recovered = recoverAddress(relayQuoteDigest(answer, relayKey), answer.signature);
   if (recovered === null || recovered !== String(quoteKey || "").toLowerCase()) {
     throw new SdkError("quote-refused", { step: "answer", why: "signature" });
   }
@@ -240,9 +233,9 @@ function checkOrderQuote(quote, terms, nowSec) {
  * Verify an answer against the request terms and the verified features. `request` is the result of
  * `buildFirmRequest`: it carries the normalised terms and both view points.
  */
-export function verifyFirmAnswer({ answer, features, request, now = null } = {}) {
+export function verifyFirmAnswer({ answer, features, request, now = null, relayKey } = {}) {
   if (!request || !request.terms) throw new SdkError("bad-input", { field: "request" });
-  verifyRelayQuoteFrame(answer, features && features.quoteKey);
+  verifyRelayQuoteFrame(answer, features && features.quoteKey, relayKey);
   if (!answer.relayId || !same(answer.relayId, features && features.relayId)) {
     throw new SdkError("quote-refused", { step: "answer", why: "relay" });
   }

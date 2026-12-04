@@ -145,6 +145,29 @@ before signing and then pass the expected sender to the wallet adapter. The adap
 `eth_chainId` again immediately before `eth_sendTransaction`; a changed account or chain is a refusal and the
 transaction is not sent.
 
+Before any of those calls signs, it asks `actionDecision` with the same escrow cut, arrival verdict and clocks. A
+`markReady` without an arrival is refused as unknown; an early `refund` outside the decision's warning window is
+`too-early`; `refundIfXmrMissing` returns `escrow-unknown` and signs nothing when it has no order-read cut. The pure
+rule, not a private margin in the action, owns those answers.
+
+The signing paths name their refusal in `params.step` and `params.why`:
+
+| Step | `why` | Meaning |
+| --- | --- | --- |
+| `refund` | `too-early` | The early refund is not open yet, or its 180 s margin has closed; a late refund opens only at `t1`. |
+| `refund` | `ready-marked` | The maker marked the order ready, so the early refund is gone and the claim window owns it. |
+| `refund` | `confirmations` | The payment was seen but is still confirming; a refund would cut a swap that is going fine. |
+| `claim` | `not-ready` | Before `readyBy` an unmarked sale has no claim. |
+| `claim` | `window-closed` | The claim's 60 s margin or `t1` has closed. |
+| `claim` | `arrival-unknown`, `confirmations`, `claim-not-proven` | The unmarked claim lacks the exact completed proof. |
+| `mark-ready` | `arrival-unread` | No arrival, an unfinished read or a confirming payment: never a ready mark. |
+| `mark-ready` | `arrival-short`, `arrival-locked` | The arrival is known and is not a full payment. |
+| `mark-ready` | `already-ready`, `ready-window-closed` | The mark is already set, or its 60 s margin before `readyBy` has passed. |
+| `mark-ready` | `late-refund` | The order reached the late-refund boundary; no ready mark is left to sign. |
+
+A stale escrow is `escrow-stale` on every step; a closed or unfunded order keeps `closed`/`not-funded`, and a clock
+that cannot be read is `clock-unreadable`.
+
 A claim reveals the claimer's half. `actions.claim` and `swaps.sellClaim` send a claim only from the claimer's own
 wallet. A seller with no wallet uses `swaps.claimViaRelay`; it returns `claimed` only when the escrow itself reads
 claimed, refuses a foreign relay origin and reports an exhausted sender list as `claim-yourself` with the time left
@@ -196,9 +219,25 @@ Before slice-only verification is enabled, `swaps.verifyArrivalShadow` runs that
 ```js
 const shadow = await sdk.swaps.verifyArrivalShadow({
   ...arrivalRequest,
-  witnessNodes: [{ url: "https://witness.example", operator: "partner", protocol: "witness-v1" }],
+  witnessNodes: [{ url: "https://witness.example", operator: "partner", protocol: "witness-v1",
+    operatorKey: "<64 hex Ed25519 public key>" }],
 });
 ```
+
+`operatorKey` is the pin. When it is present, every slice must carry a checkpoint signed by exactly that key; the SDK
+recomputes the Merkle root of `(height, block hash)`, checks the signed network, slice, range, completion and tip, and
+refuses an unsigned slice, a different key, a changed root or a forged signature by name. Two pinned operators must
+also agree on the root of a shared fixed slice before `shadow.witness.quorum.ok` is true. The key is published in
+`/info`; do not trust the key carried in the answer as a substitute for the pin.
+
+A mixed pair (one pinned operator and one unpinned operator) is **not** a signed quorum, even when their observations
+agree: the unpinned slice has no verified root and cannot supply the second root opinion. Pin both operators before
+expecting the signed quorum to be `ok`. With no pins at all the legacy observation quorum is unchanged.
+
+`verifyRecovery` applies the same rule in the production path: when any witness carries an `operatorKey`, two distinct
+pinned operators must agree on the root of a shared fixed slice before `state` is `ready`, absence is returned, or the
+window totals and balance become known. One pinned operator, a mixed pair, a duplicate operator or different roots is
+`one-node`; the checkpoint evidence is reported as `recovery.checkpoints`.
 
 The slice request is `{ version: 1, network, grid: 20, slice }`. It contains no start height, payout block, txid or
 order id; a URL without `protocol: "witness-v1"` is refused rather than guessed. A slice below the tip has 20 blocks;

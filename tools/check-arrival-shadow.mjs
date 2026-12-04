@@ -7,7 +7,9 @@
 //   * a different block hash is reported, not accepted;
 //   * a standard URL without `protocol: "witness-v1"` is refused by name.
 import { ed25519, keccak256 } from "../src/primitives.mjs";
+import { createPublicKey, generateKeyPairSync, sign } from "node:crypto";
 import { verifyArrivalShadow } from "../src/xmr-arrival.mjs";
+import { witnessCheckpointMessage, witnessSliceRoot } from "../src/witness-slice.mjs";
 import {
   amountMaskCommitment, bytesToHex, derivedOutputKey, hashToScalar, hexToBytes,
   keyDerivation, scalarToBytesLE, varint,
@@ -78,6 +80,17 @@ const tx = fixture();
 const requests = [];
 
 const blockHashAt = (height) => (height === 105 ? BLOCK_HASH : String(height).padStart(64, "0"));
+const signedPairs = [generateKeyPairSync("ed25519"), generateKeyPairSync("ed25519")];
+const publicHex = (pair) => Buffer.from(createPublicKey(pair.privateKey).export({ type: "spki", format: "der" }).subarray(-32)).toString("hex");
+const signedPubs = signedPairs.map(publicHex);
+function signedCheckpoint(slice, pair) {
+  const root = witnessSliceRoot(slice.blocks);
+  return { ...slice, checkpoint: {
+    version: 1, network: slice.network, grid: slice.grid, slice: slice.slice, root,
+    tip: slice.tip, operatorKey: publicHex(pair),
+    signature: sign(null, Buffer.from(witnessCheckpointMessage(slice), "utf8"), pair.privateKey).toString("hex"),
+  } };
+}
 function blockFor(height, tie = false) {
   const hash = blockHashAt(height);
   return { block_header: { hash, prev_hash: blockHashAt(height - 1) }, tx_hashes: height === 105 ? (tie ? [TXID, TXID_TIE] : [TXID]) : [] };
@@ -95,7 +108,8 @@ const perWitness = (values, index, fallback) => Array.isArray(values) && index >
 function fetchBoth({ tie = false, witnessHash = BLOCK_HASH, witnessHashes = null, witnessTop = 119, witnessTops = null,
   witnessTxids = null, witnessInfoTop = null, exactInfoHeight = 120,
   exactStaleHeight = null, witnessPartialAt = null, witnessPartialTo = null, witnessPartialTos = null,
-  witnessBroken = null, witnessFailAt = null, network = "stagenet" } = {}) {
+  witnessBroken = null, witnessFailAt = null, network = "stagenet", signed = false,
+  witnessTamperedHeight = null, witnessTamperedHashes = null } = {}) {
   return async (url, init) => {
     const body = JSON.parse(String(init.body || "{}"));
     const witnessAt = isWitness(url) ? witnessIndex(url) : -1;
@@ -113,17 +127,22 @@ function fetchBoth({ tie = false, witnessHash = BLOCK_HASH, witnessHashes = null
       const to = Math.min(sliceEnd, limit);
       const blocks = Array.from({ length: to - from + 1 }, (_, i) => {
         const height = from + i;
+        const normalHash = height === 105 ? perWitness(witnessHashes, witnessAt, witnessHash) : String(height).padStart(64, "0");
+        const hash = witnessTamperedHeight !== null && height === Number(witnessTamperedHeight)
+          ? perWitness(witnessTamperedHashes, witnessAt, normalHash) : normalHash;
         return {
           height,
-          hash: height === 105 ? perWitness(witnessHashes, witnessAt, witnessHash) : String(height).padStart(64, "0"),
+          hash,
           txids: height === 105 && perWitness(witnessTxids, witnessAt, TXID) ? (tie ? [TXID, TXID_TIE] : [TXID]) : [],
         };
       });
       const complete = to === sliceEnd;
       const tip = complete ? null : { height: witnessBroken === "wrong-tip" ? to - 1 : to, hash: blocks[blocks.length - 1].hash };
-      return { ok: true, json: async () => ({ version: 1, network, grid: 20, slice: body.slice,
+      const answer = { version: 1, network, grid: 20, slice: body.slice,
         from, to, complete: witnessBroken === "claims-complete" ? true : complete, blocks,
-        tip: witnessBroken === "claims-complete" ? null : tip }) };
+        tip: witnessBroken === "claims-complete" ? null : tip };
+      const pair = signed && witnessAt >= 0 && witnessAt < signedPairs.length ? signedPairs[witnessAt] : null;
+      return { ok: true, json: async () => (pair ? signedCheckpoint(answer, pair) : answer) };
     }
     if (body.method === "get_info") {
       const stale = isHost(url, "b.example") && exactStaleHeight !== null;
@@ -169,18 +188,19 @@ function fetchEmpty() {
 }
 
 async function shadow({ fromHeight = 100, exactThird = false, expectedAtomic = AMOUNT,
-  witnessOperators = ["W"], network = "stagenet", ...overrides } = {}) {
+  witnessOperators = ["W"], network = "stagenet", signed = false, signedPins = signed, ...overrides } = {}) {
   const nodes = [{ url: "https://a.example", operator: "A" }, { url: "https://b.example", operator: "B" }];
   if (exactThird) nodes.push({ url: "https://c.example", operator: "C" });
   const witnessNodes = witnessOperators.map((operator, index) => ({
     url: index === 0 ? "https://witness.example" : `https://witness${index + 1}.example`,
     operator, protocol: "witness-v1",
+    ...((Array.isArray(signedPins) ? signedPins[index] : signedPins) ? { operatorKey: signedPubs[index] || signedPubs[0] } : {}),
   }));
   return verifyArrivalShadow({
     nodes,
     witnessNodes,
     address, viewSecret: VIEW, spendPub, expectedAtomic, minConfirmations: 1, network,
-    fromHeight, fetch: fetchBoth({ ...overrides, network }),
+    fromHeight, fetch: fetchBoth({ ...overrides, network, signed }),
   });
 }
 
@@ -487,6 +507,108 @@ console.log("=== 18) EQUAL CANDIDATES PICK THE SAME TXID IN BOTH WALKS ===");
   } else {
     bad("tie break: " + JSON.stringify({ exact: result.exact, agrees: result.agrees, problems: result.problems,
       checked: result.witness && result.witness.checked }));
+  }
+}
+
+console.log("=== 19) TWO SIGNED OPERATORS MUST AGREE ON THE SLICE ROOT ===");
+{
+  const result = await shadow({ witnessOperators: ["W", "X"], signed: true });
+  const checkpoints = result.witness && result.witness.checkpoints;
+  if (result.witness.quorum && result.witness.quorum.ok === true && checkpoints
+    && checkpoints.operators.length === 2 && checkpoints.commonRoots > 0 && checkpoints.rootsAgree === true) {
+    ok("two pinned operators with the same root form a quorum");
+  } else {
+    bad("signed quorum: " + JSON.stringify({ quorum: result.witness.quorum, checkpoints,
+      disagreements: result.witness.disagreements }));
+  }
+}
+
+console.log("=== 20) A CHANGED ROOT IS A DISAGREEMENT, NOT A SECOND OPINION ===");
+{
+  const result = await shadow({ witnessOperators: ["W", "X"], signed: true,
+    witnessHashes: ["c".repeat(64), BLOCK_HASH] });
+  const rootDisagreement = (result.witness.disagreements || []).some((item) => item.field === "sliceRoot");
+  if (rootDisagreement && result.witness.quorum && result.witness.quorum.ok === false
+    && result.witness.checkpoints && result.witness.checkpoints.rootsAgree === false) {
+    ok("two signed roots that differ are a named disagreement and refuse the quorum");
+  } else {
+    bad("root disagreement: " + JSON.stringify({ quorum: result.witness.quorum,
+      checkpoints: result.witness.checkpoints, disagreements: result.witness.disagreements }));
+  }
+}
+
+console.log("=== 21) AN UNSIGNED SLICE IS NOT ACCEPTED BY A PINNED NODE ===");
+{
+  const result = await shadow({ witnessOperators: ["W", "X"], signed: false, signedPins: true });
+  const refused = (result.witness.failed || []).some((item) => String(item.why || "").includes("witness-checkpoint"));
+  if (refused) ok("a node with a pinned key refuses an unsigned slice");
+  else bad("unsigned pinned slice: " + JSON.stringify({ failed: result.witness.failed }));
+}
+
+console.log("=== 22) A MIXED SIGNED/UNSIGNED PAIR IS NOT A SIGNED QUORUM ===");
+{
+  const result = await shadow({ witnessOperators: ["W", "X"], signed: true, signedPins: [true, false] });
+  const checkpoints = result.witness.checkpoints;
+  if (result.witness.quorum && result.witness.quorum.ok === false && checkpoints
+    && checkpoints.operators.length === 1 && checkpoints.commonRoots === 0) {
+    ok("one pinned and one unpinned operator does not become a signed quorum");
+  } else {
+    bad("mixed signed quorum: " + JSON.stringify({ quorum: result.witness.quorum, checkpoints }));
+  }
+}
+
+console.log("=== 23) A ROOT-ONLY DISAGREEMENT IS NOT A BLOCK DISAGREEMENT ===");
+{
+  const normal106 = String(106).padStart(64, "0");
+  const result = await shadow({ witnessOperators: ["W", "X"], signed: true,
+    witnessTamperedHeight: 106, witnessTamperedHashes: ["c".repeat(64), normal106] });
+  const fields = (result.witness.disagreements || []).map((item) => item.field);
+  if (fields.includes("sliceRoot") && !fields.includes("blockHash")
+    && result.witness.checkpoints && result.witness.checkpoints.rootsAgree === false
+    && result.witness.quorum && result.witness.quorum.ok === false) {
+    ok("a root that differs outside the payment block is named without a false blockHash refusal");
+  } else {
+    bad("root-only disagreement: " + JSON.stringify({ fields, checkpoints: result.witness.checkpoints,
+      quorum: result.witness.quorum, disagreements: result.witness.disagreements }));
+  }
+}
+
+console.log("=== 24) ONE PINNED OPERATOR IS ONE-NODE, NOT READY ===");
+{
+  const result = await shadow({ witnessOperators: ["W"], signed: true });
+  const checkpoints = result.witness.checkpoints;
+  if (result.witness.quorum && result.witness.quorum.ok === false && checkpoints
+    && checkpoints.operators.length === 1 && checkpoints.commonRoots === 0) {
+    ok("a single pinned operator does not become a signed quorum");
+  } else {
+    bad("single signed operator: " + JSON.stringify({ quorum: result.witness.quorum, checkpoints }));
+  }
+}
+
+console.log("=== 25) TWO INSTANCES OF ONE PINNED OPERATOR ARE STILL ONE OPINION ===");
+{
+  const result = await shadow({ witnessOperators: ["W", "W"], signed: true });
+  const checkpoints = result.witness.checkpoints;
+  if (result.witness.quorum && result.witness.quorum.ok === false && checkpoints
+    && checkpoints.operators.length === 1 && checkpoints.commonRoots === 0) {
+    ok("a duplicate pinned operator counts once and cannot form a quorum");
+  } else {
+    bad("duplicate signed operator: " + JSON.stringify({ quorum: result.witness.quorum, checkpoints }));
+  }
+}
+
+console.log("=== 26) ONE OPERATOR'S TWO INSTANCES MAY NOT DISAGREE ON THE ROOT ===");
+{
+  const normal106 = String(106).padStart(64, "0");
+  const result = await shadow({ witnessOperators: ["W", "W"], signed: true,
+    witnessTamperedHeight: 106, witnessTamperedHashes: ["c".repeat(64), normal106] });
+  const sameOperatorRoot = (result.witness.disagreements || []).some((item) =>
+    item.field === "sliceRoot" && item.against === "same-operator");
+  if (sameOperatorRoot && result.witness.quorum && result.witness.quorum.ok === false) {
+    ok("two instances of one operator with different roots are a named disagreement");
+  } else {
+    bad("same-operator root disagreement: " + JSON.stringify({ disagreements: result.witness.disagreements,
+      quorum: result.witness.quorum }));
   }
 }
 

@@ -743,7 +743,8 @@ export interface SwapsApi {
    * order expectations; it sends nothing. The same offer retried yields the same record (`resumed: true`).
    */
   startSell(request: SellStartRequest): Promise<SellStart>;
-  /** CLAIM THE ETH on a sell from the record: the half and the expectations are the ones stored by `startSell`. */
+  /** CLAIM THE ETH on a sell from the record: the half and the expectations are the ones stored by `startSell`.
+   * An unmarked claim after `readyBy` also needs the exact arrival verdict; otherwise no transaction is signed. */
   sellClaim(request: SellClaimRequest, wallet: WalletAdapter): Promise<unknown>;
   /**
    * CLAIM THE ETH ON A SELL WITHOUT A WALLET. The seller holds XMR and no ETH, so the signed `claimTip` pays the
@@ -800,7 +801,7 @@ export interface SwapsApi {
    * THE RECOVERY READ. Returns every transfer to the address from `fromHeight` with its verified outputs,
    * confirmations, unlock state and the operators that agreed on the observation. There is no expected amount:
    * a short, overpaid or split payment is data, not a refusal. A transfer still in a node's pool is returned
-   * with `pool: true` and `confirmed: false`. `agreed` is false when fewer than two operators saw the same
+   * with `pool: true` and `confirmed: false`. `agreed` is false when fewer than the required operators saw the same
    * observation; `complete` is false when a block or pool read failed.
    */
   verifyRecovery(request: XmrRecoveryRequest): Promise<XmrRecoveryVerdict>;
@@ -923,6 +924,11 @@ export interface XmrNode {
   readonly operator?: string;
   /** `witness-v1` when this URL serves `POST /v1/witness/slice`; absent for a standard daemon. */
   readonly protocol?: "witness-v1" | string;
+  /**
+   * Pinned raw Ed25519 operator key (32 bytes hex). When set, every slice must carry a checkpoint signed by exactly
+   * this key; an unsigned slice or a key mismatch is refused.
+   */
+  readonly operatorKey?: string;
 }
 
 /**
@@ -1048,7 +1054,8 @@ export interface XmrRecoveryReadRequest {
   readonly node: XmrNode | string;
   readonly address: string;
   readonly viewSecret: string | bigint;
-  readonly spendPub: string;
+  /** Optional: the public spend key is read from the address; a supplied key is checked. */
+  readonly spendPub?: string;
   readonly fromHeight: number;
   /** The first block past the order's `t1` (inclusive); omitted reads to the head. */
   readonly toHeight?: number | null;
@@ -1110,7 +1117,8 @@ export interface XmrRecoveryWitnessRequest {
   readonly node: XmrNode | string;
   readonly address: string;
   readonly viewSecret: string | bigint;
-  readonly spendPub: string;
+  /** Optional: the public spend key is read from the address; a supplied key is checked. */
+  readonly spendPub?: string;
   readonly fromHeight: number;
   /** The first block past the order's `t1` (inclusive); omitted reads to the primary top. */
   readonly toHeight?: number | null;
@@ -1142,6 +1150,8 @@ export interface XmrRecoveryWitnessVerdict extends XmrRecoveryTotals {
   /** The primary node that supplied `availableAtomic`; available is a one-node claim, not a two-operator agreement. */
   readonly availableSource?: { readonly url: string; readonly operator: string };
   readonly checkpoint: XmrRecoveryCheckpoint | null;
+  /** Verified checkpoint roots from pinned operator keys, one per fixed slice this read covered. */
+  readonly roots?: readonly { readonly slice: number; readonly root: string }[];
   readonly blocked: boolean;
   readonly failed: readonly { readonly url: string; readonly operator: string; readonly code?: string; readonly why?: string; readonly height?: number; readonly status?: number }[];
 }
@@ -1209,6 +1219,22 @@ export interface XmrRecoveryVerdict extends XmrRecoveryTotals {
   /** False when any read failed; a caller must not treat the list as exhaustive. */
   readonly complete: boolean;
   readonly completedOperators?: readonly string[];
+  /** Named point refusals. An output-key refusal does not block the range; an uncorroborated derivation refusal does. */
+  readonly pointRefusals?: readonly { readonly url: string; readonly operator: string; readonly code: string;
+    readonly why?: string | null; readonly field?: string | null; readonly height?: number | null; readonly txid?: string }[];
+  /** Pinned checkpoint roots compared across operators; absent or empty when no operator key is pinned. */
+  readonly checkpoints?: {
+    readonly operators: readonly string[];
+    readonly commonRoots: number;
+    readonly rootsAgree: boolean;
+    readonly signedQuorum: boolean;
+    readonly disagreements?: readonly {
+      readonly operators: readonly string[];
+      readonly field: "sliceRoot";
+      readonly slice: number;
+      readonly against?: "same-operator";
+    }[];
+  };
   readonly spends?: readonly XmrRecoverySpend[];
   /** Spends seen by a witness but not by the primary; the available remainder is withheld when non-empty. */
   readonly spendsDisagreements?: readonly XmrRecoverySpend[];
@@ -1243,10 +1269,22 @@ export interface XmrWitnessShadowReading {
     readonly completed: readonly string[];
     /** On mainnet the Ninsei walker is not one of the two votes; this list excludes it. */
     readonly independent: readonly string[];
+    /** Roots verified from pinned operator keys; two signed operators must share at least one fixed slice. */
+    readonly signed?: {
+      readonly operators: readonly string[];
+      readonly commonRoots: number;
+      readonly rootsAgree: boolean;
+    };
     readonly ok: boolean;
   };
   readonly checked: readonly Record<string, unknown>[];
   readonly failed: readonly Record<string, unknown>[];
+  /** Pinned checkpoint roots compared across operators. */
+  readonly checkpoints?: {
+    readonly operators: readonly string[];
+    readonly commonRoots: number;
+    readonly rootsAgree: boolean;
+  };
   /** One opinion per operator: seen/txid/height/blockHash/amount/locked. */
   readonly observations: readonly Record<string, unknown>[];
   /** Same-operator and cross-operator contradictions, plus contradictions against the exact reading. */
@@ -1275,20 +1313,28 @@ export interface XmrArrivalVerdict {
   readonly txid: string | null;
   /** A block height; null when the matching transfer is still in a node's pool. */
   readonly height?: number | null;
-  readonly blockHash?: string;
-  readonly amountAtomic?: string;
-  /** The displayed amount against the signed amount: exact, short or over. */
-  readonly amountComparison?: "exact" | "short" | "over";
-  readonly shortfallAtomic?: string;
-  readonly overageAtomic?: string;
+  readonly blockHash?: string | null;
+  readonly amountAtomic?: string | null;
+  /** Confirmed, unlocked, agreed atomic amount used for the exact rule; null when the read is unknown. */
+  readonly countedAtomic?: string | null;
+  /** Every transfer the read found, including confirming, pool, locked and one-operator transfers; null when an
+   * unverified amount makes the total unknown. */
+  readonly seenAtomic?: string | null;
+  /** The displayed amount against the signed amount: exact, short or over; null when the read is unknown. */
+  readonly amountComparison?: "exact" | "short" | "over" | null;
+  readonly shortfallAtomic?: string | null;
+  readonly overageAtomic?: string | null;
   /** Present on a pool match: every reported output passed its Pedersen amount check. */
   readonly amountVerified?: boolean;
-  readonly confirmations?: number;
+  readonly confirmations?: number | null;
   readonly needConfirmations?: number;
   readonly tip?: number;
   readonly operators?: readonly string[];
   readonly checked?: readonly { readonly url: string; readonly operator: string; readonly height?: number; readonly synchronized?: boolean; readonly state?: string }[];
   readonly failed?: readonly { readonly url: string; readonly operator: string; readonly code?: string; readonly why?: string; readonly status?: number }[];
+  /** Named point refusals. An output-key refusal does not block the range; an uncorroborated derivation refusal does. */
+  readonly pointRefusals?: readonly { readonly url: string; readonly operator: string; readonly code: string;
+    readonly why?: string | null; readonly field?: string | null; readonly height?: number | null; readonly txid?: string }[];
   /** The node that reported the pool match. Present only for `state: "pool"`. */
   readonly poolFrom?: { readonly url: string; readonly operator: string };
   /** Whether the transaction's `unlock_time` bars the outputs at the reported tip. */
@@ -1329,6 +1375,8 @@ export interface AutoRefundRequest {
   readonly escrow?: string;
   readonly halfLocker?: string;
   readonly expect?: unknown;
+  /** The refund wallet. When it exposes `driver()`, that provider is also used to read the escrow cut if no explicit
+   * `orderRead`, `readBlock` or deps `block` is supplied. */
   readonly wallet?: unknown;
   readonly address?: string;
   readonly viewSecret?: string | bigint;
@@ -1347,7 +1395,7 @@ export interface AutoRefundRequest {
   readonly leadSec?: number;
   readonly timeoutMs?: number;
   readonly nowSec?: number;
-  /** The EVM block reader used to pin the escrow cut; without it the old time gate is kept. */
+  /** The EVM block reader used to pin the escrow cut; without it the helper returns `escrow-unknown` and signs nothing. */
   readonly readBlock?: (tag: number | string) => Promise<{ readonly number: number; readonly timestamp: number; readonly hash: string }>;
   readonly blockTag?: number | string | null;
   /** Operators that must agree before an incomplete read may be treated as a payment. */
@@ -1361,6 +1409,9 @@ export interface AutoRefundDeps {
   readonly refund?: (request: unknown, wallet: unknown) => Promise<{ hash?: string | null }>;
   readonly now?: () => number;
   readonly orderRead?: (request: { escrow: string; request: unknown }) => Promise<unknown>;
+  /** The escrow read seam. Without `orderRead`, it is used together with `block`; a caller that passes only `wallet`
+   * reads through `wallet.driver()`. */
+  readonly call?: (request: { readonly to: string; readonly data: string; readonly from?: string; readonly block?: string }) => Promise<string>;
   readonly block?: (tag: number | string) => Promise<{ readonly number: number; readonly timestamp: number; readonly hash: string }>;
 }
 
@@ -1408,6 +1459,8 @@ export interface SellStartRequest {
   readonly claimSenders?: readonly string[];
   /** The twelve-word key; required only when no key is stored yet. */
   readonly recoveryKey?: string | { readonly mnemonic: string };
+  /** A sighting of the XMR at the joint address. When present, the send gate does not ask for another transfer. */
+  readonly arrival?: XmrArrivalVerdict | null;
   /** The recovery file's passphrase. In memory; the interface puts it on disk if it deems fit. */
   readonly passphrase?: string;
   /** Asked when the key is new or not yet confirmed. Returning anything but `true` refuses before `send-xmr`. */
@@ -1441,6 +1494,8 @@ export interface SellClaimRequest {
   readonly escrow?: string;
   readonly halfClaimer?: string;
   readonly expect?: Readonly<Record<string, unknown>>;
+  /** The arrival read for an unmarked sale: after `readyBy` the claim needs the exact proof. */
+  readonly arrival?: XmrArrivalVerdict | null;
   readonly onStep?: (step: unknown) => void;
 }
 
@@ -1457,6 +1512,8 @@ export interface RelayClaimRequest {
   /** Ordered senders. Tried one at a time; the first that lands a claim on chain wins. */
   readonly claimSenders?: readonly string[];
   readonly relayUrl?: string;
+  /** The arrival read for an unmarked sale: after `readyBy` the relay claim needs the exact proof. */
+  readonly arrival?: XmrArrivalVerdict | null;
   /** One sender's slot; clamped to 15-30 s. Default 20 s. */
   readonly slotMs?: number;
   /** How often the escrow is read during a slot; clamped to at least 250 ms. Default 2 s. */
@@ -1524,7 +1581,8 @@ export interface RelayClaimYourself {
  */
 export interface RelayClaimWindow {
   readonly state: "claim-window";
-  readonly reason: "not-ready" | "window-closed" | "settlement-margin" | "unreadable" | "not-funded" | "escrow-refused" | "escrow-refunded";
+  readonly reason: "not-ready" | "window-closed" | "settlement-margin" | "unreadable" | "not-funded" | "escrow-refused" | "escrow-refunded"
+    | "arrival-unknown" | "claim-not-proven" | "confirmations" | "claim-margin" | "bad-deadlines";
   readonly id: string;
   readonly provider: null;
   readonly escrow: string;
@@ -2063,6 +2121,9 @@ export interface SweepFromOrderRequest {
     readonly factory?: string;
     readonly salt?: string;
     readonly side: "locker" | "claimer";
+    readonly saltMatches?: number;
+    readonly identified?: boolean;
+    readonly makerProof?: unknown;
     readonly startHeight?: number | null;
     readonly blockTime?: number | null;
     readonly readyBy?: number;
@@ -2672,8 +2733,15 @@ export interface ActionsRequest {
   /** The claimer whose half is revealed by `claim`; absent - `expect.claimer` is used. A claim without one is
    * refused: the package sends it only from the claimer's own wallet, never from a third-party sender. */
   readonly claimer?: string;
-  /** The arrival the watch saw, when `markReady` is called by the watch. */
+  /** The arrival verdict for `markReady` or an unmarked `claim`: the watch's proof, or the exact proof a claim
+   * after `readyBy` needs. A marked claim inside the mark window needs none; `markReady` needs one and refuses an
+   * unread arrival. */
   readonly arrival?: XmrArrivalVerdict | null;
+  /** The early-refund lead the caller's decision used. `refundIfXmrMissing` threads its stored window here so the
+   * signing path does not re-decide with the default. */
+  readonly refundLeadSec?: number | null;
+  /** The operator count the caller's arrival verdict used; the signing path repeats it rather than falling back. */
+  readonly requiredOperators?: number;
   readonly onStep?: (stage: string, detail?: string) => void;
 }
 
@@ -2833,6 +2901,16 @@ export type ErrorCode =
   | "gas-not-arrived"
   /** Gas arrived, but below what a claim costs. */
   | "gas-too-little"
+  /** A delivery receipt is malformed, or names a field/domain the verifier cannot read. */
+  | "delivery-receipt-bad"
+  /** A delivery receipt field differs from the facts the verifier was asked to bind. */
+  | "delivery-receipt-field-mismatch"
+  /** A delivery receipt signature is malformed or high-s. */
+  | "delivery-receipt-bad-signature"
+  /** A valid receipt signature came from a key the caller did not name. */
+  | "delivery-receipt-signer-mismatch"
+  /** A session subkey's public scope names another chain, factory or order than the receipt. */
+  | "delivery-receipt-session-binding"
   | "unknown";
 
 /**

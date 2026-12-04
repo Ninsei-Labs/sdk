@@ -16,13 +16,16 @@ The security-invariant map and the V8 line-coverage command are described in [`d
 `actionDecision({ side, escrow, arrival, deviceTimeSec })` is the one pure rule for `refund`, `claim`, `markReady`,
 `sendXmr`, `later`, `none` and `unknown`. The escrow cut, the #388 arrival verdict and both clocks are inputs; the
 function never calls `Date.now()`. It returns the action allowed now, `untilSec` and a stable `reason`. The protective
-margins are exported as `ACTION_DECISION_DEFAULTS`; a sale must pass the node's own send lead. The signing paths, the
-site and the recovery page use this answer rather than carrying their own copies of the rule.
+margins are exported as `ACTION_DECISION_DEFAULTS`; a sale must pass the node's own send lead whenever it may still
+send XMR. A missing lead is `unknown`, never a request to send. The signing paths, the site and the recovery page use
+this answer rather than carrying their own copies of the rule.
 
 ## Integration
 
 The seam table, buy/sell/claim/recovery flows, retry and idempotency rules, cancellation semantics and the support
-matrix are in [`docs/integration.md`](docs/integration.md). The declarations remain the source of truth for types.
+matrix are in [`docs/integration.md`](docs/integration.md). The arrival states and what a client of the old walk
+must replace are in [`docs/arrival-states.md`](docs/arrival-states.md). The declarations remain the source of truth
+for types.
 
 ## Security
 
@@ -30,7 +33,7 @@ Report suspected vulnerabilities through GitHub's private **Report a vulnerabili
 The supported versions, scope, response targets, safe-harbor rules and disclosure process are in
 [`SECURITY.md`](SECURITY.md).
 
-## State (0.62.0)
+## State (0.64.0)
 
 | Surface | State |
 |---|---|
@@ -111,7 +114,11 @@ const sdk = createNinsei({
 });
 ```
 
-The override is refused for a public network. `testnet` and `fakechain` have an empty node map by default; pass
+The factory in `config.settlement.chain.escrow.address` is the only factory a new public-network buy or sale may
+name. A quote, a buy start or a sale record naming another factory is refused (`quote-factory-mismatch`, or
+`quote-factory-unknown` when the manifest has no current factory) before the relay request, the deposit or the XMR
+instruction; records already created at an older factory still resume and settle. The override is refused for a
+public network. `testnet` and `fakechain` have an empty node map by default; pass
 `nodes: { testnet: [...] }` or `addNodes: [...]` to name the nodes that witness the arrival.
 
 ## Code tables
@@ -232,8 +239,8 @@ A bid is a sale of XMR. `quotes.firmRelay({ side: "bid", claimTip, ... })` retur
 the one-time address, the `relayUrl` that answered and the node's `readyWindow`. `swaps.startSell` stores all of
 them, including the relay origin and the window, and sends nothing. The window's `readyMinSeconds` and
 `readyMaxSeconds` drive the sale watch, the late-arrival boundary and the refund lead; a record without it is
-refused by name when the watch or the refund needs it. The send-xmr gate still uses its confirmation lead
-(`xmrConfirmations * xmrBlockTimeSec`, or `limits.sellReadyLeadSec` when set).
+refused by name when the watch or the refund needs it. The send-xmr gate uses only the node's signed window. A record without one is
+refused as `sale-lead-unknown` before any send; a sighted payment waits for the claim window instead.
 
 A seller who has their own EVM wallet uses the own-wallet path. It signs the claim from that wallet and therefore
 needs ETH for gas:
@@ -343,6 +350,27 @@ day (`startAt` and the caller's `blockAt`), otherwise the deployment. `findSwaps
 `head` and `blockAt`, so the RPC sees the same range every client would use. `findSwaps` also accepts `madeBlock`
 alone for the common day-grid case.
 
+## Delivery receipts
+
+`@ninsei-labs/sdk/order` exports a versioned EIP-712 receipt for an XMR delivery. The taker signs it with the
+order key or a scoped `session` subkey; the node stores it and owns the nonce and idempotency. The SDK keeps no
+receipt table and does not decide when a receipt is required.
+
+The message binds `chainId`, `factory`, `escrow`, `orderId`, the Monero `txid`, `amountAtomic`, `blockHeight` and
+`nonce` in that order. The domain is `NinseiDeliveryReceipt` version `1`; the factory is its `verifyingContract`.
+The amount is decimal text at the boundary and is encoded as an integer; a JS number is refused. A change to a
+field, the domain or the order of the fields is a new receipt version.
+
+`deliveryReceiptTypedData(facts)` builds the typed data, `deliveryReceiptDigest` returns the digest and
+`verifyDeliveryReceipt` recovers the signer. Pass `expected` with the facts the caller wants bound: a changed field
+is refused by name. Pass `orderKey` or `sessionKey` to name the accepted key; a session binding is checked against
+the receipt's chain, factory and escrow. Without either key the result still names the signer, and the caller
+decides whether that signer is acceptable.
+
+The verifier's refusals are `delivery-receipt-bad`, `delivery-receipt-field-mismatch`,
+`delivery-receipt-bad-signature`, `delivery-receipt-signer-mismatch` and `delivery-receipt-session-binding`; they
+are also part of the package's `ErrorCode` vocabulary and `ERROR_META`.
+
 ## Found orders and the paying token
 
 `findSwaps` returns the orders whose commitment came from the recovery key. An order is found from the public `salt`
@@ -351,6 +379,12 @@ another device or at another factory produce a different half and no number is r
 `derivation: "salt-v2"` and has no index. There is no index range scan and no `max-index` result: every order in the logs is
 read once, and an unreadable log request is a refusal, not a partial answer. `madeBlock` moves the shared
 `recoverySearchStart` line, not a per-key range.
+
+A key match is not automatically an identified order. Results carry `saltMatches`, `identified` and
+`identifiedReason`: two escrows under one factory and salt are `ambiguous-salt`, and a single match is identified
+only when the factory's `escrowBySalt(salt)` returns that escrow through the optional `evmCall` seam. A sale also
+needs the maker's DLEQ proof before `sweep.fromOrder` or `startSell` returns an XMR address or action material;
+the proof is never in `OrderCreated`, so a key-only sale withholds it.
 
 `readEscrowEventsByTopic` reads the same three settlement events (`HalfRevealed`, `Ready` and `Declined`) without
 an address filter: the caller receives every event in the block range and filters by `escrow`. This is the
@@ -411,6 +445,13 @@ then can `findSwaps` return it from the chain and set `payTokenReason` to someth
 `swaps.start` takes the client-owned `recoverySalt` when the signed quote already carries that salt; it must equal
 `order.salt`. `newRecoverySalt()` draws a fresh 32-byte value, and `takerHalvesV2()` derives the halves without
 touching the index allocator.
+
+`recoverySubkey({ mnemonic, purpose, chainId, factory, order, role })` derives the other keys from the same root.
+`purpose` is one of `order`, `session` or `authorization`; `order` is the public escrow/order address. Every key is
+bound to purpose, chain, factory, order and role, so the same words and scope reproduce the same key while any
+change of scope changes it. The returned `key` is secret: keep it in client memory or a local store, never in a
+URL, referrer, log or request body. A shareable order link carries the public `order` only, never a derived key or
+the recovery words.
 
 The found order also carries the Monero start height and the reason it is absent. `no-block-time`,
 `monero-nodes-unreachable` and `monero-network-mismatch` are different answers: a missing settlement timestamp is not

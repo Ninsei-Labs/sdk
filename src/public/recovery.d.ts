@@ -277,6 +277,10 @@ export declare const RECOVERY_KEY_FILE_MAGIC: string;
 export declare const RECOVERY_KEY_DOMAIN_V2: string;
 /** The domain of the counterparty's view half, derived from the same one key. */
 export declare const MAKER_VIEW_HALF_DOMAIN: string;
+/** The domain-separated subkey rule; purpose, chain, factory, order and role join it. */
+export declare const RECOVERY_SUBKEY_DOMAIN: string;
+/** The three purposes a recovery-root subkey may have. */
+export declare const RECOVERY_SUBKEY_PURPOSES: readonly ["order", "session", "authorization"];
 /** The encrypted backup envelope version. */
 export declare const RECOVERY_KEY_ENVELOPE_VERSION: number;
 /** The encrypted backup algorithm identifier. */
@@ -312,6 +316,22 @@ export interface TakerHalvesV2 extends TakerHalves {
   readonly factory: string;
   readonly role: string;
   readonly salt: string;
+}
+
+/** The public scope a recovery-root subkey is bound to; none of these values is a secret. */
+export interface RecoverySubkeyScope {
+  readonly chainId: number;
+  readonly factory: string;
+  /** The public escrow/order address; a shareable order link may carry this value, never the derived key. */
+  readonly order: string;
+  readonly role: string;
+}
+
+/** A domain-separated key derived from the one recovery root. `key` is a 32-byte secret, not a curve scalar: do not use it directly as an ed25519/secp256k1 private key without independent reduction. */
+export interface RecoverySubkey {
+  readonly purpose: "order" | "session" | "authorization";
+  readonly scope: RecoverySubkeyScope;
+  readonly key: string;
 }
 
 /** One order found by the key's commitments. */
@@ -352,6 +372,13 @@ export interface FoundSwap {
   /** The factory the order was read from; the v2 binding needs it. */
   readonly factory: string;
   readonly side: "locker" | "claimer";
+  /** How many distinct escrows the search found under this factory and salt. More than one is ambiguous. */
+  readonly saltMatches?: number;
+  /** True only when the factory's `escrowBySalt(salt)` names this escrow; a key match alone is not identity. */
+  readonly identified?: boolean;
+  readonly identifiedReason?: "ambiguous-salt" | "not-read" | "factory-read" | "salt-owner" | null;
+  /** The maker's DLEQ proof, when an offer supplied it. Never present on a log-only search. */
+  readonly makerProof?: unknown;
   /** The Monero height a withdrawal may start from, derived from the order's block time. Null when the caller did
    * not pass the readers; `startHeightReason` then names why. */
   readonly startHeight: number | null;
@@ -379,6 +406,20 @@ export declare function recoverySaltOf(value: string | number | bigint): string;
 export declare function newRecoverySalt(): string;
 /** Derives the taker halves from a public per-order salt; no index is reserved. */
 export declare function takerHalvesV2(request: { mnemonic: string; chainId: number; factory: string; role?: string; salt: string }): TakerHalvesV2;
+/**
+ * Derives a 32-byte key from the one recovery root, bound to a purpose and a public order scope. The same words
+ * and scope reproduce the same key; another purpose, chain, factory, order or role produces a different key.
+ * `order` is the public escrow/order address. The returned `key` is secret: never place it in a URL, referrer,
+ * log or request body; an order link carries `order` only.
+ */
+export declare function recoverySubkey(request: {
+  mnemonic: string;
+  purpose: "order" | "session" | "authorization";
+  chainId: number;
+  factory: string;
+  order: string;
+  role?: string;
+}): RecoverySubkey;
 /** The stable backup name, with `DO-NOT-DELETE` in it on purpose. */
 export declare function recoveryKeyFileName(request: { mnemonic?: string; fingerprint?: string; createdAt?: string | Date }): string;
 /** A plain backup file: readable header above the words. */
@@ -503,6 +544,8 @@ export declare function findSwaps(request: {
   evmBlockTimes?: (blockNumbers: readonly number[]) => Promise<ReadonlyMap<number, number | null | Error>>;
   /** Reads contract code: (address) -> 0x-hex. Used to read the XMR amount from an order clone. */
   evmCode?: (address: string) => Promise<string>;
+  /** Reads the factory's `escrowBySalt(bytes32)` for the one-salt generation: ({ to, data }) -> 0x-hex. */
+  evmCall?: (request: { to: string; data: string }) => Promise<string>;
   /** The Monero tip at the time of the search: () -> height. */
   moneroTip?: () => Promise<number>;
   /** A Monero block header timestamp, in seconds: (height) -> seconds. */

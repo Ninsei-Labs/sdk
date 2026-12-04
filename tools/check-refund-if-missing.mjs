@@ -10,6 +10,7 @@
 import { SdkError } from "../src/errors.mjs";
 import { createSwaps, recordInputOf } from "../src/swaps.mjs";
 import { verifyArrivalLegacy as verifyArrival } from "../src/xmr-arrival.mjs";
+import { encodeRead, encodeStatus, encodeT1 } from "../engine/evm/escrow.js";
 import { ed25519, keccak256 } from "../src/primitives.mjs";
 import { addressFromKeys } from "../engine/monero/address.js";
 
@@ -34,7 +35,7 @@ const base = {
   leadSec: 100,
 };
 
-async function run(verdict, { request = {}, throws = false, error = null, orderRead = null } = {}) {
+async function run(verdict, { request = {}, throws = false, error = null, orderRead = null, refundError = null } = {}) {
   let refunds = 0;
   let checks = 0;
   let args = null;
@@ -49,6 +50,7 @@ async function run(verdict, { request = {}, throws = false, error = null, orderR
       },
       refund: async () => {
         refunds += 1;
+        if (refundError) throw refundError;
         return { hash: "0x" + "bb".repeat(32) };
       },
       now: () => now,
@@ -64,12 +66,13 @@ export const refundIfMissingCheck = async () => {
   const problems = [];
   const check = (condition, message) => { if (!condition) problems.push(message); };
 
-  // ONLY THE ABSENCE MARKER SIGNS. The walk found no transaction at all.
+  // ONLY THE ABSENCE MARKER SIGNS, AND ONLY WITH THE ESCROW CUT THAT OWNS THE CLOSING WINDOW. The walk found no
+  // transaction at all; the helper still must not call the wallet without the decision's cut.
   {
     const got = await run({ seen: false, state: "pending", absent: true, txid: null });
-    check(got.result && got.result.refunded === true, "an absent verdict did not refund");
-    check(got.result && got.result.state === "refunded", "an absent verdict did not report refunded");
-    check(got.refunds === 1, "an absent verdict did not call the refund once");
+    check(got.result && got.result.refunded === false && got.result.state === "escrow-unknown",
+      "an absent verdict without an escrow cut did not stop at unknown");
+    check(got.refunds === 0, "an absent verdict without an escrow cut called the refund");
   }
 
   // THE DECISION OWNS THE CLOSING WINDOW AND THE STALE CUT. The wallet is not called when the helper refuses.
@@ -95,6 +98,13 @@ export const refundIfMissingCheck = async () => {
       orderRead: async () => cut(now + 250, now - 601) });
     check(stale.result && stale.result.refunded === false && stale.refunds === 0
       && stale.result.state === "escrow-unknown", "a stale escrow cut called the wallet");
+    // THE OUTER DECISION IS RE-EVALUATED BY THE SIGNING PATH. If the second cut moved past the window, the helper
+    // returns a state rather than rejecting; a real wallet/simulation error is not hidden by that catch.
+    const moved = await run(absent, { request: { readyBySec: now + 250, leadSec: 300 },
+      orderRead: async () => cut(now + 250),
+      refundError: new SdkError("contract-reverted", { step: "refund", why: "too-early" }) });
+    check(moved.result && moved.result.refunded === false && moved.result.state === "no-action"
+      && moved.result.reason === "too-early", "a moved inner refund window rejected the helper");
   }
 
   // A PAYOUT WITH TOO FEW CONFIRMATIONS IS SEEN, NOT ABSENT. This is the regression that reversed paid swaps.
@@ -240,6 +250,37 @@ export const refundIfMissingCheck = async () => {
     const late = await run({ seen: false, state: "pending", absent: true }, { request: { readyBySec: now - 1 } });
     check(late.result && late.result.state === "claim-window", "a passed readyBy did not report claim-window");
     check(late.checks === 0 && late.refunds === 0, "a passed readyBy checked or refunded");
+  }
+
+  // THE WALLET'S PROVIDER IS THE ESCROW READER. With no `orderRead` and no explicit block seam the helper must
+  // still ask the wallet for the block and the escrow fields, then reach the same refund decision.
+  {
+    const word = (value) => "0x" + BigInt(value).toString(16).padStart(64, "0");
+    const funded = "0x" + [1, 0, 0, 0].map((value) => BigInt(value).toString(16).padStart(64, "0")).join("");
+    let reads = 0;
+    const provider = {
+      request: async ({ method, params }) => {
+        if (method === "eth_getBlockByNumber") {
+          return { number: "0x1", timestamp: "0x" + Math.floor(now).toString(16), hash: "0x" + "44".repeat(32) };
+        }
+        if (method === "eth_call") {
+          reads += 1;
+          const data = params[0] && params[0].data;
+          if (data === encodeStatus()) return funded;
+          if (data === encodeRead("ready")) return word(0);
+          if (data === encodeT1()) return word(now + 1_000);
+          if (data === encodeRead("readyBy")) return word(now + 250);
+          return "0x" + "00".repeat(32);
+        }
+        throw new Error("unexpected " + method);
+      },
+    };
+    const wallet = { driver: () => provider };
+    const got = await run({ seen: false, state: "pending", absent: true }, {
+      request: { wallet, readyBySec: now + 250, leadSec: 300 },
+    });
+    check(got.result && got.result.refunded === true && got.refunds === 1 && reads > 0,
+      "a wallet-only reader did not reach the refund through its own provider");
   }
 
   return {

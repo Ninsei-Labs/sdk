@@ -28,6 +28,7 @@ import { lineCoverage, mergeRanges } from "./coverage-merge.mjs";
 // pinned as a literal AND recomputed with THIS implementation, while the module under test computes it with
 // @noble/hashes - two implementations agreeing is a cross-check, one agreeing with itself is not.
 import keccakPkg from "keccak256";
+import { secp256k1 } from "../src/primitives.mjs";
 // THE RECOVERY KEY CHECK: one key, its backup file and the salt-based on-chain search.
 import { recoveryKeyCheck } from "./check-recovery-key.mjs";
 import { moneroKeysCheck } from "./check-monero-keys.mjs";
@@ -661,6 +662,21 @@ export const cowPermitCheck = async () => {
   const good = cow.cowPermitVerdict({ permit, owner, token, amountWei: value, validTo: deadline - 1,
     chainId, expectedNonce: "0", expectedDomainSeparator: separator });
   if (!good.ok) problems.push(`a complete permit was refused: ${JSON.stringify(good)}`);
+  {
+    // THE HIGH-S TWIN RECOVERS THE SAME KEY WITH THE FLIPPED RECOVERY BIT. ecrecover accepts it; the token's
+    // ECDSA guard does not, so the SDK gate must refuse it before an order depends on this permit.
+    const body = signature.slice(2);
+    const r = body.slice(0, 64);
+    const lowS = BigInt("0x" + body.slice(64, 128));
+    const highS = (secp256k1.Point.Fn.ORDER - lowS).toString(16).padStart(64, "0");
+    const v = parseInt(body.slice(128, 130), 16);
+    const highV = v >= 27 ? (v === 27 ? "1c" : "1b") : (v === 0 ? "01" : "00");
+    const highSignature = "0x" + r + highS + highV;
+    const high = cow.cowPermitVerdict({ permit: { ...permit, signature: highSignature }, owner, token,
+      amountWei: value, validTo: deadline - 1, chainId, expectedNonce: "0", expectedDomainSeparator: separator });
+    if (high.ok) problems.push("a high-s permit signature was accepted");
+    else notes.push(`a high-s permit signature is refused with ${high.kind}`);
+  }
   const refuse = (label, changed) => {
     const verdict = cow.cowPermitVerdict({ permit: { ...permit, ...changed }, owner, token, amountWei: value,
       validTo: deadline - 1, chainId, expectedNonce: "0", expectedDomainSeparator: separator });
@@ -2674,13 +2690,14 @@ const providerCheck = async () => {
   return { note: "provider code, key path, settings file and bound quote verification all behave", problems, notes };
 };
 
-const runScriptCheck = (tool, label) => {
+const runScriptCheck = (tool, label, timeoutMs = 300_000) => {
   const problems = [];
   try {
     // A CHECK THAT NEVER RETURNS MUST NOT STOP THE WHOLE BATTERY. Five minutes is above every fast script's
-    // measured time; a fork/live contour has its own named step and is not run through this helper.
+    // measured time; `key-view` is the measured exception and gets its own budget below. A fork/live contour has
+    // its own named step and is not run through this helper.
     const out = execFileSync(process.execPath, [p("tools", tool)], {
-      encoding: "utf8", timeout: 300_000, killSignal: "SIGKILL",
+      encoding: "utf8", timeout: timeoutMs, killSignal: "SIGKILL",
     });
     const passed = (out.match(/^  ok    /gm) || []).length;
     // AN EXIT ZERO WITHOUT AN ASSERTION IS NOT EVIDENCE. The named scripts print one `ok` line per executed case;
@@ -2723,15 +2740,18 @@ const coverageMergeCheck = () => {
   return { note: "the V8 merger keeps a child process's execution count and the innermost range", problems, notes: [] };
 };
 const backupConfirmationCheck = () => runScriptCheck("check-backup-confirmation.mjs", "backup confirmation");
-const keyViewCheck = () => runScriptCheck("check-key-view.mjs", "key view");
+const keyViewCheck = () => runScriptCheck("check-key-view.mjs", "key view", 600_000);
 const orderReadCheck = () => runScriptCheck("check-order-read.mjs", "order read");
 const keyImageCheck = () => runScriptCheck("check-key-image.mjs", "key image");
 const keyImageTeethCheck = () => runScriptCheck("check-key-image-teeth.mjs", "key image teeth");
 const recoveryReadCheck = () => runScriptCheck("check-recovery-read.mjs", "recovery read");
+const recoverySubkeyCheck = () => runScriptCheck("check-recovery-subkey.mjs", "recovery subkeys");
+const deliveryReceiptCheck = () => runScriptCheck("check-delivery-receipt.mjs", "delivery receipt");
 const recoveryReadTeethCheck = () => runScriptCheck("check-recovery-read-teeth.mjs", "recovery read teeth");
 const sweepReconcileCheck = () => runScriptCheck("check-sweep-reconcile.mjs", "sweep reconcile");
 const quoteFiguresCheck = () => runScriptCheck("check-quote-figures.mjs", "quote and money figures");
 const recoveryWitnessCheck = () => runScriptCheck("check-recovery-witness.mjs", "recovery witness");
+const witnessCheckpointCheck = () => runScriptCheck("check-witness-checkpoint.mjs", "witness checkpoint");
 const recoveryWitnessTeethCheck = () => runScriptCheck("check-recovery-witness-teeth.mjs", "recovery witness teeth");
 const pendingTeethCheck = () => runScriptCheck("check-pending-teeth.mjs", "pending funding teeth");
 const statusTeethCheck = () => runScriptCheck("check-status-teeth.mjs", "status answer teeth");
@@ -2740,6 +2760,7 @@ const relayTermsCheck = () => runScriptCheck("check-relay-terms.mjs", "relay ter
 const factoryPolicyCheck = () => runScriptCheck("check-factory-policy.mjs", "factory policy");
 const deploymentPinsCheck = () => runScriptCheck("check-deployment-pins.mjs", "deployment pins");
 const relayFeaturesCheck = () => runScriptCheck("check-relay-features.mjs", "relay features");
+const relayDomainCheck = () => runScriptCheck("check-relay-domain.mjs", "relay domain");
 const relayRequestCheck = () => runScriptCheck("check-relay-request.mjs", "relay request");
 const relayAnswerCheck = () => runScriptCheck("check-relay-answer.mjs", "relay answer");
 const relayHttpCheck = () => runScriptCheck("check-relay-http.mjs", "relay http");
@@ -2749,6 +2770,7 @@ const sellWatchCheck = () => runScriptCheck("check-sell-watch.mjs", "sell watch"
 const actionDecisionCheck = () => runScriptCheck("check-action-decision.mjs", "action decision");
 const sellStartCheck = () => runScriptCheck("check-sell-start.mjs", "sell start");
 const arrivalConsensusCheck = () => runScriptCheck("check-arrival-consensus.mjs", "arrival consensus");
+const arrivalPointsCheck = () => runScriptCheck("check-arrival-points.mjs", "arrival points");
 const arrivalShadowCheck = () => runScriptCheck("check-arrival-shadow.mjs", "arrival shadow");
 const arrivalTeethCheck = () => runScriptCheck("check-arrival-teeth.mjs", "arrival teeth");
 const arrivalRealCheck = () => runScriptCheck("check-arrival-real.mjs", "real arrival");
@@ -2836,6 +2858,8 @@ const CHECKS = {
   terminal: terminalCheck,
   provider: providerCheck,
   "recovery-key": recoveryKeyCheck,
+  "recovery-subkey": recoverySubkeyCheck,
+  "delivery-receipt": deliveryReceiptCheck,
   "settlement-logs": () => runScriptCheck("check-settlement-logs.mjs", "settlement logs"),
   "settlement-logs-teeth": () => runScriptCheck("check-settlement-logs-teeth.mjs", "settlement logs teeth"),
   "monero-keys": moneroKeysCheck,
@@ -2856,6 +2880,7 @@ const CHECKS = {
   "factory-policy": factoryPolicyCheck,
   "deployment-pins": deploymentPinsCheck,
   "relay-features": relayFeaturesCheck,
+  "relay-domain": relayDomainCheck,
   "relay-request": relayRequestCheck,
   "relay-answer": relayAnswerCheck,
   "relay-http": relayHttpCheck,
@@ -2864,10 +2889,12 @@ const CHECKS = {
   "action-decision": actionDecisionCheck,
   "sell-start": sellStartCheck,
   "arrival-consensus": arrivalConsensusCheck,
+  "arrival-points": arrivalPointsCheck,
   "arrival-recovery": arrivalRecoveryCheck,
   "recovery-read": recoveryReadCheck,
   "recovery-read-teeth": recoveryReadTeethCheck,
   "recovery-witness": recoveryWitnessCheck,
+  "witness-checkpoint": witnessCheckpointCheck,
   "recovery-witness-teeth": recoveryWitnessTeethCheck,
   "arrival-shadow": arrivalShadowCheck,
   "arrival-teeth": arrivalTeethCheck,

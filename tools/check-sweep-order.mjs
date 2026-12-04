@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createSweep } from "../src/sweep.mjs";
+import { buildOwnSideFromHalves } from "../src/order.mjs";
+import { halfCommitmentHex } from "../engine/atomic/orderHalfCommit.js";
 import { createSwaps } from "../src/swaps.mjs";
 import { takerHalvesV2 } from "../src/recovery-key.mjs";
 import { createHalves } from "../engine/atomic/halves.js";
@@ -25,6 +27,9 @@ const field = (byte) => "0x" + String(byte).repeat(20);
 
 const factoryV2main = field("dd");
 const saltV2main = "0x" + "ab".repeat(32);
+// A REAL MAKER SIDE FOR A SALE. The maker is the locker and the recovery key holder is the claimer; the proof
+// binds the maker's spend point to the commitment the order carries.
+const SALE_MAKER_HALVES = { spendHalf: "0x05", viewHalf: "0x06" };
 const orderFor = (halves, side) => ({
   escrow: field("aa"),
   locker: field("bb"),
@@ -147,9 +152,16 @@ export const sweepFromOrderCheck = async () => {
     "the buy action does not carry the order points");
   notes.push("a found buy becomes the same payload a recovery file carries");
 
+  const saleBase = orderFor(halves, "claimer");
+  const saleMaker = buildOwnSideFromHalves({ chainId: CHAIN, factory: factoryV2main,
+    locker: saleBase.locker, claimer: saleBase.claimer, amount: saleBase.amount, readyBy: saleBase.readyBy,
+    t1: saleBase.t1, salt: saleBase.salt }, SALE_MAKER_HALVES);
+  const saleOrder = { ...saleBase, chainId: CHAIN, edPointLocker: saleMaker.spendPoint,
+    commitHalfLocker: halfCommitmentHex(5n, primitives.secp256k1, primitives.keccak256),
+    edViewPointLocker: saleBase.edViewPointLocker, makerProof: saleMaker.side.proof };
   const sell = await sweep.fromOrder({
     mnemonic: WORDS, chainId: CHAIN, network: "arbitrum-sepolia", moneroNetwork: "stagenet",
-    order: orderFor(halves, "claimer"),
+    order: saleOrder,
   });
   check(sell.payload.side === "sell" && sell.address === sell.payload.moneroWallet.address,
     "the sell did not build the claimer's joint address");
@@ -158,6 +170,16 @@ export const sweepFromOrderCheck = async () => {
     === viewPubOf(sell.address).toLowerCase(), "the sell view secret does not open the returned address");
   check(sell.side === "claimer" && sell.kind === "claim" && sell.half === halves.spendHalf,
     "a sell did not return the claimer's claim action and recovered half");
+  // NO PROOF, NO ADDRESS: the same key-found sale without the maker's DLEQ evidence must not hand out a payment
+  // instruction or a half, even when the single escrow looks valid.
+  const unproved = { ...saleOrder };
+  delete unproved.makerProof;
+  let unprovedError = null;
+  try { await sweep.fromOrder({ mnemonic: WORDS, chainId: CHAIN, network: "arbitrum-sepolia",
+    moneroNetwork: "stagenet", order: unproved }); } catch (error) { unprovedError = error; }
+  check(unprovedError && unprovedError.code === "recovery-failed" && unprovedError.params
+    && unprovedError.params.step === "order-proof",
+    "a key-found sale without the maker proof returned an address or action material");
 
   // THE SAME SECRET AFTER THE OTHER HALF IS REVEALED. `sweep.keys` is the post-reveal path; a secret that differs
   // from it would make the page watch one key now and another key after settlement.

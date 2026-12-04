@@ -96,9 +96,9 @@ const cases = [
     wants: "no clock",
   },
   {
-    check: "action-state", source: "src/swap-flow.mjs",
+    check: "action-state", source: "src/action-decision.mjs",
     name: "the claim deadline margin is removed",
-    from: "if (at + margin >= Number(deadlines.t1))", to: "if (false)",
+    from: "  claimMarginSec: 60,", to: "  claimMarginSec: 0,",
     wants: "inside the t1 margin",
   },
   {
@@ -109,9 +109,9 @@ const cases = [
     wants: "simulation",
   },
   {
-    check: "action-state", source: "src/swap-flow.mjs",
+    check: "action-state", source: "src/action-decision.mjs",
     name: "the watched arrival is ignored",
-    from: "  if (arrival !== null && arrival !== undefined) {\n", to: "  if (false) {\n",
+    from: "if (state === \"short\") return \"short\";", to: "if (state === \"short\") return \"unknown\";",
     wants: "a short watch verdict",
   },
   {
@@ -125,6 +125,26 @@ const cases = [
     name: "the full-width commitment check is removed",
     from: "if (!ownCommit || fullHex(ownCommit) !== fullHex(quote.commitHalfClaimer)) {", to: "if (false) {",
     wants: "low 160 bits",
+  },
+  {
+    check: "sell-start", source: "src/swaps.mjs",
+    name: "the assembled joint address check is removed",
+    from: "if (assembledText !== String(offer.jointAddress || \"\").trim()) {",
+    to: "if (false) {",
+    wants: "valid but different joint address",
+  },
+  {
+    check: "sell-start", source: "src/swaps.mjs",
+    name: "the quote signature recovery is removed",
+    from: "if (!recoveredKey || !sameValue(recoveredKey, quote.quoteKey)) {", to: "if (false) {",
+    wants: "replaced quote signature",
+  },
+  {
+    check: "sell-start", source: "src/swaps.mjs",
+    name: "a missing sale lead falls back to a local estimate",
+    from: "const leadSec = Number.isFinite(Number(nodeLeadSec)) && Number(nodeLeadSec) > 0 ? Number(nodeLeadSec) : null;",
+    to: "const leadSec = Number.isFinite(Number(nodeLeadSec)) && Number(nodeLeadSec) > 0 ? Number(nodeLeadSec) : 60;",
+    wants: "a sale without the node's window produced send-xmr",
   },
   {
     check: "sell-watch", source: "src/swaps.mjs",
@@ -179,9 +199,23 @@ const cases = [
     wants: "foreign cashier",
   },
   {
+    check: "refund-if-missing", source: "src/swaps.mjs",
+    name: "the wallet provider is no longer used as the escrow reader",
+    from: "if (request.wallet && typeof request.wallet.driver === \"function\") {",
+    to: "if (false) {",
+    wants: "wallet-only reader did not reach",
+  },
+  {
+    check: "action-state", source: "src/swap-flow.mjs",
+    name: "the claim's half read moves off the cut",
+    from: "await assertHalfMatchesCommit(escrow, halfClaimer, \"commitHalfClaimer\", \"claim\", sameCut);",
+    to: "await assertHalfMatchesCommit(escrow, halfClaimer, \"commitHalfClaimer\", \"claim\", deps);",
+    wants: "the wallet provider reads used more than one block",
+  },
+  {
     check: "action-state", source: "src/swap-flow.mjs",
     name: "the claim's dry run carries the half again",
-    from: "await assertHalfMatchesCommit(escrow, halfClaimer, \"commitHalfClaimer\", \"claim\", deps);",
+    from: "await assertHalfMatchesCommit(escrow, halfClaimer, \"commitHalfClaimer\", \"claim\", sameCut);",
     to: "await simulateAction(escrow, encodeClaim(halfClaimer), \"claim\", deps);",
     wants: "read call(s) carried the half",
   },
@@ -229,6 +263,20 @@ const cases = [
     name: "the balance account snapshot check is removed",
     from: "if (accountMoved) {", to: "if (false) {",
     wants: "an account change between the native and token replies",
+  },
+  {
+    check: "arrival-recovery", source: "src/xmr-arrival.mjs",
+    name: "an output-key refusal blocks the whole range",
+    from: "const isDerivationRefusal = (refusal) => DERIVATION_FIELDS.has(String((refusal && refusal.field) || \"\"));",
+    to: "const isDerivationRefusal = () => true;",
+    wants: "unrelated refused output",
+  },
+  {
+    check: "action-decision", source: "src/action-decision.mjs",
+    name: "the split-sale confirmation rule is removed",
+    from: "try { return BigInt(arrival.seenAtomic) >= BigInt(arrival.amountAtomic) + BigInt(arrival.shortfallAtomic); }",
+    to: "try { return false; }",
+    wants: "a split sale whose full amount is still confirming waits",
   },
 ];
 

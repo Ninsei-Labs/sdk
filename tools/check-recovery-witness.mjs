@@ -4,7 +4,9 @@
 // is unknown, and a resume re-reads the whole window that contains the checkpoint.
 // Run: node tools/check-recovery-witness.mjs
 import { ed25519, keccak256 } from "../src/primitives.mjs";
-import { readRecovery, readRecoveryWitness } from "../src/xmr-arrival.mjs";
+import { createPublicKey, generateKeyPairSync, sign } from "node:crypto";
+import { readRecovery, readRecoveryWitness, verifyArrival, verifyRecovery } from "../src/xmr-arrival.mjs";
+import { witnessCheckpointMessage, witnessSliceRoot } from "../src/witness-slice.mjs";
 import { addressFromKeys } from "../engine/monero/address.js";
 import {
   amountMaskCommitment, bytesToHex, derivedOutputKey, hashToScalar, hexToBytes, keyDerivation,
@@ -70,13 +72,15 @@ function daemon({ failAt: initialFailAt = null, shortAt = null, hashShift: initi
 const request = (fetch, checkpoint = null, extra = {}) => ({ node: { url: "https://witness.example", operator: "witness" },
   address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB, fromHeight: 5, tipHeight: 10, fetch, checkpoint, ...extra });
 const memoryCheckpoint = () => { let saved = null; return { read: () => saved, save: (value) => { saved = structuredClone(value); }, discard: () => { saved = null; }, get value() { return saved; } }; };
-const sliceDaemon = ({ height = 11, headers = true } = {}) => {
+const sliceDaemon = ({ height = 11, headers = true, pair = null, tamperHeight = null, omitCheckpointSlice = null } = {}) => {
   const calls = [];
+  const sliceHash = (blockHeight) => (tamperHeight !== null && blockHeight === Number(tamperHeight)
+    ? "f".repeat(64) : H(blockHeight));
   const blocksFor = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => {
     const blockHeight = from + i;
     const txids = TXS[blockHeight] ? Object.keys(TXS[blockHeight]) : [];
-    return { height: blockHeight, hash: H(blockHeight), txids,
-      ...(headers ? { prev_hash: H(blockHeight - 1), num_txes: txids.length } : {}) };
+    return { height: blockHeight, hash: sliceHash(blockHeight), txids,
+      ...(headers ? { prev_hash: sliceHash(blockHeight - 1), num_txes: txids.length } : {}) };
   });
   const fetch = async (url, init) => {
     const body = JSON.parse(String(init.body || "{}"));
@@ -88,9 +92,21 @@ const sliceDaemon = ({ height = 11, headers = true } = {}) => {
     if (path === "/v1/witness/slice") {
       const from = Number(body.slice) * Number(body.grid);
       const to = Math.min(from + Number(body.grid) - 1, height - 1);
-      return { ok: true, json: async () => ({ version: 1, network: "stagenet", grid: 20, slice: body.slice,
-        from, to, complete: to === from + 19, blocks: blocksFor(from, to),
-        tip: to === from + 19 ? null : { height: to, hash: H(to) } }) };
+      const blocks = blocksFor(from, to);
+      const complete = to === from + 19;
+      const answer = { version: 1, network: "stagenet", grid: 20, slice: body.slice,
+        from, to, complete, blocks,
+        tip: complete ? null : { height: to, hash: blocks[blocks.length - 1].hash } };
+      if (!pair) return { ok: true, json: async () => answer };
+      if (omitCheckpointSlice !== null && Number(body.slice) === Number(omitCheckpointSlice)) {
+        return { ok: true, json: async () => answer };
+      }
+      const publicKey = Buffer.from(createPublicKey(pair.privateKey).export({ type: "spki", format: "der" }).subarray(-32)).toString("hex");
+      const root = witnessSliceRoot(answer.blocks);
+      const checkpoint = { version: 1, network: answer.network, grid: answer.grid, slice: answer.slice, root,
+        tip: answer.tip, operatorKey: publicKey,
+        signature: sign(null, Buffer.from(witnessCheckpointMessage(answer), "utf8"), pair.privateKey).toString("hex") };
+      return { ok: true, json: async () => ({ ...answer, checkpoint }) };
     }
     if (path === "/get_transaction_pool_hashes") return { ok: true, json: async () => ({ tx_hashes: [] }) };
     if (path === "/get_transactions") {
@@ -118,6 +134,12 @@ const check = (condition, message) => { checks += 1; if (condition) console.log(
 const witness = daemon();
 const cold = await readRecoveryWitness(request(witness.fetch));
 check(cold.complete === true && cold.transfers.length === 1, "the whole fixed window is read and the transfer is returned");
+{
+  const withoutSpend = await readRecoveryWitness(request(daemon().fetch, null, { spendPub: undefined }));
+  check(withoutSpend.complete === true && withoutSpend.transfers.length === 1
+    && withoutSpend.transfers[0].txid === PAYOUT,
+  "readRecoveryWitness derives the spend key from the address");
+}
 const heights = witness.calls.filter((call) => call.method === "get_block").map((call) => call.height);
 check(heights.join(",") === "0,1,2,3,4,5,6,7,8,9,10", "every height of the window is requested, including before the start");
 check(heights.slice(heights.indexOf(6) + 1).join(",") === "7,8,9,10", "a matching transfer does not stop the window");
@@ -179,6 +201,15 @@ const short = await readRecoveryWitness(request(daemon({ shortAt: 6 }).fetch));
 check(short.complete === false && short.failed.length === 1, "a short transaction body makes the witness answer incomplete");
 
 {
+  const ahead = sliceDaemon({ height: 12 });
+  const aheadVerdict = await readRecoveryWitness({ ...request(ahead.fetch), tipHeight: 10,
+    node: { url: "https://witness.example", operator: "witness", protocol: "witness-v1" } });
+  check(aheadVerdict.complete === false
+    && aheadVerdict.failed.some((failure) => failure.why === "witness-ahead"),
+    "a witness that served a block above the primary tip makes the answer incomplete");
+}
+
+{
   const reorg = daemon({ failAt: 8 });
   const reorgCheckpoint = memoryCheckpoint();
   await readRecoveryWitness(request(reorg.fetch, reorgCheckpoint));
@@ -237,6 +268,95 @@ check(behind.complete === false && behind.failed.some((failure) => failure.why =
   } });
   check(refused.complete === false && refused.failed.some((failure) => failure.why === "witness-header-missing"),
     "a slice without the new header fields is refused by the slice recovery path");
+}
+
+// THE PRODUCTION RECOVERY READ, NOT THE SHADOW. A signed witness root is part of the evidence that opens ready:
+// two distinct pinned operators must agree on a shared fixed slice, and a single pinned operator is one-node.
+{
+  const publicHex = (pair) => Buffer.from(createPublicKey(pair.privateKey).export({ type: "spki", format: "der" }).subarray(-32)).toString("hex");
+  const pairA = generateKeyPairSync("ed25519");
+  const pairB = generateKeyPairSync("ed25519");
+  const pairC = generateKeyPairSync("ed25519");
+  const witnessHosts = ["w.example", "x.example", "y.example"];
+  const recovery = async (witnesses, { height = 11 } = {}) => {
+    const primary = daemon({ height });
+    const witnessDaemons = witnesses.map((witness) => sliceDaemon({ ...witness, height }));
+    const fetch = async (url, init) => {
+      const host = new URL(url).hostname;
+      if (host === "a.example") return primary.fetch(url, init);
+      const index = witnessHosts.indexOf(host);
+      if (index < 0 || !witnessDaemons[index]) return { ok: false, status: 404 };
+      return witnessDaemons[index].fetch(url, init);
+    };
+    const nodes = [
+      { url: "https://a.example", operator: "A" },
+      ...witnesses.map((witness, index) => ({
+        url: "https://" + witnessHosts[index],
+        operator: witness.operator || (index === 0 ? "W" : "X"), protocol: "witness-v1",
+        ...(witness.pair ? { operatorKey: publicHex(witness.pair) } : {}),
+      })),
+    ];
+    const verdict = await verifyRecovery({ nodes, address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB,
+      fromHeight: 5, minConfirmations: 1, fetch });
+    return { ...verdict, request: { nodes, address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB,
+      fromHeight: 5, minConfirmations: 1, fetch } };
+  };
+
+  const agreeing = await recovery([{ pair: pairA }, { pair: pairB }]);
+  check(agreeing.state === "ready" && agreeing.complete === true
+    && agreeing.checkpoints && agreeing.checkpoints.operators.length === 2
+    && agreeing.checkpoints.rootsAgree === true && agreeing.checkpoints.commonRoots > 0,
+    "two pinned production witnesses with the same root form a signed ready quorum");
+
+  const disagreeing = await recovery([{ pair: pairA }, { pair: pairB, tamperHeight: 7 }]);
+  check(disagreeing.state === "one-node" && disagreeing.complete === false
+    && disagreeing.checkpoints && disagreeing.checkpoints.rootsAgree === false
+    && disagreeing.availableAtomic === null,
+    "two pinned production witnesses with different roots cannot open ready or a known balance");
+
+  const onePin = await recovery([{ pair: pairA }, {}]);
+  check(onePin.state === "one-node" && onePin.complete === false
+    && onePin.checkpoints && onePin.checkpoints.operators.length === 1,
+    "one pinned production witness is one-node, not ready");
+
+  const onePinArrival = await verifyArrival({ ...onePin.request, expectedAtomic: "100000000000" });
+  check(onePinArrival.state === "one-node" && onePinArrival.seen === false && onePinArrival.amountAtomic === null,
+    "the arrival verdict also refuses to call one pinned operator an arrival");
+
+  const duplicateOperator = await recovery([{ pair: pairA, operator: "W" }, { pair: pairB, operator: "W" }]);
+  check(duplicateOperator.state === "one-node" && duplicateOperator.complete === false
+    && duplicateOperator.checkpoints && duplicateOperator.checkpoints.operators.length === 1,
+    "two instances of the same production operator are still one operator");
+
+  const sameKeyTwoOperators = await recovery([{ pair: pairA, operator: "W" }, { pair: pairA, operator: "X" }]);
+  check(sameKeyTwoOperators.state === "one-node" && sameKeyTwoOperators.complete === false
+    && sameKeyTwoOperators.checkpoints && sameKeyTwoOperators.checkpoints.operators.length === 1,
+    "one key under two operator names is one signer, not two");
+
+  const partialSlices = await recovery([
+    { pair: pairA, omitCheckpointSlice: 1 },
+    { pair: pairB },
+  ], { height: 30 });
+  check(partialSlices.state === "one-node" && partialSlices.checkpoints
+    && partialSlices.checkpoints.slices === 2 && partialSlices.checkpoints.commonRoots === 1
+    && partialSlices.checkpoints.signedQuorum === false,
+    "a root signed by one operator on a later slice cannot complete the quorum");
+
+  const sameOperatorConflict = await recovery([
+    { pair: pairA, operator: "W" },
+    { pair: pairB, operator: "W", tamperHeight: 7 },
+    { pair: pairC, operator: "X", tamperHeight: 7 },
+  ]);
+  check(sameOperatorConflict.state === "one-node" && sameOperatorConflict.complete === false
+    && sameOperatorConflict.checkpoints && sameOperatorConflict.checkpoints.rootsAgree === false
+    && sameOperatorConflict.checkpoints.signedQuorum === false
+    && sameOperatorConflict.checkpoints.disagreements.some((item) => item.against === "same-operator"),
+    "one operator signing two different roots poisons the whole root verdict even when another operator matches one of them");
+
+  const noPins = await recovery([{}, {}]);
+  check(noPins.state === "ready" && noPins.complete === true
+    && noPins.checkpoints && noPins.checkpoints.operators.length === 0,
+    "without pins the legacy observation quorum is unchanged");
 }
 
 if (problems.length) {

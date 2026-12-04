@@ -1,5 +1,5 @@
 {
-  "about": "NodeFeatures vector from relay wire revision 13.",
+  "about": "NodeFeatures vector from relay wire revision 77.",
   "features": {
     "type": "node_features",
     "version": 1,
@@ -32,16 +32,32 @@
     ],
     "time": 1791187035,
     "nonce": "0x0707070707070707070707070707070707070707070707070707070707070707",
-    "signature": "0x1d1bf6de6baba81b18dfd6ec85af027d419bbd22180c4f2a7fe646eb91a27fb8050615e3325d8d20322ea640057cd1918e651dd15ff634aff360ae147d97d9fd1c"
+    "signature": "0x6cdf7c8bf91fc799e4497863e48d484bdd577aa2c8371ce72201bd5b68dbbee95278a500dadcc3bcb77eafb4b697e9ab85f13b1d548f8b2285ae11af26b336461b"
   },
   "typeString": "NodeFeatures(string relayId,address provider,address quoteKey,address registry,bytes32 hpkeKey,FirmWindow[] firmWindows,uint64 time,bytes32 nonce)FirmWindow(string market,string side,string xmrNetwork,uint32 readyMinSeconds,uint32 readyMaxSeconds,uint32 settlementMinSeconds,uint32 settlementMaxSeconds,uint32 quoteTtlSeconds)",
   "typeHash": "0x8fa51781d08df77aaca6c04038d38d9a4039cdb222a7f138b0fda400bd91f91b",
   "structHash": "0xd8b90c33d8c39feb8cc33cf58e7b08625e7a472b26f8c99493c5a58620cda732",
-  "digest": "0xf9a33082a68360aa1047038379057c98838ebdc382d1db4a3022017c70d75c59",
+  "digest": "0x8a505170fcc06607b1ad9ca9ac033cb62223279ad17214a227a5582e03792895",
+  "relayKey": "0x67908449803e749a14b8f7ce577a4afed08b8ff7",
+  "domain": "0xbfb00af77b81a459c7d07dbdce1021e1543cabca8d507b931cf25c77da26b28d",
   "source": {
     "repo": "https://github.com/Ninsei-Labs/relay",
-    "commit": "ac2bfd6",
+    "commit": "1f89eb3",
     "path": "internal/wire/testdata/vectors.json",
     "name": "public features, two sides"
+  },
+  "negative": {
+    "name": "public features signed for another relay key",
+    "frameFrom": "public features, two sides",
+    "domain": {
+      "name": "Ninsei Relay",
+      "version": "1",
+      "verifyingContract": "0xbe643084f48fb1ff2a5c14d182d43f3ffd77b405",
+      "separator": "0x3336656cb05d9950ebddbbfe47d24e60dfee956c93a078e6897ea717a3d349ac"
+    },
+    "digest": "0x3e24489e3a3d1baa95327f80d36fa19d8a13d4051c3fd7a7f517f2cde7f451ed",
+    "signature": "0x3b0c7483a6a558a6d0d341cc8abe064950cb2b4f3285d8e3c3be02bcc99c4f886e7c9ff0339cb40ac88e8fdb28233243fda8f84a559cc8b96bbd57ab2fd7be511b",
+    "verifiesUnderSigningDomain": true,
+    "verifiesUnderFileDomain": false
   }
 }

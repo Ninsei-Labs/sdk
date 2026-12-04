@@ -30,6 +30,15 @@ const mutantSource = source
   .replace(guard, "for (let height = through ? through.height + 0 : fromHeight; height <= top; height += 1) {")
   .replace(parentGuard, "if (false) throw new Error(\"reorg\");");
 writeFileSync(mutantPath, mutantSource, "utf8");
+// THE OLD STRICT CHECK MUST REDDEN THE NEW CASE. Keep a second copy with the facade refusal restored.
+const strictPath = join(temp, "xmr-arrival-strict.mjs");
+const strictSource = source
+  .replace('from "./errors.mjs"', `from "${pathToFileURL(join(ROOT, "src/errors.mjs")).href}"`)
+  .replace('from "./engine.mjs"', `from "${pathToFileURL(join(ROOT, "src/engine.mjs")).href}"`)
+  .replace('from "./witness-slice.mjs"', `from "${pathToFileURL(join(ROOT, "src/witness-slice.mjs")).href}"`)
+  .replace(/if \(request\.spendPub !== undefined && request\.spendPub !== null && !isStr\(request\.spendPub\)\) \{\r?\n\s*throw new SdkError\("bad-input", \{ field: "spendPub" \}\);\r?\n\s*\}/,
+    'if (!isStr(request.spendPub)) throw new SdkError("bad-input", { field: "spendPub" });');
+writeFileSync(strictPath, strictSource, "utf8");
 
 const G = ed25519.Point.BASE;
 const VIEW = 11n, SPEND = 13n, R = 17n;
@@ -98,6 +107,17 @@ try {
   if (!(mutantResume.complete === true && mutantResume.transfers.length > resumed.transfers.length)) {
     throw new Error("removing the +1 resume boundary did not change the answer: the check is not load-bearing");
   }
+  // THE STRICT SPEND KEY COPY MUST REFUSE THE VIEW-ONLY REQUEST. Restoring the old facade check is the
+  // regression this teeth case proves.
+  const strict = await import(pathToFileURL(strictPath).href + "?v=" + process.pid);
+  let strictRefusal = null;
+  try {
+    await strict.readRecovery({ ...request(firstDaemon.fetch, null), spendPub: undefined });
+  } catch (error) { strictRefusal = error; }
+  if (!(strictRefusal && strictRefusal.code === "bad-input" && strictRefusal.params && strictRefusal.params.field === "spendPub")) {
+    throw new Error("restoring the strict spend-key check did not refuse the view-only request");
+  }
+  console.log("  ok    restoring the strict spend-key check refuses the view-only request");
 } finally {
   rmSync(temp, { recursive: true, force: true });
 }

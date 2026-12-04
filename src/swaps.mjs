@@ -15,7 +15,7 @@ import * as engine from "./engine.mjs";
 import * as recordModule from "./record.mjs";
 // The order: our own side is built by the engine's builder, the counterparty's side is verified and accepted, and
 // the joint address is assembled from the halves. There are no formulas of our own in the core - see order.mjs.
-import { buildOwnSideFromHalvesKnown, contextOf, halfHex, norm, normalizeCounterpartyView, orderStepChunked } from "./order.mjs";
+import { acceptCounterparty, buildOwnSideFromHalvesKnown, contextOf, halfHex, jointAddress, norm, normalizeCounterpartyView, orderStepChunked } from "./order.mjs";
 import { predictEscrow } from "./predictEscrow.mjs";
 // Locking the funds: sending goes through the already-finished step (`lock.send`), the wallet is an adapter from outside.
 import * as lock from "./lock.mjs";
@@ -25,6 +25,7 @@ import { ORDER_CREATED_TOPIC } from "../engine/evm/factory.js";
 import { vmOfChain, legFor } from "./legs/index.mjs";
 // THE VIEW HALVES - from the core's primitives: the sum of two halves is the key the wallet sees incoming payments
 // with. There is no arithmetic of the core's own here either (see order.mjs) - we use the same halves builder.
+import { ORDER_QUOTE_FIELDS, recoverQuoteKey } from "./quoteEip712Spec.mjs";
 import { primitives } from "./primitives.mjs";
 import { probeMoneroNode } from "./probes.mjs";
 // MARKING READY - A FINISHED STEP, NOT A SECOND IMPLEMENTATION OF IT: it requires the order expectations and checks
@@ -39,7 +40,7 @@ import {
 } from "./recovery-key.mjs";
 // THE XMR ARRIVAL CHECK ON TWO NODES - IN THE CORE, from the same mirrored rule and block parser.
 import * as xmrArrival from "./xmr-arrival.mjs";
-import { actionDecision } from "./action-decision.mjs";
+import { actionDecision, ACTION_DECISION_DEFAULTS } from "./action-decision.mjs";
 // THE MAKER'S DECLINE: the escrow's `Declined` event is the decision. The node's `declined` +
 // `compliance` status is an observation on the wire, not a second source this file trusts; the detectors and the
 // neutral vocabulary live in one module, so this file names the state instead of re-reading either.
@@ -416,6 +417,36 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
   // substitute your own. Otherwise the lock step could not be checked beyond predicting the address - and "the address
   // from the receipt" would remain an argument on trust, not a verified property.
   const reader = typeof call === "function" ? call : engine.evm.readContract;
+  // ONE FACTORY PER NETWORK. The settlement projection is the manifest this client runs; a new buy or sale may only
+  // name that factory. A resumed record is allowed to keep the factory it was created at, so the guard is called on
+  // the new-record path only.
+  const escrowProjection = config && config.settlement && config.settlement.chain && config.settlement.chain.escrow;
+  const currentFactory = escrowProjection && typeof escrowProjection.address === "string"
+    ? escrowProjection.address.replace(/^0x/, "").toLowerCase() : null;
+  const requireCurrentFactory = (value, field = "order.factory") => {
+    if (!escrowProjection) return;
+    if (!currentFactory || !/^[0-9a-f]{40}$/.test(currentFactory)) {
+      throw new SdkError("quote-factory-unknown", { step: "factory", why: "manifest-has-no-current-factory" });
+    }
+    if (String(value || "").replace(/^0x/, "").toLowerCase() !== currentFactory) {
+      throw new SdkError("quote-factory-mismatch", { step: "factory", field, got: value || null, want: currentFactory });
+    }
+  };
+  // A SUPPLIED SALE ESCROW IS ONLY PAYABLE WHEN THE CURRENT FACTORY CREATED IT FOR THIS ORDER. The order terms and
+  // the signed quote are the factory's own inputs; another funded escrow with the same shape is not this order.
+  const requireFactoryEscrow = async (quote, order, escrowAddress) => {
+    if (!escrowProjection || !currentFactory) return;
+    let predicted = null;
+    try { predicted = await predictEscrow({ quote, order, call: reader }); }
+    catch (error) {
+      if (error instanceof SdkError) throw error;
+      throw new SdkError("quote-unchecked", { step: "factory", why: "predict-failed" });
+    }
+    if (String(predicted || "").replace(/^0x/, "").toLowerCase()
+      !== String(escrowAddress || "").replace(/^0x/, "").toLowerCase()) {
+      throw new SdkError("quote-refused", { step: "sell-record", why: "escrow-not-from-factory" });
+    }
+  };
   // A RELOADED RETRY DOES NOT CARRY THE ESCROW. It still carries the signed order quote and the order terms, so the
   // same factory predict() the send would use can name the address before the pending row is compared. A missing
   // quote or a failed read is a refusal by name, never permission to send a second deposit.
@@ -782,7 +813,7 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
   // A SELL SENDS XMR ONLY INTO AN ESCROW THE CHAIN ALREADY HOLDS. The relay answer proves the maker signed the
   // terms; it does not prove that the maker funded them. Read the escrow itself (code, status, slots and
   // deadlines), compare the slots with the halves this offer verified, and refuse before `send-xmr`.
-  async function sellEscrowGate(escrow, expect, wallet = null) {
+  async function sellEscrowGate(escrow, expect, wallet = null, nodeLeadSec = null, arrival = null) {
     if (!escrow || !expect) throw new SdkError("bad-input", { field: "escrow" });
     let snapshot = null;
     try { snapshot = await chainSnapshot(wallet); }
@@ -811,12 +842,10 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
     if (Number(deadlines.readyBy) !== Number(expect.readyBy) || Number(deadlines.t1) !== Number(expect.t1)) {
       throw new SdkError("quote-refused", { step: "send-xmr", why: "terms-mismatch" });
     }
-    // Leave time for the XMR to be sent and confirmed before the maker's ready mark closes. The lead follows the
-    // confirmation setting; an explicit `limits.sellReadyLeadSec` can override it for a stand.
-    const confirmations = Math.max(1, Number(limitOf("xmrConfirmations", 10)));
-    const blockTimeSec = Math.max(1, Number(limitOf("xmrBlockTimeSec", 120)));
-    const configuredLead = Number(limitOf("sellReadyLeadSec", 0));
-    const leadSec = Number.isFinite(configuredLead) && configuredLead > 0 ? configuredLead : confirmations * blockTimeSec;
+    // THE NODE'S LEAD IS THE ONLY LEAD. The quote carries the window the maker signed; a missing window is
+    // `sale-lead-unknown` when the send could still happen, never a local confirmation estimate. A marked order or
+    // an arrival has nothing to send, so the decision returns before it needs the lead.
+    const leadSec = Number.isFinite(Number(nodeLeadSec)) && Number(nodeLeadSec) > 0 ? Number(nodeLeadSec) : null;
     const deviceNowRaw = typeof now === "function" ? Number(now()) : Date.now();
     const deviceNow = Number.isFinite(deviceNowRaw) ? Math.floor(deviceNowRaw / 1000) : null;
     if (!Number.isSafeInteger(deviceNow) || deviceNow <= 0) {
@@ -835,12 +864,18 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
       decision = actionDecision({ side: "sale",
         escrow: { status, ready, readyBy: Number(deadlines.readyBy), t1: Number(deadlines.t1),
           block: { timestamp: chainNow } },
-        arrival: null, deviceTimeSec: deviceNow, saleLeadSec: leadSec });
+        arrival, deviceTimeSec: deviceNow, saleLeadSec: leadSec });
     } catch (e) {
       throw new SdkError("quote-refused", { step: "send-xmr", why: "decision-unreadable" });
     }
     if (decision.action !== "sendXmr" && decision.action !== "claim") {
-      const why = decision.reason === "escrow-stale" ? "escrow-stale" : "deadline-too-close";
+      // A sighting is not a missed send deadline: the payment is already at the address and the seller waits for
+      // the claim window. An empty record with the send lead closed keeps `deadline-too-close`.
+      const sighted = Boolean(arrival && (arrival.seen === true
+        || ["arrived", "short", "locked", "pool", "confirming", "one-node"].includes(String(arrival.state || ""))));
+      const why = decision.reason === "escrow-stale" ? "escrow-stale"
+        : decision.reason === "sale-lead-unknown" ? "sale-lead-unknown"
+          : decision.reason === "claim-window-opens" && sighted ? "claim-window-opens" : "deadline-too-close";
       throw new SdkError("quote-refused", { step: "send-xmr", why, decision });
     }
     try { await flow.assertOrderSlots(escrow, expect, "send-xmr", gate); }
@@ -1070,36 +1105,85 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
       }
       // ONE ESCROW CUT FOR THE DECISION, ONLY AFTER THE ARRIVAL GUARDS. An arrived payment must report `arrived`
       // even when the EVM read is down; an absent read is the case that needs the cut's margin and age.
+      //
+      // THE WALLET IS A CHAIN READER TOO. A caller that passed only `wallet` has a provider behind `driver()`, and
+      // that is the same provider the signing path will use. Without this seam the helper used to return
+      // `escrow-unknown` after zero reads even though the wallet could answer the block and the escrow.
+      let walletReads = null;
+      if (request.wallet && typeof request.wallet.driver === "function") {
+        try {
+          const provider = request.wallet.driver();
+          if (provider && typeof provider.request === "function") {
+            walletReads = {
+              call: async ({ to, data, from, block }) => {
+                const tx = from ? { to, data, from } : { to, data };
+                const answer = await provider.request({ method: "eth_call", params: [tx, block || "latest"] });
+                if (typeof answer !== "string" || !answer.startsWith("0x")) {
+                  throw new SdkError("unknown", { surface: "actions.read", why: "bad-answer" });
+                }
+                return answer;
+              },
+              block: async (tag) => {
+                const tagText = typeof tag === "number" ? "0x" + tag.toString(16) : tag;
+                return await provider.request({ method: "eth_getBlockByNumber", params: [tagText, false] });
+              },
+            };
+          }
+        } catch { walletReads = null; }
+      }
       let escrowCut = null;
       try {
         if (typeof deps.orderRead === "function") {
           escrowCut = await deps.orderRead({ escrow, request });
         } else {
-          const readBlock = request.readBlock || deps.block || (typeof evmBlock === "function" ? evmBlock : null);
-          if (readBlock) escrowCut = await flow.orderRead(escrow, { call: reader, block: readBlock, blockTag: request.blockTag });
+          const readBlock = request.readBlock || deps.block
+            || (walletReads ? walletReads.block : (typeof evmBlock === "function" ? evmBlock : null));
+          const readCall = deps.call || (walletReads ? walletReads.call : reader);
+          if (readBlock) escrowCut = await flow.orderRead(escrow, { call: readCall, block: readBlock, blockTag: request.blockTag });
         }
       } catch (error) {
         return { refunded: false, state: "escrow-unread", leftSec, verdict,
           error: (error && error.params) || null };
       }
-      // THE ONE DECISION OWNS THE CLOSING WINDOW. An absent read near the 180 s margin, or an escrow cut that is
-      // older than `maxBlockAgeSec`, is not permission to call the wallet.
-      if (escrowCut) {
-        let decision = null;
-        try {
-          decision = actionDecision({ side: "buy", escrow: escrowCut, arrival: verdict,
-            deviceTimeSec: nowSec, refundLeadSec: leadSec, requiredOperators: request.requiredOperators });
-        } catch (error) {
-          return { refunded: false, state: "escrow-unread", leftSec, verdict,
-            error: (error && error.params) || null };
-        }
-        if (decision.action !== "refund") {
-          const state = decision.action === "unknown" ? "escrow-unknown"
-            : decision.reason === "refund-margin" ? "refund-margin" : "no-action";
-          return { refunded: false, state, reason: decision.reason, leftSec, verdict, decision };
+      // WITHOUT THE CUT THERE IS NO DECISION, AND WITHOUT THE DECISION NO WALLET. An absent XMR read alone does not
+      // authorize a refund: the closing window and the block's age come from the same rule as every other action.
+      if (!escrowCut) return { refunded: false, state: "escrow-unknown", reason: "escrow-unread", leftSec, verdict, decision: null };
+      let decision = null;
+      try {
+        decision = actionDecision({ side: "buy", escrow: escrowCut, arrival: verdict,
+          deviceTimeSec: nowSec, refundLeadSec: leadSec, requiredOperators: request.requiredOperators });
+      } catch (error) {
+        return { refunded: false, state: "escrow-unread", leftSec, verdict,
+          error: (error && error.params) || null };
+      }
+      if (decision.action !== "refund") {
+        const state = decision.action === "unknown" ? "escrow-unknown"
+          : decision.reason === "refund-margin" ? "refund-margin" : "no-action";
+        return { refunded: false, state, reason: decision.reason, leftSec, verdict, decision };
+      }
+      let res = null;
+      let innerWhy = null;
+      try {
+        res = await refund({ escrow, halfLocker, expect: request.expect, arrival: verdict, refundLeadSec: leadSec,
+          requiredOperators: request.requiredOperators, onStep: request.onStep }, request.wallet);
+      } catch (error) {
+        // THE OUTER DECISION IS NOT A GUARANTEE ABOUT THE INNER CUT. `refund` re-reads the escrow and the clock, so
+        // a boundary can move between the two reads. A refusal from the second decision returns a state, as this
+        // helper promises, rather than escaping as a rejected promise. A wallet/simulation revert is not a moved
+        // window and still leaves by its own error.
+        const moved = error && error.code === "contract-reverted" && error.params && error.params.step === "refund"
+          && ["too-early", "refund-margin", "ready-marked", "confirmations", "escrow-stale", "closed", "not-funded",
+            "bad-deadlines", "arrival-unknown", "sale-lead-unknown", "window-closed", "late-refund"].includes(error.params.why);
+        if (moved) {
+          innerWhy = error.params.why;
+        } else {
+          throw error;
         }
       }
-      const res = await refund({ escrow, halfLocker, expect: request.expect, onStep: request.onStep }, request.wallet);
+      if (innerWhy !== null) {
+        return { refunded: false, state: innerWhy === "refund-margin" ? "refund-margin" : "no-action",
+          reason: innerWhy, leftSec, verdict, decision };
+      }
       return { refunded: true, state: "refunded", hash: (res && res.hash) || null, leftSec, verified: verdict };
     },
 
@@ -1189,6 +1273,10 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
         const resumed = await resumePendingFunding(pendingRecord, request);
         if (resumed) return resumed;
       }
+      // A NEW BUY TAKES ITS FACTORY FROM THE ORDER IT WILL FUND. Refuse a missing order before the factory gate, so
+      // an integration error is named as one instead of looking like a wrong factory.
+      if (!request.order || typeof request.order !== "object") throw new SdkError("bad-input", { field: "order" });
+      requireCurrentFactory(request.order.factory);
       // A NEW START USES A PER-ORDER SALT. When the caller brings no `recoverySalt`, the order's own salt is the
       // client salt; a missing salt is drawn here and written into the order before its context is built.
       if (request.recoverySalt === undefined || request.recoverySalt === null) {
@@ -1800,8 +1888,56 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
       const sameValue = (a, b) => String(a || "").replace(/^0x/, "").toLowerCase() === String(b || "").replace(/^0x/, "").toLowerCase();
       if (!sameValue(quote.locker, order.locker) || !sameValue(quote.claimer, order.claimer)
         || !sameValue(quote.provider, order.locker)
-        || !sameValue(quote.factory, order.factory) || Number(quote.chainId) !== Number(order.chainId)) {
+        || !sameValue(quote.factory, order.factory) || Number(quote.chainId) !== Number(order.chainId)
+        || !sameValue(quote.amount, order.amount) || Number(quote.readyBy) !== Number(order.readyBy)
+        || Number(quote.t1) !== Number(order.t1) || !sameValue(quote.salt, order.salt)) {
         throw new SdkError("quote-refused", { step: "sell-record", why: "terms" });
+      }
+      // THE OFFER IS SIGNED BY THE QUOTE KEY, NOT BY THE RELAY. `firmRelay` verified it before returning, but the
+      // caller may have mutated the object since: recover the signer from the exact signed fields and compare it
+      // with the key the offer names. The signed copy (orderQuote), when present, must agree field for field.
+      const signedField = (value) => String(value === undefined || value === null ? "" : value).replace(/^0x/, "").toLowerCase();
+      const recoveredKey = recoverQuoteKey({ crypto: primitives, quote });
+      if (!recoveredKey || !sameValue(recoveredKey, quote.quoteKey)) {
+        throw new SdkError("quote-refused", { step: "sell-record", why: "signature" });
+      }
+      if (offer.orderQuote !== undefined && offer.orderQuote !== null) {
+        if (typeof offer.orderQuote !== "object") throw new SdkError("bad-input", { field: "offer.orderQuote" });
+        if (!sameValue(quote.signature, offer.orderQuote.signature)) {
+          throw new SdkError("quote-refused", { step: "sell-record", why: "signature" });
+        }
+        // `factory` is bound through the EIP-712 domain, not the field list; when the signed copy carries it,
+        // the two copies must still agree before either is stored.
+        if (offer.orderQuote.factory !== undefined && offer.orderQuote.factory !== null
+          && !sameValue(quote.factory, offer.orderQuote.factory)) {
+          throw new SdkError("quote-refused", { step: "sell-record", why: "offer-changed", field: "factory" });
+        }
+        for (const [field] of ORDER_QUOTE_FIELDS) {
+          if (signedField(quote[field]) !== signedField(offer.orderQuote[field])) {
+            throw new SdkError("quote-refused", { step: "sell-record", why: "offer-changed", field });
+          }
+        }
+      }
+      // THE MAKER'S SPEND POINT MUST BE PROVED FOR THIS ORDER. The quote signature binds the point it names, but
+      // not that the maker knows the half behind it; the DLEQ proof is the link. Without it the seller would pay
+      // XMR to an address the maker cannot open, and the maker could still take the ETH.
+      const makerProof = offer.nodeHalf && offer.nodeHalf.proof ? offer.nodeHalf.proof : null;
+      if (!makerProof) throw new SdkError("quote-refused", { step: "sell-record", why: "maker-proof" });
+      const makerSpendPoint = (offer.nodeHalf && (offer.nodeHalf.edPoint || offer.nodeHalf.edPointLocker)) || order.edPointLocker;
+      const makerViewPoint = offer.edViewPointLocker || order.edViewPointLocker;
+      try {
+        acceptCounterparty({ context: contextOf(order), side: "bid", counterparty: {
+          proof: makerProof, edPub: makerSpendPoint, viewPoint: makerViewPoint,
+          commitHalfClaimer: quote.commitHalfLocker,
+        } });
+      } catch {
+        throw new SdkError("quote-refused", { step: "sell-record", why: "maker-proof" });
+      }
+      const xmrNet = xmrNetwork || (order && order.moneroNetwork) || null;
+      await checkAddressOrThrow(offer.jointAddress, xmrNet, "offer.jointAddress");
+      const offerSalt = offer.recovery && offer.recovery.salt ? offer.recovery.salt : order.salt;
+      if (!sameValue(offerSalt, quote.salt)) {
+        throw new SdkError("quote-refused", { step: "sell-record", why: "terms", field: "salt" });
       }
       // THE SENDER IS CHOSEN BY THE CLIENT, NOT THE DEAL'S MAKER. The record keeps the list so a reload claims
       // through the same node; a sender naming the maker or the quote key owner would reveal the half to the party
@@ -1878,13 +2014,15 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
         if (offerRelay && storedRelay && offerRelay !== storedRelay) {
           throw new SdkError("quote-refused", { step: "sell-record", why: "relay-changed" });
         }
-        const gateDecision = await sellEscrowGate((existing.escrow && existing.escrow.address) || offer.escrow, existing.expect || null, request.wallet);
+        const storedWindow = existing.readyWindow || existing.sellWindow || null;
+        const storedLead = storedWindow ? readyLateSec(readReadyWindow(storedWindow, { side: "bid", field: "readyWindow" })) : null;
+        const gateDecision = await sellEscrowGate((existing.escrow && existing.escrow.address) || offer.escrow,
+          existing.expect || null, request.wallet, storedLead, request.arrival || null);
         if (offerRelay && !storedRelay) {
           existing.relayUrl = offerRelay;
           try { engine.swap.saveSwap(existing, store); }
           catch { throw new SdkError("storage-unavailable", { step: "save-relay" }); }
         }
-        const storedWindow = existing.readyWindow || existing.sellWindow || null;
         if (offerWindow && storedWindow) {
           const a = readReadyWindow(storedWindow, { side: "bid", field: "readyWindow" });
           if (a.readyMinSeconds !== offerWindow.readyMinSeconds || a.readyMaxSeconds !== offerWindow.readyMaxSeconds) {
@@ -1904,6 +2042,8 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
           readyWindow: existing.readyWindow || existing.sellWindow || null,
           resumed: true, next: gateDecision && gateDecision.action === "claim" ? "claim" : "send-xmr" };
       }
+      requireCurrentFactory(order.factory);
+      await requireFactoryEscrow(quote, order, offer.escrow);
       const storage = store.storage();
       const supplied = typeof request.recoveryKey === "string"
         ? request.recoveryKey
@@ -1934,7 +2074,7 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
       if (!Number.isSafeInteger(chainId) || chainId <= 0) throw new SdkError("bad-input", { field: "order.chainId" });
       if (!order.factory || order.salt === undefined || order.salt === null) throw new SdkError("bad-input", { field: "order" });
       let salt = null;
-      try { salt = recoverySaltOf(offer.recovery && offer.recovery.salt ? offer.recovery.salt : order.salt); }
+      try { salt = recoverySaltOf(quote.salt); }
       catch { throw new SdkError("bad-input", { field: "offer.recovery" }); }
       const derived = takerHalvesV2({ mnemonic: key.mnemonic, chainId, factory: order.factory, salt });
       const own = buildOwnSideFromHalvesKnown(order, { spendHalf: derived.spendHalf, viewHalf: derived.viewHalf });
@@ -1954,6 +2094,21 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
       }
       if (offer.edViewPointClaimer && String(own.viewPoint).toLowerCase() !== String(offer.edViewPointClaimer).toLowerCase()) {
         throw new SdkError("quote-refused", { step: "sell-record", why: "view-point" });
+      }
+      // THE ONE-TIME ADDRESS IS CHECKED, NOT COPIED. A caller can mutate `jointAddress` after the relay verified the
+      // offer; the seller's next action is an XMR send, so the record must carry the address assembled from the same
+      // halves and node points. The network/checksum check ran before the record lookup.
+      let assembledAddress = null;
+      try {
+        assembledAddress = jointAddress({
+          ownSpendHalf: derived.spendHalf, ownViewHalf: derived.viewHalf,
+          otherSpendPoint: offer.nodeHalf && offer.nodeHalf.edPoint,
+          otherViewPoint: offer.edViewPointLocker, network: xmrNet,
+        });
+      } catch { throw new SdkError("bad-input", { field: "offer.jointAddress" }); }
+      const assembledText = String(assembledAddress && (assembledAddress.address || assembledAddress) || "").trim();
+      if (assembledText !== String(offer.jointAddress || "").trim()) {
+        throw new SdkError("quote-refused", { step: "sell-record", why: "joint-address" });
       }
       const made = recordModule.createRecord({
         side: "sell", network: String(order.chainId),
@@ -2001,7 +2156,8 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
       // order the SDK never checked.
       let gateDecision = null;
       try {
-        gateDecision = await sellEscrowGate(offer.escrow, swap.expect, request.wallet);
+        gateDecision = await sellEscrowGate(offer.escrow, swap.expect, request.wallet,
+          offerWindow ? readyLateSec(offerWindow) : null, request.arrival || null);
       } catch (error) {
         try { engine.swap.forgetSwap(swap.id, store); } catch { /* the gate's refusal is the actionable one */ }
         throw error;
@@ -2031,7 +2187,7 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
       const expect = request.expect || swap.expect || null;
       if (!expect) throw new SdkError("bad-input", { field: "expect", why: "not-in-record" });
       return actions.claim({ escrow, halfClaimer, claimer: swap.order && swap.order.claimer,
-        expect, onStep: request.onStep }, wallet);
+        expect, arrival: request.arrival || null, onStep: request.onStep }, wallet);
     },
 
     /**
@@ -2175,7 +2331,7 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
       // escrow's ready mark and both deadlines for EVERY sender, not once for the whole list: a slot can cross a
       // boundary while the previous sender is being polled.
       const CLAIM_MARGIN_SEC = 120;
-      const SELLER_CLAIM_SEC = 60;
+      const SELLER_CLAIM_SEC = ACTION_DECISION_DEFAULTS.claimMarginSec;
       const windowOf = async () => {
         let nowSec;
         try { nowSec = await chainNowSec(); }
@@ -2185,6 +2341,11 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
           return { ok: false, reason: "unreadable" };
         }
         observedNowSec = nowSec;
+        const deviceNowRaw = typeof now === "function" ? Number(now()) : Date.now();
+        const deviceNowSec = Number.isFinite(deviceNowRaw) ? Math.floor(deviceNowRaw / 1000) : null;
+        if (!Number.isSafeInteger(deviceNowSec) || deviceNowSec <= 0) {
+          return { ok: false, reason: "unreadable" };
+        }
         let deadlines;
         try { deadlines = await flow.orderDeadlines(escrow, { call: reader }); }
         catch { return { ok: false, reason: "unreadable" }; }
@@ -2206,7 +2367,20 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
           return { ok: false, reason: "settlement-margin" };
         }
         if (nowSec < readyBySec && !marked) return { ok: false, reason: "not-ready" };
-        return { ok: true, t1: t1Sec, readyBy: readyBySec, nowSec };
+        // THE SAME DECISION AS THE DIRECT CLAIM, WITH BOTH CLOCKS. A marked order needs no arrival proof, but it
+        // still has to pass the claim margin; an unmarked order needs the exact arrival. Neither branch gets a
+        // private window rule.
+        let decision = null;
+        try {
+          decision = actionDecision({ side: "sale",
+            escrow: { status: { isFunded: true, isClaimed: false, isRefunded: false },
+              ready: marked, readyBy: readyBySec, t1: t1Sec, block: { timestamp: nowSec } },
+            arrival: marked ? null : (request.arrival || null), deviceTimeSec: deviceNowSec });
+        } catch {
+          return { ok: false, reason: "unreadable" };
+        }
+        if (decision.action !== "claim") return { ok: false, reason: decision.reason || "claim-not-proven" };
+        return { ok: true, t1: t1Sec, readyBy: readyBySec, nowSec, deviceNowSec };
       };
       const windowResult = (reason, tried) => ({
         id, state: "claim-window", reason, provider: null, escrow, relayUrl,
@@ -2463,7 +2637,7 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
             // as a claim-window state instead of returning `ready` and letting the host promise a claim.
             const t1 = deadlines ? Number(deadlines.t1) : null;
             const at = nowSec();
-            if (Number.isSafeInteger(t1) && at !== null && at >= t1) {
+            if (Number.isSafeInteger(t1) && at !== null && at + ACTION_DECISION_DEFAULTS.claimMarginSec >= t1) {
               return { escrow, state: "claim-window-closed", funded: true, claimed: false, refunded: false,
                 ready: true, claimOpen: false, balanceWei: String(lastStatus.balance), waitedMs: Date.now() - started,
                 t1, secondsLeft: 0 };
@@ -2481,7 +2655,7 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
           const at = nowSec();
           if (Number.isSafeInteger(readyBy) && Number.isSafeInteger(t1) && at !== null && at >= readyBy) {
             const secondsLeft = Math.max(0, t1 - at);
-            if (at + 60 >= t1) {
+            if (at + ACTION_DECISION_DEFAULTS.claimMarginSec >= t1) {
               return { escrow, state: "claim-window-closed", funded: true, claimed: false, refunded: false,
                 ready: false, claimOpen: false, balanceWei: String(lastStatus.balance), waitedMs: Date.now() - started,
                 t1, secondsLeft };

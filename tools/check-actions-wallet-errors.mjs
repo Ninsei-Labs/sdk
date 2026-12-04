@@ -66,9 +66,11 @@ const expect = {
 };
 
 const actions = [
-  ["mark-ready", "markReady", { now: 1_000, ready: 0 }, { escrow: ESCROW, expect }],
+  ["mark-ready", "markReady", { now: 1_000, ready: 0 }, { escrow: ESCROW, expect,
+    arrival: { state: "arrived", amountAtomic: "1000" } }],
   ["claim", "claim", { now: 1_000, ready: 1 }, { escrow: ESCROW, halfClaimer: HALF, claimer: ADDRESS, expect }],
-  ["refund", "refund", { now: 20_000, ready: 0 }, { escrow: ESCROW, halfLocker: HALF, expect }],
+  ["refund", "refund", { now: 20_000, ready: 0 }, { escrow: ESCROW, halfLocker: HALF, expect,
+    arrival: { state: "short", amountAtomic: "1" } }],
 ];
 
 const cases = [
@@ -102,7 +104,7 @@ export const actionsWalletErrorsCheck = async () => {
   console.log("=== EVERY ACTION KEEPS THE WALLET'S OWN REFUSAL ===");
   for (const [label, method, scenario, request] of actions) {
     for (const [errorLabel, failure, code, why, callerCode] of cases) {
-      const api = createActions({ call: chainFor(scenario), blockTime: async () => scenario.now });
+      const api = createActions({ call: chainFor(scenario), blockTime: async () => scenario.now, deviceTime: async () => scenario.now });
       let caught = null;
       try {
         await api[method](request, walletFor(failure));
@@ -120,12 +122,15 @@ export const actionsWalletErrorsCheck = async () => {
   // `unknown/bad-answer` is the honest code, and this path is exercised without an explicit `call` seam.
   const readWallet = {
     ...walletFor(new Error("send must not run")),
-    driver: () => ({ request: async () => "not-hex" }),
+    driver: () => ({ request: async ({ method }) => {
+      if (method === "eth_getBlockByNumber") return { number: "0x1", timestamp: "0x3e8", hash: "0x" + "11".repeat(32) };
+      return "not-hex";
+    } }),
   };
   let readCaught = null;
   try {
     await createActions({ blockTime: async () => 1_000 }).markReady(
-      { escrow: ESCROW, expect }, readWallet,
+      { escrow: ESCROW, expect, arrival: { state: "arrived", amountAtomic: "1000" } }, readWallet,
     );
   } catch (error) { readCaught = error; }
   if (readCaught && readCaught.code === "unknown" && readCaught.params && readCaught.params.why === "bad-answer") {

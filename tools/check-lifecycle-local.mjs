@@ -5,12 +5,15 @@
 // cheap to drive in-process: a sell record survives a restart and a retry, a changed offer is still refused, and
 // an unreadable store stops the start before a record is reported as created.
 import { createRecoveryKey, takerHalvesV2 } from "../src/recovery-key.mjs";
-import { buildOwnSideFromHalves } from "../src/order.mjs";
-import { keccak256, secp256k1 } from "../src/primitives.mjs";
+import { buildOwnSideFromHalves, jointAddress } from "../src/order.mjs";
+import { primitives, keccak256, secp256k1 } from "../src/primitives.mjs";
+import { quoteDigest, signQuoteDigest } from "../src/quoteEip712Spec.mjs";
 import { createSwaps } from "../src/swaps.mjs";
 import { memoryStorage, setStorage } from "../engine/core/store.js";
 import { encodeRead, encodeStatus } from "../engine/evm/escrow.js";
+import { halfCommitmentHex } from "../engine/atomic/orderHalfCommit.js";
 
+const XMR_NETWORK = "stagenet";
 const order = {
   chainId: 421614,
   factory: "0x" + "11".repeat(20),
@@ -20,6 +23,7 @@ const order = {
   readyBy: 1_800_000_000,
   t1: 1_800_003_600,
   salt: "0x" + "44".repeat(32),
+  moneroNetwork: XMR_NETWORK,
   asset: "ETH",
 };
 const mnemonic = createRecoveryKey().mnemonic;
@@ -27,30 +31,38 @@ const derived = takerHalvesV2({ mnemonic, chainId: order.chainId, factory: order
 const own = buildOwnSideFromHalves(order, { spendHalf: derived.spendHalf, viewHalf: derived.viewHalf });
 const ownCommit = "0x" + Buffer.from(keccak256(secp256k1.Point.fromHex(own.side.proof.XA).toBytes(false).slice(1))).toString("hex");
 const escrow = "0x" + "dd".repeat(20);
-const quote = {
-  id: "oq_lifecycle",
-  provider: order.locker,
-  factory: order.factory,
-  locker: order.locker,
-  claimer: order.claimer,
-  chainId: order.chainId,
-  amount: order.amount,
-  xmrAmount: "1000000000000",
-  claimTip: "0", commitHalfLocker: "0x" + "a1".repeat(32), edPointLocker: "0x" + "a2".repeat(32), edViewPointLocker: "0x" + "a3".repeat(32),
-  edPointClaimer: own.spendPoint,
-  commitHalfClaimer: ownCommit,
+// A VALID OFFER CARRIES THE MAKER'S DLEQ PROOF; a hand-written point is the unproved sale the SDK must refuse.
+const makerSide = buildOwnSideFromHalves(order, { spendHalf: "0x3039", viewHalf: "0x10932" });
+const nodeHalf = { commitHalf: halfCommitmentHex(12_345n, secp256k1, keccak256),
+  edPoint: makerSide.spendPoint, proof: makerSide.side.proof };
+const edViewPointLocker = makerSide.viewPoint;
+const joint = jointAddress({ ownSpendHalf: derived.spendHalf, ownViewHalf: derived.viewHalf,
+  otherSpendPoint: nodeHalf.edPoint, otherViewPoint: edViewPointLocker, network: XMR_NETWORK });
+const jointText = joint && joint.address ? joint.address : joint;
+const quoteKeyPrivate = "0x" + "11".repeat(32);
+const quoteKeyPub = secp256k1.getPublicKey(Buffer.from(quoteKeyPrivate.slice(2), "hex"), false);
+const quoteKey = "0x" + Buffer.from(keccak256(quoteKeyPub.slice(1)).slice(12)).toString("hex");
+const baseQuote = {
+  id: "oq_lifecycle", provider: order.locker, quoteKey, registry: "0x" + "aa".repeat(20),
+  cashier: "0x" + "bb".repeat(20), locker: order.locker, claimer: order.claimer, factory: order.factory,
+  chainId: order.chainId, amount: order.amount, readyBy: order.readyBy, t1: order.t1, salt: order.salt,
+  feeBps: 0, fee: "0", feeRecipient: "0x" + "cc".repeat(20), validUntil: order.readyBy + 600,
+  nonce: "1", xmrAmount: "1000000000000", claimTip: "0",
+  commitHalfLocker: nodeHalf.commitHalf, edPointLocker: nodeHalf.edPoint, edViewPointLocker,
+  edPointClaimer: own.spendPoint, commitHalfClaimer: ownCommit,
 };
+const signQuote = (changes = {}) => {
+  const unsigned = { ...baseQuote, ...changes };
+  delete unsigned.signature;
+  return { ...unsigned, signature: signQuoteDigest({ crypto: { keccak256, secp256k1 },
+    digest: quoteDigest({ crypto: { keccak256, secp256k1 }, quote: unsigned }), privateKey: quoteKeyPrivate }) };
+};
+const quote = signQuote();
 const offer = {
-  order,
-  quote,
-  orderQuote: { ...quote, signature: "0x" + "55".repeat(65) },
-  nodeHalf: { commitHalf: "0x" + "77".repeat(32), edPoint: "0x" + "88".repeat(32) },
-  edViewPointClaimer: own.viewPoint,
-  edViewPointLocker: "0x" + "99".repeat(32),
-  jointAddress: "52TsoaDECj3P6WFzmChWEq6WMLf9gYp831b76bRNzFN4EMDgNXuxDQXY8hRcmncmMMF3o5bYqFeTEbzPQ3joqdABAeGwY3z",
-  escrow,
-  context: "sell-record",
-  recovery: { kind: "salt-v2", salt: order.salt },
+  order, quote, orderQuote: quote, nodeHalf,
+  edViewPointClaimer: own.viewPoint, edViewPointLocker, jointAddress: jointText, escrow,
+  readyWindow: { side: "bid", readyMinSeconds: 2_400, readyMaxSeconds: 3_000 },
+  context: "sell-record", recovery: { kind: "salt-v2", salt: order.salt },
   viewHalfClaimer: derived.makerViewHalf,
 };
 
@@ -145,7 +157,8 @@ if (first) {
 // A changed commitment in the same offer is not a retry: it must be refused, not silently resumed.
 if (first) {
   setStorage(originalStore);
-  const changed = { ...offer, quote: { ...quote, commitHalfClaimer: "0x" + "00".repeat(32) } };
+  const changedQuote = signQuote({ commitHalfClaimer: "0x" + "00".repeat(32) });
+  const changed = { ...offer, quote: changedQuote, orderQuote: changedQuote };
   const got = await codeOf(() => createSwaps({ config: {}, call: read }).startSell({ offer: changed, recoveryKey: mnemonic, onRecoveryKey: accept }));
   ok(got && got.code === "quote-refused" && got.params && got.params.why === "offer-changed",
     "a changed offer is refused after a restart");

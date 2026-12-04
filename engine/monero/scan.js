@@ -24,6 +24,7 @@
 
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { keccak_256 } from "@noble/hashes/sha3.js";
+import { decodeEd25519Point } from "../atomic/ed25519-point.js";
 import { UNLOCK_TIME_BLOCK_MAX, unlockStateOf, laterBoundary } from "./unlock.js";
 import { decodeAddressKeys } from "./arrivalRead.js";
 export { UNLOCK_TIME_BLOCK_MAX, unlockStateOf, laterBoundary };
@@ -39,7 +40,7 @@ export const ED_ORDER = ed25519.Point.CURVE().n;
 // monero/src/ringct/rctTypes.h (`static const key H`), not a value recomputed from a remembered string.
 // It is the same point the DLEQ module calls Galt - one constant, two uses, no second derivation.
 export const PEDERSEN_H = "8b655970153799af2aeadc9ff1add0ea6c7251d54154cfa92c173a0dd39c1f94";
-const PEDERSEN_H_POINT = ed25519.Point.fromHex(PEDERSEN_H);
+const PEDERSEN_H_POINT = decodeEd25519Point(PEDERSEN_H, "pedersen-h");
 
 function scalarPoint(point, scalar) {
   const mod = ((BigInt(scalar) % ED_ORDER) + ED_ORDER) % ED_ORDER;
@@ -95,8 +96,9 @@ export function varint(n) {
   return new Uint8Array(out);
 }
 
-// The swap public key is checked on parse: the point must lie on the curve.
-function pointFromHex(hex) { return ed25519.Point.fromHex(String(hex).replace(/^0x/, "")); }
+// The swap public key is checked on parse. One strict decoder serves every point in a transaction, so a
+// non-canonical encoding, identity or torsion point cannot become an output under one code path only.
+function pointFromHex(hex, field = "point") { return decodeEd25519Point(hex, field); }
 
 // derivation = 8 * (view_secret * tx_public_key) - exactly what generate_key_derivation does.
 //
@@ -154,7 +156,7 @@ export function watchedAddressVerdict({ address, viewSecret, spendPub } = {}) {
 }
 
 export function keyDerivation(txPublicKeyHex, viewSecretHex) {
-  const txPub = pointFromHex(txPublicKeyHex);
+  const txPub = pointFromHex(txPublicKeyHex, "txPublicKey");
   // The view key is accepted both as LE bytes from monero-rpc and as a number if already parsed.
   const a = (typeof viewSecretHex === "bigint" ? viewSecretHex : scalarFromHexLE(String(viewSecretHex).replace(/^0x/, ""))) % ED_ORDER;
   const shared = txPub.multiply(a);
@@ -294,6 +296,7 @@ export function findOurOutputs({ txPublicKey = null, txPublicKeys = null, additi
   const primaryKeys = Array.isArray(txPublicKeys) ? txPublicKeys.filter(Boolean)
     : (txPublicKey ? [txPublicKey] : []);
   const additional = Array.isArray(additionalPublicKeys) ? additionalPublicKeys : [];
+  const refusals = [];
   if (!primaryKeys.length && !additional.length) throw new Error("the transaction has no public key (extra tag 0x01/0x04) - nothing to parse");
   // The key form is tried EXPLICITLY; the winner's name goes up so the log shows what was used. If none matched,
   // the first meaningful form is returned, not nothing.
@@ -306,20 +309,32 @@ export function findOurOutputs({ txPublicKey = null, txPublicKeys = null, additi
     const primaryDerivations = [];
     for (const key of primaryKeys) {
       try { primaryDerivations.push(keyDerivation(key, secret)); }
-      catch { /* skip this candidate; the other keys may still be ours */ }
+      catch (error) {
+        // A malformed extra key is still a named refusal, even though the scanner keeps looking at the other keys.
+        refusals.push({ code: error.code || "xmr-point-invalid", field: error.field || "txPublicKey", reason: error.reason || "invalid" });
+      }
     }
     const found = [];
     for (const o of outputs) {
+      let ownKey;
+      try {
+        ownKey = pointFromHex(o.key, "output-key");
+      } catch (error) {
+        refusals.push({ code: error.code || "xmr-point-invalid", field: error.field || "output-key", reason: error.reason || "invalid" });
+        continue;
+      }
       // The main keys first, then only THIS output's additional key.
       const candidates = primaryDerivations.slice();
       if (additional[o.index]) {
         try { candidates.push(keyDerivation(additional[o.index], secret)); }
-        catch { /* a malformed per-output key is skipped, like the primary list */ }
+        catch (error) {
+          refusals.push({ code: error.code || "xmr-point-invalid", field: error.field || "additionalPublicKey", reason: error.reason || "invalid" });
+        }
       }
       for (const derivation of candidates) {
         const scalar = hashToScalar(derivation, varint(o.index));
         const derived = derivedOutputKey(derivation, o.index, spendPubHex);
-        if (derived.toLowerCase() !== String(o.key).toLowerCase()) continue;
+        if (derived.toLowerCase() !== ownKey.toHex().toLowerCase()) continue;
         // The amount decryption uses THIS output's SCALAR, least-significant first.
         const amount = ecdhAmounts[o.index] ? decodeAmount(ecdhAmounts[o.index], scalarToBytesLE(scalar), rctVersion) : null;
         // THE COMMITMENT CHECK: outPk[i] = mask*G + amount*H. A node can flip a bit of the encrypted amount
@@ -329,17 +344,24 @@ export function findOurOutputs({ txPublicKey = null, txPublicKeys = null, additi
         const mask = compactEncoding(rctVersion)
           ? decodeMask(null, scalarToBytesLE(scalar), rctVersion)
           : (ecdhMasks[o.index] ? decodeMask(ecdhMasks[o.index], scalarToBytesLE(scalar), rctVersion) : null);
+        let commitment = null;
+        if (outPk[o.index]) {
+          try { commitment = pointFromHex(outPk[o.index], "outPk"); }
+          catch (error) {
+            refusals.push({ code: error.code || "xmr-point-invalid", field: error.field || "outPk", reason: error.reason || "invalid" });
+          }
+        }
         let amountVerified = false;
-        if (amount !== null && mask !== null && outPk[o.index]) {
+        if (amount !== null && mask !== null && commitment) {
           try {
-            amountVerified = amountMaskCommitment(amount, mask).toLowerCase() === String(outPk[o.index]).replace(/^0x/, "").toLowerCase();
+            amountVerified = commitment.toHex().toLowerCase() === amountMaskCommitment(amount, mask).toLowerCase();
           } catch { amountVerified = false; }
         }
         found.push({ index: o.index, key: o.key, amountAtomic: amount, maskAtomic: mask, amountVerified, derivation: bytesToHex(derivation) });
         break;                                   // one derivation per output; a later key cannot make it ours twice
       }
     }
-    if (found.length) return { derivation: found[0].derivation, outputs: found, viewKeyForm: form };
+    if (found.length) return { derivation: found[0].derivation, outputs: found, refusals, viewKeyForm: form };
     }
     let fallback = null;
     if (first[1] !== null && primaryKeys.length) {
@@ -348,6 +370,7 @@ export function findOurOutputs({ txPublicKey = null, txPublicKeys = null, additi
     return {
       derivation: fallback,
       outputs: [],
+      refusals,
       viewKeyForm: first[0],
     };
     }
@@ -449,6 +472,7 @@ export async function fetchTransactions(daemonUrl, hashes, fetchImpl = globalThi
 // Re-binding inside the loop made every transaction repeat base58 decoding, keccak and an ed25519 multiplication.
 function matchBoundTransaction(tx, boundWatched, { height = null, tipHeight = null, nowSec = null } = {}) {
   const out = [];
+  const transactionRefusals = [];
   // BOTH KEY LISTS ARE PART OF THE TRANSACTION. A subaddress output carries its own key under tag 0x04; using only
   // `txPublicKeyFromExtra` drops exactly those outputs.
   const keys = txKeysFromExtra(tx.extra);
@@ -474,8 +498,10 @@ function matchBoundTransaction(tx, boundWatched, { height = null, tipHeight = nu
       viewSecretHex: bound.viewSecret, spendPubHex: bound.spendPub,
       outputs, ecdhAmounts, ecdhMasks, outPk, rctVersion: Number(rctVersion) || 1,
     });
-    if (r.outputs.length) out.push({ address: w.address, index: w.index ?? null, outputs: r.outputs, derivation: r.derivation, viewKeyForm: r.viewKeyForm, unlockTime: Number(tx.unlock_time) || 0, unlock });
+    transactionRefusals.push(...r.refusals);
+    if (r.outputs.length) out.push({ address: w.address, index: w.index ?? null, outputs: r.outputs, derivation: r.derivation, viewKeyForm: r.viewKeyForm, refusals: r.refusals, unlockTime: Number(tx.unlock_time) || 0, unlock });
   }
+  out.refusals = transactionRefusals;
   return out;
 }
 

@@ -34,6 +34,8 @@ if (!sliceSource.includes(sliceGuard)) throw new Error("the slice index moved; u
 const sliceMutantPath = join(temp, "witness-slice.mjs");
 writeFileSync(sliceMutantPath, sliceSource
   .replace('from "./errors.mjs"', `from "${pathToFileURL(join(ROOT, "src/errors.mjs")).href}"`)
+  .replace('from "@noble/curves/ed25519.js"', `from "${pathToFileURL(join(ROOT, "node_modules/@noble/curves/ed25519.js")).href}"`)
+  .replace('from "@noble/hashes/sha2.js"', `from "${pathToFileURL(join(ROOT, "node_modules/@noble/hashes/sha2.js")).href}"`)
   .replace(sliceGuard, "return Math.floor((value - 1) / WITNESS_SLICE_BLOCKS);"), "utf8");
 const boundaryMutantPath = join(temp, "xmr-arrival-boundary.mjs");
 const boundaryMutantSource = source
