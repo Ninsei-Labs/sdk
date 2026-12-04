@@ -27,6 +27,7 @@
 // client scans blocks from the swap's birth height (a few dozen blocks).
 import { SdkError } from "./errors.mjs";
 import * as engine from "./engine.mjs";
+import { SALE_AMOUNT_RULE, saleAcceptanceLimit } from "./saleAmount.mjs";
 import {
   WITNESS_SLICE_BLOCKS, parseWitnessSliceBody, verifyWitnessCheckpoint, witnessSliceEnd, witnessSliceIndex, witnessSliceStart,
 } from "./witness-slice.mjs";
@@ -1749,10 +1750,13 @@ export async function readRecoveryWitness(request) {
 export async function verifyArrivalFromRead(request) {
   if (!request || typeof request !== "object") throw new SdkError("bad-input", { field: "request" });
   const rule = request.amountRule === undefined || request.amountRule === null ? "at-least" : request.amountRule;
-  if (rule !== "at-least" && rule !== "exact") throw new SdkError("bad-input", { field: "amountRule" });
+  if (rule !== "at-least" && rule !== "exact" && rule !== SALE_AMOUNT_RULE) {
+    throw new SdkError("bad-input", { field: "amountRule" });
+  }
   let expectedAtomic;
   try { expectedAtomic = BigInt(request.expectedAtomic); } catch { throw new SdkError("bad-input", { field: "expectedAtomic" }); }
   if (expectedAtomic <= 0n) throw new SdkError("bad-input", { field: "expectedAtomic" });
+  const saleLimit = rule === SALE_AMOUNT_RULE ? saleAcceptanceLimit(expectedAtomic) : null;
   const fromHeight = intOf(request.fromHeight);
   if (fromHeight === null || fromHeight < 0) throw new SdkError("bad-input", { field: "fromHeight" });
   const recovery = await verifyRecovery({
@@ -1831,8 +1835,11 @@ export async function verifyArrivalFromRead(request) {
       seenTotal += BigInt(output.amountAtomic);
     }
   }
-  const seenByAmount = (rule === "exact" ? total === expectedAtomic : total >= expectedAtomic)
-    && (rule !== "exact" || transfers.every((transfer) => transfer.agreed === true));
+  const amountAccepted = rule === "at-least" ? total >= expectedAtomic
+    : rule === "exact" ? total === expectedAtomic
+      : total >= expectedAtomic && total <= saleLimit;
+  const seenByAmount = amountAccepted
+    && (rule === "at-least" || transfers.every((transfer) => transfer.agreed === true));
   const unagreed = transfers.some((transfer) => transfer.agreed !== true);
   const poolHit = transfers.find((transfer) => transfer.pool);
   const completedOperators = recovery.completedOperators || [];
@@ -1860,12 +1867,13 @@ export async function verifyArrivalFromRead(request) {
   else if (!signedOk) state = "one-node";
   else if (recovery.complete !== true || refusalUnknown) state = "unknown";
   else if (source.length === 0) state = "pending";
-  else if (rule === "exact" && unagreed) state = "unknown";
+  else if (rule !== "at-least" && unagreed) state = "unknown";
   else if (lockedTransfer) state = "locked";
   else if (confirming) state = "confirming";
   else if (agreed.length === 0) state = rule === "exact" ? "unknown" : "one-node";
   else if (total < expectedAtomic) state = "short";
-  else if (rule === "exact" && total > expectedAtomic) state = "over";
+  else if ((rule === "exact" && total > expectedAtomic)
+    || (rule === SALE_AMOUNT_RULE && total > saleLimit)) state = "over";
   else state = "pending";
   const answer = chosen.length ? chosen : (displayed.length ? displayed : source);
   const answerTotal = chosen.length ? total : displayTotal;
@@ -1901,7 +1909,8 @@ export async function verifyArrivalFromRead(request) {
     amountRule: rule,
     amountComparison: figuresKnown ? comparison : null,
     shortfallAtomic: figuresKnown && answerTotal < expectedAtomic ? (expectedAtomic - answerTotal).toString() : null,
-    overageAtomic: figuresKnown && answerTotal > expectedAtomic ? (answerTotal - expectedAtomic).toString() : null,
+    overageAtomic: figuresKnown && answerTotal > expectedAtomic ? (answerTotal - expectedAtomic).toString()
+      : figuresKnown && rule === SALE_AMOUNT_RULE && answerTotal === expectedAtomic ? "0" : null,
     confirmations: figuresKnown && answer.length ? Math.min(...answer.map((transfer) => Number(transfer.confirmations))) : null,
     needConfirmations: recovery.minConfirmations,
     tip: recovery.tip,

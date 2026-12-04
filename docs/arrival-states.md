@@ -3,12 +3,15 @@
 `verifyArrival` is the one read behind `swaps.watch`, `sellWatch`, `refundIfXmrMissing` and the action decision. A
 consumer that maps a verdict must not infer an action from its name alone: `actionDecision` owns that mapping.
 
-The default rule is `exact` for a sale. A caller that needs the old `at-least` rule passes `amountRule: "at-least"`;
+The default rule is `exact` for a sale. A caller that needs the old `at-least` rule passes `amountRule: "at-least"`.
+A sale signed under the node's 105% acceptance rule passes `amountRule: "sale-105"`: the signed amount through
+`floor(signed * 105 / 100)`, inclusive, is `arrived` with the actual excess in `overageAtomic`; one piconero above it
+is `over` and opens no unmarked claim. Sales signed under the old exact rule keep `amountRule: "exact"`.
 `verifyArrivalLegacy` keeps the previous walk for regression checks only.
 
 | Verdict | What it means | Old shape it replaces |
 | --- | --- | --- |
-| `state: "arrived"`, `seen: true` | The required operators read the amount in a block with the needed confirmations. `amountRule` says whether it was exact or at least. | The old `arrived` result; callers that used the old walk must now pass `amountRule: "at-least"` when an overpayment is acceptable. |
+| `state: "arrived"`, `seen: true` | The required operators read the amount in a block with the needed confirmations. `amountRule` says whether it was exact, at least, or the sale's 105% band; `overageAtomic` names the accepted excess. | The old `arrived` result; callers that used the old walk must now pass `amountRule: "at-least"` when an overpayment is acceptable. |
 | `state: "pending"`, `absent: true`, at least two operators | The completed walk found nothing at the address and in the pool. This is the only absence that may authorize an early refund, and only with the escrow decision. | The old `pending` with `absent: true`; a client that treated every `pending` as absent must use this flag. |
 | `state: "pending"`, `absent: false` | The read is unfinished, still confirming, or one operator is missing. It is unknown for the action: no claim and no automatic wallet call. | The old `pending`; it was never a complete absence. |
 | `state: "pool"` | A transaction is in the pool. Its txid and amount are information, not an arrival; `seen` stays false. | The old `pool` result, still never a claim proof and never a reason to send XMR again. |

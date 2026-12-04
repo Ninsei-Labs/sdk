@@ -25,6 +25,7 @@ const mutantSource = source
   .replace('from "./errors.mjs"', `from "${pathToFileURL(join(ROOT, "src/errors.mjs")).href}"`)
   .replace('from "./engine.mjs"', `from "${pathToFileURL(join(ROOT, "src/engine.mjs")).href}"`)
   .replace('from "./witness-slice.mjs"', `from "${pathToFileURL(join(ROOT, "src/witness-slice.mjs")).href}"`)
+  .replace('from "./saleAmount.mjs"', `from "${pathToFileURL(join(ROOT, "src/saleAmount.mjs")).href}"`)
   .replace(guard, "const start = fromHeight;");
 writeFileSync(mutantPath, mutantSource, "utf8");
 const slicePath = join(ROOT, "src/witness-slice.mjs");
@@ -41,7 +42,8 @@ const boundaryMutantPath = join(temp, "xmr-arrival-boundary.mjs");
 const boundaryMutantSource = source
   .replace('from "./errors.mjs"', `from "${pathToFileURL(join(ROOT, "src/errors.mjs")).href}"`)
   .replace('from "./engine.mjs"', `from "${pathToFileURL(join(ROOT, "src/engine.mjs")).href}"`)
-  .replace('from "./witness-slice.mjs"', `from "${pathToFileURL(sliceMutantPath).href}"`);
+  .replace('from "./witness-slice.mjs"', `from "${pathToFileURL(sliceMutantPath).href}"`)
+  .replace('from "./saleAmount.mjs"', `from "${pathToFileURL(join(ROOT, "src/saleAmount.mjs")).href}"`);
 writeFileSync(boundaryMutantPath, boundaryMutantSource, "utf8");
 
 const G = ed25519.Point.BASE;
