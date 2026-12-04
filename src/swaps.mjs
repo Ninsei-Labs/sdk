@@ -529,7 +529,8 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
   const logReader = logReaderOf(chainLogs);
   // MARKING READY GOES THROUGH THE SAME READ SEAM as the lock: checking the slots and signing must go one way,
   // otherwise part of the check goes past the wallet and part does not (see actions.mjs).
-  const actions = createActions({ call: typeof call === "function" ? call : null });
+  const actions = createActions({ call: typeof call === "function" ? call : null,
+    block: typeof evmBlock === "function" ? evmBlock : null });
   const limitOf = (name, fallback) => {
     const value = config && config.limits ? config.limits[name] : null;
     return Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : fallback;

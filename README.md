@@ -382,9 +382,11 @@ read once, and an unreadable log request is a refusal, not a partial answer. `ma
 
 A key match is not automatically an identified order. Results carry `saltMatches`, `identified` and
 `identifiedReason`: two escrows under one factory and salt are `ambiguous-salt`, and a single match is identified
-only when the factory's `escrowBySalt(salt)` returns that escrow through the optional `evmCall` seam. A sale also
-needs the maker's DLEQ proof before `sweep.fromOrder` or `startSell` returns an XMR address or action material;
-the proof is never in `OrderCreated`, so a key-only sale withholds it.
+only when the factory's `escrowBySalt(salt)` returns that escrow through the optional `evmCall` seam. A sale's
+payment address is shown only after the maker's DLEQ proof verifies; `sweep.fromOrder` still returns the joint
+address and action material for an identified key-only sale, so its taker can claim and withdraw, but
+`paymentAddress` is null. The proof is never in `OrderCreated`; `startSell` still refuses a directly supplied sale
+offer without it.
 
 `readEscrowEventsByTopic` reads the same three settlement events (`HalfRevealed`, `Ready` and `Declined`) without
 an address filter: the caller receives every event in the block range and filters by `escrow`. This is the

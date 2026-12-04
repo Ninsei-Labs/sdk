@@ -207,7 +207,7 @@ export function createNinsei(options) {
     denylist, fetchImpl: o.fetch || null });
   // THE SAME CHAIN-READ SEAM AS THE LOCK AND THE CORE: checking the slots and signing must go one way, otherwise
   // part of the check goes past the wallet and part does not.
-  const actions = createActions({ call: o.evmCall });
+  const actions = createActions({ call: o.evmCall, block: o.evmBlock });
   // THE SAME CHAIN-READ SEAM FOR THE ORDER READS: state and deadlines must be read by the wallet that will sign,
   // not by a second provider. Without a caller reader the module keeps its engine default.
   const orderDeps = {

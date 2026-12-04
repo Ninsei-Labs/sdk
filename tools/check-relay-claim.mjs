@@ -124,7 +124,7 @@ const read = async ({ data }) => {
 const sharedStorage = memoryStorage();
 const store = createStore(sharedStorage);
 const swaps = createSwaps({ config: {}, call: read, store, now: () => clockMs,
-  evmBlock: async () => ({ number: 1, timestamp: Number.isFinite(chainTimestamp) ? chainTimestamp : Math.floor(clockMs / 1000) }),
+  evmBlock: async () => ({ number: 1, timestamp: Number.isFinite(chainTimestamp) ? chainTimestamp : Math.floor(clockMs / 1000), hash: "0x" + "11".repeat(32) }),
   sleep: async (ms) => { clockMs += ms; } });
 const accept = async () => true;
 
@@ -674,7 +674,7 @@ export const relayClaimCheck = async () => {
     try {
       const client = createNinsei({ settlement: { chain: "arbitrum-sepolia" }, xmrNetwork: "stagenet",
         storage: sharedStorage, fetch: defaultFetch, evmCall: read,
-        evmBlock: async () => ({ number: 1, timestamp: Math.floor(clockMs / 1000) }) });
+        evmBlock: async () => ({ number: 1, timestamp: Math.floor(clockMs / 1000), hash: "0x" + "11".repeat(32) }) });
       const result = await client.swaps.claimViaRelay({ id: record.id, claimSenders: [relaySender] });
       check(result && result.state === "claimed" && calls.length === 1,
         "the instance fetch was not used by the ordered claim");
@@ -940,7 +940,7 @@ export const relayClaimCheck = async () => {
       "a missing chain clock fell back to the device clock: " + JSON.stringify({ result, calls }));
 
     const broken = createSwaps({ config: {}, call: read, store, now: () => clockMs,
-      evmBlock: async () => ({ number: 1, timestamp: Number.NaN }) });
+      evmBlock: async () => ({ number: 1, timestamp: Number.NaN, hash: "0x" + "11".repeat(32) }) });
     let brokenCalls = 0;
     const brokenResult = await broken.claimViaRelay({ id: record.id, claimSenders: [relaySender],
       fetchImpl: async () => { brokenCalls += 1; chainStatus.claimed = true; return answer(relaySender, "0x" + "f4".repeat(32)); } });
