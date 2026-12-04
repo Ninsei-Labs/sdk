@@ -314,6 +314,12 @@ console.log("=== 16) REOPENED SALE, EXACT PROOF, STALE BLOCK, LAZY LEAD ===");
     escrow: escrow({ block: { ...escrow().block, timestamp: afterReadyBy } }), arrival, deviceTimeSec: afterReadyBy });
   equal(unmarked(arrived({ amountComparison: undefined })).reason, "claim-not-proven",
     "an arrived verdict without its comparison cannot claim");
+  for (const overage of [null, "0"]) {
+    const fabricated = unmarked(arrived({ amountRule: "sale-105", amountComparison: "over",
+      amountAtomic: "100000000000000", overageAtomic: overage }));
+    equal(fabricated.reason, "claim-not-proven",
+      "an overpayment verdict without a positive excess opens no claim (" + String(overage) + ")");
+  }
   equal(unmarked(arrived({ amountRule: "at-least" })).reason, "claim-not-proven",
     "an at-least verdict cannot claim an exact sale");
 
