@@ -122,10 +122,13 @@ export interface NinseiOptions {
   /**
    * READING A SETTLEMENT BLOCK FROM OUTSIDE (`(tag) => block`): the claim-tip check needs the chain's current
    * base and priority fees. A missing seam is `quote-tip-unchecked` when a quote carries a non-zero tip; zero tips
-   * (the buy side) never call it.
+   * (the buy side) never call it. When the same seam is handed to actions through the facade, `hash` is required:
+   * the action cut re-reads the block and refuses a block it cannot identify.
    */
   evmBlock?: (tag?: string) => Promise<{ readonly number?: string | number | bigint | null;
     readonly timestamp?: string | number | bigint | null;
+    /** The block hash; required when this reader supplies the action cut, optional for a fee-only read. */
+    readonly hash?: string | null;
     readonly baseFeePerGas?: string | number | bigint | null;
     readonly baseFeeWei?: string | number | bigint | null;
     readonly priorityFeePerGas?: string | number | bigint | null;
