@@ -1770,7 +1770,10 @@ const operatorAnswersOf = (recovery, answer) => {
       confirmations: read.confirmations ?? null, pool: read.pool === true, locked: read.locked === true,
     };
     if (read.outcome === "failed" && read.code) row.code = read.code;
-    if (read.outcome === "failed" && read.namedTxid) row.namedTxid = read.namedTxid;
+    if (read.outcome === "failed" && read.namedTxid) {
+      row.txid = read.namedTxid;
+      row.namedTxid = read.namedTxid;
+    }
     if (read.outcome !== "saw" || !Array.isArray(read.transfers) || !read.transfers.length) return row;
     const picked = read.transfers.find((own) => answer.some((selected) => sameOperatorTransfer(own, selected)));
     const transfer = picked || read.transfers[0];
