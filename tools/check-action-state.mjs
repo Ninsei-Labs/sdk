@@ -355,6 +355,28 @@ export const actionStateCheck = async () => {
     }
   }
 
+  // A CALLER READER WITHOUT A BLOCK SEAM MUST NOT BORROW THE WALLET'S BLOCK. The action keeps the caller's reads
+  // at `latest` and the explicit clock; the wallet provider is never asked for a height.
+  {
+    const now = 1300;
+    const chain = fake({ ready: 0, now, readyBy: now + 500, t1: now + 2_000 });
+    let walletBlockReads = 0;
+    const wallet = {
+      driver: () => ({ request: async ({ method }) => {
+        if (method === "eth_getBlockByNumber") { walletBlockReads += 1; throw new Error("wallet block must not be used"); }
+        throw new Error("unexpected provider call " + method);
+      } }),
+      address: async () => "0x" + "11".repeat(20),
+      chainId: async () => 421613,
+      send: async () => "0x" + "cd".repeat(32),
+      receipt: async () => ({ status: 1 }),
+    };
+    const actionApi = createActions({ call: chain.call, blockTime: async () => now, deviceTime: async () => now });
+    await actionApi.refund({ escrow: "0x" + "aa".repeat(20), halfLocker: slot,
+      expect: { ...expect, chainId: 421613 } }, wallet);
+    if (walletBlockReads) problems.push("a caller reader without a block seam asked the wallet for a block");
+  }
+
   // THE FACADE'S OWN PROVIDER MUST USE THE CUT'S BLOCK. The explicit-call test above proves the cut; this one drives
   // the wallet provider path that production uses.
   {
