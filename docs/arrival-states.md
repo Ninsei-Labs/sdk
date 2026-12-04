@@ -21,6 +21,15 @@ is `over` and opens no unmarked claim. Sales signed under the old exact rule kee
 | `state: "unknown"` | The read cannot answer. It is unread, even when `absent: true` is also present; the person may be offered a refund but no wallet is called. | The old `unknown`; the old code could label an unknown-plus-absent answer complete, which it no longer does. |
 | `amountAtomic: "0"` on a read that saw nothing | Zero is the sum of no verified outputs, not evidence that a payment was absent. Read `absent` and `read` before using the number. | The old zero figure had no absence marker of its own; consumers must branch on the verdict, not on the amount. |
 
+## One row per operator
+
+`verifyArrival` also returns `operatorAnswers`, one row for every operator the read asked, with the URL and operator id.
+The `outcome` is that operator's own answer: `saw` (a transfer the verdict counts), `saw-differently` (a transfer or
+amount it does not count), `saw-nothing` (the read completed and found nothing), `failed` (with `code` and the
+`namedTxid` it gave before failing), or `unknown` when its answer cannot be established. A saw row carries that
+operator's own `txid`, `amountAtomic`, `confirmations`, `pool` and `locked`; a website must not infer `saw-nothing`
+from the combined `checked` list.
+
 ## A sale paid in parts
 
 For an exact sale, `transfers` lists every transfer the read found from the start height: confirmed, confirming, in the
