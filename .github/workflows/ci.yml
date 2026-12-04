@@ -338,7 +338,10 @@ jobs:
           FALLBACK_RPC: https://arbitrum-sepolia.gateway.tenderly.co
         run: |
           set -eu
-          args=(--network arbitrum-sepolia --port 8547 --block-number 329841886)
+          # Follow the SDK pin instead of a stale literal: the factory only exists from its manifest block onward.
+          block=$(node --input-type=module -e \
+            'import { deploymentFor } from "./engine/core/config.js"; console.log(deploymentFor("arbitrum-sepolia").escrow.deploymentBlock)')
+          args=(--network arbitrum-sepolia --port 8547 --block-number "$block")
           if [ -n "${ALCHEMY_RPC:-}" ]; then
             args+=(--rpc "$ALCHEMY_RPC")
           fi

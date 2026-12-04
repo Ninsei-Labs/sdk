@@ -333,6 +333,15 @@ check(behind.complete === false && behind.failed.some((failure) => failure.why =
     && sameKeyTwoOperators.checkpoints && sameKeyTwoOperators.checkpoints.operators.length === 1,
     "one key under two operator names is one signer, not two");
 
+  const bothMissingRoot = await recovery([
+    { pair: pairA, omitCheckpointSlice: 1 },
+    { pair: pairB, omitCheckpointSlice: 1 },
+  ], { height: 30 });
+  check(bothMissingRoot.state === "one-node" && bothMissingRoot.complete === false
+    && bothMissingRoot.checkpoints && bothMissingRoot.checkpoints.missingSlices.includes(1)
+    && bothMissingRoot.checkpoints.signedQuorum === false && bothMissingRoot.availableAtomic === null,
+    "a served slice with no signed root at all cannot complete the quorum");
+
   const partialSlices = await recovery([
     { pair: pairA, omitCheckpointSlice: 1 },
     { pair: pairB },
