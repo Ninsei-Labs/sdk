@@ -295,6 +295,10 @@ export { SDK_VERSION } from "./version.mjs";
 // THE FIRM-WINDOW SELECTOR IS PUBLIC: a price listing needs the same market/side/network rule before a wallet is
 // connected, not only through `quotes.firmRequest` on an assembled client.
 export { firmWindowFor } from "./firmRequest.mjs";
+// THE SEND LEAD IS PUBLIC. A caller that shows "send by" must use the same node-signed boundary the send gate
+// enforces; keeping a local lead makes the displayed deadline disagree with the SDK. `startSell` returns and stores
+// the signed `readyWindow`, so this function can be applied before the sale and from a resumed record.
+export { readyLateSec } from "./readyWindow.mjs";
 // THE QUOTE LIFETIME AND THE START MARGIN ARE ONE PUBLIC DEFAULT. A node imports the lifetime, so its signed quote
 // cannot be shorter than the margin the SDK enforces before it opens the wallet.
 export { LOCK_START_MARGIN_SEC, START_PREP_SEC, DEFAULT_ORDER_QUOTE_TTL_SEC } from "./quotePolicy.mjs";

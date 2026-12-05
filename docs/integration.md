@@ -138,6 +138,11 @@ The sell record also keeps the node's signed `readyWindow`. `sellWatch`, the lat
 `refundIfXmrMissing` use its `readyMinSeconds`/`readyMaxSeconds`; a record without the window is refused with
 `bad-input` and `field: "readyWindow"` instead of falling back to the retired local constants.
 
+The public `readyLateSec(readyWindow)` returns the same lead the send gate uses: for a `2400..3000` window it is
+`1800` seconds, and the sale's send step starts refusing with `deadline-too-close` at `readyBy - readyLateSec`.
+`startSell` returns that signed window, and `swaps.get` keeps it on the record, so a caller can show the send-by
+time before and after a reload without keeping its own lead.
+
 ## 6. Claim, refund and ready
 
 `actions.markReady`, `actions.claim` and `actions.refund` require the order expectations. They read the escrow slots

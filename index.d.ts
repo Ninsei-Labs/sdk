@@ -506,6 +506,12 @@ export interface FirmRequestResult {
 export declare function firmWindowFor(request: Omit<FirmRequestInput, "chainNow">): ReadyWindow;
 
 /**
+ * The lead before `readyBy` at which the SDK's sale send step starts refusing with `deadline-too-close`. It is
+ * derived from the node's signed window and returns the same value `startSell` passes to its gate.
+ */
+export declare function readyLateSec(window: ReadyWindow): number;
+
+/**
  * Every code a route provider of this package refuses with.
  *
  * The providers already name them in their own tables (`COW_REFUSAL_CODES` and its three siblings), and the
