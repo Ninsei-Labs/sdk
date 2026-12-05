@@ -2202,7 +2202,20 @@ export async function verifyRecovery(request) {
         answer.outcome = "unknown";
       }
     } else if (!nodeTransfers.length) {
-      answer.outcome = "saw-nothing";
+      // A COMPLETE READ WITH NO TRANSFER IS NOT ALWAYS AN EMPTY RANGE. A derivation refusal means the scanner
+      // could not rule out a payment hid in that transaction; the row must name the refusal, not report that
+      // this operator saw nothing. The combined verdict already treats the same refusal as unproven.
+      const refusal = (Array.isArray(read.pointRefusals) ? read.pointRefusals : []).find(isDerivationRefusal);
+      if (refusal) {
+        answer.outcome = "failed";
+        answer.code = refusal.code || "xmr-point-invalid";
+        if (refusal.txid) {
+          answer.txid = refusal.txid;
+          answer.namedTxid = refusal.txid;
+        }
+      } else {
+        answer.outcome = "saw-nothing";
+      }
     } else {
       answer.outcome = "saw";
       answer.transfers = nodeTransfers.map((transfer) => ({

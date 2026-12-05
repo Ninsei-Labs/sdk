@@ -1312,7 +1312,8 @@ export interface XmrArrivalShadowResult {
 export interface XmrOperatorAnswer {
   readonly url: string;
   readonly operator: string;
-  /** `saw` is a transfer the verdict counts; `saw-differently` is a transfer or amount it does not count. */
+  /** `saw` is a transfer the verdict counts; `saw-differently` is a transfer or amount it does not count. A
+   * `failed` row may be a read failure or a derivation refusal the operator could not resolve. */
   readonly outcome: "saw" | "saw-differently" | "saw-nothing" | "failed" | "unknown";
   /** The operator's own transaction, when it named one. */
   readonly txid?: string | null;
