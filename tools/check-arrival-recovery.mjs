@@ -255,6 +255,10 @@ console.log("=== 1d) A REFUSED DERIVATION POINT IS UNKNOWN, NOT ABSENT ===");
   });
   okIf(arrival.absent === false && arrival.state === "unknown" && arrival.countedAtomic === null
     && arrival.seenAtomic === null, "a refused derivation point does not become absence in the arrival answer");
+  const refusedRow = (arrival.operatorAnswers || []).find((row) => row.operator === "A");
+  okIf(refusedRow && refusedRow.outcome === "failed" && refusedRow.code === "xmr-point-invalid"
+    && refusedRow.namedTxid === T2,
+    "an operator that could not decode the range names the unresolved refusal, not saw-nothing");
 }
 
 console.log("=== 1d2) A MALFORMED TRANSACTION KEY IN AN UNRELATED TRANSACTION DOES NOT HIDE A VALID PAYMENT ===");
@@ -992,6 +996,36 @@ console.log("=== 8) EACH OPERATOR'S OWN ANSWER IS LISTED, NOT INFERRED FROM `che
       const answer = answerOf(verdict, "B");
       okIf(answer && answer.outcome !== "saw-nothing",
         "removing saw-nothing reddens the per-operator answer (the guard is load-bearing)");
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  }
+
+  // THE BREAKING RUN FOR THE DECODE-REFUSAL BRANCH. If the branch no longer names the refusal, the same
+  // malformed key again becomes a false `saw-nothing`; the new row assertion must redden.
+  {
+    const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+    const sourcePath = join(root, "src", "xmr-arrival.mjs");
+    const original = readFileSync(sourcePath, "utf8").replace(/\r\n/g, "\n");
+    const mutated = original.replace("if (refusal) {", "if (false && refusal) {");
+    const torsion = ED25519_TORSION_SUBGROUP[1];
+    const mixed = G.add(ed25519.Point.fromHex(torsion)).toHex();
+    const forged = fixture(ATOMIC_QUOTE);
+    forged.extra = [1, ...hexToBytes(mixed)];
+    const dir = mkdtempSync(join(tmpdir(), "sdk-operator-refusal-teeth-"));
+    try {
+      const rewritten = mutated.replace(/from\s+"(\.{1,2}\/[^"]+)"/g,
+        (whole, rel) => `from "${pathToFileURL(join(root, "src", rel)).href}"`);
+      const file = join(dir, "arrival-no-decode-refusal.mjs");
+      writeFileSync(file, rewritten, "utf8");
+      const mutant = await import(pathToFileURL(file).href + "?v=teeth");
+      const verdict = await mutant.verifyArrival({
+        ...request(perNode({ "a.example": rpc({ blockTxids: [T2], txs: { [T2]: forged } }), "b.example": emptyB }),
+          undefined, { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE }),
+      });
+      const answer = answerOf(verdict, "A");
+      okIf(!(answer && answer.outcome === "failed" && answer.code === "xmr-point-invalid"),
+        "removing the derivation-refusal branch makes the new row assertion fail (the guard is load-bearing)");
     } finally {
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }

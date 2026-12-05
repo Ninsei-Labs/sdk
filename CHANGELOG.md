@@ -1,3 +1,7 @@
+## Unreleased
+
+- `verifyArrival`'s per-operator `operatorAnswers` reports a derivation refusal as `failed` with its code and named transaction, instead of claiming `saw-nothing` for an operator that could not rule out a payment.
+
 ## 0.65.0 — 2026-12-04
 
 - A witness slice served without a verified signed root now keeps the signed quorum closed: the read records the missing slice in `checkpoints.missingSlices` and the other windows alone cannot open `ready`, a known balance or an arrival.
