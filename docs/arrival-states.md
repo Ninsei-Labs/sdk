@@ -29,8 +29,9 @@ is `over` and opens no unmarked claim. Sales signed under the old exact rule kee
 
 `verifyArrival` also returns `operatorAnswers`, one row for every operator the read asked, with the URL and operator id.
 The `outcome` is that operator's own answer: `saw` (a transfer the verdict counts), `saw-differently` (a transfer or
-amount it does not count), `saw-nothing` (the read completed and found nothing), `failed` (with `code` and the
-`namedTxid` it gave before failing), or `unknown` when its answer cannot be established. A saw row carries that
+amount it does not count), `saw-nothing` (the read completed, decoded every transaction and found nothing), `failed`
+(with `code` and the `namedTxid` it gave before failing, including a derivation refusal that leaves the range
+unresolved), or `unknown` when its answer cannot be established. A saw row carries that
 operator's own `txid`, `amountAtomic`, `confirmations`, `pool` and `locked`; a website must not infer `saw-nothing`
 from the combined `checked` list.
 
@@ -46,5 +47,6 @@ confirmations, not short; `actionDecision` reports `later / confirmations`.
 
 A point refusal keeps `code: "xmr-point-invalid"` in `pointRefusals`. A refused output key cannot match our prime-order
 key and does not block a complete range. A refused derivation input (`txPublicKey` or `additionalPublicKey`) can hide
-our output; it leaves the range unknown unless another operator covers the payment. A witness that served a block above
+our output; it leaves the range unknown unless another operator covers the payment, and that operator's row is `failed`
+with the refusal's code rather than `saw-nothing`. A witness that served a block above
 the primary tip still leaves the read incomplete rather than raising the target.
