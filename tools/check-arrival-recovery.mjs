@@ -257,23 +257,42 @@ console.log("=== 1d) A REFUSED DERIVATION POINT IS UNKNOWN, NOT ABSENT ===");
     && arrival.seenAtomic === null, "a refused derivation point does not become absence in the arrival answer");
 }
 
-console.log("=== 1d2) A MALFORMED OUTPUT IN AN UNRELATED TRANSACTION DOES NOT HIDE A VALID PAYMENT ===");
+console.log("=== 1d2) A MALFORMED TRANSACTION KEY IN AN UNRELATED TRANSACTION DOES NOT HIDE A VALID PAYMENT ===");
 {
   const torsion = ED25519_TORSION_SUBGROUP[1];
   const mixed = G.add(ed25519.Point.fromHex(torsion)).toHex();
+  // AN OUTPUT KEY IS NOT A DERIVATION KEY. A malformed output key in another transaction cannot be ours, so it
+  // must not block the complete payment; this is also the negative control for the guard teeth.
+  const unrelatedOutput = fixture(ATOMIC_QUOTE);
+  unrelatedOutput.vout[0].target.tagged_key.key = mixed;
+  const outputVerdict = await verifyRecovery(request(rpc({ blockTxids: [T2, T3],
+    txs: { [T2]: fixture(ATOMIC_QUOTE), [T3]: unrelatedOutput } })));
+  if (outputVerdict.complete === true && outputVerdict.state === "ready" && outputVerdict.transfers.length === 1
+    && outputVerdict.transfers[0].txid === T2
+    && (outputVerdict.pointRefusals || []).some((refusal) => refusal.code === "xmr-point-invalid")) {
+    ok("an unrelated malformed output is named but leaves the valid payment complete");
+  } else bad("unrelated refused output: " + JSON.stringify(outputVerdict));
+  const outputArrival = await verifyArrival({
+    ...request(rpc({ blockTxids: [T2, T3], txs: { [T2]: fixture(ATOMIC_QUOTE), [T3]: unrelatedOutput } }), undefined,
+      { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE }),
+  });
+  okIf(outputArrival.state === "arrived" && outputArrival.seen === true && outputArrival.absent === false
+    && (outputArrival.transfers || []).length === 1, "an unrelated refused output does not hide the arrival payment");
+
   const unrelated = fixture(ATOMIC_QUOTE);
-  unrelated.vout[0].target.tagged_key.key = mixed;
+  // The transaction key, not an output key: a node can relay this extra field without consensus checking it.
+  unrelated.extra = [1, ...hexToBytes(mixed)];
   const verdict = await verifyRecovery(request(rpc({ blockTxids: [T2, T3], txs: { [T2]: fixture(ATOMIC_QUOTE), [T3]: unrelated } })));
   if (verdict.complete === true && verdict.state === "ready" && verdict.transfers.length === 1
     && verdict.transfers[0].txid === T2 && (verdict.pointRefusals || []).some((refusal) => refusal.code === "xmr-point-invalid")) {
-    ok("an unrelated malformed output is named but leaves the valid payment complete");
-  } else bad("unrelated refused output: " + JSON.stringify(verdict));
+    ok("an unrelated malformed transaction key is named but leaves the valid payment complete");
+  } else bad("unrelated refused transaction key: " + JSON.stringify(verdict));
   const arrival = await verifyArrival({
     ...request(rpc({ blockTxids: [T2, T3], txs: { [T2]: fixture(ATOMIC_QUOTE), [T3]: unrelated } }), undefined,
       { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE }),
   });
   okIf(arrival.state === "arrived" && arrival.seen === true && arrival.absent === false
-    && (arrival.transfers || []).length === 1, "an unrelated refused output does not hide the arrival payment");
+    && (arrival.transfers || []).length === 1, "an unrelated refused transaction key does not hide the arrival payment");
 }
 
 console.log("=== 1d3) A SECOND OPERATOR COVERS A DERIVATION REFUSAL ===");
@@ -820,6 +839,27 @@ console.log("=== 6c) AN UNKNOWN READ KEEPS THE MONEY FIGURES UNKNOWN ===");
   okIf(unread.state === "unknown" && unread.amountAtomic === null && unread.shortfallAtomic === null
     && unread.confirmations === null,
     "an unread block left a numeric amount, shortfall or confirmation count");
+}
+
+console.log("=== 6c2) AN UNKNOWN READ KEEPS THE AGREED TOTAL FOR A DECISION ===");
+{
+  const perNode = (handlers) => async (url, init) => {
+    const host = new URL(url).hostname;
+    if (!handlers[host]) throw new Error("unreachable");
+    return handlers[host](url, init);
+  };
+  const full = rpc({ blockTxids: [T2], txs: { [T2]: fixture(ATOMIC_QUOTE) } });
+  const failedC = rpc({ blockTxids: [T2], txs: { [T2]: fixture(ATOMIC_QUOTE) }, failAt: 110 });
+  const read = await verifyArrival({
+    ...request(perNode({ "a.example": full, "b.example": full, "c.example": failedC }), [
+      { url: "https://a.example", operator: "A" }, { url: "https://b.example", operator: "B" },
+      { url: "https://c.example", operator: "C" },
+    ], { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE }),
+  });
+  okIf(read.state === "unknown" && read.amountAtomic === null
+    && read.signedAtomic === ATOMIC_QUOTE.toString()
+    && read.agreedAtomic === ATOMIC_QUOTE.toString(),
+    "an incomplete read kept its display figures null but named the agreed total");
 }
 
 console.log("=== 6d) CANCELLATION ENDS THE READ AND DOES NOT MOVE TO THE NEXT NODE ===");

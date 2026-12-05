@@ -1886,6 +1886,25 @@ export async function verifyArrivalFromRead(request) {
       seenTotal += BigInt(output.amountAtomic);
     }
   }
+  // THE AGREED TOTAL IS AVAILABLE EVEN WHEN THE READ IS INCOMPLETE. It is not a displayed amount: it is the
+  // verified sum of the transfers the operator quorum agreed on, and lets a decision distinguish a full payment
+  // from dust without turning `amountAtomic` back into a number on an unknown read.
+  let agreedTotal = 0n;
+  let agreedKnown = true;
+  const agreedOutputs = new Set();
+  for (const transfer of transfers) {
+    if (transfer.agreed !== true) continue;
+    for (const output of transfer.outputs || []) {
+      if (!output.amountVerified || output.amountAtomic === null || output.amountAtomic === undefined) {
+        agreedKnown = false;
+        continue;
+      }
+      const id = output.key ? String(output.key) + ":" + String(output.amountAtomic) : transfer.txid + ":" + output.index;
+      if (agreedOutputs.has(id)) continue;
+      agreedOutputs.add(id);
+      agreedTotal += BigInt(output.amountAtomic);
+    }
+  }
   const amountAccepted = rule === "at-least" ? total >= expectedAtomic
     : rule === "exact" ? total === expectedAtomic
       : total >= expectedAtomic && total <= saleLimit;
@@ -1953,6 +1972,10 @@ export async function verifyArrivalFromRead(request) {
     height: figuresKnown && first ? first.height : null,
     blockHash: figuresKnown && first ? first.blockHash : null,
     amountAtomic: figuresKnown ? answerTotal.toString() : null,
+    // The signed amount and the agreed sum are not display figures: they stay available on an incomplete read so
+    // a consumer can decide whether a payment it already sees is full, without a second provider read.
+    signedAtomic: expectedAtomic.toString(),
+    agreedAtomic: agreedKnown ? agreedTotal.toString() : null,
     countedAtomic: figuresKnown ? total.toString() : null,
     seenAtomic: figuresKnown && seenKnown ? seenTotal.toString() : null,
     amountVerified: figuresKnown && answer.length > 0
@@ -2206,8 +2229,13 @@ export async function verifyRecovery(request) {
     const readRefusals = Array.isArray(read.pointRefusals) ? read.pointRefusals : [];
     pointRefusals.push(...readRefusals);
     if (read.complete !== true) complete = false;
-    else if (readRefusals.some(isDerivationRefusal)) refusedOperators.add(node.operator);
-    else if (poolComplete) completedOperators.add(node.operator);
+    else if (readRefusals.some(isDerivationRefusal)) {
+      refusedOperators.add(node.operator);
+      // A MALFORMED TRANSACTION KEY IN A DIFFERENT TRANSACTION IS NOT A FAILED PAYMENT READ. The operator
+      // completed the range and saw the payment; the refusal stays named for the no-payment / absence decision,
+      // but it must not erase an agreed payment's figures or its quorum.
+      if (read.transfers.length > 0) completedOperators.add(node.operator);
+    } else if (poolComplete) completedOperators.add(node.operator);
   }
 
   const signedRoots = signedRootVerdict(rootEvidence);

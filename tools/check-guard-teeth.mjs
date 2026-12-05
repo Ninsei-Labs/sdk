@@ -267,8 +267,8 @@ const cases = [
   {
     check: "arrival-recovery", source: "src/xmr-arrival.mjs",
     name: "an output-key refusal blocks the whole range",
-    from: "const isDerivationRefusal = (refusal) => DERIVATION_FIELDS.has(String((refusal && refusal.field) || \"\"));",
-    to: "const isDerivationRefusal = () => true;",
+    from: "else if (readRefusals.some(isDerivationRefusal)) {",
+    to: "else if (readRefusals.length) { complete = false;",
     wants: "unrelated refused output",
   },
   {
