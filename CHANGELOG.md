@@ -1,6 +1,7 @@
 ## Unreleased
 
 - `readyLateSec` is exported from the public entry point: a client gets the node-signed send lead, and therefore the `deadline-too-close` second, without keeping its own lead constant. The signed `readyWindow` is already returned by `startSell` and stored on the sale record.
+- `verifyArrival`'s per-operator `operatorAnswers` reports a derivation refusal as `failed` with its code and named transaction, instead of claiming `saw-nothing` for an operator that could not rule out a payment.
 
 ## 0.65.0 — 2026-12-04
 
