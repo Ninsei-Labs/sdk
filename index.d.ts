@@ -122,10 +122,13 @@ export interface NinseiOptions {
   /**
    * READING A SETTLEMENT BLOCK FROM OUTSIDE (`(tag) => block`): the claim-tip check needs the chain's current
    * base and priority fees. A missing seam is `quote-tip-unchecked` when a quote carries a non-zero tip; zero tips
-   * (the buy side) never call it.
+   * (the buy side) never call it. When the same seam is handed to actions through the facade, `hash` is required:
+   * the action cut re-reads the block and refuses a block it cannot identify.
    */
   evmBlock?: (tag?: string) => Promise<{ readonly number?: string | number | bigint | null;
     readonly timestamp?: string | number | bigint | null;
+    /** The block hash; required when this reader supplies the action cut, optional for a fee-only read. */
+    readonly hash?: string | null;
     readonly baseFeePerGas?: string | number | bigint | null;
     readonly baseFeeWei?: string | number | bigint | null;
     readonly priorityFeePerGas?: string | number | bigint | null;
@@ -1338,6 +1341,11 @@ export interface XmrArrivalVerdict {
   readonly height?: number | null;
   readonly blockHash?: string | null;
   readonly amountAtomic?: string | null;
+  /** The signed atomic amount the rule compares against; present even when the displayed figures are unknown. */
+  readonly signedAtomic?: string | null;
+  /** The verified sum of the agreed transfers, even when the whole read is unknown; null when an agreed output's
+   * amount is unverified. A consumer uses this to tell a full payment from dust without re-reading the chain. */
+  readonly agreedAtomic?: string | null;
   /** Confirmed, unlocked, agreed atomic amount used for the exact rule; null when the read is unknown. */
   readonly countedAtomic?: string | null;
   /** Every transfer the read found, including confirming, pool, locked and one-operator transfers; null when an
@@ -2186,8 +2194,14 @@ export interface SweepFromOrderResult {
   readonly payload: unknown;
   /** The same file `plan`/`keys` accept, so a caller can keep using the file-based API. */
   readonly contents: string;
-  /** The joint Monero address built from the key and the order. */
+  /** The joint Monero address built from the key and the order, for the withdrawal wallet and its scan. */
   readonly address: string;
+  /**
+   * The address that may be shown as a payment instruction, or null when the maker's point was not proved. A buy
+   * always has one; a sale has one only after its DLEQ proof verifies. A key-found sale still carries `address` for
+   * its claim and withdrawal, but must not display it as the place to send XMR.
+   */
+  readonly paymentAddress: string | null;
   /**
    * The joint private view key of `address`, 64 hex without `0x`, in Monero byte order. It exists while the swap is
    * open, before any half is revealed; after a claim or refund it equals `sweep.keys(...).privateViewKey`.
