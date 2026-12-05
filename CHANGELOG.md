@@ -1,3 +1,7 @@
+## Unreleased
+
+- `readyLateSec` is exported from the public entry point: a client gets the node-signed send lead, and therefore the `deadline-too-close` second, without keeping its own lead constant. The signed `readyWindow` is already returned by `startSell` and stored on the sale record.
+
 ## 0.65.0 — 2026-12-04
 
 - A witness slice served without a verified signed root now keeps the signed quorum closed: the read records the missing slice in `checkpoints.missingSlices` and the other windows alone cannot open `ready`, a known balance or an arrival.

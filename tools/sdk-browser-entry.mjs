@@ -4,7 +4,7 @@
 // package name. esbuild turns this entry into one ESM file; the bridge in `engine/sdk/bridge.js` imports that file.
 // The exports are the surfaces the page already uses: the facade, the four factories, the EVM wallet adapter and
 // the two storage adapters. No Node-only adapter is included.
-export { createNinsei, SdkError, ERROR_CODES, STEP_CODES, CHECK_CODES } from "../src/index.mjs";
+export { createNinsei, SdkError, ERROR_CODES, STEP_CODES, CHECK_CODES, readyLateSec } from "../src/index.mjs";
 export { createSwaps } from "../src/swaps.mjs";
 export { createQuotes } from "../src/quotes.mjs";
 export { createActions } from "../src/actions.mjs";
