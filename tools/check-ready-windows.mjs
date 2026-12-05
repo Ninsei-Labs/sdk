@@ -7,6 +7,7 @@ import { SdkError } from "../src/errors.mjs";
 import { createSwaps } from "../src/swaps.mjs";
 import { assertTimeForConfirmations } from "../src/xmr-arrival.mjs";
 import { readReadyWindow, readyLateSec, readyLeadSec, readyWindowMs } from "../src/readyWindow.mjs";
+import * as publicApi from "../src/index.mjs";
 
 let passed = 0;
 const problems = [];
@@ -28,6 +29,8 @@ const expectRefusal = (fn, code, field) => {
   check(readyLeadSec({ readyMinSeconds: 2400, readyMaxSeconds: 2400 }) === 0,
     "a window without headroom leaves no early refund reserve");
   check(readyLateSec(window) === 1800, "the same window gives the 1800 s payout margin");
+  check(publicApi.readyLateSec(window) === 1800,
+    "the send lead is reachable from the public entry point");
   check(readyLateSec({ readyMinSeconds: 3000, readyMaxSeconds: 4200 }) === 1800,
     "a wider window keeps the payout margin at its minimum minus its headroom");
   check(readyLeadSec({ readyMinSeconds: 100, readyMaxSeconds: 10000 }) === 100,
