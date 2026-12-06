@@ -284,6 +284,13 @@ const cases = [
     to: "try { return false; }",
     wants: "a split sale whose full amount is still confirming waits",
   },
+  {
+    check: "recovery-read", source: "src/xmr-arrival.mjs",
+    name: "a second reorg is reported as a network failure",
+    from: "if (String((error && error.message) || \"\") === \"reorg\") {",
+    to: "if (false) {",
+    wants: "a second reorg in readRecovery is named reorg, not network",
+  },
 ];
 
 const originals = new Map();
