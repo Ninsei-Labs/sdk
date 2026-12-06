@@ -1199,6 +1199,9 @@ export async function readRecovery(request) {
     throw new SdkError("bad-input", { field: "network", why: "address-network-mismatch" });
   }
   const watched = { address: request.address, viewSecret: bound.viewSecret, spendPub: bound.spendPub };
+  // BIND ONCE FOR THE WALK. A block can hold thousands of transactions; rebinding the same address for each one
+  // repeated the same strict spend-key decode. The public matcher keeps its own binding for a one-off call.
+  const boundWatched = engine.xmrScan.bindWatched([watched]);
   const tracked = normalizeKeyImages(request.keyImages);
   const spentStatus = request.spentStatus !== false;
   const targetTxid = request.txid === undefined || request.txid === null ? null : normalizedHash(request.txid);
@@ -1344,7 +1347,7 @@ export async function readRecovery(request) {
           target = { txid: targetTxid, height, blockHash: normalizedHash(block.hash), pool: false };
         }
         addSpends(spendMap, spendsOfTx(tx, tracked, node, { height, blockHash: block.hash }));
-        const hit = engine.xmrScan.matchTransaction(tx, [watched], { height, tipHeight: tipTop, nowSec: request.nowSec });
+        const hit = engine.xmrScan.matchTransaction(tx, [watched], { height, tipHeight: tipTop, nowSec: request.nowSec, boundWatched });
         // A REFUSED OUTPUT KEY IS NOT OURS; a refused derivation key is different. Only the latter can hide our
         // output, so it is carried to the cross-operator decision instead of stopping this node's whole range.
         if (!hit.length) {
@@ -1568,6 +1571,9 @@ export async function readRecoveryWitness(request) {
     throw new SdkError("bad-input", { field: "network", why: "address-network-mismatch" });
   }
   const watched = { address: request.address, viewSecret: bound.viewSecret, spendPub: bound.spendPub };
+  // BIND ONCE FOR THE WALK. A block can hold thousands of transactions; rebinding the same address for each one
+  // repeated the same strict spend-key decode. The public matcher keeps its own binding for a one-off call.
+  const boundWatched = engine.xmrScan.bindWatched([watched]);
   const tracked = normalizeKeyImages(request.keyImages);
   let info;
   try { info = await getInfo(node, fetchImpl, timeoutMs, { signal }); }
@@ -1709,7 +1715,7 @@ export async function readRecoveryWitness(request) {
         if (priorThrough && height === priorThrough.height && normalizedHash(block.hash) !== priorThrough.hash) throw new Error("reorg");
         for (const tx of txs) {
           addSpends(spendMap, spendsOfTx(tx, tracked, node, { height, blockHash: block.hash }));
-          const hit = engine.xmrScan.matchTransaction(tx, [watched], { height, tipHeight: observedTip, nowSec: request.nowSec });
+          const hit = engine.xmrScan.matchTransaction(tx, [watched], { height, tipHeight: observedTip, nowSec: request.nowSec, boundWatched });
           if (!hit.length) {
             for (const refusal of pointRefusalsOf(hit)) {
               pointRefusals.push({ ...pointFailure(node, refusal, height), txid: normalizedHash(tx.tx_hash) });
