@@ -182,15 +182,15 @@ const ZERO = "0x" + "00".repeat(20);
 const lower = (value) => wireText(value === undefined || value === null ? "" : value, "field").toLowerCase();
 const same = (a, b) => lower(a) === lower(b);
 
-function checkOrderQuote(quote, terms, nowSec) {
+export function checkOrderQuote(quote, terms, nowSec) {
   const order = terms.order;
+  const bid = terms.side === "bid";
   if (!quote || typeof quote !== "object") throw new SdkError("quote-refused", { step: "answer", why: "quote" });
   const pairs = [
     ["chainId", String(order.chainId)],
     ["factory", order.factory],
     ["locker", order.locker],
     ["claimer", order.claimer],
-    ["amount", String(order.amount)],
     ["readyBy", String(order.readyBy)],
     ["t1", String(order.t1)],
     ["salt", order.salt],
@@ -201,22 +201,37 @@ function checkOrderQuote(quote, terms, nowSec) {
   for (const [field, want] of pairs) {
     if (!same(quote[field], want)) throw new SdkError("quote-refused", { step: "answer", why: "field", field });
   }
-  // THE XMR SIDE IS ALLOWED TO BE BETTER, NOT WORSE. `ask` may sign at least the requested amount; `bid` may sign
-  // at most it. The ETH `amount` above stays exact because it is part of the proof context.
-  const xmr = xmrAmountVerdict({ side: terms.side, requested: terms.xmrAmount, signed: quote.xmrAmount });
-  if (!xmr.ok) throw new SdkError("quote-refused", { step: "answer", why: "field", field: "xmrAmount" });
+  // THE ETH SIDE IS A FLOOR ON A BID, EXACT ON AN ASK. v4's proof binds the exact XMR, not the floor: the maker
+  // signs the ETH its current walk yields, and the client checks that it is at least the floor the seller entered.
+  let quoteAmount = null;
+  let floor = null;
+  try { quoteAmount = BigInt(String(quote.amount)); floor = BigInt(String(order.amount)); }
+  catch { throw new SdkError("quote-refused", { step: "answer", why: "amount" }); }
+  if (bid ? quoteAmount < floor : quoteAmount !== floor) {
+    throw new SdkError("quote-refused", { step: "answer", why: "field", field: "amount" });
+  }
+  // THE XMR SIDE IS EXACT ON A BID AND AT LEAST THE REQUESTED AMOUNT ON AN ASK. The v4 proof binds the exact XMR;
+  // accepting a smaller amount here would let a funded order prove a different order.
+  if (bid) {
+    if (String(quote.xmrAmount) !== String(terms.xmrAmount)) {
+      throw new SdkError("quote-refused", { step: "answer", why: "field", field: "xmrAmount" });
+    }
+  } else {
+    const xmr = xmrAmountVerdict({ side: terms.side, requested: terms.xmrAmount, signed: quote.xmrAmount });
+    if (!xmr.ok) throw new SdkError("quote-refused", { step: "answer", why: "field", field: "xmrAmount" });
+  }
   if (same(quote.feeRecipient, ZERO)) {
     throw new SdkError("quote-refused", { step: "answer", why: "fee-recipient" });
   }
   const bps = Number(quote.feeBps);
   let fee = null;
-  let amount = null;
-  try { fee = BigInt(String(quote.fee)); amount = BigInt(String(order.amount)); }
+  const feeBase = bid ? quoteAmount : floor;
+  try { fee = BigInt(String(quote.fee)); }
   catch { throw new SdkError("quote-refused", { step: "answer", why: "fee" }); }
   if (!Number.isSafeInteger(bps) || bps < 0 || bps > 200) {
     throw new SdkError("quote-refused", { step: "answer", why: "fee" });
   }
-  if (fee !== (amount * BigInt(bps)) / 10000n) throw new SdkError("quote-refused", { step: "answer", why: "fee" });
+  if (fee !== (feeBase * BigInt(bps)) / 10000n) throw new SdkError("quote-refused", { step: "answer", why: "fee" });
   const validUntil = wireNumber(quote.validUntil, "quote.validUntil");
   // A quote must expire before readyBy. After readyBy, its signed price must not authorize a new deposit.
   if (!Number.isSafeInteger(validUntil) || validUntil <= nowSec) {
@@ -244,7 +259,8 @@ export function verifyFirmAnswer({ answer, features, request, now = null, relayK
   if (!payload || typeof payload !== "object" || !payload.quote) {
     throw new SdkError("quote-refused", { step: "answer", why: "payload" });
   }
-  if (payload.contextVersion !== "ninsei-order-v3" || wireNumber(payload.quoteVersion, "payload.quoteVersion") !== 10) {
+  const expectedVersion = request.terms.side === "bid" ? "ninsei-order-v4" : "ninsei-order-v3";
+  if (payload.contextVersion !== expectedVersion || wireNumber(payload.quoteVersion, "payload.quoteVersion") !== 10) {
     throw new SdkError("quote-refused", { step: "answer", why: "version" });
   }
   if (!same(payload.factory, request.terms.order.factory)) {
@@ -256,7 +272,12 @@ export function verifyFirmAnswer({ answer, features, request, now = null, relayK
   const quote = { ...payload.quote, factory: request.terms.order.factory };
   if (!quote.quoteSignature) quote.quoteSignature = payload.quoteSignature;
   let context = null;
-  try { context = engine.orderContext.orderContextString(request.terms.order); } catch { context = null; }
+  try {
+    context = engine.orderContext.orderContextString(request.terms.order, {
+      side: request.terms.side,
+      xmrAmount: request.terms.xmrAmount,
+    });
+  } catch { context = null; }
   if (!context || payload.context !== context) throw new SdkError("quote-refused", { step: "context", why: "other-terms" });
   const recovered = recoverOrderQuoteKey({ ...quote, signature: payload.quoteSignature });
   if (recovered === null) throw new SdkError("quote-refused", { step: "signature", why: "invalid" });

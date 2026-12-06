@@ -74,8 +74,10 @@ The SDK refuses to lock funds until the host confirms that the recovery key is s
 the UI: the recovery file is the only way to recover the XMR if the tab is lost.
 
 For the bid side, the relay path returns the signed quote and the maker view half; pass the verified answer to
-`swaps.startSell`, which records the one-time address and the escrow. Do not build the order context or the
-encryption envelope in the host, and do not pass a bid answer to `swaps.start` (it refuses a sell).
+`swaps.startSell`, which records the one-time address and the escrow. The bid proof binds the exact `xmrAmount`
+the seller entered (`ninsei-order-v4`); the ETH amount is the seller's floor and the signed quote may be above it,
+never below. Do not build the order context or the encryption envelope in the host, and do not pass a bid answer to
+`swaps.start` (it refuses a sell).
 
 ## 4a. DEX provider identity
 

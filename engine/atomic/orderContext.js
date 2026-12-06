@@ -7,8 +7,13 @@
 // The escrow address is not here either: it is a CREATE2 consequence, not an input.
 // CONTEXT VERSION. The prefix separates the context from any other signature or proof; the field set may change
 // only together with the version. v2 changed the field set; v3 changed the DLEQ call hash (SHA3-512 wide
-// reduction instead of keccak256), so a v2 proof does not verify under v3.
+// reduction instead of keccak256), so a v2 proof does not verify under v3. v4 is bid-only: it replaces `amount`
+// with the exact `xmrAmount`, so a v3 bid proof never verifies under it.
 export const ORDER_CONTEXT_VERSION = "ninsei-order-v3";
+// A BID BINDS THE XMR THE SELLER ENTERED, NOT THE ETH THE MAKER WILL FUND. The floor is a request field and a check,
+// not part of this proof: a client rebuilding the context from the funded chain order sees the actual ETH in
+// `amount`, while the exact XMR is what the chain records in `xmrAmount`. Ask/buy keeps v3 byte for byte.
+export const ORDER_CONTEXT_VERSION_BID = "ninsei-order-v4";
 
 const norm = (v) => String(v === undefined || v === null ? "" : v).trim().toLowerCase();
 const dec = (v) => {
@@ -34,9 +39,32 @@ const FIELDS = [
   "salt",               // order salt
 ];
 
-export function orderContextString(order) {
+// A BID HAS NO SEPARATE ETH FIELD IN THE PROOF. `xmrAmount` replaces `amount` in the same position; the request's
+// ETH floor and the maker's actual ETH are checked outside the proof.
+const BID_FIELDS = [
+  "chainId",
+  "factory",
+  "locker",
+  "claimer",
+  "xmrAmount",
+  "readyBy",
+  "t1",
+  "salt",
+];
+
+export function orderContextString(order, { side = null, xmrAmount = null } = {}) {
   if (!order || typeof order !== "object") throw new Error("order context needs an object with the order fields");
-  const missing = FIELDS.filter((f) => order[f] === undefined || order[f] === null || order[f] === "");
+  // The chain order names its side as locker/claimer; a caller knows the wire side as ask/bid. An explicit side
+  // wins, so a bid can be built before the order exists on chain, and an ask can never be mistaken for one.
+  const bid = side === null || side === undefined
+    ? order.side === "claimer"
+    : String(side).toLowerCase() === "bid";
+  const fields = bid ? BID_FIELDS : FIELDS;
+  const values = bid
+    ? { ...order, xmrAmount: xmrAmount === null || xmrAmount === undefined ? order.xmrAmount : xmrAmount }
+    : order;
+  const missing = fields.filter((f) => values[f] === undefined || values[f] === null || values[f] === "");
   if (missing.length) throw new Error("order context is missing fields: " + missing.join(", "));
-  return ORDER_CONTEXT_VERSION + "|" + FIELDS.map((f) => dec(order[f])).join("|");
+  if (bid && BigInt(dec(values.xmrAmount)) <= 0n) throw new Error("order context needs a positive xmrAmount");
+  return (bid ? ORDER_CONTEXT_VERSION_BID : ORDER_CONTEXT_VERSION) + "|" + fields.map((f) => dec(values[f])).join("|");
 }

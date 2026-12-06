@@ -15,8 +15,12 @@ export interface OrderContextFields {
   readonly locker: string;
   /** The address the contract pays. */
   readonly claimer: string;
-  /** The amount in wei. */
+  /** The amount in wei: the seller's floor on a bid, the exact amount on an ask. */
   readonly amount: string | number | bigint;
+  /** The exact XMR in atomic units. Required for a bid; ignored by an ask context. */
+  readonly xmrAmount?: string | number | bigint;
+  /** The chain order's side in the recovery view: `claimer` is a sale/bid. */
+  readonly side?: "locker" | "claimer";
   /** The readiness deadline. */
   readonly readyBy: string | number | bigint;
   /** The settlement deadline. */
@@ -31,13 +35,24 @@ export interface OrderContextFields {
  */
 export declare const ORDER_CONTEXT_VERSION: string;
 
+/** The bid-only prefix. A bid binds the exact XMR, not the seller's ETH floor. */
+export declare const ORDER_CONTEXT_VERSION_BID: string;
+
+/** Which context to build, and the exact XMR a bid must bind. An omitted `side` keeps the ask/v3 behavior unless
+ * the chain order itself names the `claimer` side. */
+export interface OrderContextOptions {
+  readonly side?: "ask" | "bid";
+  readonly xmrAmount?: string | number | bigint;
+}
+
 /**
  * The canonical context string the DLEQ proof binds to, built from the order fields alone and identically in
  * every implementation, so the proof can be checked from the on-chain order.
  *
+ * A bid uses `ninsei-order-v4` and the exact `xmrAmount` in place of `amount`; an ask uses `ninsei-order-v3`.
  * Refuses (throws) an object without the fields: a partial set is not a context.
  */
-export declare function orderContextString(order: OrderContextFields): string;
+export declare function orderContextString(order: OrderContextFields, options?: OrderContextOptions): string;
 
 /** The secp256k1 members the half commitment calls: the base point and its uncompressed encoding. */
 export interface Secp256k1BasePoint {

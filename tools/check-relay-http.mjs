@@ -119,7 +119,8 @@ const built = await buildFirmRequest({ relayKey,
 
 const bidSide = (() => {
   const bidOrder = { ...order, locker: provider };
-  const side = buildOwnSideFromHalves(bidOrder, { spendHalf: halves.spendHalf, viewHalf: halves.viewHalf }).side;
+  const side = buildOwnSideFromHalves(bidOrder, { spendHalf: halves.spendHalf, viewHalf: halves.viewHalf },
+    { side: "bid", xmrAmount: terms.xmrAmount }).side;
   const xa = secp256k1.Point.fromHex(side.proof.XA);
   return {
     side,
@@ -165,6 +166,7 @@ function makeAnswer(source, {
 } = {}) {
   const nodeHalf = { commitHalf: "0x" + "77".repeat(32), edPoint: "0x" + "88".repeat(32), proof: { synthetic: true } };
   const ask = source.terms.side === "ask";
+  const contextVersion = ask ? "ninsei-order-v3" : "ninsei-order-v4";
   const until = validUntil === null
     ? Math.min(nowSec + 3600, Number(source.terms.order.readyBy) - 60)
     : validUntil;
@@ -202,8 +204,9 @@ function makeAnswer(source, {
   const payload = {
     factory,
     quoteVersion: 10,
-    contextVersion: "ninsei-order-v3",
-    context: engine.orderContext.orderContextString(source.terms.order),
+    contextVersion,
+    context: engine.orderContext.orderContextString(source.terms.order,
+      { side: source.terms.side, xmrAmount: source.terms.xmrAmount }),
     quote,
     quoteSignature: quote.quoteSignature,
     nodeHalf,
