@@ -1059,19 +1059,32 @@ export async function findSwaps({ mnemonic, chainId, factory = null, factories =
     if (!saltGroups.has(key)) saltGroups.set(key, []);
     saltGroups.get(key).push(order);
   }
+  // THE IDENTITY READ IS OVER EVERY ORDER CREATION, NOT ONLY THE MATCHED ONES. A read for each matched salt
+  // would tell the provider which salt this key matched. Asking for every order in the answer makes the request
+  // list the same whatever the key matches, including nothing; the local group and owner decide what is returned.
+  const saltOwners = new Map();
+  if (typeof evmCall === "function") {
+    for (const order of orders) {
+      const key = String(order.factory).toLowerCase() + ":" + String(order.salt).toLowerCase();
+      if (saltOwners.has(key)) continue;
+      let owner = null;
+      try {
+        const raw = await evmCall({ to: order.factory, data: "0xacfa990d" + String(order.salt).replace(/^0x/, "") });
+        const text = String(raw || "").replace(/^0x/, "");
+        if (/^[0-9a-fA-F]{64}$/.test(text)) owner = "0x" + text.slice(-40).toLowerCase();
+      } catch { owner = null; }
+      saltOwners.set(key, owner);
+    }
+  }
   for (const order of found) {
-    const group = saltGroups.get(String(order.factory).toLowerCase() + ":" + String(order.salt).toLowerCase());
+    const key = String(order.factory).toLowerCase() + ":" + String(order.salt).toLowerCase();
+    const group = saltGroups.get(key);
     order.saltMatches = group.length;
     order.identified = false;
     order.identifiedReason = group.length > 1 ? "ambiguous-salt" : "not-read";
     if (group.length !== 1 || typeof evmCall !== "function") continue;
-    let owner = null;
-    try {
-      const raw = await evmCall({ to: order.factory, data: "0xacfa990d" + String(order.salt).replace(/^0x/, "") });
-      const text = String(raw || "").replace(/^0x/, "");
-      if (/^[0-9a-fA-F]{64}$/.test(text)) owner = "0x" + text.slice(-40).toLowerCase();
-    } catch { owner = null; }
-    if (owner !== null) {
+    const owner = saltOwners.get(key);
+    if (owner !== null && owner !== undefined) {
       order.identified = owner === String(order.escrow).toLowerCase();
       order.identifiedReason = order.identified ? null : "salt-owner";
     } else {
