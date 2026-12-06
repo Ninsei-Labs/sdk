@@ -1887,10 +1887,15 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
       // THE RECORD'S ROLE IS THE BID ROLE. The node is the locker and the person is the claimer; a quote whose
       // addresses or factory disagree with the order is not the offer this record describes.
       const sameValue = (a, b) => String(a || "").replace(/^0x/, "").toLowerCase() === String(b || "").replace(/^0x/, "").toLowerCase();
+      // THE QUOTE MAY FUND ABOVE THE SELLER'S FLOOR, NEVER BELOW. The floor is what the seller entered; the maker's
+      // current walk may yield more ETH, and that higher amount is the one the escrow will hold and the record keeps.
+      let amountFits = false;
+      try { amountFits = BigInt(String(quote.amount)) >= BigInt(String(order.amount)); } catch { amountFits = false; }
       if (!sameValue(quote.locker, order.locker) || !sameValue(quote.claimer, order.claimer)
         || !sameValue(quote.provider, order.locker)
         || !sameValue(quote.factory, order.factory) || Number(quote.chainId) !== Number(order.chainId)
-        || !sameValue(quote.amount, order.amount) || Number(quote.readyBy) !== Number(order.readyBy)
+        || !amountFits || String(quote.xmrAmount) !== String(order.xmrAmount)
+        || Number(quote.readyBy) !== Number(order.readyBy)
         || Number(quote.t1) !== Number(order.t1) || !sameValue(quote.salt, order.salt)) {
         throw new SdkError("quote-refused", { step: "sell-record", why: "terms" });
       }
@@ -1922,12 +1927,17 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
       // THE MAKER'S SPEND POINT MUST BE PROVED FOR THIS ORDER. The quote signature binds the point it names, but
       // not that the maker knows the half behind it; the DLEQ proof is the link. Without it the seller would pay
       // XMR to an address the maker cannot open, and the maker could still take the ETH.
+      // THE BID PROOF BINDS THE EXACT XMR, NOT THE FUNDED ETH. An offer whose order carries no XMR cannot be a v4
+      // bid; it is refused by name before the maker proof is read or a record is written.
+      let bidContext = null;
+      try { bidContext = contextOf(order, { side: "bid", xmrAmount: order.xmrAmount }); }
+      catch { throw new SdkError("quote-refused", { step: "sell-record", why: "context-version" }); }
       const makerProof = offer.nodeHalf && offer.nodeHalf.proof ? offer.nodeHalf.proof : null;
       if (!makerProof) throw new SdkError("quote-refused", { step: "sell-record", why: "maker-proof" });
       const makerSpendPoint = (offer.nodeHalf && (offer.nodeHalf.edPoint || offer.nodeHalf.edPointLocker)) || order.edPointLocker;
       const makerViewPoint = offer.edViewPointLocker || order.edViewPointLocker;
       try {
-        acceptCounterparty({ context: contextOf(order), side: "bid", counterparty: {
+        acceptCounterparty({ context: bidContext, side: "bid", counterparty: {
           proof: makerProof, edPub: makerSpendPoint, viewPoint: makerViewPoint,
           commitHalfClaimer: quote.commitHalfLocker,
         } });
@@ -2078,7 +2088,8 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
       try { salt = recoverySaltOf(quote.salt); }
       catch { throw new SdkError("bad-input", { field: "offer.recovery" }); }
       const derived = takerHalvesV2({ mnemonic: key.mnemonic, chainId, factory: order.factory, salt });
-      const own = buildOwnSideFromHalvesKnown(order, { spendHalf: derived.spendHalf, viewHalf: derived.viewHalf });
+      const own = buildOwnSideFromHalvesKnown(order, { spendHalf: derived.spendHalf, viewHalf: derived.viewHalf },
+        { side: "bid", xmrAmount: order.xmrAmount });
       // THE OFFER MUST NAME THE HALF THIS KEY ACTUALLY PRODUCES. The relay already checked the proof; the record
       // needs the same point and commitment, otherwise a later claim would reveal a half the escrow rejects.
       // THE COMMITMENT COMES FROM THE HALF, NOT FROM A SECOND PROOF. `buildOwnSideFromHalvesKnown` derives it with
@@ -2130,7 +2141,7 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
       // send the half to a different node than the one the client selected.
       if (claimSenders.length) swap.claimSenders = claimSenders;
       swap.expect = {
-        chainId, factory: order.factory, locker: order.locker, claimer: order.claimer, amount: String(order.amount),
+        chainId, factory: order.factory, locker: order.locker, claimer: order.claimer, amount: String(quote.amount),
         readyBy: order.readyBy, t1: order.t1, salt: order.salt,
         commitHalfLocker: (offer.nodeHalf && offer.nodeHalf.commitHalf) || null,
         edPointLocker: (offer.nodeHalf && offer.nodeHalf.edPoint) || null,
@@ -2146,7 +2157,7 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
         edPointLocker: (offer.nodeHalf && offer.nodeHalf.edPoint) || null,
         edViewPointLocker: offer.edViewPointLocker || null,
         commitHalfLocker: (offer.nodeHalf && offer.nodeHalf.commitHalf) || null,
-        orderContext: offer.context || null, xmrAmount: quote.xmrAmount || null,
+        orderContext: bidContext, xmrAmount: quote.xmrAmount || null,
       };
       // KEPT WITH THE RECORD, NOT BUILT LATER: the claim and the watch use the relay and window that signed this
       // offer, not a value the page chose after the quote.

@@ -53,6 +53,7 @@
     "check:codes-meta": "node tools/check-codes-meta.mjs",
     "check:arrival-read": "node tools/check-arrival-read.mjs",
     "check:backup-confirmation": "node tools/check-backup-confirmation.mjs",
+    "check:bid-context": "node tools/check-bid-context.mjs",
     "check:key-view": "node tools/check-key-view.mjs",
     "check:funding-reconcile": "node tools/check-funding-reconcile.mjs",
     "check:funding-reconcile-teeth": "node tools/run-teeth-isolated.mjs tools/check-funding-reconcile-teeth.mjs",

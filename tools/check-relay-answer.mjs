@@ -94,7 +94,7 @@ try {
   } else bad("verified quote: " + JSON.stringify(verified.quote));
 } catch (error) { bad("valid answer refused: " + JSON.stringify(error && (error.code || error.params || error.message))); }
 
-console.log("=== 2b) A BETTER XMR AMOUNT IS ACCEPTED, A WORSE ONE IS REFUSED ===");
+console.log("=== 2b) AN ASK MAY SIGN MORE XMR; A BID MUST NAME THE EXACT AMOUNT ===");
 {
   const withXmr = (xmrAmount) => ({
     ...request,
@@ -120,7 +120,7 @@ console.log("=== 2b) A BETTER XMR AMOUNT IS ACCEPTED, A WORSE ONE IS REFUSED ===
     ["ask zero", "ask", "1000000000000", "0", false],
     ["ask negative", "ask", "1000000000000", "-1", false],
     ["bid equal", "bid", "1000000000000", "1000000000000", true],
-    ["bid better", "bid", "1000000000001", "1000000000000", true],
+    ["bid better", "bid", "1000000000001", "1000000000000", false],
     ["bid worse", "bid", "1000000000000", "1000000000001", false],
     ["bid zero", "bid", "1000000000000", "0", false],
     ["bid negative", "bid", "1000000000000", "-1", false],

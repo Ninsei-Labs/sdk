@@ -121,7 +121,7 @@ const payloadFromOrder = async (request) => {
     }
     if (proof) {
       try {
-        acceptCounterparty({ context: contextOf({ ...order, chainId }), side: "bid", counterparty: {
+        acceptCounterparty({ context: contextOf({ ...order, chainId }, { side: "bid", xmrAmount: order.xmrAmount }), side: "bid", counterparty: {
           proof, edPub: order.edPointLocker, viewPoint: order.edViewPointLocker,
           commitHalfClaimer: order.commitHalfLocker,
         } });

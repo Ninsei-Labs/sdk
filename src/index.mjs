@@ -231,7 +231,7 @@ export function createNinsei(options) {
     // without them there is nothing to check against, and the signature does not go out.
     actions,
     order: {
-      context: (terms) => contextOf(terms),
+      context: (terms, options = {}) => contextOf(terms, options),
       verifyCounterparty: (request) => verifyCounterparty(request),
       jointAddress: (request) => jointAddress(request),
       // THE ONE NATIVE AMOUNT OF A TOKEN-FUNDED ORDER. The escrow holds native coin, while a stablecoin quote

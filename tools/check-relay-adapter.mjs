@@ -109,14 +109,16 @@ function signRelayRequest(request) {
 }
 function answerFor(payload, { tamperProof = false, cashierAddress = cashier, validUntil = null } = {}) {
   const orderTerm = payload.terms.order;
-  const context = engine.orderContext.orderContextString(orderTerm);
+  const context = engine.orderContext.orderContextString(orderTerm,
+    { side: payload.terms.side, xmrAmount: payload.terms.xmrAmount });
   const ask = payload.terms.side === "ask";
   // THE NODE'S HALF FOLLOWS THE ORDER'S FACTORY. A deployed-factory case derives a different maker view half
   // than the fixture factory; using the module-level value would make its perfectly valid answer look changed.
   // Reuse the fixture derivation while the order names the fixture factory; a deployed-factory case derives its own.
   const nodeDerived = String(orderTerm.factory).toLowerCase() === String(factory).toLowerCase()
     ? derived : takerHalvesV2({ mnemonic, chainId: orderTerm.chainId, factory: orderTerm.factory, salt: orderTerm.salt });
-  const nodeSide = buildOwnSideFromHalves(orderTerm, { spendHalf: "0x05", viewHalf: nodeDerived.makerViewHalf });
+  const nodeSide = buildOwnSideFromHalves(orderTerm, { spendHalf: "0x05", viewHalf: nodeDerived.makerViewHalf },
+    { side: payload.terms.side, xmrAmount: payload.terms.xmrAmount });
   const nodeProofPoint = secp256k1.Point.fromHex(nodeSide.side.proof.XA.replace(/^0x/, ""));
   const nodeHalf = {
     commitHalf: "0x" + Buffer.from(keccak256(nodeProofPoint.toBytes(false).slice(1))).toString("hex"),
@@ -157,7 +159,7 @@ function answerFor(payload, { tamperProof = false, cashierAddress = cashier, val
   const inner = {
     factory: orderTerm.factory,
     quoteVersion: 10,
-    contextVersion: "ninsei-order-v3",
+    contextVersion: ask ? "ninsei-order-v3" : "ninsei-order-v4",
     context,
     quote,
     quoteSignature: quote.quoteSignature,

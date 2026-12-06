@@ -20,6 +20,7 @@ const order = {
   locker: "0x" + "a1".repeat(20),
   claimer: "0x" + "b2".repeat(20),
   amount: "1000000000000000000",
+  xmrAmount: "1000000000000",
   readyBy: 1_800_000_000,
   t1: 1_800_003_600,
   salt: "0x" + "44".repeat(32),
@@ -28,12 +29,12 @@ const order = {
 };
 const mnemonic = createRecoveryKey().mnemonic;
 const derived = takerHalvesV2({ mnemonic, chainId: order.chainId, factory: order.factory, salt: order.salt });
-const own = buildOwnSideFromHalves(order, { spendHalf: derived.spendHalf, viewHalf: derived.viewHalf });
+const own = buildOwnSideFromHalves(order, { spendHalf: derived.spendHalf, viewHalf: derived.viewHalf }, { side: "bid", xmrAmount: order.xmrAmount });
 const ownCommit = "0x" + Buffer.from(keccak256(secp256k1.Point.fromHex(own.side.proof.XA).toBytes(false).slice(1))).toString("hex");
 const escrow = "0x" + "dd".repeat(20);
 // THE MAKER'S DLEQ PROOF IS PART OF A VALID OFFER. A hand-written commitment without the proof is exactly the
 // unproved sale #501 refuses; the fixture now builds the side that can be verified for this order.
-const makerSide = buildOwnSideFromHalves(order, { spendHalf: "0x3039", viewHalf: "0x10932" });
+const makerSide = buildOwnSideFromHalves(order, { spendHalf: "0x3039", viewHalf: "0x10932" }, { side: "bid", xmrAmount: order.xmrAmount });
 const nodeHalf = { commitHalf: halfCommitmentHex(12_345n, secp256k1, keccak256),
   edPoint: makerSide.spendPoint, proof: makerSide.side.proof };
 const edViewPointLocker = makerSide.viewPoint;
@@ -142,7 +143,10 @@ await refuseOffer("a sale offer without the maker proof",
   { ...offer, escrow: "0x" + "fa".repeat(20), quote: { ...quote, id: "oq_unproved_maker" },
     jointAddress: jointText, nodeHalf: { ...nodeHalf, proof: undefined } },
   (error) => error && error.code === "quote-refused" && error.params && error.params.why === "maker-proof");
-await refuseOffer("a changed order amount", { ...offer, order: { ...order, amount: "2" } },
+await refuseOffer("a sale offer without the exact XMR", { ...offer,
+  order: { ...order, xmrAmount: undefined }, quote: { ...quote, id: "oq_no_xmr" } },
+  (error) => error && error.code === "quote-refused" && error.params && error.params.why === "terms");
+await refuseOffer("a changed order amount", { ...offer, order: { ...order, amount: "1000000000000000001" } },
   (error) => error && error.code === "quote-refused" && error.params && error.params.why === "terms");
 await refuseOffer("a changed order locker", { ...offer, order: { ...order, locker: "0x" + "a9".repeat(20) } },
   (error) => error && error.code === "quote-refused" && error.params && error.params.why === "terms");
