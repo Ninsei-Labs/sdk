@@ -81,7 +81,7 @@ const T4 = "d".repeat(64);
 const T5 = "e".repeat(64);
 const T6 = "f".repeat(64);
 
-function rpc({ blockTxids = [], blocks = {}, poolHashes = [], poolFails = false, txs = {}, poolTxs = {}, failAt = null, network = "stagenet" } = {}) {
+function rpc({ blockTxids = [], blocks = {}, poolHashes = [], poolFails = false, txs = {}, poolTxs = {}, failAt = null, network = "stagenet", txConfirmations = 16 } = {}) {
   const blockHashes = new Set([...blockTxids, ...Object.values(blocks).flat()]);
   return async (url, init) => {
     const body = JSON.parse(init.body);
@@ -112,7 +112,7 @@ function rpc({ blockTxids = [], blocks = {}, poolHashes = [], poolFails = false,
     const source = inPool ? (Object.keys(poolTxs).length ? poolTxs : txs) : txs;
     return { ok: true, json: async () => ({
       txs: hashes.map((hash) => ({ tx_hash: hash, block_height: inPool ? null : 105,
-        confirmations: inPool ? 0 : 16 })),
+        confirmations: inPool ? 0 : txConfirmations })),
       txs_as_json: hashes.map((hash) => JSON.stringify(source[hash] || { extra: [], vout: [] })),
     }) };
   };
@@ -1030,6 +1030,115 @@ console.log("=== 8) EACH OPERATOR'S OWN ANSWER IS LISTED, NOT INFERRED FROM `che
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   }
+}
+
+console.log("=== 9) A ONE- OR TWO-BLOCK TOP DIFFERENCE IS PROPAGATION, NOT A FAILED NODE ===");
+{
+  const heightsFetch = (base, heights, network = "stagenet") => async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (body.method === "get_info") {
+      const height = heights[new URL(url).hostname];
+      if (height !== undefined) {
+        return { ok: true, json: async () => ({ result: { height, synchronized: true, nettype: network } }) };
+      }
+    }
+    return base(url, init);
+  };
+  const payment = rpc({ blockTxids: [T2], txs: { [T2]: fixture(ATOMIC_QUOTE) }, txConfirmations: null });
+  const noPayment = rpc({ txConfirmations: null });
+
+  const ahead = await verifyRecovery(request(heightsFetch(payment, { "a.example": 121, "b.example": 123 })));
+  okIf(ahead.complete === true && ahead.failed.length === 0 && ahead.transfers.length === 1
+    && ahead.transfers[0].confirmations === 16,
+    "a witness two blocks above the primary counts and keeps the primary's confirmations");
+
+  const aheadOne = await verifyRecovery(request(heightsFetch(payment, { "a.example": 121, "b.example": 122 })));
+  okIf(aheadOne.complete === true && aheadOne.failed.length === 0 && aheadOne.transfers.length === 1,
+    "a witness one block above the primary counts");
+
+  const behind = await verifyRecovery(request(heightsFetch(payment, { "a.example": 121, "b.example": 119 })));
+  okIf(behind.complete === true && behind.failed.length === 0 && behind.transfers.length === 1
+    && behind.transfers[0].confirmations === 14,
+    "a witness two blocks below the primary counts with its own lower confirmation count");
+
+  const behindOne = await verifyRecovery(request(heightsFetch(payment, { "a.example": 121, "b.example": 120 })));
+  okIf(behindOne.complete === true && behindOne.failed.length === 0 && behindOne.transfers.length === 1
+    && behindOne.transfers[0].confirmations === 15,
+    "a witness one block below the primary counts with its own lower confirmation count");
+
+  const behindThree = await verifyRecovery(request(heightsFetch(payment, { "a.example": 121, "b.example": 118 })));
+  okIf(behindThree.complete === false && behindThree.failed.some((failure) => failure.why === "witness-behind")
+    && behindThree.transfers.every((transfer) => !(transfer.operators || []).includes("B")),
+    "a witness three blocks below the primary is still failed and not read");
+
+  const aheadThree = await verifyRecovery(request(heightsFetch(payment, { "a.example": 121, "b.example": 124 })));
+  okIf(aheadThree.complete === false && aheadThree.failed.some((failure) => failure.why === "witness-ahead")
+    && aheadThree.transfers.every((transfer) => !(transfer.operators || []).includes("B")),
+    "a witness three blocks above the primary still leaves the read incomplete");
+
+  const shortSale = await verifyArrival({
+    ...request(heightsFetch(payment, { "a.example": 121, "b.example": 119 }),
+      undefined, { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE, minConfirmations: 16 }),
+  });
+  okIf(shortSale.state === "confirming" && shortSale.seen === false && shortSale.confirmations === 14,
+    "a sale one block below the primary uses the lower confirmations and does not arrive early");
+
+  const emptyAhead = await verifyArrival({
+    ...request(heightsFetch(noPayment, { "a.example": 121, "b.example": 123 }),
+      undefined, { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE }),
+  });
+  okIf(emptyAhead.absent === false && emptyAhead.state === "unknown",
+    "an empty read with different tops is unknown, never absent");
+
+  const emptyEqual = await verifyArrival({
+    ...request(heightsFetch(noPayment, { "a.example": 121, "b.example": 121 }),
+      undefined, { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE }),
+  });
+  okIf(emptyEqual.absent === true, "an empty read with equal tops still reports absence");
+
+  const four = [
+    { url: "https://a.example", operator: "A" },
+    { url: "https://b.example", operator: "B" },
+    { url: "https://c.example", operator: "C" },
+    { url: "https://d.example", operator: "D" },
+  ];
+  const mainnet = await verifyRecovery(request(heightsFetch(payment, {
+    "a.example": 121, "b.example": 122, "c.example": 119, "d.example": 121,
+  }, "mainnet"), four, { address: MAINNET_ADDRESS, network: "mainnet" }));
+  okIf(mainnet.complete === true && mainnet.failed.length === 0 && mainnet.transfers.length === 1
+    && mainnet.transfers[0].operators.length === 4 && mainnet.transfers[0].confirmations === 14,
+    "four mainnet nodes within two blocks all count and keep the lowest confirmation count");
+
+  let witnessInfoCalls = 0;
+  const moving = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (body.method === "get_info" && new URL(url).hostname === "b.example") {
+      witnessInfoCalls += 1;
+      const height = witnessInfoCalls === 1 ? 121 : 122;
+      return { ok: true, json: async () => ({ result: { height, synchronized: true, nettype: "stagenet" } }) };
+    }
+    return payment(url, init);
+  };
+  const moved = await verifyRecovery(request(moving));
+  okIf(moved.complete === true && moved.failed.length === 0 && moved.transfers.length === 1
+    && witnessInfoCalls === 2,
+    "a witness that moves one block during the read still counts");
+
+  const polls = [[121, 121], [121, 122], [122, 122], [123, 122], [123, 123]];
+  const expected = [16, 16, 17, 17, 18];
+  let stable = true;
+  for (let i = 0; i < polls.length; i += 1) {
+    const verdict = await verifyRecovery(request(heightsFetch(payment, {
+      "a.example": polls[i][0], "b.example": polls[i][1],
+    })));
+    if (!(verdict.complete === true && verdict.failed.length === 0 && verdict.transfers.length === 1
+      && verdict.transfers[0].operators.length === 2 && verdict.transfers[0].confirmations === expected[i])) {
+      stable = false;
+      bad(`poll ${i + 1} changed the state or confirmations: ${JSON.stringify({ failed: verdict.failed,
+        transfers: verdict.transfers.map((transfer) => ({ operators: transfer.operators, confirmations: transfer.confirmations })) })}`);
+    }
+  }
+  if (stable) ok("five polls around a fixed transfer keep both operators and raise confirmations with the tops");
 }
 
 return { note: "recovery reads every transfer without the quoted amount", problems: fails, notes: fails.length ? [] : ["short, over, split and pool transfers are returned"] };
