@@ -565,6 +565,13 @@ check(cancelledError && cancelledError.code === "xmr-no-nodes"
   });
   check(verify.state !== "arrived" && verify.needConfirmations === 10,
     `swaps.verifyArrival used ${verify.needConfirmations}, not the configured confirmation target`);
+  const nullTarget = await facade.verifyArrival({
+    nodes: [{ url: "https://one.example", operator: "one" }],
+    address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB,
+    expectedAtomic: "100000000000", fromHeight: 5, minConfirmations: null,
+  });
+  check(nullTarget.state !== "arrived" && nullTarget.needConfirmations === 10,
+    `a null confirmation target used ${nullTarget.needConfirmations}, not the configured count`);
   let watched = null;
   try {
     watched = await facade.watch({

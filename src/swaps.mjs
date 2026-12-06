@@ -993,7 +993,8 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
     // THE FACADE APPLIES THE CLIENT'S CONFIRMATION TARGET. The pure arrival read defaults to one confirmation;
     // `swaps.verifyArrival` is the consumer entry and must use the same configured count as `watch` and refund.
     verifyArrival: (request) => {
-      const next = request && typeof request === "object" && request.minConfirmations === undefined
+      const next = request && typeof request === "object"
+        && (request.minConfirmations === undefined || request.minConfirmations === null)
         ? { ...request, minConfirmations: limitOf("xmrConfirmations", 10) }
         : request;
       return xmrArrival.verifyArrival(withDefaultFetch(next));
