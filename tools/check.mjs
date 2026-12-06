@@ -2938,7 +2938,7 @@ export const runCheck = async (name) => {
   return { name, note: result.note || "", problems: result.problems || [], notes: result.notes || [] };
 };
 
-const PREFLIGHT = ["version", "vendor-bundles", "factory-policy", "deployment-pins"];
+const PREFLIGHT = ["version", "secrets", "vendor-bundles", "factory-policy", "deployment-pins"];
 
 const report = (name, result) => {
   if (result.problems.length) {

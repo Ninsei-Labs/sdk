@@ -247,7 +247,8 @@ export const recoveryKeyCheck = async () => {
       evmLogs: async () => [v2Log, foreign], evmCall: readOwner });
     const matchedCalls = [...identityCalls];
     identityCalls.length = 0;
-    const none = await recovery.findSwaps({ mnemonic: "legal winner thank year wave sausage worth useful legal winner thank yellow", chainId: CHAIN, factory,
+    const noMatchMnemonic = recovery.createRecoveryKey().mnemonic;
+    const none = await recovery.findSwaps({ mnemonic: noMatchMnemonic, chainId: CHAIN, factory,
       evmLogs: async () => [v2Log, foreign], evmCall: readOwner });
     check(matching.swaps.length === 1 && none.swaps.length === 0, "the identity check changed which orders match");
     check(matchedCalls.length === 2 && identityCalls.length === 2, `the identity read asked about ${matchedCalls.length} and ${identityCalls.length} salts`);
