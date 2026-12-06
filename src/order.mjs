@@ -20,10 +20,11 @@ import * as engine from "./engine.mjs";
 
 const builder = () => engine.order.createOrderBuilder(primitives);
 
-/** The order context: the string the proof and the quote signature are both bound to. */
-export function contextOf(order) {
+/** The order context: the string the proof and the quote signature are both bound to. `side` and `xmrAmount` select
+ * the bid-only v4 context; without them a chain order whose side is `claimer` is a bid, and every other order is v3. */
+export function contextOf(order, options = {}) {
   if (!order || typeof order !== "object") throw new SdkError("bad-input", { field: "order" });
-  try { return engine.orderContext.orderContextString(order); }
+  try { return engine.orderContext.orderContextString(order, options); }
   catch { throw new SdkError("bad-input", { field: "order" }); }
 }
 
@@ -32,9 +33,9 @@ export function contextOf(order) {
  * with a CODE (`quote-refused { step: "proof" }`). "Probably fine" does not exist here: the side is either proven
  * or it is not.
  */
-export function verifyCounterparty({ side, order, sealed = null, ownEncPriv = null }) {
+export function verifyCounterparty({ side, order, sealed = null, ownEncPriv = null, contextOptions = {} }) {
   if (!side || typeof side !== "object") throw new SdkError("bad-input", { field: "side" });
-  const context = contextOf(order);
+  const context = contextOf(order, contextOptions);
   let verdict = null;
   try { verdict = builder().verifySide(side, context, sealed, ownEncPriv); }
   catch { throw new SdkError("bad-input", { field: "side" }); }
@@ -131,8 +132,8 @@ export function normalizeCounterpartyView(counterparty) {
  * bound to the order terms and so is not computed without the context) and the side's encryption key.
  * The long proof computation lives here - one side, one computation.
  */
-export function buildOwnSide(order, onBit) {
-  const context = contextOf(order);
+export function buildOwnSide(order, onBit, options = {}) {
+  const context = contextOf(order, options);
   const side = builder().newSide(context, false, onBit);
   return { context, side, spendPoint: norm(side.pub.ed), viewPoint: norm(side.viewPub), encPub: norm(side.enc.pub) };
 }
@@ -142,7 +143,7 @@ export function buildOwnSide(order, onBit) {
  * callers that cannot await; both drain the same engine builder.
  */
 export async function buildOwnSideChunked(order, options = {}) {
-  const context = contextOf(order);
+  const context = contextOf(order, options);
   const side = await builder().newSideChunked(context, false, options);
   return { context, side, spendPoint: norm(side.pub.ed), viewPoint: norm(side.viewPub), encPub: norm(side.enc.pub) };
 }
@@ -173,8 +174,8 @@ function sideFromKnown({ half, view, pub, viewPub, encPair }, proof) {
   return { side, spendPoint: norm(pub.ed), viewPoint: norm(viewPub), encPub: norm(encPair.pub) };
 }
 
-export function buildOwnSideFromHalves(order, { spendHalf, viewHalf } = {}) {
-  const context = contextOf(order);
+export function buildOwnSideFromHalves(order, { spendHalf, viewHalf } = {}, contextOptions = {}) {
+  const context = contextOf(order, contextOptions);
   const b = builder();
   const inputs = knownHalves(b, { spendHalf, viewHalf });
   const proof = b.dleq.prove(inputs.half, context);
@@ -184,7 +185,7 @@ export function buildOwnSideFromHalves(order, { spendHalf, viewHalf } = {}) {
 
 /** The same known-halves side, with the DLEQ proof yielding between chunks. */
 export async function buildOwnSideFromHalvesChunked(order, { spendHalf, viewHalf } = {}, options = {}) {
-  const context = contextOf(order);
+  const context = contextOf(order, options);
   const b = builder();
   const inputs = knownHalves(b, { spendHalf, viewHalf });
   const proof = await b.dleq.proveChunked(inputs.half, context, options);
@@ -198,8 +199,8 @@ export async function buildOwnSideFromHalvesChunked(order, { spendHalf, viewHalf
  * commitment. Running `prove` again costs ~3 s and its result is never sent. The returned side deliberately has
  * `proof: null`: callers that need a proof must build it, not receive a plausible-looking empty object.
  */
-export function buildOwnSideFromHalvesKnown(order, { spendHalf, viewHalf } = {}) {
-  const context = contextOf(order);
+export function buildOwnSideFromHalvesKnown(order, { spendHalf, viewHalf } = {}, contextOptions = {}) {
+  const context = contextOf(order, contextOptions);
   const b = builder();
   const inputs = knownHalves(b, { spendHalf, viewHalf });
   const { side, spendPoint, viewPoint, encPub } = sideFromKnown(inputs, null);
@@ -346,8 +347,8 @@ function orderStepResult({ own, other, network }) {
   };
 }
 
-export function orderStep({ order, side = null, counterparty = null, standIn = false, network = null }) {
-  const context = contextOf(order);
+export function orderStep({ order, side = null, counterparty = null, standIn = false, network = null, contextOptions = {} }) {
+  const context = contextOf(order, contextOptions);
   const own = ownSideOf({ order, side, context });
   checkOwnSide(own);
   const other = acceptCounterparty({ context: own.context, side: own.side, counterparty, standIn });
@@ -359,7 +360,7 @@ export function orderStep({ order, side = null, counterparty = null, standIn = f
  * yield to the event loop. It exists for a browser that must keep painting; it is not a second rule set.
  */
 export async function orderStepChunked({ order, side = null, counterparty = null, standIn = false, network = null, options = {} }) {
-  const context = contextOf(order);
+  const context = contextOf(order, options);
   const own = side
     ? ownSideOf({ order, side, context })
     : await buildOwnSideChunked(order, options);

@@ -236,7 +236,10 @@ word; anything else is `null` (unknown) and never zero. The sale's `monero:` URI
 ## Selling and claiming
 
 A bid is a sale of XMR. `quotes.firmRelay({ side: "bid", claimTip, ... })` returns the signed quote, the escrow,
-the one-time address, the `relayUrl` that answered and the node's `readyWindow`. `swaps.startSell` stores all of
+the one-time address, the `relayUrl` that answered and the node's `readyWindow`. The bid proof uses the
+`ninsei-order-v4` context: it binds the exact `xmrAmount` the seller entered, in place of the ETH `amount`. The
+ETH amount in the request is the seller's floor; the signed quote may name a higher ETH amount, never a lower one,
+and its fee is calculated from that actual amount. A v3 bid proof is refused. `swaps.startSell` stores all of
 them, including the relay origin and the window, and sends nothing. The window's `readyMinSeconds` and
 `readyMaxSeconds` drive the sale watch, the late-arrival boundary and the refund lead; a record without it is
 refused by name when the watch or the refund needs it. The send-xmr gate uses only the node's signed window. A record without one is

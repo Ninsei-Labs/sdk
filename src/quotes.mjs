@@ -293,7 +293,7 @@ export function createQuotes({ config, now = () => Date.now(), evmCall = null, e
       const derived = takerHalvesV2({ mnemonic, chainId, factory: order.factory, salt });
       const derivation = { kind: "salt-v2", salt };
       const own = await buildOwnSideFromHalvesChunked(order, { spendHalf: derived.spendHalf, viewHalf: derived.viewHalf },
-        chunkOptions || {});
+        { ...(chunkOptions || {}), side, xmrAmount: request.xmrAmount });
       const quoteNowSec = await chainNowSec();
       if (!Number.isSafeInteger(quoteNowSec) || quoteNowSec <= 0) fail("quote-unchecked", { step: "clock", why: "timestamp-missing" });
       const xa = secp256k1.Point.fromHex(own.side.proof.XA);
