@@ -289,20 +289,21 @@ export const refundIfMissingCheck = async () => {
   {
     const H = (height) => (height < 0 ? "00" : height.toString(16).padStart(2, "0")).repeat(32);
     const daemon = ({ busy = false, moved = false } = {}) => {
-      let infos = 0;
+      let top = 6;
       return async (url, init) => {
         const body = JSON.parse(init.body);
         const path = new URL(url).pathname;
         if (body.method === "get_info") {
-          infos += 1;
-          const height = moved && infos > 1 ? 7 : 6;
-          return { ok: true, json: async () => ({ result: { height, synchronized: true, nettype: "stagenet" } }) };
+          return { ok: true, json: async () => ({ result: { height: top, synchronized: true, nettype: "stagenet" } }) };
         }
         if (body.method === "get_block") {
           const height = Number(body.params.height);
           return { ok: true, json: async () => ({ result: { block_header: { height, hash: H(height), prev_hash: H(height - 1), num_txes: 0 }, tx_hashes: [] } }) };
         }
         if (path.endsWith("/get_transaction_pool_hashes")) {
+          // A BLOCK LANDS BETWEEN THE WALK AND THIS POOL ANSWER. The height changes only after the pool is
+          // asked, so the initial tops stay equal and the case can only be closed by the post-pool re-read.
+          if (moved) top = 7;
           return { ok: true, json: async () => (busy ? { status: "BUSY" } : { tx_hashes: [] }) };
         }
         if (path.endsWith("/get_transactions")) return { ok: true, json: async () => ({ txs: [], txs_as_json: [] }) };
