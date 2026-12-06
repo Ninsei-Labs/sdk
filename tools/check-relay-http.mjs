@@ -163,10 +163,11 @@ function makeAnswer(source, {
   relayId = "test-relay",
   viewPointLocker = null,
   viewPointClaimer = null,
+  contextVersion = null,
 } = {}) {
   const nodeHalf = { commitHalf: "0x" + "77".repeat(32), edPoint: "0x" + "88".repeat(32), proof: { synthetic: true } };
   const ask = source.terms.side === "ask";
-  const contextVersion = ask ? "ninsei-order-v3" : "ninsei-order-v4";
+  const expectedContextVersion = ask ? "ninsei-order-v3" : "ninsei-order-v4";
   const until = validUntil === null
     ? Math.min(nowSec + 3600, Number(source.terms.order.readyBy) - 60)
     : validUntil;
@@ -204,7 +205,7 @@ function makeAnswer(source, {
   const payload = {
     factory,
     quoteVersion: 10,
-    contextVersion,
+    contextVersion: contextVersion === null ? expectedContextVersion : contextVersion,
     context: engine.orderContext.orderContextString(source.terms.order,
       { side: source.terms.side, xmrAmount: source.terms.xmrAmount }),
     quote,
@@ -375,6 +376,31 @@ try {
     ok("the bid is verified with the node as locker and the client as claimer");
   } else bad("the bid roles changed: " + JSON.stringify({ locker: result.quote.locker, claimer: result.quote.claimer }));
 } catch (error) { bad("valid bid answer refused: " + JSON.stringify(error && (error.code || error.message))); }
+
+console.log("=== 1b2) THE CONTEXT VERSION FOLLOWS THE SIDE ===");
+{
+  const bidV3 = fakeFetch({ body: relayBody(makeAnswer(bidBuilt, { contextVersion: "ninsei-order-v3" })) });
+  try {
+    await requestFirmQuote({
+      relayUrl: "https://relay.example", fetchImpl: bidV3.fetchImpl, features, terms: bidTerms,
+      clientHalf: bidSide.clientHalf, edViewPointClient: bidSide.side.viewPub,
+      edViewPointNode: halves.makerViewPoint, nodeViewScalar: halves.makerViewHalf,
+      clientViewScalar: bidSide.side.viewHalf.toString(), side: "bid",
+    });
+    bad("a bid answer labelled with the v3 context passed");
+  } catch (error) {
+    if (error && error.code === "quote-refused" && error.params && error.params.why === "version") ok("a bid answer labelled with the v3 context is refused");
+    else bad("wrong bid v3 refusal: " + JSON.stringify(error && (error.code || error.params || error.message)));
+  }
+  const askV4 = fakeFetch({ body: relayBody(makeAnswer(built, { contextVersion: "ninsei-order-v4" })) });
+  try {
+    await call({ fetchImpl: askV4.fetchImpl });
+    bad("an ask answer labelled with the v4 context passed");
+  } catch (error) {
+    if (error && error.code === "quote-refused" && error.params && error.params.why === "version") ok("an ask answer labelled with the v4 context is refused");
+    else bad("wrong ask v4 refusal: " + JSON.stringify(error && (error.code || error.params || error.message)));
+  }
+}
 
 console.log("=== 1c) HEX SPELLING DOES NOT CHANGE THE BINDING ===");
 const upperFactory = order.factory.toUpperCase().replace("0X", "0x");
