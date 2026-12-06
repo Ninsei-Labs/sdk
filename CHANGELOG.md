@@ -1,3 +1,7 @@
+## Unreleased
+
+- `verifyArrival` and `verifyRecovery` accept a witness whose top is at most two blocks above or below the primary's. A witness within that distance is read to the lower top, reports its own confirmation count, and counts toward the payment operators; a node three or more blocks away is still `witness-ahead`/`witness-behind`. An empty answer with unequal tops stays unknown, never absent.
+
 ## 0.65.1 — 2026-12-05
 
 - The supported version line is `0.65.x`; `package.json` and the baked-in `SDK_VERSION` move to `0.65.1`.
