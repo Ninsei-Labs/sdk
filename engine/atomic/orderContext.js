@@ -57,7 +57,7 @@ export function orderContextString(order, { side = null, xmrAmount = null } = {}
   // The chain order names its side as locker/claimer; a caller knows the wire side as ask/bid. An explicit side
   // wins, so a bid can be built before the order exists on chain, and an ask can never be mistaken for one.
   const bid = side === null || side === undefined
-    ? order.side === "claimer"
+    ? String(order.side || "").trim().toLowerCase() === "claimer"
     : String(side).toLowerCase() === "bid";
   const fields = bid ? BID_FIELDS : FIELDS;
   const values = bid

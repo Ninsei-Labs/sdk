@@ -212,14 +212,8 @@ export function checkOrderQuote(quote, terms, nowSec) {
   }
   // THE XMR SIDE IS EXACT ON A BID AND AT LEAST THE REQUESTED AMOUNT ON AN ASK. The v4 proof binds the exact XMR;
   // accepting a smaller amount here would let a funded order prove a different order.
-  if (bid) {
-    if (String(quote.xmrAmount) !== String(terms.xmrAmount)) {
-      throw new SdkError("quote-refused", { step: "answer", why: "field", field: "xmrAmount" });
-    }
-  } else {
-    const xmr = xmrAmountVerdict({ side: terms.side, requested: terms.xmrAmount, signed: quote.xmrAmount });
-    if (!xmr.ok) throw new SdkError("quote-refused", { step: "answer", why: "field", field: "xmrAmount" });
-  }
+  const xmr = xmrAmountVerdict({ side: terms.side, requested: terms.xmrAmount, signed: quote.xmrAmount });
+  if (!xmr.ok) throw new SdkError("quote-refused", { step: "answer", why: "field", field: "xmrAmount" });
   if (same(quote.feeRecipient, ZERO)) {
     throw new SdkError("quote-refused", { step: "answer", why: "fee-recipient" });
   }

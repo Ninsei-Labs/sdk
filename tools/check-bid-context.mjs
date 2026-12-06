@@ -7,6 +7,7 @@
 // Run: node tools/check-bid-context.mjs
 import { ORDER_CONTEXT_VERSION, ORDER_CONTEXT_VERSION_BID, orderContextString } from "../engine/atomic/orderContext.js";
 import { checkOrderQuote } from "../src/relayQuote.mjs";
+import { createNinsei } from "../src/index.mjs";
 
 let pass = 0;
 const fails = [];
@@ -50,6 +51,11 @@ check(orderContextString({ ...order, side: undefined }).startsWith(ORDER_CONTEXT
   "the order with no explicit side defaults to v3");
 check(orderContextString({ ...order, side: undefined }, { side: "ask" }).startsWith(ORDER_CONTEXT_VERSION + "|"),
   "an explicit ask stays on v3");
+{
+  const sdk = createNinsei({ settlement: { chain: "arbitrum-sepolia" }, xmrNetwork: "stagenet", mode: "sim" });
+  check(sdk.order.context(order, { side: "bid", xmrAmount: order.xmrAmount }) === bid,
+    "the public order facade forwards the bid side and exact XMR");
+}
 
 console.log("=== 2) A BID WITHOUT XMR IS NOT A CONTEXT ===");
 throws(() => orderContextString({ ...order, xmrAmount: undefined }, { side: "bid" }),
