@@ -1,5 +1,6 @@
 ## Unreleased
 
+- A plain witness is read over whole grid windows, so three ends inside one window produce the same requests; `findSwaps` keeps its header search on the first named node and does not move it to a third party when that node is down.
 - `verifyArrival` and `verifyRecovery` accept a witness whose top is at most two blocks above or below the primary's. A witness within that distance is read to the lower top, reports its own confirmation count, and counts toward the payment operators; a node three or more blocks away is still `witness-ahead`/`witness-behind`. An empty answer with unequal tops stays unknown, never absent.
 - A sale now signs the bid-only `ninsei-order-v4` context: the exact `xmrAmount` the seller entered replaces the ETH `amount` in the proof. The ETH amount remains the seller's floor, a signed quote must name the exact XMR and an ETH amount at or above that floor, and its fee is calculated from the actual ETH. Ask and buy remain on `ninsei-order-v3`; a v3 bid proof is refused.
 - **Release note:** a sale funded under the v3 bid context cannot be verified by this SDK after the cutover. The SDK, node and relay must ship the v4 context together, and in-flight v3 sales stay with the older SDK until settled.
