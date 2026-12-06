@@ -104,6 +104,11 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
 
+      # THE AGGREGATE BATTERY RUNS FIRST. It covers every registered check under V8 instrumentation, so a
+      # failing check fails the job before the named checks and the live forks spend minutes on it.
+      - name: Run every registered SDK check and enforce coverage
+        run: pnpm run coverage
+
       - name: Check factory selectors
         run: pnpm run check:factory-selectors
 
@@ -264,11 +269,6 @@ jobs:
       # names an unknown network" are different problems, and a preflight must agree with the wallet builder.
       - name: Check the node preflight (height, network, every failure named)
         run: pnpm run check:node-probe
-
-      # The registry is the list. This step runs every registered check under NODE_V8_COVERAGE, so the battery and
-      # the coverage floor are one pass. Do not add a named step that invokes a registered check: it would run twice.
-      - name: Run every registered SDK check and enforce coverage
-        run: pnpm run coverage
 
       # THE SAME INTEROP FROM THE SDK SIDE. witness-node#13 already drives this SDK from its workflow; this step
       # closes the reverse direction. The witness commit is pinned so a passing run names both sides exactly.
