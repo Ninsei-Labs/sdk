@@ -166,9 +166,9 @@ export function keyDerivation(txPublicKeyHex, viewSecretHex) {
 }
 
 // derived_key_i = Hs(derivation || varint(i)) * G + B
-export function derivedOutputKey(derivation, outputIndex, spendPubHex) {
+export function derivedOutputKey(derivation, outputIndex, spendPubHex, spendPoint = null) {
   const scalar = hashToScalar(derivation, varint(outputIndex));
-  const point = ed25519.Point.BASE.multiply(scalar).add(pointFromHex(spendPubHex));
+  const point = ed25519.Point.BASE.multiply(scalar).add(spendPoint || pointFromHex(spendPubHex));
   return point.toHex();
 }
 
@@ -292,23 +292,34 @@ export function decodeMask(ecdhMaskHex, scalarLE, rctType) {
 // key i belongs to output i. Trying only the main key misses those outputs; trying every additional key against
 // every output would be wrong in the other direction and can match another recipient's output. The main key is
 // tried first, then this output's own additional key, exactly as the wallet does.
-export function findOurOutputs({ txPublicKey = null, txPublicKeys = null, additionalPublicKeys = [], viewSecretHex, spendPubHex, outputs, ecdhAmounts = [], ecdhMasks = [], outPk = [], rctVersion = 2 }) {
+export function findOurOutputs({ txPublicKey = null, txPublicKeys = null, additionalPublicKeys = [], viewSecretHex, spendPubHex,
+  spendPoint = null, outputs, ecdhAmounts = [], ecdhMasks = [], outPk = [], rctVersion = 2 }) {
   const primaryKeys = Array.isArray(txPublicKeys) ? txPublicKeys.filter(Boolean)
     : (txPublicKey ? [txPublicKey] : []);
   const additional = Array.isArray(additionalPublicKeys) ? additionalPublicKeys : [];
   const refusals = [];
   if (!primaryKeys.length && !additional.length) throw new Error("the transaction has no public key (extra tag 0x01/0x04) - nothing to parse");
+  // ONE DECODE FOR THE ADDRESS, NOT ONE PER OUTPUT. The spend key is public and the same for every output; decoding
+  // it inside derivedOutputKey repeated a strict subgroup check for every candidate of every output.
+  const spend = spendPoint || pointFromHex(spendPubHex);
   // The key form is tried EXPLICITLY; the winner's name goes up so the log shows what was used. If none matched,
-  // the first meaningful form is returned, not nothing.
+  // the first meaningful form is returned, not nothing. A bound watched entry already carries one numeric secret,
+  // so the normal recovery paths have one candidate here.
   const usable = viewSecretCandidates(viewSecretHex).filter(([, v]) => v !== null);
   const first = usable[0] || ["unparsed", null];
+  let firstPrimaryDerivation = null;
   for (const [form, secret] of usable) {
+    const isFirstForm = form === first[0];
     // A MALFORMED EXTRA KEY IS NOT A REASON TO STOP LOOKING AT THE OTHER KEYS. Monero's wallet skips a key that is
     // not a curve point and keeps scanning; a transaction with one bad tag-0x01 key otherwise blinds every arrival
     // whose range includes its block.
     const primaryDerivations = [];
-    for (const key of primaryKeys) {
-      try { primaryDerivations.push(keyDerivation(key, secret)); }
+    for (const [index, key] of primaryKeys.entries()) {
+      try {
+        const derivation = keyDerivation(key, secret);
+        primaryDerivations.push(derivation);
+        if (isFirstForm && index === 0) firstPrimaryDerivation = derivation;
+      }
       catch (error) {
         // A malformed extra key is still a named refusal, even though the scanner keeps looking at the other keys.
         refusals.push({ code: error.code || "xmr-point-invalid", field: error.field || "txPublicKey", reason: error.reason || "invalid" });
@@ -316,13 +327,10 @@ export function findOurOutputs({ txPublicKey = null, txPublicKeys = null, additi
     }
     const found = [];
     for (const o of outputs) {
-      let ownKey;
-      try {
-        ownKey = pointFromHex(o.key, "output-key");
-      } catch (error) {
-        refusals.push({ code: error.code || "xmr-point-invalid", field: error.field || "output-key", reason: error.reason || "invalid" });
-        continue;
-      }
+      // COMPARE FIRST; DECODE ONLY A MATCH. A strict decode of every output key (including every foreign output in
+      // the block) was the largest added cost in 0.65.0. Only an output whose derived key is the address's output
+      // needs its own key and commitment checked; a foreign output cannot become ours by carrying a bad point.
+      const keyText = String(o.key === null || o.key === undefined ? "" : o.key).replace(/^0x/i, "").toLowerCase();
       // The main keys first, then only THIS output's additional key.
       const candidates = primaryDerivations.slice();
       if (additional[o.index]) {
@@ -333,8 +341,14 @@ export function findOurOutputs({ txPublicKey = null, txPublicKeys = null, additi
       }
       for (const derivation of candidates) {
         const scalar = hashToScalar(derivation, varint(o.index));
-        const derived = derivedOutputKey(derivation, o.index, spendPubHex);
-        if (derived.toLowerCase() !== ownKey.toHex().toLowerCase()) continue;
+        const derived = derivedOutputKey(derivation, o.index, spendPubHex, spend);
+        if (derived.toLowerCase() !== keyText) continue;
+        // THE OUTPUT PAYS THE ADDRESS. Its key is a money-bearing point now, so the strict decode is still applied.
+        try { pointFromHex(o.key, "output-key"); }
+        catch (error) {
+          refusals.push({ code: error.code || "xmr-point-invalid", field: error.field || "output-key", reason: error.reason || "invalid" });
+          break;
+        }
         // The amount decryption uses THIS output's SCALAR, least-significant first.
         const amount = ecdhAmounts[o.index] ? decodeAmount(ecdhAmounts[o.index], scalarToBytesLE(scalar), rctVersion) : null;
         // THE COMMITMENT CHECK: outPk[i] = mask*G + amount*H. A node can flip a bit of the encrypted amount
@@ -363,10 +377,7 @@ export function findOurOutputs({ txPublicKey = null, txPublicKeys = null, additi
     }
     if (found.length) return { derivation: found[0].derivation, outputs: found, refusals, viewKeyForm: form };
     }
-    let fallback = null;
-    if (first[1] !== null && primaryKeys.length) {
-      try { fallback = bytesToHex(keyDerivation(primaryKeys[0], first[1])); } catch { fallback = null; }
-    }
+    let fallback = firstPrimaryDerivation === null ? null : bytesToHex(firstPrimaryDerivation);
     return {
       derivation: fallback,
       outputs: [],
@@ -496,6 +507,7 @@ function matchBoundTransaction(tx, boundWatched, { height = null, tipHeight = nu
     const r = findOurOutputs({
       txPublicKeys: keys.txPublicKeys, additionalPublicKeys: keys.additionalPublicKeys,
       viewSecretHex: bound.viewSecret, spendPubHex: bound.spendPub,
+      spendPoint: bound.spendPoint,
       outputs, ecdhAmounts, ecdhMasks, outPk, rctVersion: Number(rctVersion) || 1,
     });
     transactionRefusals.push(...r.refusals);
@@ -506,8 +518,9 @@ function matchBoundTransaction(tx, boundWatched, { height = null, tipHeight = nu
 }
 
 // THE PUBLIC FORM BINDS EACH WATCHED ENTRY BEFORE IT LOOKS AT THE TRANSACTION. An entry that is not a primary
-// address with this spend key is skipped; the binding cannot be supplied by the caller.
-function bindWatched(watched) {
+// address with this spend key is skipped. A caller that walks many transactions may keep the result and pass it as
+// `matchTransaction(..., { boundWatched })`; otherwise `matchTransaction` performs the binding itself.
+export function bindWatched(watched) {
   const bound = [];
   for (const entry of watched) {
     const verdict = watchedAddressVerdict(entry);
@@ -519,13 +532,13 @@ function bindWatched(watched) {
       error.params = verdict;
       throw error;
     }
-    bound.push({ entry, bound: verdict });
+    bound.push({ entry, bound: { ...verdict, spendPoint: pointFromHex(verdict.spendPub) } });
   }
   return bound;
 }
 
 export function matchTransaction(tx, watched, options = {}) {
-  return matchBoundTransaction(tx, bindWatched(watched), options);
+  return matchBoundTransaction(tx, options.boundWatched || bindWatched(watched), options);
 }
 
 // Range scan. Returns per address the sum (receivedAtomic - only the UNLOCKED), hashes, the locked sum
