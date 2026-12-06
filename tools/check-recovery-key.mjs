@@ -136,7 +136,10 @@ export const recoveryKeyCheck = async () => {
   check(calls.length === 2 && calls.every((call) => !JSON.stringify(call).includes(halves.spendHalf)), "the address query leaked a half or made the wrong number of calls");
   check(found.swaps[0].xmrAmount === null && found.swaps[0].xmrAmountReason === "no-code-reader", "a search without a code reader invented an amount");
 
-  const foreign = logFor({ commitment: "0x" + "99".repeat(32), locker: address("bb"), claimer: address("cc"), salt: "0x" + "44".repeat(32), index: 1 });
+  const foreign = {
+    ...logFor({ commitment: "0x" + "99".repeat(32), locker: address("bb"), claimer: address("cc"), salt: "0x" + "44".repeat(32), index: 1 }),
+    topics: [TOPIC, pad(address("ab")), pad(address("bb")), pad(address("cc"))],
+  };
   const allCalls = [];
   const all = await recovery.findSwaps({ mnemonic: WORDS, chainId: CHAIN, factory,
     evmLogs: async (request) => { allCalls.push(request); return [v2Log, foreign]; } });
@@ -231,6 +234,25 @@ export const recoveryKeyCheck = async () => {
       evmLogs: async () => [v2Log], evmCall: async ({ data }) => "0x" + "00".repeat(12) + v2Log.topics[1].slice(-40) });
     check(owned.swaps[0].identified === true && owned.swaps[0].identifiedReason === null,
       "the factory's salt owner did not identify the order");
+
+    // THE IDENTITY READ DOES NOT DEPEND ON THE KEY. Both a key with one match and a key with none ask the factory
+    // about every distinct salt in the same log answer, with the same factory address; a read for the matched salt
+    // alone would name that match.
+    const identityCalls = [];
+    const readOwner = async ({ to, data }) => {
+      identityCalls.push({ to, data });
+      return "0x" + "00".repeat(32);
+    };
+    const matching = await recovery.findSwaps({ mnemonic: WORDS, chainId: CHAIN, factory,
+      evmLogs: async () => [v2Log, foreign], evmCall: readOwner });
+    const matchedCalls = [...identityCalls];
+    identityCalls.length = 0;
+    const noMatchMnemonic = recovery.createRecoveryKey().mnemonic;
+    const none = await recovery.findSwaps({ mnemonic: noMatchMnemonic, chainId: CHAIN, factory,
+      evmLogs: async () => [v2Log, foreign], evmCall: readOwner });
+    check(matching.swaps.length === 1 && none.swaps.length === 0, "the identity check changed which orders match");
+    check(matchedCalls.length === 2 && identityCalls.length === 2, `the identity read asked about ${matchedCalls.length} and ${identityCalls.length} salts`);
+    check(JSON.stringify(matchedCalls) === JSON.stringify(identityCalls), "a key without a match sent a different salt-owner request");
   }
   const mixed = await recovery.findSwaps({ mnemonic: WORDS, chainId: CHAIN, factory, address: address("bb"),
     evmLogs: async () => [v2Log, secondLog], evmBlockTime: async (block) => { if (block === 101) throw new Error("rpc down"); return 1_000_000; } });

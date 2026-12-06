@@ -79,6 +79,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # A SECRET-SHAPED TEST LITERAL MUST NOT COST THE LONG BATTERY. This runs before the bundle build and the
+      # named checks so a hardcoded mnemonic fails the job in seconds, not after an hour.
+      - name: Check for secret-shaped literals
+        run: node tools/check.mjs --only=secrets
+
       # THE BROWSER ARTIFACT IS BUILT, NOT HAND-EDITED. A stale bundle is a second version of the core that the
       # page would load; rebuilding it here and refusing a diff keeps the committed file and the source together.
       - name: Build the browser bundle and check it is current
