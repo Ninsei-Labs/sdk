@@ -33,7 +33,7 @@ Report suspected vulnerabilities through GitHub's private **Report a vulnerabili
 The supported versions, scope, response targets, safe-harbor rules and disclosure process are in
 [`SECURITY.md`](SECURITY.md).
 
-## State (0.65.1)
+## State (0.65.2)
 
 | Surface | State |
 |---|---|

@@ -5,7 +5,9 @@
 
 ## 0.65.2 — 2026-12-06
 
+- The supported version line is `0.65.x`; `package.json` and the baked-in `SDK_VERSION` move to `0.65.2`.
 - `findSwaps` reads the salt owner for every distinct `(factory, salt)` in the event answer before matching, instead of only for orders that already matched the key. A key with one match and a key with none now send the same `escrowBySalt` request list; matching still decides which orders are returned, and an ambiguous salt stays ambiguous.
+- `verifyArrival` and `verifyRecovery` accept a witness whose top is at most two blocks above or below the primary's, read it to the lower top, and count its own confirmation count. Three or more blocks away is still `witness-ahead` or `witness-behind`; an empty answer with unequal tops stays unknown, never absent.
 - The secret scan runs in the preflight, before the long registry, and the salt-owner test uses a generated key with no matches instead of a hardcoded mnemonic.
 
 ## 0.65.1 — 2026-12-05
