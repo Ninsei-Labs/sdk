@@ -261,20 +261,21 @@ console.log("=== 1d) A REFUSED DERIVATION POINT IS UNKNOWN, NOT ABSENT ===");
     "an operator that could not decode the range names the unresolved refusal, not saw-nothing");
 }
 
-console.log("=== 1d2) A MALFORMED TRANSACTION KEY IN AN UNRELATED TRANSACTION DOES NOT HIDE A VALID PAYMENT ===");
+console.log("=== 1d2) A MALFORMED OUTPUT KEY IN AN UNRELATED TRANSACTION DOES NOT HIDE A VALID PAYMENT ===");
 {
   const torsion = ED25519_TORSION_SUBGROUP[1];
   const mixed = G.add(ed25519.Point.fromHex(torsion)).toHex();
   // AN OUTPUT KEY IS NOT A DERIVATION KEY. A malformed output key in another transaction cannot be ours, so it
-  // must not block the complete payment; this is also the negative control for the guard teeth.
+  // must not block the complete payment. It also needs no point refusal of its own: the scanner compares the
+  // derived key text first and only strict-decodes an output that pays the watched address.
   const unrelatedOutput = fixture(ATOMIC_QUOTE);
   unrelatedOutput.vout[0].target.tagged_key.key = mixed;
   const outputVerdict = await verifyRecovery(request(rpc({ blockTxids: [T2, T3],
     txs: { [T2]: fixture(ATOMIC_QUOTE), [T3]: unrelatedOutput } })));
   if (outputVerdict.complete === true && outputVerdict.state === "ready" && outputVerdict.transfers.length === 1
     && outputVerdict.transfers[0].txid === T2
-    && (outputVerdict.pointRefusals || []).some((refusal) => refusal.code === "xmr-point-invalid")) {
-    ok("an unrelated malformed output is named but leaves the valid payment complete");
+    && !(outputVerdict.pointRefusals || []).length) {
+    ok("an unrelated malformed output is ignored and leaves the valid payment complete");
   } else bad("unrelated refused output: " + JSON.stringify(outputVerdict));
   const outputArrival = await verifyArrival({
     ...request(rpc({ blockTxids: [T2, T3], txs: { [T2]: fixture(ATOMIC_QUOTE), [T3]: unrelatedOutput } }), undefined,

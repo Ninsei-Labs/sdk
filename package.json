@@ -77,6 +77,7 @@
     "check:arrival-points": "node tools/check-arrival-points.mjs",
     "check:arrival-recovery": "node tools/check-arrival-recovery.mjs",
     "check:recovery-read": "node tools/check.mjs --only=recovery-read",
+    "bench:recovery-scan": "node tools/bench-recovery-scan.mjs",
     "check:settlement-logs": "node tools/check-settlement-logs.mjs",
     "check:settlement-logs-teeth": "node tools/check-settlement-logs-teeth.mjs",
     "check:recovery-read-live": "node tools/check-recovery-read-live.mjs",
