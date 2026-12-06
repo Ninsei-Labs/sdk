@@ -293,7 +293,7 @@ export function decodeMask(ecdhMaskHex, scalarLE, rctType) {
 // every output would be wrong in the other direction and can match another recipient's output. The main key is
 // tried first, then this output's own additional key, exactly as the wallet does.
 export function findOurOutputs({ txPublicKey = null, txPublicKeys = null, additionalPublicKeys = [], viewSecretHex, spendPubHex,
-  spendPoint = null, viewSecretForm = null, outputs, ecdhAmounts = [], ecdhMasks = [], outPk = [], rctVersion = 2 }) {
+  spendPoint = null, outputs, ecdhAmounts = [], ecdhMasks = [], outPk = [], rctVersion = 2 }) {
   const primaryKeys = Array.isArray(txPublicKeys) ? txPublicKeys.filter(Boolean)
     : (txPublicKey ? [txPublicKey] : []);
   const additional = Array.isArray(additionalPublicKeys) ? additionalPublicKeys : [];
@@ -303,11 +303,9 @@ export function findOurOutputs({ txPublicKey = null, txPublicKeys = null, additi
   // it inside derivedOutputKey repeated a strict subgroup check for every candidate of every output.
   const spend = spendPoint || pointFromHex(spendPubHex);
   // The key form is tried EXPLICITLY; the winner's name goes up so the log shows what was used. If none matched,
-  // the first meaningful form is returned, not nothing. A caller that already bound the address passes its form, so
-  // the other representation is not tried for every transaction without new information.
-  const allUsable = viewSecretCandidates(viewSecretHex).filter(([, v]) => v !== null);
-  const matchingForm = viewSecretForm === null ? [] : allUsable.filter(([form]) => form === viewSecretForm);
-  const usable = viewSecretForm === null ? allUsable : (matchingForm.length ? matchingForm : allUsable);
+  // the first meaningful form is returned, not nothing. A bound watched entry already carries one numeric secret,
+  // so the normal recovery paths have one candidate here.
+  const usable = viewSecretCandidates(viewSecretHex).filter(([, v]) => v !== null);
   const first = usable[0] || ["unparsed", null];
   let firstPrimaryDerivation = null;
   for (const [form, secret] of usable) {
@@ -509,7 +507,7 @@ function matchBoundTransaction(tx, boundWatched, { height = null, tipHeight = nu
     const r = findOurOutputs({
       txPublicKeys: keys.txPublicKeys, additionalPublicKeys: keys.additionalPublicKeys,
       viewSecretHex: bound.viewSecret, spendPubHex: bound.spendPub,
-      spendPoint: bound.spendPoint, viewSecretForm: bound.form,
+      spendPoint: bound.spendPoint,
       outputs, ecdhAmounts, ecdhMasks, outPk, rctVersion: Number(rctVersion) || 1,
     });
     transactionRefusals.push(...r.refusals);
@@ -520,7 +518,8 @@ function matchBoundTransaction(tx, boundWatched, { height = null, tipHeight = nu
 }
 
 // THE PUBLIC FORM BINDS EACH WATCHED ENTRY BEFORE IT LOOKS AT THE TRANSACTION. An entry that is not a primary
-// address with this spend key is skipped; the binding cannot be supplied by the caller.
+// address with this spend key is skipped. A caller that walks many transactions may keep the result and pass it as
+// `matchTransaction(..., { boundWatched })`; otherwise `matchTransaction` performs the binding itself.
 export function bindWatched(watched) {
   const bound = [];
   for (const entry of watched) {

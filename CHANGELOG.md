@@ -1,6 +1,6 @@
 ## Unreleased
 
-- A recovery scan compares each derived output key with the output text first and strict-decodes only an output that pays the watched address; the public spend key is decoded once per watched address, the already-bound view-key form is reused, and the fallback derivation is not recomputed. A malformed output key on an unrelated output is therefore ignored rather than reported as a point refusal.
+- A recovery scan compares each derived output key with the output text first and strict-decodes only an output that pays the watched address; the public spend key is decoded once per watched address, the watched address is bound once per walk, and the fallback derivation is not recomputed. A malformed output key on an unrelated output is therefore ignored rather than reported as a point refusal.
 - `tools/bench-recovery-scan.mjs` replays 151 recorded mainnet blocks through `readRecovery` with a fake daemon and reports CPU and wall time; the `recovery-scan` CI job keeps the measurement reproducible.
 
 ## 0.65.2 — 2026-12-06
