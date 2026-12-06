@@ -382,15 +382,19 @@ check(badRead.complete === true && badDaemon.calls.some((c) => c.method === "get
     `a resumed read kept the old confirmation count: ${transfer && transfer.confirmations}`);
   const images = [{ keyImage: SPENT_IMAGE, outputKey: FUNDING_6_KEY }];
   const withImages = memoryCheckpoint();
+  d.setTopHeight(11);
   await readRecovery(request(d.fetch, withImages));
+  d.setTopHeight(21);
   const beforeCount = d.calls.length;
   const changed = await readRecovery(request(d.fetch, withImages, { keyImages: images }));
   const secondPass = d.calls.slice(beforeCount);
   const secondBlocks = secondPass.filter((entry) => entry.method === "get_block").map((entry) => Number(entry.height));
   const secondBodies = secondPass.filter((entry) => entry.path.endsWith("/get_transactions"));
-  check(changed.complete === true && secondBlocks.length === 1 && secondBlocks[0] === 20
-    && secondBodies.length === 0 && changed.spends.some((spend) => spend.keyImage === SPENT_IMAGE),
+  check(changed.complete === true && secondBlocks.includes(10) && secondBlocks.includes(20)
+    && !secondBlocks.includes(5) && secondBodies.length === 0 && changed.spends.some((spend) => spend.keyImage === SPENT_IMAGE),
     `a spent-status read did not resume from the view-only checkpoint: blocks ${secondBlocks.join(",")}`);
+  check(withImages.value && withImages.value.spends.some((spend) => spend.source === "spent-status"),
+    "the spent-status read did not save the trusted spend in the checkpoint");
   const coldPass = await readRecovery(request(daemon({ topHeight: 21, nullConfirmations: true }).fetch, null, { keyImages: images }));
   const sameFields = ["transfers", "availableAtomic", "receivedAtomic", "spentAtomic", "unspentAtomic", "withdrawalState"]
     .filter((field) => JSON.stringify(changed[field]) !== JSON.stringify(coldPass[field]));
@@ -399,6 +403,14 @@ check(badRead.complete === true && badDaemon.calls.some((c) => c.method === "get
   const spendIdentity = (spends) => spends.map((spend) => ({ keyImage: spend.keyImage, outputKey: spend.outputKey }));
   const sameSpends = JSON.stringify(spendIdentity(changed.spends)) === JSON.stringify(spendIdentity(coldPass.spends));
   check(sameFields.length === 0 && sameSpends, "a resumed spent-status read differs from a cold read");
+  const beforeBlockProvenance = d.calls.length;
+  const blockProvenance = await readRecovery(request(d.fetch, withImages, { keyImages: images, spentStatus: false }));
+  const provenanceBlocks = d.calls.slice(beforeBlockProvenance)
+    .filter((entry) => entry.method === "get_block").map((entry) => Number(entry.height));
+  check(blockProvenance.complete === true && provenanceBlocks.includes(5)
+    && blockProvenance.spends.length === 1 && blockProvenance.spends[0].height === 7
+    && blockProvenance.spends[0].txid !== null,
+    "a block-derived read trusted a spent-status checkpoint");
   const withoutStatus = memoryCheckpoint();
   await readRecovery(request(d.fetch, withoutStatus));
   const withoutStatusCount = d.calls.length;

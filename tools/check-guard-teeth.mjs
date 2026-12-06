@@ -291,6 +291,13 @@ const cases = [
     to: "if (!sameImages) return null;",
     wants: "a spent-status read did not resume from the view-only checkpoint",
   },
+  {
+    check: "recovery-read", source: "src/xmr-arrival.mjs",
+    name: "a block-derived read accepts a spent-status checkpoint",
+    from: "if (!allowTrustedSpends && (record.spends ?? []).some((spend) => spend.source === \"spent-status\")) return null;",
+    to: "if (false) return null;",
+    wants: "a block-derived read trusted a spent-status checkpoint",
+  },
 ];
 
 const originals = new Map();
