@@ -995,6 +995,7 @@ async function recoveredStartHeight(order, { evmBlockTime, moneroTip, moneroBloc
     if (block && block.height !== startHeight && typeof moneroHeader === "function") {
       try { block = await moneroHeader(startHeight); } catch { block = null; }
     }
+    if (block && block.height !== startHeight) block = null;
     writeStartHeightRecord(storage, key, block ? { height: startHeight, hash: block.hash } : null);
     return { startHeight, startHeightReason: null, blockTime: timestamp };
   } catch {

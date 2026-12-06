@@ -6,6 +6,12 @@
 // request count for a recent target and the safe relation on a non-monotonic history.
 import { exactHeightAtOrBefore, heightAtOrBefore, heightAtOrAfter } from "../src/monero-height.mjs";
 import { recoveryEndHeight } from "../src/xmr-arrival.mjs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 const BASE = 1_700_000_000;
 const TOP = 3_000;
@@ -98,31 +104,90 @@ export const recoveryHeightCheck = async () => {
   check(result.height === TOP && result.beyondTip === true, "a target beyond the tip did not return the tip");
 }
 
-// A NON-MONOTONIC HISTORY FALLS BACK TO THE EXACT SEARCH; the safe side is the exact answer, not a guessed range.
+// A NON-MONOTONIC HISTORY FALLS BACK TO THE EXACT SEARCH. The spike is deliberately placed where the range would
+// return a height above the exact answer: without the monotonic check this fixture is unsafe.
 {
-  const crossed = (height) => {
-    const timestamp = height === 2_900 ? BASE + 2_880 * 120 : BASE + height * 120;
+  const unsafe = (height) => {
+    const timestamp = height === 2_625 ? BASE + 4_000 * 120 : BASE + height * 120;
     return { height, timestamp, hash: HASH(height) };
   };
-  const withRange = await heightAtOrBefore(BASE + 2_900 * 120, {
+  const target = BASE + 2_900 * 120;
+  const exact = await exactHeightAtOrBefore(target, {
+    tip, headerTimestamp: async (height) => unsafe(height).timestamp,
+  });
+  const ranged = await heightAtOrBefore(target, {
     tip,
-    header: async (height) => crossed(height),
+    header: async (height) => unsafe(height),
     range: async (from, to) => {
       const out = [];
-      for (let height = from; height <= to; height += 1) out.push(crossed(height));
+      for (let height = from; height <= to; height += 1) out.push(unsafe(height));
       return out;
     },
   });
-  const withoutRange = await heightAtOrBefore(BASE + 2_900 * 120, {
-    tip,
-    headerTimestamp: async (height) => crossed(height).timestamp,
+  check(ranged.height === exact && ranged.height < 2_900,
+    `the non-monotonic fallback was ${ranged.height}, exact ${exact}`);
+  // THE BREAKING RUN MUST REDDEN THE SAME CHECK. A copy without `monotonic()` returns the late low block and would
+  // make a start above the exact answer; this is the guard's load-bearing proof.
+  const source = readFileSync(join(ROOT, "src", "monero-height.mjs"), "utf8");
+  const anchor = "if (!headers || !monotonic(headers)) return null;";
+  if (!source.includes(anchor)) {
+    check(false, "the monotonicity anchor is missing from the search module");
+  } else {
+    const dir = mkdtempSync(join(tmpdir(), "height-teeth-"));
+    try {
+      const copy = join(dir, "monero-height.mjs");
+      writeFileSync(copy, source.replace(anchor, "if (!headers) return null;"));
+      const mutant = await import(pathToFileURL(copy).href + "?run=" + Date.now());
+      const broken = await mutant.heightAtOrBefore(target, {
+        tip,
+        header: async (height) => unsafe(height),
+        range: async (from, to) => {
+          const out = [];
+          for (let height = from; height <= to; height += 1) out.push(unsafe(height));
+          return out;
+        },
+      });
+      check(broken.height > exact,
+        `removing the monotonicity check did not produce the unsafe height: ${broken.height} vs ${exact}`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+}
+
+// THE SAFE SIDE IS A TABLE, NOT ONE HAPPY PATH. A jittered but monotonic history is read through both paths; a start
+// must not rise above the exact answer and an end must not fall below it.
+{
+  const jittered = (height) => ({
+    height,
+    timestamp: BASE + height * 120 + Math.floor(height / 17),
+    hash: HASH(height),
   });
-  check(withRange.height === withoutRange.height,
-    `a non-monotonic range changed the safe side: ${withRange.height} vs ${withoutRange.height}`);
-  const exact = await exactHeightAtOrBefore(BASE + 2_900 * 120, {
-    tip, headerTimestamp: async (height) => crossed(height).timestamp,
-  });
-  check(withRange.height === exact, `the non-monotonic fallback was ${withRange.height}, exact ${exact}`);
+  const topHeader = jittered(TOP);
+  const range = async (from, to) => {
+    const out = [];
+    for (let height = from; height <= to; height += 1) out.push(jittered(height));
+    return out;
+  };
+  for (const targetHeight of [2_900, 2_500, 1_500, 500, 10]) {
+    const target = jittered(targetHeight).timestamp;
+    const exactStart = await exactHeightAtOrBefore(target, {
+      tip, headerTimestamp: async (height) => jittered(height).timestamp,
+    });
+    const start = await heightAtOrBefore(target, {
+      tip, header: async (height) => jittered(height), range,
+    });
+    check(start.height <= exactStart,
+      `start ${start.height} rose above the exact ${exactStart} at height ${targetHeight}`);
+    const exactEnd = await heightAtOrAfter(target, {
+      top: TOP, topHeader, headerTimestamp: async (height) => jittered(height).timestamp,
+    });
+    const end = await heightAtOrAfter(target, {
+      top: TOP, topHeader, header: async (height) => jittered(height), range,
+    });
+    check(end.height >= exactEnd.height,
+      `end ${end.height} fell below the exact ${exactEnd.height} at height ${targetHeight}`);
+  }
 }
 
 // A RANGE THAT DOES NOT COVER ITS ENDS IS NOT USED. The caller gets the exact result, not a locally guessed one.

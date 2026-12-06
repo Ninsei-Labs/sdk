@@ -57,6 +57,11 @@ async function readRange(range, from, to) {
   // A RANGE THAT OMITS ITS ENDS IS NOT A RANGE. The local decision would otherwise silently search a different
   // interval than the one that was requested.
   if (headers[0].height > from || headers[headers.length - 1].height < to) return null;
+  // The heights themselves must be the ordered interval; a re-labeled entry would make a local comparison look
+  // authoritative for a height the node did not actually return.
+  for (let i = 0; i < headers.length; i += 1) {
+    if (headers[i].height !== from + i) return null;
+  }
   return headers;
 }
 
@@ -183,6 +188,7 @@ export async function heightAtOrAfter(target, { top, topHeader, header, range, h
     if (timestamp >= target) high = middle;
     else low = middle + 1;
   }
+  if (low === top) return { height: top, block: topHeader };
   if (typeof header === "function") {
     const entry = await readHeader(header, low);
     if (!entry) throw new Error("monero-header");
