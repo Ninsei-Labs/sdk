@@ -236,7 +236,10 @@ word; anything else is `null` (unknown) and never zero. The sale's `monero:` URI
 ## Selling and claiming
 
 A bid is a sale of XMR. `quotes.firmRelay({ side: "bid", claimTip, ... })` returns the signed quote, the escrow,
-the one-time address, the `relayUrl` that answered and the node's `readyWindow`. `swaps.startSell` stores all of
+the one-time address, the `relayUrl` that answered and the node's `readyWindow`. The bid proof uses the
+`ninsei-order-v4` context: it binds the exact `xmrAmount` the seller entered, in place of the ETH `amount`. The
+ETH amount in the request is the seller's floor; the signed quote may name a higher ETH amount, never a lower one,
+and its fee is calculated from that actual amount. A v3 bid proof is refused. `swaps.startSell` stores all of
 them, including the relay origin and the window, and sends nothing. The window's `readyMinSeconds` and
 `readyMaxSeconds` drive the sale watch, the late-arrival boundary and the refund lead; a record without it is
 refused by name when the watch or the refund needs it. The send-xmr gate uses only the node's signed window. A record without one is
@@ -382,7 +385,9 @@ read once, and an unreadable log request is a refusal, not a partial answer. `ma
 
 A key match is not automatically an identified order. Results carry `saltMatches`, `identified` and
 `identifiedReason`: two escrows under one factory and salt are `ambiguous-salt`, and a single match is identified
-only when the factory's `escrowBySalt(salt)` returns that escrow through the optional `evmCall` seam. A sale's
+only when the factory's `escrowBySalt(salt)` returns that escrow through the optional `evmCall` seam. The seam is
+asked about every distinct factory and salt in the log answer, not only the matched ones, so the request list does
+not name the order the key found. A sale's
 payment address is shown only after the maker's DLEQ proof verifies; `sweep.fromOrder` still returns the joint
 address and action material for an identified key-only sale, so its taker can claim and withdraw, but
 `paymentAddress` is null. The proof is never in `OrderCreated`; `startSell` still refuses a directly supplied sale

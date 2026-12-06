@@ -154,8 +154,9 @@ export const sweepFromOrderCheck = async () => {
 
   const saleBase = orderFor(halves, "claimer");
   const saleMaker = buildOwnSideFromHalves({ chainId: CHAIN, factory: factoryV2main,
-    locker: saleBase.locker, claimer: saleBase.claimer, amount: saleBase.amount, readyBy: saleBase.readyBy,
-    t1: saleBase.t1, salt: saleBase.salt }, SALE_MAKER_HALVES);
+    locker: saleBase.locker, claimer: saleBase.claimer, amount: saleBase.amount, xmrAmount: saleBase.xmrAmount,
+    readyBy: saleBase.readyBy, t1: saleBase.t1, salt: saleBase.salt }, SALE_MAKER_HALVES,
+    { side: "bid", xmrAmount: saleBase.xmrAmount });
   const saleOrder = { ...saleBase, chainId: CHAIN, edPointLocker: saleMaker.spendPoint,
     commitHalfLocker: halfCommitmentHex(5n, primitives.secp256k1, primitives.keccak256),
     edViewPointLocker: saleBase.edViewPointLocker, makerProof: saleMaker.side.proof };

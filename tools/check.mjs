@@ -2762,6 +2762,7 @@ const deploymentPinsCheck = () => runScriptCheck("check-deployment-pins.mjs", "d
 const relayFeaturesCheck = () => runScriptCheck("check-relay-features.mjs", "relay features");
 const relayDomainCheck = () => runScriptCheck("check-relay-domain.mjs", "relay domain");
 const relayRequestCheck = () => runScriptCheck("check-relay-request.mjs", "relay request");
+const bidContextCheck = () => runScriptCheck("check-bid-context.mjs", "bid context");
 const relayAnswerCheck = () => runScriptCheck("check-relay-answer.mjs", "relay answer");
 const relayHttpCheck = () => runScriptCheck("check-relay-http.mjs", "relay http");
 const relayAdapterCheck = () => runScriptCheck("check-relay-adapter.mjs", "relay adapter");
@@ -2882,6 +2883,7 @@ const CHECKS = {
   "relay-features": relayFeaturesCheck,
   "relay-domain": relayDomainCheck,
   "relay-request": relayRequestCheck,
+  "bid-context": bidContextCheck,
   "relay-answer": relayAnswerCheck,
   "relay-http": relayHttpCheck,
   "relay-adapter": relayAdapterCheck,
@@ -2938,7 +2940,9 @@ export const runCheck = async (name) => {
   return { name, note: result.note || "", problems: result.problems || [], notes: result.notes || [] };
 };
 
-const PREFLIGHT = ["version", "vendor-bundles", "factory-policy", "deployment-pins"];
+// THE SECRET SCAN IS PREFLIGHT, NOT A LATE REGISTRY CHECK. A hardcoded test mnemonic is a whole-battery failure that
+// takes seconds to find; running the long checks first turns that into an hour of CI before the red line appears.
+const PREFLIGHT = ["version", "secrets", "vendor-bundles", "factory-policy", "deployment-pins"];
 
 const report = (name, result) => {
   if (result.problems.length) {

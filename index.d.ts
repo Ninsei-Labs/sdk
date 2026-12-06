@@ -2448,8 +2448,12 @@ export type EscrowNativeAmount =
   | { readonly ok: false; readonly code: "native-amount-unread"; readonly reason: string };
 
 export interface OrderApi {
-  /** The order context string the proof and the quote signature are bound to. */
-  context(terms: Readonly<Record<string, unknown>>): string;
+  /** The order context string the proof and the quote signature are bound to. `side` and `xmrAmount` select the
+   * bid-only v4 context; an omitted side keeps the ask/v3 behavior unless the order names `claimer`. */
+  context(terms: Readonly<Record<string, unknown>>, options?: {
+    readonly side?: "ask" | "bid";
+    readonly xmrAmount?: string | number | bigint;
+  }): string;
   /** The counterparty's side: the proof in the context of THIS order and the proven ed25519 point matching. */
   verifyCounterparty(request: { readonly side: unknown; readonly order: Readonly<Record<string, unknown>>; readonly sealed?: unknown; readonly ownEncPriv?: unknown }): unknown;
   /** The joint Monero address from your own spend half and the other's point. */

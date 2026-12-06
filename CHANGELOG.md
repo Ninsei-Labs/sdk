@@ -1,6 +1,13 @@
 ## Unreleased
 
 - `verifyArrival` and `verifyRecovery` accept a witness whose top is at most two blocks above or below the primary's. A witness within that distance is read to the lower top, reports its own confirmation count, and counts toward the payment operators; a node three or more blocks away is still `witness-ahead`/`witness-behind`. An empty answer with unequal tops stays unknown, never absent.
+- A sale now signs the bid-only `ninsei-order-v4` context: the exact `xmrAmount` the seller entered replaces the ETH `amount` in the proof. The ETH amount remains the seller's floor, a signed quote must name the exact XMR and an ETH amount at or above that floor, and its fee is calculated from the actual ETH. Ask and buy remain on `ninsei-order-v3`; a v3 bid proof is refused.
+- **Release note:** a sale funded under the v3 bid context cannot be verified by this SDK after the cutover. The SDK, node and relay must ship the v4 context together, and in-flight v3 sales stay with the older SDK until settled.
+
+## 0.65.2 — 2026-12-06
+
+- `findSwaps` reads the salt owner for every distinct `(factory, salt)` in the event answer before matching, instead of only for orders that already matched the key. A key with one match and a key with none now send the same `escrowBySalt` request list; matching still decides which orders are returned, and an ambiguous salt stays ambiguous.
+- The secret scan runs in the preflight, before the long registry, and the salt-owner test uses a generated key with no matches instead of a hardcoded mnemonic.
 
 ## 0.65.1 — 2026-12-05
 
