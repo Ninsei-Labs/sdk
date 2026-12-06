@@ -941,12 +941,17 @@ function checkpointRecord({ network, address, fromHeight, toHeight = null, keyIm
   return record;
 }
 
-function validCheckpoint(record, identity) {
+// A SPENT-STATUS READ DOES NOT NEED A SECOND BLOCK WALK. The key images are derived from the outputs pass, and the
+// trusted node answers the spent question once; a view-only checkpoint is therefore a valid prefix for that read.
+// A read whose spends come from blocks (spentStatus false) still requires the matching key-image set and replays.
+function validCheckpoint(record, identity, { allowViewOnlyCheckpoint = false } = {}) {
   if (!record || typeof record !== "object" || record.version !== CHECKPOINT_VERSION) return null;
   if (record.kind && record.kind !== "primary") return null;
   if (record.network !== identity.network || record.address !== identity.address || record.fromHeight !== identity.fromHeight) return null;
   if ((record.toHeight ?? null) !== (identity.toHeight ?? null)) return null;
-  if (JSON.stringify(record.keyImages ?? []) !== JSON.stringify(identity.keyImages ?? [])) return null;
+  const recordImages = record.keyImages ?? [];
+  const sameImages = JSON.stringify(recordImages) === JSON.stringify(identity.keyImages ?? []);
+  if (!sameImages && !(allowViewOnlyCheckpoint && recordImages.length === 0)) return null;
   if (!Array.isArray(record.transfers) || !Array.isArray(record.outputs) || !Array.isArray(record.spends)) return null;
   if (!record.through || !Number.isSafeInteger(record.through.height) || !hash64(record.through.hash)) return null;
   if (record.through.height < identity.fromHeight) return null;
@@ -1270,7 +1275,9 @@ export async function readRecovery(request) {
   const countBytes = (n) => { if (Number.isFinite(n) && n > 0) bytes += n; };
   let prior = null;
   if (checkpoint && typeof checkpoint.read === "function") {
-    try { prior = validCheckpoint(checkpoint.read(), identity); }
+    try { prior = validCheckpoint(checkpoint.read(), identity, {
+      allowViewOnlyCheckpoint: spentStatus && keyImages.length > 0,
+    }); }
     catch (error) { throw callerFailure("checkpoint.read", error); }
     if (!prior && typeof checkpoint.discard === "function") {
       try { checkpoint.discard(); }

@@ -369,7 +369,8 @@ const badRead = await readRecovery(request(badDaemon.fetch, badCheckpoint));
 check(badRead.complete === true && badDaemon.calls.some((c) => c.method === "get_block" && c.height === 5),
   "a bad digest forces a replay");
 
-// A RESUME AT A LATER TIP RECOMPUTES CONFIRMATIONS; A DIFFERENT KEY-IMAGE SET REPLAYS FROM THE START.
+// A RESUME AT A LATER TIP RECOMPUTES CONFIRMATIONS; A TRUSTED SPENT-STATUS READ REUSES THE VIEW-ONLY
+// CHECKPOINT, WHILE A BLOCK-DERIVED SPEND READ STILL REPLAYS.
 {
   const d = daemon({ topHeight: 11, nullConfirmations: true });
   const c = memoryCheckpoint();
@@ -382,11 +383,29 @@ check(badRead.complete === true && badDaemon.calls.some((c) => c.method === "get
   const images = [{ keyImage: SPENT_IMAGE, outputKey: FUNDING_6_KEY }];
   const withImages = memoryCheckpoint();
   await readRecovery(request(d.fetch, withImages));
-  const before = d.calls.filter((entry) => entry.method === "get_block").map((entry) => Number(entry.height));
+  const beforeCount = d.calls.length;
   const changed = await readRecovery(request(d.fetch, withImages, { keyImages: images }));
-  const after = d.calls.filter((entry) => entry.method === "get_block").map((entry) => Number(entry.height)).slice(before.length);
-  check(changed.complete === true && after.includes(5) && after.includes(20),
-    "a different key-image set reused a checkpoint written without it");
+  const secondPass = d.calls.slice(beforeCount);
+  const secondBlocks = secondPass.filter((entry) => entry.method === "get_block").map((entry) => Number(entry.height));
+  const secondBodies = secondPass.filter((entry) => entry.path.endsWith("/get_transactions"));
+  check(changed.complete === true && secondBlocks.length === 1 && secondBlocks[0] === 20
+    && secondBodies.length === 0 && changed.spends.some((spend) => spend.keyImage === SPENT_IMAGE),
+    `a spent-status read did not resume from the view-only checkpoint: blocks ${secondBlocks.join(",")}`);
+  const coldPass = await readRecovery(request(daemon({ topHeight: 21, nullConfirmations: true }).fetch, null, { keyImages: images }));
+  const sameFields = ["transfers", "availableAtomic", "receivedAtomic", "spentAtomic", "unspentAtomic", "withdrawalState"]
+    .filter((field) => JSON.stringify(changed[field]) !== JSON.stringify(coldPass[field]));
+  // The trusted spent answer names the image, not the transaction that spends it; the spending txid is only
+  // available from a block body. Compare the money and the image identities, not that provenance.
+  const spendIdentity = (spends) => spends.map((spend) => ({ keyImage: spend.keyImage, outputKey: spend.outputKey }));
+  const sameSpends = JSON.stringify(spendIdentity(changed.spends)) === JSON.stringify(spendIdentity(coldPass.spends));
+  check(sameFields.length === 0 && sameSpends, "a resumed spent-status read differs from a cold read");
+  const withoutStatus = memoryCheckpoint();
+  await readRecovery(request(d.fetch, withoutStatus));
+  const withoutStatusCount = d.calls.length;
+  const fromBlocks = await readRecovery(request(d.fetch, withoutStatus, { keyImages: images, spentStatus: false }));
+  const blockPass = d.calls.slice(withoutStatusCount).filter((entry) => entry.method === "get_block").map((entry) => Number(entry.height));
+  check(fromBlocks.complete === true && blockPass.includes(5) && fromBlocks.spends.length === 1,
+    "a block-derived spend read replayed instead of trusting a view-only checkpoint");
 }
 // A HEIGHT LOCK THAT MATURES BETWEEN THE TWO READS IS NOT CARRIED OVER. Both `locked` and the nested `unlock`
 // answer must describe the new tip, so a resumed read equals a cold one field by field.

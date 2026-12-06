@@ -284,6 +284,13 @@ const cases = [
     to: "try { return false; }",
     wants: "a split sale whose full amount is still confirming waits",
   },
+  {
+    check: "recovery-read", source: "src/xmr-arrival.mjs",
+    name: "the view-only checkpoint is refused for a spent-status read",
+    from: "if (!sameImages && !(allowViewOnlyCheckpoint && recordImages.length === 0)) return null;",
+    to: "if (!sameImages) return null;",
+    wants: "a spent-status read did not resume from the view-only checkpoint",
+  },
 ];
 
 const originals = new Map();
