@@ -37,6 +37,9 @@ const isStr = (v) => typeof v === "string" && v.length > 0;
 const intOf = (v) => { const n = Number(v); return Number.isFinite(n) ? Math.trunc(n) : null; };
 const txidOf = (v) => (isStr(v) ? v.trim().replace(/^0x/, "").toLowerCase() : null);
 const hostOf = (url) => { try { return new URL(url).host; } catch { throw new SdkError("bad-input", { field: "nodes.url", unknown: url }); } };
+// A TOP IS A PROPAGATION FACT, NOT A VERSION. A node one or two blocks from the primary is still synchronized; three
+// blocks is a lagging node. The distance is measured on the same `get_info.height` the top is derived from.
+const TOP_TOLERANCE = 2;
 
 // ONE FAILED REQUEST, IN THE SHAPE THE CALLER CAN SHOW. A node that did not answer is not evidence about the
 // transaction; it is a visible reason: a timeout, a transport failure, an HTTP status or a bad answer. The list
@@ -1204,6 +1207,9 @@ export async function readRecovery(request) {
     throw new SdkError("bad-input", { field: "network", why: "address-network-mismatch" });
   }
   const watched = { address: request.address, viewSecret: bound.viewSecret, spendPub: bound.spendPub };
+  // BIND ONCE FOR THE WALK. A block can hold thousands of transactions; rebinding the same address for each one
+  // repeated the same strict spend-key decode. The public matcher keeps its own binding for a one-off call.
+  const boundWatched = engine.xmrScan.bindWatched([watched]);
   const tracked = normalizeKeyImages(request.keyImages);
   const spentStatus = request.spentStatus !== false;
   const targetTxid = request.txid === undefined || request.txid === null ? null : normalizedHash(request.txid);
@@ -1349,7 +1355,7 @@ export async function readRecovery(request) {
           target = { txid: targetTxid, height, blockHash: normalizedHash(block.hash), pool: false };
         }
         addSpends(spendMap, spendsOfTx(tx, tracked, node, { height, blockHash: block.hash }));
-        const hit = engine.xmrScan.matchTransaction(tx, [watched], { height, tipHeight: tipTop, nowSec: request.nowSec });
+        const hit = engine.xmrScan.matchTransaction(tx, [watched], { height, tipHeight: tipTop, nowSec: request.nowSec, boundWatched });
         // A REFUSED OUTPUT KEY IS NOT OURS; a refused derivation key is different. Only the latter can hide our
         // output, so it is carried to the cross-operator decision instead of stopping this node's whole range.
         if (!hit.length) {
@@ -1573,6 +1579,9 @@ export async function readRecoveryWitness(request) {
     throw new SdkError("bad-input", { field: "network", why: "address-network-mismatch" });
   }
   const watched = { address: request.address, viewSecret: bound.viewSecret, spendPub: bound.spendPub };
+  // BIND ONCE FOR THE WALK. A block can hold thousands of transactions; rebinding the same address for each one
+  // repeated the same strict spend-key decode. The public matcher keeps its own binding for a one-off call.
+  const boundWatched = engine.xmrScan.bindWatched([watched]);
   const tracked = normalizeKeyImages(request.keyImages);
   let info;
   try { info = await getInfo(node, fetchImpl, timeoutMs, { signal }); }
@@ -1714,7 +1723,7 @@ export async function readRecoveryWitness(request) {
         if (priorThrough && height === priorThrough.height && normalizedHash(block.hash) !== priorThrough.hash) throw new Error("reorg");
         for (const tx of txs) {
           addSpends(spendMap, spendsOfTx(tx, tracked, node, { height, blockHash: block.hash }));
-          const hit = engine.xmrScan.matchTransaction(tx, [watched], { height, tipHeight: observedTip, nowSec: request.nowSec });
+          const hit = engine.xmrScan.matchTransaction(tx, [watched], { height, tipHeight: observedTip, nowSec: request.nowSec, boundWatched });
           if (!hit.length) {
             for (const refusal of pointRefusalsOf(hit)) {
               pointRefusals.push({ ...pointFailure(node, refusal, height), txid: normalizedHash(tx.tx_hash) });
@@ -1935,7 +1944,8 @@ export async function verifyArrivalFromRead(request) {
   // ABSENCE IS THE STRONGEST ANSWER: it lets a buyer take the ETH back. It is allowed only when every configured
   // operator finished the range (and the pool, while the window is open), and there are enough operators to form a
   // quorum. A failing third operator or a one-node read must leave the answer unknown, never absent.
-  const absent = signedOk && transfers.length === 0 && !poolHit && recovery.complete === true && quorate;
+  const absent = signedOk && transfers.length === 0 && !poolHit && recovery.complete === true
+    && recovery.topsEqual === true && quorate;
   const lockedTransfer = source.find((transfer) => transfer.locked === true) || null;
   const need = Number(recovery.minConfirmations) || 1;
   const confirming = source.some((transfer) => !transfer.pool && !transfer.confirmed && Number(transfer.confirmations) < need);
@@ -1943,7 +1953,7 @@ export async function verifyArrivalFromRead(request) {
   if (seen) state = "arrived";
   else if (poolHit) state = "pool";
   else if (!signedOk) state = "one-node";
-  else if (recovery.complete !== true || refusalUnknown) state = "unknown";
+  else if (recovery.complete !== true || (transfers.length === 0 && recovery.topsEqual !== true) || refusalUnknown) state = "unknown";
   else if (source.length === 0) state = "pending";
   else if (rule !== "at-least" && unagreed) state = "unknown";
   else if (lockedTransfer) state = "locked";
@@ -2070,6 +2080,12 @@ export async function verifyRecovery(request) {
   if (!live.length) throw new SdkError("xmr-no-nodes", { tried: nodes.map((n) => n.url), nodes: failed });
   const checked = live.map((entry) => ({ url: entry.node.url, operator: entry.node.operator,
     height: entry.info.height, synchronized: entry.info.synced }));
+  // ABSENCE NEEDS ONE TOP, NOT MERELY TWO COMPLETED WALKS. A witness one or two blocks behind reads its own top
+  // and is a valid operator for a payment, but it has not seen the primary's last block: it cannot prove that no
+  // transfer sits there. A payment answer stays complete; an empty answer becomes unknown until the tops agree.
+  const syncedHeights = checked.filter((entry) => entry.synchronized === true)
+    .map((entry) => Number(entry.height)).filter((height) => Number.isFinite(height));
+  const topsEqual = syncedHeights.length > 0 && syncedHeights.every((height) => height === syncedHeights[0]);
   // THE PRIMARY IS THE FIRST CONFIGURED NODE. A witness that happens to answer first is never promoted and never
   // receives the exact-start walk or key images; without the primary the read is incomplete.
   const primaryLive = live.find((entry) => entry.node === primaryNode);
@@ -2117,20 +2133,33 @@ export async function verifyRecovery(request) {
       complete = false;
       continue;
     }
-    // A WITNESS AHEAD OF THE PRIMARY PROVES THAT THE PRIMARY IS BEHIND. Reading the witness only to the primary's
-    // top would then turn a payment it can already see into a false absence. No source is promoted instead. A
-    // one-block propagation skew therefore yields unknown until the next poll: safe, and self-healing.
-    if (primaryLive && !isPrimary && Number(info.height) > Number(tip)) {
-      failed.push({ url: node.url, operator: node.operator, code: "stale", why: "witness-ahead" });
-      const answer = answerFor(node);
-      answer.outcome = "failed";
-      answer.code = "stale";
-      complete = false;
-      continue;
+    // A WITNESS WITHIN TWO BLOCKS OF THE PRIMARY IS PROPAGATION, NOT A LAG. It is read to the lower of the two
+    // tops, so its own confirmations are honest and its observations can agree with the primary. A witness three
+    // or more blocks below is still behind; one three or more blocks above still leaves the read unknown.
+    if (primaryLive && !isPrimary) {
+      const distance = Number(info.height) - Number(tip);
+      if (distance > TOP_TOLERANCE) {
+        failed.push({ url: node.url, operator: node.operator, code: "stale", why: "witness-ahead" });
+        const answer = answerFor(node);
+        answer.outcome = "failed";
+        answer.code = "stale";
+        complete = false;
+        continue;
+      }
+      if (distance < -TOP_TOLERANCE) {
+        failed.push({ url: node.url, operator: node.operator, code: "stale", why: "witness-behind" });
+        const answer = answerFor(node);
+        answer.outcome = "failed";
+        answer.code = "stale";
+        complete = false;
+        continue;
+      }
     }
-    // EVERY WITNESS IS READ TO THE PRIMARY'S VERIFIED TOP WHILE IT IS LIVE. Without the primary each witness is read
-    // to its own top, so a witness-only `at-least` can settle on the operators that actually saw the payment.
-    const nodeTop = primaryLive ? top : Math.max(0, Number(info.height) - 1);
+    // EVERY WITNESS IS READ TO THE LOWER OF ITS OWN TOP AND THE PRIMARY'S. A witness one or two blocks ahead is
+    // read to the primary's top; a witness one or two behind is read to its own top and cannot invent a block.
+    // Without the primary each witness is read to its own top, so a witness-only `at-least` can settle.
+    const witnessTop = Math.max(0, Number(info.height) - 1);
+    const nodeTop = primaryLive ? Math.min(top, witnessTop) : witnessTop;
     let read;
     let poolComplete = true;
     try {
@@ -2339,6 +2368,7 @@ export async function verifyRecovery(request) {
     network,
     requiredOperators,
     complete: completeVerdict,
+    topsEqual,
     completedOperators: [...completedOperators],
     checkpoints: { operators: signedRoots.operators, slices: signedRoots.rootsBySlice, commonRoots: signedRoots.commonRoots,
       missingSlices: signedRoots.missingSlices, rootsAgree: signedRoots.rootsAgree,
