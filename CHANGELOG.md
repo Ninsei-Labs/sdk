@@ -1,3 +1,7 @@
+## 0.65.2 — 2026-12-06
+
+- `findSwaps` reads the salt owner for every distinct `(factory, salt)` in the event answer before matching, instead of only for orders that already matched the key. A key with one match and a key with none now send the same `escrowBySalt` request list; matching still decides which orders are returned, and an ambiguous salt stays ambiguous.
+
 ## 0.65.1 — 2026-12-05
 
 - The supported version line is `0.65.x`; `package.json` and the baked-in `SDK_VERSION` move to `0.65.1`.
