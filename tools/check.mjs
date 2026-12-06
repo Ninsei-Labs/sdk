@@ -2938,6 +2938,8 @@ export const runCheck = async (name) => {
   return { name, note: result.note || "", problems: result.problems || [], notes: result.notes || [] };
 };
 
+// THE SECRET SCAN IS PREFLIGHT, NOT A LATE REGISTRY CHECK. A hardcoded test mnemonic is a whole-battery failure that
+// takes seconds to find; running the long checks first turns that into an hour of CI before the red line appears.
 const PREFLIGHT = ["version", "secrets", "vendor-bundles", "factory-policy", "deployment-pins"];
 
 const report = (name, result) => {
