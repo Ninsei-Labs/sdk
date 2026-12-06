@@ -203,9 +203,11 @@ export const recoveryKeyCheck = async () => {
     const probes = [];
     const down = "https://ours.example";
     const third = "https://third.example";
+    const downHost = new URL(down).host;
+    const thirdHost = new URL(third).host;
     const fetchImpl = async (url, init) => {
-      probes.push({ url, method: JSON.parse(String(init.body)).method });
-      if (url.startsWith(down)) throw new Error("down");
+      probes.push({ host: new URL(url).host, method: JSON.parse(String(init.body)).method });
+      if (new URL(url).host === downHost) throw new Error("down");
       return { ok: true, json: async () => ({ result: { height: 2001, nettype: "stagenet" } }) };
     };
     const withoutPrimary = await recovery.findSwaps({
@@ -214,7 +216,7 @@ export const recoveryKeyCheck = async () => {
       xmrNodes: [{ url: down, operator: "ours" }, { url: third, operator: "third" }],
       moneroNetwork: "stagenet", fetchImpl,
     });
-    check(!probes.some((probe) => probe.url.startsWith(third)),
+    check(!probes.some((probe) => probe.host === thirdHost),
       "findSwaps sent its header search to a third-party node after the named node failed");
     check(withoutPrimary.swaps[0].startHeight === null
       && withoutPrimary.swaps[0].startHeightReason === "monero-nodes-unreachable",
