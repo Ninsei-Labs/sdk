@@ -28,12 +28,18 @@ const cases = [
   // Remove each request pair separately; a different refusal must not stand in for the named field.
   ...[
     ["chainId", "String(order.chainId)"], ["locker", "order.locker"], ["claimer", "order.claimer"],
-    ["amount", "String(order.amount)"], ["readyBy", "String(order.readyBy)"], ["t1", "String(order.t1)"],
+    ["readyBy", "String(order.readyBy)"], ["t1", "String(order.t1)"],
     ["salt", "order.salt"], ["claimTip", "String(terms.claimTip)"], ["provider", "terms.maker"], ["registry", "terms.registry"],
   ].map(([field, expression]) => ({
     check: "relay-http", source: "src/relayQuote.mjs", name: `the signed ${field} request binding is removed`,
     from: `    ["${field}", ${expression}],`, to: "", wants: `signed field ${field}`,
   })),
+  // The ETH side is a floor on a bid and exact on an ask; v4 no longer keeps it in the signed request pairs.
+  {
+    check: "relay-http", source: "src/relayQuote.mjs", name: "the signed amount request binding is removed",
+    from: "if (bid ? quoteAmount < floor : quoteAmount !== floor) {", to: "if (false) {",
+    wants: "signed field amount",
+  },
   {
     check: "relay-http", source: "src/relayQuote.mjs", name: "the envelope factory binding is removed",
     from: "if (!same(payload.factory, request.terms.order.factory))", to: "if (false)", wants: "signed field factory",
