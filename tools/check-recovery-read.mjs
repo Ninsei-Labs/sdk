@@ -5,6 +5,7 @@
 // in the nightly job; this check is deterministic.
 import { ed25519, keccak256 } from "../src/primitives.mjs";
 import { readRecovery, recoveryEndHeight, verifyArrivalFromRead } from "../src/xmr-arrival.mjs";
+import { createSwaps } from "../src/swaps.mjs";
 import { addressFromKeys } from "../engine/monero/address.js";
 import {
   amountMaskCommitment, bytesToHex, derivedOutputKey, hashToScalar, hexToBytes, keyDerivation,
@@ -547,6 +548,46 @@ check(cancelledError && cancelledError.code === "xmr-no-nodes"
   catch (error) { badT1 = error; }
   check(badT1 && badT1.code === "bad-input" && badT1.params.field === "t1" && badT1.params.why === "seconds",
     "a millisecond deadline is refused, not read as the far future");
+}
+
+// THE FACADE USES THE CLIENT'S CONFIRMATION TARGET AND THE BUY WATCH USES AT-LEAST. The pure read defaults to
+// one confirmation and the exact amount rule; these two consumer defaults belong to `createSwaps`.
+{
+  const facade = createSwaps({
+    fetchImpl: daemon().fetch,
+    logs: () => Promise.resolve([]),
+    config: { limits: { xmrConfirmations: 10 } },
+  });
+  const verify = await facade.verifyArrival({
+    nodes: [{ url: "https://one.example", operator: "one" }],
+    address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB,
+    expectedAtomic: "100000000000", fromHeight: 5,
+  });
+  check(verify.state !== "arrived" && verify.needConfirmations === 10,
+    `swaps.verifyArrival used ${verify.needConfirmations}, not the configured confirmation target`);
+  let watched = null;
+  try {
+    watched = await facade.watch({
+      id: "watch-default",
+      escrow: "0x" + "12".repeat(20),
+      readyWindow: { readyMinSeconds: 2400, readyMaxSeconds: 3000, side: "ask" },
+      readyBySec: Math.floor(Date.now() / 1000) + 3600,
+      verify: {
+        nodes: [{ url: "https://one.example", operator: "one" }, { url: "https://two.example", operator: "two" }],
+        address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB,
+        expectedAtomic: "50000000000", fromHeight: 5,
+      },
+      minConfirmations: 1,
+      pollMs: 1, timeoutMs: 100,
+    });
+  } catch (error) {
+    watched = error;
+  }
+  if (!(watched && watched.seen === true && watched.receivedXmr >= 0.1)) {
+    console.log("  WATCH  " + JSON.stringify(watched && (watched.code ? { code: watched.code, params: watched.params } : watched)));
+  }
+  check(watched && watched.seen === true && watched.receivedXmr >= 0.1,
+    "a buy watch with no amount rule did not accept an overpayment");
 }
 
 if (problems.length) {
