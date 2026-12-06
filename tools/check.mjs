@@ -2762,6 +2762,7 @@ const deploymentPinsCheck = () => runScriptCheck("check-deployment-pins.mjs", "d
 const relayFeaturesCheck = () => runScriptCheck("check-relay-features.mjs", "relay features");
 const relayDomainCheck = () => runScriptCheck("check-relay-domain.mjs", "relay domain");
 const relayRequestCheck = () => runScriptCheck("check-relay-request.mjs", "relay request");
+const bidContextCheck = () => runScriptCheck("check-bid-context.mjs", "bid context");
 const relayAnswerCheck = () => runScriptCheck("check-relay-answer.mjs", "relay answer");
 const relayHttpCheck = () => runScriptCheck("check-relay-http.mjs", "relay http");
 const relayAdapterCheck = () => runScriptCheck("check-relay-adapter.mjs", "relay adapter");
@@ -2882,6 +2883,7 @@ const CHECKS = {
   "relay-features": relayFeaturesCheck,
   "relay-domain": relayDomainCheck,
   "relay-request": relayRequestCheck,
+  "bid-context": bidContextCheck,
   "relay-answer": relayAnswerCheck,
   "relay-http": relayHttpCheck,
   "relay-adapter": relayAdapterCheck,

@@ -1,5 +1,7 @@
 ## Unreleased
 
+- A sale now signs the bid-only `ninsei-order-v4` context: the exact `xmrAmount` the seller entered replaces the ETH `amount` in the proof. The ETH amount remains the seller's floor, a signed quote must name the exact XMR and an ETH amount at or above that floor, and its fee is calculated from the actual ETH. Ask and buy remain on `ninsei-order-v3`; a v3 bid proof is refused.
+- **Release note:** a sale funded under the v3 bid context cannot be verified by this SDK after the cutover. The SDK, node and relay must ship the v4 context together, and in-flight v3 sales stay with the older SDK until settled.
 - A recovery scan compares each derived output key with the output text first and strict-decodes only an output that pays the watched address; the public spend key is decoded once per watched address, the watched address is bound once per walk, and the fallback derivation is not recomputed. A malformed output key on an unrelated output is therefore ignored rather than reported as a point refusal.
 - `tools/bench-recovery-scan.mjs` replays 151 recorded mainnet blocks through `readRecovery` with a fake daemon and reports CPU and wall time; the `recovery-scan` CI job keeps the measurement reproducible.
 
