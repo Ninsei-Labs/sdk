@@ -1131,7 +1131,8 @@ export interface XmrRecoveryWitnessRequest {
   readonly fromHeight: number;
   /** The first block past the order's `t1` (inclusive); omitted reads to the primary top. */
   readonly toHeight?: number | null;
-  /** The top the primary read reached. A witness below it returns `complete: false`. */
+  /** The top the read must reach. A tip above the witness's own top still returns `complete: false`; the arrival
+   * caller passes the lower of the primary and witness tops within the two-block propagation tolerance. */
   readonly tipHeight?: number;
   readonly minConfirmations?: number;
   readonly network?: string;
@@ -1227,6 +1228,9 @@ export interface XmrRecoveryVerdict extends XmrRecoveryTotals {
   readonly requiredOperators: number;
   /** False when any read failed; a caller must not treat the list as exhaustive. */
   readonly complete: boolean;
+  /** True only when every synchronized checked node reported the same `get_info` height. Absence requires it:
+   * a witness one or two blocks from the primary is a valid payment operator but has not read the primary's last block. */
+  readonly topsEqual?: boolean;
   readonly completedOperators?: readonly string[];
   /** Named point refusals. An output-key refusal does not block the range; an uncorroborated derivation refusal does. */
   readonly pointRefusals?: readonly { readonly url: string; readonly operator: string; readonly code: string;
