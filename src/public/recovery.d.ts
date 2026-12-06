@@ -544,7 +544,9 @@ export declare function findSwaps(request: {
   evmBlockTimes?: (blockNumbers: readonly number[]) => Promise<ReadonlyMap<number, number | null | Error>>;
   /** Reads contract code: (address) -> 0x-hex. Used to read the XMR amount from an order clone. */
   evmCode?: (address: string) => Promise<string>;
-  /** Reads the factory's `escrowBySalt(bytes32)` for the one-salt generation: ({ to, data }) -> 0x-hex. */
+  /** Reads the factory's `escrowBySalt(bytes32)` for the one-salt generation: ({ to, data }) -> 0x-hex. It is asked
+   * for every distinct factory and salt in the `OrderCreated` answer, not only the matched orders, so the request list
+   * does not name the key's match. */
   evmCall?: (request: { to: string; data: string }) => Promise<string>;
   /** The Monero tip at the time of the search: () -> height. */
   moneroTip?: () => Promise<number>;
