@@ -322,6 +322,13 @@ console.log("=== 16) REOPENED SALE, EXACT PROOF, STALE BLOCK, LAZY LEAD ===");
   }
   equal(unmarked(arrived({ amountRule: "at-least" })).reason, "claim-not-proven",
     "an at-least verdict cannot claim an exact sale");
+  const extraExact = unmarked({ ...arrived(), seenAtomic: "1500" });
+  equal(extraExact.reason, "claim-not-proven",
+    "a visible extra transfer blocks an exact unmarked claim");
+  const extraBand = unmarked({ ...arrived({ amountRule: "sale-105", amountComparison: "exact", amountAtomic: "1000" }),
+    seenAtomic: "1051" });
+  equal(extraBand.reason, "claim-not-proven",
+    "a visible extra transfer above the acceptance band blocks the sale claim");
 
   const near = READY_BY - 700;
   // AN UNKNOWN READ HAS NULL DISPLAY FIGURES. The agreed transfers still carry verified amounts; the decision
