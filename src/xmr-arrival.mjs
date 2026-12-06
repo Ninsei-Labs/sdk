@@ -876,6 +876,12 @@ async function scanRecoveryBlocks(node, { watched, fromHeight, toHeight, nowSec,
 async function scanRecoveryPoolState(node, { watched, tracked, tip, nowSec, fetchImpl, timeoutMs, txid = null }) {
   const refusals = [];
   const body = await call(node, "/get_transaction_pool_hashes", {}, fetchImpl, timeoutMs);
+  // A BUSY NODE HAS NOT FINISHED ITS OWN VIEW. Its empty list is not evidence that the pool is empty; the same
+  // holds for an answer the node marks untrusted. Both make the pool read incomplete, never absent.
+  if (body && body.status !== undefined && body.status !== "OK") {
+    throw new SdkError("xmr-no-nodes", { node: node.url, why: "rpc-status" });
+  }
+  if (body && body.untrusted === true) throw new SdkError("xmr-no-nodes", { node: node.url, why: "untrusted" });
   const hashes = Array.isArray(body.tx_hashes)
     ? body.tx_hashes.map((hash) => String(hash).replace(/^0x/, "").toLowerCase()).filter((hash) => /^[0-9a-f]{64}$/.test(hash))
     : [];
@@ -1389,6 +1395,21 @@ export async function readRecovery(request) {
         pointRefusals.push(...(pool.refusals || []));
       } catch (error) {
         poolFailure = { ...failureOf(error, node), why: "pool-read" };
+        failures = [poolFailure];
+      }
+    }
+    // THE HEIGHT IS READ AFTER THE POOL. A block mined between the block walk and the pool answer can contain a
+    // payment that was in the pool at the first answer. The old code called that payment absent because it compared
+    // the pool with the pre-pool height. Any advance after the pool makes the read unknown; it never becomes absent.
+    if (!windowClosed && poolFailure === null) {
+      try {
+        const after = await getInfo(node, fetchImpl, timeoutMs, { signal });
+        if (after.height > info.height) {
+          poolFailure = { url: node.url, operator: node.operator, code: "stale", why: "height-moved", height: after.height };
+          failures = [poolFailure];
+        }
+      } catch (error) {
+        poolFailure = { ...failureOf(error, node), why: "height-read" };
         failures = [poolFailure];
       }
     }
