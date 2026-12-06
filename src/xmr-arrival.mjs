@@ -41,6 +41,11 @@ const hostOf = (url) => { try { return new URL(url).host; } catch { throw new Sd
 // transaction; it is a visible reason: a timeout, a transport failure, an HTTP status or a bad answer. The list
 // travels beside `checked`, so a pending or arrived verdict never hides a node that failed.
 const failureOf = (error, node) => {
+  // A CHAIN THAT MOVED IS NOT A SILENT NODE FAILURE. The replay happens once; a reorganisation during that replay
+  // still reaches here, and a client needs the named reason to tell it apart from a timeout or an HTTP refusal.
+  if (String((error && error.message) || "") === "reorg") {
+    return { url: node.url, operator: node.operator, code: "network", why: "reorg" };
+  }
   const params = (error && error.params) || {};
   let code = "network";
   const why = params.why === undefined || params.why === null ? "" : String(params.why);
