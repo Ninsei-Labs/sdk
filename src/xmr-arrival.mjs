@@ -27,6 +27,7 @@
 // client scans blocks from the swap's birth height (a few dozen blocks).
 import { SdkError } from "./errors.mjs";
 import * as engine from "./engine.mjs";
+import { heightAtOrAfter } from "./monero-height.mjs";
 import { SALE_AMOUNT_RULE, saleAcceptanceLimit } from "./saleAmount.mjs";
 import {
   WITNESS_SLICE_BLOCKS, parseWitnessSliceBody, verifyWitnessCheckpoint, witnessSliceEnd, witnessSliceIndex, witnessSliceStart,
@@ -1138,18 +1139,25 @@ export async function recoveryEndHeight(request = {}) {
     }
     return { height, timestamp: stamp, hash: hash64(raw.hash) ? normalizedHash(raw.hash) : null };
   };
-  let low = 0;
-  let high = tip;
   const top = await header(tip);
-  if (top.timestamp < target) return { toHeight: tip, tip, t1, marginSeconds, block: top, beyondTip: true };
-  while (low < high) {
-    const middle = Math.floor((low + high) / 2);
-    const entry = await header(middle);
-    if (entry.timestamp >= target) high = middle;
-    else low = middle + 1;
-  }
-  const block = low === tip ? top : await header(low);
-  return { toHeight: low, tip, t1, marginSeconds, block, beyondTip: false };
+  const range = async (from, to) => {
+    const body = await call(node, "/json_rpc", {
+      jsonrpc: "2.0", id: "headers", method: "get_block_headers_range",
+      params: { start_height: from, end_height: to },
+    }, fetchImpl, timeoutMs);
+    const result = body && body.result;
+    const headers = result && Array.isArray(result.headers) ? result.headers : null;
+    if (!headers) throw new SdkError("xmr-no-nodes", { node: node.url, why: "header-range" });
+    return headers.map((raw) => ({
+      height: Number(raw && raw.height),
+      timestamp: Number(raw && raw.timestamp),
+      hash: raw && typeof raw.hash === "string" && hash64(raw.hash) ? normalizedHash(raw.hash) : null,
+    }));
+  };
+  // THE TOP HEADER IS READ ONCE. The range answer then replaces the old binary search when it covers the target;
+  // the exact single-header search remains the fallback when the window is outside the estimate.
+  const found = await heightAtOrAfter(target, { top: tip, topHeader: top, header, range, headerTimestamp: async (height) => (await header(height)).timestamp });
+  return { toHeight: found.height, tip, t1, marginSeconds, block: found.block, beyondTip: found.beyondTip === true };
 }
 
 /**

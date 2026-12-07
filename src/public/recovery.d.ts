@@ -552,6 +552,17 @@ export declare function findSwaps(request: {
   moneroTip?: () => Promise<number>;
   /** A Monero block header timestamp, in seconds: (height) -> seconds. */
   moneroBlockTimestamp?: (height: number) => Promise<number>;
+  /** A full Monero header, including the hash: (height) -> { height, timestamp, hash }. The hash is kept with a
+   * cached start height; without this reader the search still works, but the cache cannot validate a block. */
+  moneroHeader?: (height: number) => Promise<{ readonly height: number; readonly timestamp: number; readonly hash: string | null }>;
+  /** A range of headers, one request: (fromHeight, toHeight) -> headers. A range request counts as one round trip;
+   * the SDK uses it only when the range covers the target and its timestamps are monotonic. */
+  moneroHeaderRange?: (fromHeight: number, toHeight: number) => Promise<readonly {
+    readonly height: number; readonly timestamp: number; readonly hash: string | null;
+  }[]>;
+  /** The caller's store for the start height of each found order. The same adapter shape as the recovery-key store;
+   * a missing, corrupt or differently-keyed record falls back to the search. */
+  storage?: RecoveryKeyStorage | null;
   /** Convenience: the node URLs the caller already probed. When the two Monero readers above are absent, the SDK
    * asks these for `get_info` and `get_block_header_by_height` itself. */
   xmrNodes?: readonly (string | { readonly url: string })[];
