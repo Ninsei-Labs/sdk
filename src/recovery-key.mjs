@@ -23,6 +23,7 @@ import { ORDER_CREATED_TOPIC, ORDER_CREATED_TOPICS } from "../engine/evm/factory
 import { ORDER_TERMS_TOPIC } from "../engine/evm/escrow.js";
 import { SdkError } from "./errors.mjs";
 import { probeMoneroNode } from "./probes.mjs";
+import { heightAtOrBefore, secondsOf } from "./monero-height.mjs";
 import { ed25519, keccak256, randomBytes, secp256k1 } from "./primitives.mjs";
 
 const halves = createHalves({ ed25519, secp256k1, keccak256, randomBytes });
@@ -835,46 +836,31 @@ export async function findOrderByEscrow({ escrow, factory, deploymentBlock = 0, 
   return null;
 }
 
-// THE MONERO HEIGHT A RECOVERED ORDER STARTED AT. With one key there is no per-swap file to carry it, so it is
-// derived from the settlement chain: the timestamp of the block that holds OrderCreated, then the last Monero
-// block at or before it. A Monero block's timestamp may run ahead of wall time, hence the safety margin.
-//
-// The two readers are seams, like evmLogs: the SDK owns the rule, the caller owns the transport. Without them the
-// order is still returned, with startHeight null and a named reason, instead of a guessed height.
 const MONERO_HEIGHT_SAFETY_BLOCKS = 60;
 
-function secondsOf(value) {
-  // A MISSING BLOCK TIME IS NOT 1970. `Number(null)` is 0, so a reader that answered null used to place an order
-  // at the epoch and derive a Monero height from it. Null means "not read": the caller names no-block-time.
-  if (value === null || value === undefined) return null;
-  const n = Number(value);
-  if (!Number.isFinite(n) || n < 0) return null;
-  return n > 1e12 ? Math.floor(n / 1000) : Math.floor(n);
+function headerFromRpc(result, height) {
+  const raw = result && result.block_header;
+  const actualHeight = Number(raw && raw.height);
+  const timestamp = Number(raw && raw.timestamp);
+  // GENESIS HAS TIMESTAMP 0. A `<= 0` refusal turned a legitimate genesis answer into "monero-header" and every
+  // old order lost its height.
+  if (!raw || !Number.isSafeInteger(actualHeight) || actualHeight !== Number(height)
+      || !Number.isSafeInteger(timestamp) || timestamp < 0) {
+    throw new Error("monero-header");
+  }
+  const hash = typeof raw.hash === "string" && /^[0-9a-f]{64}$/i.test(raw.hash.replace(/^0x/i, ""))
+    ? raw.hash.replace(/^0x/i, "").toLowerCase() : null;
+  return { height: actualHeight, timestamp, hash };
 }
 
-async function heightAtOrBefore(timestamp, { tip, headerTimestamp }) {
-  const top = Number(await tip());
-  if (!Number.isSafeInteger(top) || top < 0) throw new Error("monero-tip");
-  const at = async (height) => secondsOf(await headerTimestamp(height));
-  const topTime = await at(top);
-  if (topTime !== null && topTime <= timestamp) return top;
-  let low = 0;
-  let high = top;
-  const zeroTime = await at(0);
-  if (zeroTime !== null && zeroTime > timestamp) return 0;
-  while (low < high) {
-    const mid = Math.ceil((low + high) / 2);
-    const ts = await at(mid);
-    if (ts === null) throw new Error("monero-header");
-    if (ts <= timestamp) low = mid;
-    else high = mid - 1;
-  }
-  return low;
-}
+// THE MONERO HEIGHT A RECOVERED ORDER STARTED AT. With one key there is no per-swap file to carry it, so it is
+// derived from the settlement chain: the timestamp of the block that holds OrderCreated, then the last Monero
+// block at or before it. The search module owns the range shortcut and the exact fallback; this function adds the
+// safety margin and the cache.
 
 // THE READERS A CALLER SHOULD NOT HAVE TO BUILD. A page already holds the node URLs it probed; these wrap
-// `get_info` and `get_block_header_by_height` over one of them. The SDK still owns the binary search; only the
-// transport is borrowed.
+// `get_info`, `get_block_header_by_height` and `get_block_headers_range` over one of them. The SDK still owns the
+// search rule and its exact fallback; only the transport is borrowed.
 async function moneroReadersFromNodes({ nodes = [], network = null, fetchImpl = globalThis.fetch } = {}) {
   const urls = (Array.isArray(nodes) ? nodes : [])
     .map((entry) => typeof entry === "string" ? entry : entry && entry.url).filter(Boolean);
@@ -908,27 +894,75 @@ async function moneroReadersFromNodes({ nodes = [], network = null, fetchImpl = 
   return {
     reason: null,
     readers: {
+      network: node.network || null,
       // `get_info.height` is the block COUNT, one past the top block. Asking a real node for a header at that height
       // answers "greater than current top block"; the tip reader must name the top block itself.
       tip: async () => Math.max(0, Number(node.height) - 1),
-      headerTimestamp: async (height) => {
-        const result = await call("get_block_header_by_height", { height });
-        const ts = Number(result.block_header && result.block_header.timestamp);
-        // GENESIS HAS TIMESTAMP 0. The binary search reads height 0 to prove the requested moment is before it; a
-        // `<= 0` refusal turned a legitimate genesis answer into "monero-header" and every old order lost its height.
-        if (!Number.isFinite(ts) || ts < 0) throw new Error("monero-header");
-        return ts;
+      header: async (height) => headerFromRpc(await call("get_block_header_by_height", { height }), height),
+      headerTimestamp: async (height) => (await headerFromRpc(
+        await call("get_block_header_by_height", { height }), height)).timestamp,
+      // ONE RANGE REQUEST INSTEAD OF TWO DOZEN HEADER REQUESTS. The hashes stay available for the start-height cache.
+      range: async (from, to) => {
+        const result = await call("get_block_headers_range", { start_height: from, end_height: to });
+        const headers = result && Array.isArray(result.headers) ? result.headers : null;
+        if (!headers) throw new Error("monero-header");
+        return headers.map((entry) => headerFromRpc({ block_header: entry }, Number(entry && entry.height)));
       },
     },
   };
 }
 
-async function recoveredStartHeight(order, { evmBlockTime, moneroTip, moneroBlockTimestamp, cache, readersReason = "no-height-readers" }) {
+// THE START HEIGHT IS A PROPERTY OF AN ORDER, NOT OF A PAGE. A store is optional because a console caller may not
+// have one; when it is absent, or the record is unreadable, the search runs exactly as before.
+const START_HEIGHT_STORE = "ninsei.recovery.start-height.v1";
+const startHeightStoreKey = ({ chainId, network, factory, escrow }) =>
+  `${START_HEIGHT_STORE}:${chainId}:${String(network || "unknown").toLowerCase()}:${String(factory || "").toLowerCase()}:${String(escrow || "").toLowerCase()}`;
+
+function readStartHeightRecord(storage, key) {
+  if (!storage || typeof storage.get !== "function") return null;
+  let raw;
+  try { raw = storage.get(key); } catch { return null; }
+  if (raw === null || raw === undefined || raw === "") return null;
+  let value;
+  try { value = typeof raw === "string" ? JSON.parse(raw) : raw; } catch { return null; }
+  if (!value || value.version !== 1
+      || !Number.isSafeInteger(Number(value.height)) || Number(value.height) < 0
+      || typeof value.hash !== "string" || !/^[0-9a-f]{64}$/i.test(value.hash.replace(/^0x/i, ""))) {
+    return null;
+  }
+  return { height: Number(value.height), hash: value.hash.replace(/^0x/i, "").toLowerCase() };
+}
+
+function writeStartHeightRecord(storage, key, record) {
+  if (!storage || typeof storage.set !== "function" || !record || record.height === null || !record.hash) return;
+  try {
+    storage.set(key, JSON.stringify({ version: 1, height: record.height, hash: record.hash }));
+  } catch { /* a cache is not a reason to fail a search */ }
+}
+
+async function cachedStartHeight({ storage, key, timestamp, header }) {
+  if (typeof header !== "function") return null;
+  const record = readStartHeightRecord(storage, key);
+  if (!record) return null;
+  let block;
+  try { block = await header(record.height); }
+  catch { return null; }
+  if (!block || Number(block.height) !== record.height
+      || typeof block.hash !== "string" || block.hash.replace(/^0x/i, "").toLowerCase() !== record.hash
+      || !Number.isSafeInteger(Number(block.timestamp)) || Number(block.timestamp) > timestamp) {
+    return null;
+  }
+  return { startHeight: record.height, startHeightReason: null, blockTime: timestamp };
+}
+
+async function recoveredStartHeight(order, { evmBlockTime, moneroTip, moneroBlockTimestamp, moneroHeader, moneroHeaderRange,
+  cache, storage = null, network = null, chainId = null, readersReason = "no-height-readers" }) {
   if (order.blockNumber === null || order.blockNumber === undefined) {
     return { startHeight: null, startHeightReason: "no-block-number", blockTime: null };
   }
   // NOTHING TO READ WITH: no settlement block time and no Monero readers. That is a missing seam, not a missing date.
-  if (typeof evmBlockTime !== "function" && typeof moneroTip !== "function" && typeof moneroBlockTimestamp !== "function") {
+  if (typeof evmBlockTime !== "function" && typeof moneroTip !== "function"
+      && typeof moneroBlockTimestamp !== "function" && typeof moneroHeader !== "function") {
     return { startHeight: null, startHeightReason: readersReason || "no-height-readers", blockTime: null };
   }
   // THE BLOCK TIME IS PART OF THE FOUND ORDER. The page used to read the block again just to show a date; the
@@ -945,12 +979,25 @@ async function recoveredStartHeight(order, { evmBlockTime, moneroTip, moneroBloc
     if (timestamp === null) return { startHeight: null, startHeightReason: "no-block-time", blockTime: null };
     cache.set(order.blockNumber, timestamp);
   }
-  if (typeof moneroTip !== "function" || typeof moneroBlockTimestamp !== "function") {
+  if (typeof moneroTip !== "function" || (typeof moneroHeader !== "function" && typeof moneroBlockTimestamp !== "function")) {
     return { startHeight: null, startHeightReason: readersReason || "no-height-readers", blockTime: timestamp };
   }
+  const key = startHeightStoreKey({ chainId, network, factory: order.factory, escrow: order.escrow });
+  const cached = await cachedStartHeight({ storage, key, timestamp, header: moneroHeader });
+  if (cached) return cached;
   try {
-    const height = await heightAtOrBefore(timestamp, { tip: moneroTip, headerTimestamp: moneroBlockTimestamp });
-    return { startHeight: Math.max(0, height - MONERO_HEIGHT_SAFETY_BLOCKS), startHeightReason: null, blockTime: timestamp };
+    const searched = await heightAtOrBefore(timestamp, { tip: moneroTip, header: moneroHeader,
+      headerTimestamp: moneroBlockTimestamp, range: moneroHeaderRange });
+    const startHeight = Math.max(0, searched.height - MONERO_HEIGHT_SAFETY_BLOCKS);
+    let block = searched.block;
+    // THE CACHE KEEPS THE HEIGHT THE SCAN USES, NOT THE EXACT TRANSITION. If the safety margin moved the height,
+    // read that header once; the range answer usually carries it already when the margin is zero.
+    if (block && block.height !== startHeight && typeof moneroHeader === "function") {
+      try { block = await moneroHeader(startHeight); } catch { block = null; }
+    }
+    if (block && block.height !== startHeight) block = null;
+    writeStartHeightRecord(storage, key, block ? { height: startHeight, hash: block.hash } : null);
+    return { startHeight, startHeightReason: null, blockTime: timestamp };
   } catch {
     return { startHeight: null, startHeightReason: "monero-header", blockTime: timestamp };
   }
@@ -966,6 +1013,7 @@ async function recoveredStartHeight(order, { evmBlockTime, moneroTip, moneroBloc
 export async function findSwaps({ mnemonic, chainId, factory = null, factories = null, address = null, evmLogs,
   fromBlock = null, deploymentBlock = null, madeBlock = null, startAt = null, head = null, blockAt = null, toBlock = "latest",
   evmBlockTime = null, evmBlockTimes = null, evmCode = null, evmCall = null, moneroTip = null, moneroBlockTimestamp = null,
+  moneroHeader = null, moneroHeaderRange = null, storage = null,
   xmrNodes = null, moneroNetwork = null, fetchImpl = globalThis.fetch } = {}) {
   // FACTORY HISTORY IS PART OF THE SEARCH. A chain can have more than one factory after a contract change;
   // searching only the newest one hides every older order. Callers may pass `factories` as addresses or as
@@ -1116,11 +1164,19 @@ export async function findSwaps({ mnemonic, chainId, factory = null, factories =
   }
   let tip = moneroTip;
   let header = moneroBlockTimestamp;
+  let headerInfo = moneroHeader;
+  let range = moneroHeaderRange;
+  let network = moneroNetwork;
   let readersReason = "no-height-readers";
-  if ((typeof tip !== "function" || typeof header !== "function") && Array.isArray(xmrNodes) && xmrNodes.length) {
+  if ((typeof tip !== "function" || (typeof header !== "function" && typeof headerInfo !== "function")) && Array.isArray(xmrNodes) && xmrNodes.length) {
     const probed = await moneroReadersFromNodes({ nodes: xmrNodes, network: moneroNetwork, fetchImpl });
-    if (probed.readers) { tip = tip || probed.readers.tip; header = header || probed.readers.headerTimestamp; }
-    else readersReason = probed.reason || "no-height-readers";
+    if (probed.readers) {
+      tip = tip || probed.readers.tip;
+      header = header || probed.readers.headerTimestamp;
+      headerInfo = headerInfo || probed.readers.header;
+      range = range || probed.readers.range;
+      network = network || probed.readers.network;
+    } else readersReason = probed.reason || "no-height-readers";
   }
   // THE ORDER IS NATIVE, AND THE PAYING TOKEN IS NOT ON THE CHAIN. The escrow receives the settlement network's
   // native coin (`amount` is wei); which token the person swapped into it (USDC, USDT,...) belongs to the DEX/quote
@@ -1132,7 +1188,11 @@ export async function findSwaps({ mnemonic, chainId, factory = null, factories =
     order.payTokenReason = "not-on-chain";
   }
   for (const order of found) {
-    Object.assign(order, await recoveredStartHeight(order, { evmBlockTime: readBlockTime, moneroTip: tip, moneroBlockTimestamp: header, cache, readersReason }));
+    Object.assign(order, await recoveredStartHeight(order, {
+      evmBlockTime: readBlockTime, moneroTip: tip, moneroBlockTimestamp: header,
+      moneroHeader: headerInfo, moneroHeaderRange: range,
+      cache, storage, network, chainId, readersReason,
+    }));
   }
   // THE XMR AMOUNT COMES FROM THE EVENT IN THE CURRENT FACTORY. The previous event has no field; those orders fall
   // back to the clone read, where word 18 is read only from a clone of the exact shape. This is data, not a

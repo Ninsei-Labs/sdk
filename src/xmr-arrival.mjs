@@ -27,6 +27,7 @@
 // client scans blocks from the swap's birth height (a few dozen blocks).
 import { SdkError } from "./errors.mjs";
 import * as engine from "./engine.mjs";
+import { heightAtOrAfter } from "./monero-height.mjs";
 import { SALE_AMOUNT_RULE, saleAcceptanceLimit } from "./saleAmount.mjs";
 import {
   WITNESS_SLICE_BLOCKS, parseWitnessSliceBody, verifyWitnessCheckpoint, witnessSliceEnd, witnessSliceIndex, witnessSliceStart,
@@ -44,6 +45,11 @@ const TOP_TOLERANCE = 2;
 // transaction; it is a visible reason: a timeout, a transport failure, an HTTP status or a bad answer. The list
 // travels beside `checked`, so a pending or arrived verdict never hides a node that failed.
 const failureOf = (error, node) => {
+  // A CHAIN THAT MOVED IS NOT A SILENT NODE FAILURE. The replay happens once; a reorganisation during that replay
+  // still reaches here, and a client needs the named reason to tell it apart from a timeout or an HTTP refusal.
+  if (String((error && error.message) || "") === "reorg") {
+    return { url: node.url, operator: node.operator, code: "network", why: "reorg" };
+  }
   const params = (error && error.params) || {};
   let code = "network";
   const why = params.why === undefined || params.why === null ? "" : String(params.why);
@@ -950,12 +956,21 @@ function checkpointRecord({ network, address, fromHeight, toHeight = null, keyIm
   return record;
 }
 
-function validCheckpoint(record, identity) {
+// A SPENT-STATUS READ DOES NOT NEED A SECOND BLOCK WALK. The key images are derived from the outputs pass, and the
+// trusted node answers the spent question once; a view-only checkpoint is therefore a valid prefix for that read.
+// A read whose spends come from blocks (spentStatus false) still requires the matching key-image set and replays.
+function validCheckpoint(record, identity, { allowViewOnlyCheckpoint = false, allowTrustedSpends = true } = {}) {
   if (!record || typeof record !== "object" || record.version !== CHECKPOINT_VERSION) return null;
   if (record.kind && record.kind !== "primary") return null;
   if (record.network !== identity.network || record.address !== identity.address || record.fromHeight !== identity.fromHeight) return null;
   if ((record.toHeight ?? null) !== (identity.toHeight ?? null)) return null;
-  if (JSON.stringify(record.keyImages ?? []) !== JSON.stringify(identity.keyImages ?? [])) return null;
+  const recordImages = record.keyImages ?? [];
+  const sameImages = JSON.stringify(recordImages) === JSON.stringify(identity.keyImages ?? []);
+  if (!sameImages && !(allowViewOnlyCheckpoint && recordImages.length === 0)) return null;
+  // A BLOCK-DERIVED READ MUST NOT INHERIT A TRUSTED SPENT ANSWER. A checkpoint written by the spent-status pass can
+  // contain spends with no block provenance; accepting it when the caller explicitly asked to derive spends from
+  // blocks would silently skip the walk and return the answer the caller opted out of.
+  if (!allowTrustedSpends && (record.spends ?? []).some((spend) => spend.source === "spent-status")) return null;
   if (!Array.isArray(record.transfers) || !Array.isArray(record.outputs) || !Array.isArray(record.spends)) return null;
   if (!record.through || !Number.isSafeInteger(record.through.height) || !hash64(record.through.hash)) return null;
   if (record.through.height < identity.fromHeight) return null;
@@ -1144,18 +1159,25 @@ export async function recoveryEndHeight(request = {}) {
     }
     return { height, timestamp: stamp, hash: hash64(raw.hash) ? normalizedHash(raw.hash) : null };
   };
-  let low = 0;
-  let high = tip;
   const top = await header(tip);
-  if (top.timestamp < target) return { toHeight: tip, tip, t1, marginSeconds, block: top, beyondTip: true };
-  while (low < high) {
-    const middle = Math.floor((low + high) / 2);
-    const entry = await header(middle);
-    if (entry.timestamp >= target) high = middle;
-    else low = middle + 1;
-  }
-  const block = low === tip ? top : await header(low);
-  return { toHeight: low, tip, t1, marginSeconds, block, beyondTip: false };
+  const range = async (from, to) => {
+    const body = await call(node, "/json_rpc", {
+      jsonrpc: "2.0", id: "headers", method: "get_block_headers_range",
+      params: { start_height: from, end_height: to },
+    }, fetchImpl, timeoutMs);
+    const result = body && body.result;
+    const headers = result && Array.isArray(result.headers) ? result.headers : null;
+    if (!headers) throw new SdkError("xmr-no-nodes", { node: node.url, why: "header-range" });
+    return headers.map((raw) => ({
+      height: Number(raw && raw.height),
+      timestamp: Number(raw && raw.timestamp),
+      hash: raw && typeof raw.hash === "string" && hash64(raw.hash) ? normalizedHash(raw.hash) : null,
+    }));
+  };
+  // THE TOP HEADER IS READ ONCE. The range answer then replaces the old binary search when it covers the target;
+  // the exact single-header search remains the fallback when the window is outside the estimate.
+  const found = await heightAtOrAfter(target, { top: tip, topHeader: top, header, range, headerTimestamp: async (height) => (await header(height)).timestamp });
+  return { toHeight: found.height, tip, t1, marginSeconds, block: found.block, beyondTip: found.beyondTip === true };
 }
 
 /**
@@ -1282,7 +1304,10 @@ export async function readRecovery(request) {
   const countBytes = (n) => { if (Number.isFinite(n) && n > 0) bytes += n; };
   let prior = null;
   if (checkpoint && typeof checkpoint.read === "function") {
-    try { prior = validCheckpoint(checkpoint.read(), identity); }
+    try { prior = validCheckpoint(checkpoint.read(), identity, {
+      allowViewOnlyCheckpoint: spentStatus && keyImages.length > 0,
+      allowTrustedSpends: spentStatus,
+    }); }
     catch (error) { throw callerFailure("checkpoint.read", error); }
     if (!prior && typeof checkpoint.discard === "function") {
       try { checkpoint.discard(); }
@@ -1428,6 +1453,12 @@ export async function readRecovery(request) {
       : recoveryTotals(transfers, tracked, spends);
     const confirmedSpends = spends.filter((spend) => spend.pool !== true);
     const confirmedTransfers = transfers.filter((transfer) => transfer.pool !== true);
+    // THE SPENT ANSWER IS PART OF THE PREFIX ONLY AFTER THE BLOCK LOOP. Saving only inside the loop drops the
+    // trusted spend from the checkpoint, and a later block-derived read would resume past every block without it.
+    if (through && checkpoint && typeof checkpoint.save === "function") {
+      try { checkpoint.save(checkpointRecord({ ...identity, through, transfers: confirmedTransfers, spends: confirmedSpends })); }
+      catch (error) { throw callerFailure("checkpoint.save", error); }
+    }
     if (poolFailure) {
       return { transfers, tip: info.height, fromHeight, toHeight, minConfirmations, ...UNKNOWN_TOTALS, complete: false, through,
         target, spends, pointRefusals, ...totals,
