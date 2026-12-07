@@ -148,7 +148,18 @@ function arrivalKindOf(arrival, arrivalError, requiredOperators) {
 // widen the band by claiming an overpayment without the figures that prove it.
 const saleArrivalProof = (arrival, kind) => {
   if (kind !== "arrived" || !arrival || typeof arrival !== "object") return false;
-  if (arrival.amountRule === "exact") return arrival.amountComparison === "exact";
+  if (arrival.amountRule === "exact") {
+    if (arrival.amountComparison !== "exact") return false;
+    // A VISIBLE FURTHER PAYMENT IS NOT SETTLED MONEY. When the read names no visible amount there is no extra
+    // transfer to account for; the exact comparison above is the whole proof. A named amount needs the signed
+    // total, and a missing or malformed total refuses rather than widening the claim.
+    const rawSeen = arrival.seenAtomic === undefined || arrival.seenAtomic === null ? null : arrival.seenAtomic;
+    if (rawSeen === null) return true;
+    try {
+      const seen = BigInt(rawSeen);
+      return seen <= BigInt(arrival.amountAtomic);
+    } catch { return false; }
+  }
   if (arrival.amountRule !== SALE_AMOUNT_RULE) return false;
   if (arrival.amountComparison !== "exact" && arrival.amountComparison !== "over") return false;
   // AN OVERPAYMENT MUST NAME ITS EXCESS. Without the figure, `signed := total` and any amount would look exact;
@@ -160,8 +171,14 @@ const saleArrivalProof = (arrival, kind) => {
     const overage = BigInt(arrival.overageAtomic === undefined || arrival.overageAtomic === null ? 0 : arrival.overageAtomic);
     const signed = total - overage;
     const limit = saleAcceptanceLimit(signed);
+    // A VISIBLE FURTHER PAYMENT IS NOT SETTLED MONEY. The confirmed subtotal can be exact (or inside the 105% band)
+    // while another transfer is still confirming or in the pool; that transfer could take the sweep above the limit.
+    // `seenAtomic` is the read's whole visible amount, so it must fit the rule before an unmarked claim opens.
+    const seen = arrival.seenAtomic === undefined || arrival.seenAtomic === null ? null : BigInt(arrival.seenAtomic);
+    const seenLimit = arrival.amountRule === "exact" ? signed : limit;
     return overage >= 0n && signed > 0n && total >= signed && limit !== null && total <= limit
-      && (arrival.amountComparison !== "over" || overage > 0n);
+      && (arrival.amountComparison !== "over" || overage > 0n)
+      && (seen === null || seen <= seenLimit);
   } catch {
     return false;
   }

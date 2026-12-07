@@ -1,5 +1,6 @@
 ## Unreleased
 
+- An unmarked sale claim now refuses when `seenAtomic` shows a further visible transfer that would take an exact payment over its signed amount or a `sale-105` payment over its acceptance band.
 - A buy `swaps.watch` without an amount rule uses `at-least`, so an overpayment is not a timeout; `swaps.verifyArrival` without an explicit target uses the configured confirmation count instead of one.
 - A recovery read treats a `BUSY`, `PAYMENT REQUIRED` or untrusted pool answer as incomplete, and reads the height again after the pool. A block mined while the pool is read makes the answer unknown, never absent.
 - A recovery read with key images and the trusted spent status can resume from the view-only checkpoint, so the spend pass does not walk the same window again; a read that derives spends from blocks still replays.
