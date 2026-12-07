@@ -108,9 +108,9 @@ There are two claim paths, and the host picks by what the seller holds:
   enough native coin for gas. This path is unchanged, and `actions.claim` still refuses a sender that is not the
   claimer.
 - `swaps.claimViaRelay({ id, claimSenders })` - the no-wallet path. The seller has XMR and no ETH; the escrow pays
-  the signed `claimTip` to the sender, so the relay that answered the quote submits the half. The client passes an
-  ordered list with the relay's own sender first, then other listed makers; no wallet is created or used and the
-  client signs no chain transaction.
+  the signed `claimTip` to the sender, so the relay that answered the quote submits the half. In the live model the
+  relay's own sender is the only entry; the SDK still walks a longer list one entry at a time if a caller provides
+  one. No wallet is created or used and the client signs no chain transaction.
 
 The SDK tries one sender at a time for a 15-30 s slot. A refusal moves on at once; an accepted txid or
 `claim-unknown` is followed by reading the escrow until it says `claimed` or the slot ends. The deal's maker and

@@ -757,8 +757,9 @@ export interface SwapsApi {
   sellClaim(request: SellClaimRequest, wallet: WalletAdapter): Promise<unknown>;
   /**
    * CLAIM THE ETH ON A SELL WITHOUT A WALLET. The seller holds XMR and no ETH, so the signed `claimTip` pays the
-   * sender. `claimSenders` is the client's ordered list - the relay's own sender first, then the listed makers -
-   * sent one at a time through the relay (`POST /v1/claims/{sender}/{escrow}`). Each sender gets a 15-30 s slot; a
+   * sender. `claimSenders` is the client's ordered list. The live relay-only model passes the relay's own sender as
+   * its only entry; the SDK still walks a provided list one at a time through the relay
+   * (`POST /v1/claims/{sender}/{escrow}`). Each sender gets a 15-30 s slot; a
    * refusal moves on, a txid or unknown answer is followed by reading the escrow, and only `claimed` on chain is
    * success. A later call starts from the first sender again; a previous `sending`/`unknown` entry is waited out
    * for its slot and retried, so a temporary refusal or a restart is recoverable. When the list is exhausted the
@@ -1541,7 +1542,8 @@ export interface SellClaimRequest {
 
 /**
  * THE NO-WALLET CLAIM'S INPUTS. `id` names the sell record made by `startSell`; the escrow, half and signed tip
- * come from it. `claimSenders` is the client's ordered list: the relay's own sender first, then the listed makers.
+ * come from it. `claimSenders` is the client's ordered list. The live relay-only model passes the relay's own
+ * sender as its only entry; the SDK still walks a provided list one at a time.
  * Each entry is checked for the deal's maker and its quote-key owner. The old scalar `claimSender` is retired and
  * refused by name. `relayUrl` is optional and may only repeat the origin stored with the record - a foreign origin
  * is refused. A second call is allowed after a refusal or an unknown answer: the journal is diagnostic and the
