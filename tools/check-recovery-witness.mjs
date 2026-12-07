@@ -135,6 +135,11 @@ const witness = daemon();
 const cold = await readRecoveryWitness(request(witness.fetch));
 check(cold.complete === true && cold.transfers.length === 1, "the whole fixed window is read and the transfer is returned");
 {
+  const ownTop = await readRecoveryWitness(request(daemon({ height: 12 }).fetch, null, { tipHeight: 10 }));
+  check(ownTop.complete === true && ownTop.transfers[0].confirmations === 6,
+    "a witness counts confirmations from its own top, not from the primary's target");
+}
+{
   const withoutSpend = await readRecoveryWitness(request(daemon().fetch, null, { spendPub: undefined }));
   check(withoutSpend.complete === true && withoutSpend.transfers.length === 1
     && withoutSpend.transfers[0].txid === PAYOUT,

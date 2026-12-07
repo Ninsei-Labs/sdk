@@ -258,8 +258,9 @@ for (const [label, options] of [
     `a ${label} pool answer was read as empty`);
 }
 
-// THE HEIGHT IS READ AFTER THE POOL. A block mined between the block walk and the pool read can hide a payment
-// that was in the pool at the first answer; the result is unknown, never absent.
+// THE HEIGHT IS READ AFTER THE POOL. A block mined between the block walk and the pool read can hide another
+// payment that was in the pool at the first answer. A covered payment stays complete at the later top; an empty
+// range is unknown, never absent.
 {
   const base = daemon({ topHeight: 11 });
   let moved = false;
@@ -272,8 +273,25 @@ for (const [label, options] of [
     return base.fetch(url, init);
   };
   const raced = await readRecovery(request(fetch));
-  check(raced.complete === false && raced.failed.some((failure) => failure.why === "height-moved"),
-    "a block mined during the pool read was reported as absent");
+  check(raced.complete === true && raced.transfers.length >= 1 && raced.failed.length === 0,
+    "a covered payment stays complete when a block is mined during the pool read: "
+      + JSON.stringify({ complete: raced.complete, transfers: raced.transfers.length, failed: raced.failed }));
+
+  const emptyBase = daemon({ topHeight: 11 });
+  let emptyMoved = false;
+  const emptyFetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (new URL(url).pathname.endsWith("/get_transaction_pool_hashes") && !emptyMoved) {
+      emptyMoved = true;
+      emptyBase.setTopHeight(12);
+    }
+    return emptyBase.fetch(url, init);
+  };
+  const racedEmpty = await readRecovery(request(emptyFetch, null, { fromHeight: 10 }));
+  check(racedEmpty.complete === false && racedEmpty.transfers.length === 0
+    && racedEmpty.failed.some((failure) => failure.why === "height-moved"),
+    "a block mined during the pool read leaves an empty range unknown: "
+      + JSON.stringify({ complete: racedEmpty.complete, transfers: racedEmpty.transfers.length, failed: racedEmpty.failed }));
 }
 
 // A pool transfer must not be persisted: after it confirms, the resume must return it once, not twice.

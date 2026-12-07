@@ -1,5 +1,6 @@
 ## Unreleased
 
+- A sale payment that both operators cover stays `arrived` when a top moves one or two blocks during the read; the confirmation count is refreshed at the later top. Each operator's row keeps its own confirmation count, and an empty read whose top moved stays `unknown`, never `absent`.
 - A plain witness is read over whole grid windows, so three ends inside one window produce the same requests; `findSwaps` keeps its header search on the first named node and does not move it to a third party when that node is down.
 - An unmarked sale claim now refuses when `seenAtomic` shows a further visible transfer that would take an exact payment over its signed amount or a `sale-105` payment over its acceptance band.
 - A buy `swaps.watch` without an amount rule uses `at-least`, so an overpayment is not a timeout; `swaps.verifyArrival` without an explicit target uses the configured confirmation count instead of one.

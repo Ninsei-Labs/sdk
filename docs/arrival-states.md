@@ -49,5 +49,7 @@ A point refusal keeps `code: "xmr-point-invalid"` in `pointRefusals`. A refused 
 key and does not block a complete range. A refused derivation input (`txPublicKey` or `additionalPublicKey`) can hide
 our output; it leaves the range unknown unless another operator covers the payment, and that operator's row is `failed`
 with the refusal's code rather than `saw-nothing`. A witness one or two blocks above or below the primary is read to
-the lower top and counts toward a payment; three or more blocks away is `witness-ahead` or `witness-behind`. An empty
-read with unequal tops stays unknown, never absent.
+the lower top and counts toward a payment; three or more blocks away is `witness-ahead` or `witness-behind`. Each
+operator's row reports the confirmations its own top supports, and the combined count remains the lowest of the rows.
+A top that moves within that tolerance during the read keeps a covered payment arrived at the later count; an empty
+read with a moved top stays unknown, never absent.
