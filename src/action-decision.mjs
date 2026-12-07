@@ -150,10 +150,14 @@ const saleArrivalProof = (arrival, kind) => {
   if (kind !== "arrived" || !arrival || typeof arrival !== "object") return false;
   if (arrival.amountRule === "exact") {
     if (arrival.amountComparison !== "exact") return false;
+    // A VISIBLE FURTHER PAYMENT IS NOT SETTLED MONEY. When the read names no visible amount there is no extra
+    // transfer to account for; the exact comparison above is the whole proof. A named amount needs the signed
+    // total, and a missing or malformed total refuses rather than widening the claim.
+    const rawSeen = arrival.seenAtomic === undefined || arrival.seenAtomic === null ? null : arrival.seenAtomic;
+    if (rawSeen === null) return true;
     try {
-      const total = BigInt(arrival.amountAtomic);
-      const seen = arrival.seenAtomic === undefined || arrival.seenAtomic === null ? null : BigInt(arrival.seenAtomic);
-      return seen === null || seen <= total;
+      const seen = BigInt(rawSeen);
+      return seen <= BigInt(arrival.amountAtomic);
     } catch { return false; }
   }
   if (arrival.amountRule !== SALE_AMOUNT_RULE) return false;

@@ -3,7 +3,7 @@
 `verifyArrival` is the one read behind `swaps.watch`, `sellWatch`, `refundIfXmrMissing` and the action decision. A
 consumer that maps a verdict must not infer an action from its name alone: `actionDecision` owns that mapping.
 
-The default rule is `exact` for a sale. A caller that needs the old `at-least` rule passes `amountRule: "at-least"`.
+The default rule is `exact` for a sale. A caller that needs the old `at-least` rule passes `amountRule: "at-least"`. The buy `swaps.watch` applies `at-least` when the caller names no rule, so an overpayment is an arrival; an explicit `exact` or `sale-105` is kept.
 A sale signed under the node's 105% acceptance rule passes `amountRule: "sale-105"`: the signed amount through
 `floor(signed * 105 / 100)`, inclusive, is `arrived` with the actual excess in `overageAtomic`; one piconero above it
 is `over` and opens no unmarked claim. Sales signed under the old exact rule keep `amountRule: "exact"`.

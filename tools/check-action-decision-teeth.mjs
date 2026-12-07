@@ -34,14 +34,14 @@ const cases = [
   },
   {
     name: "an unmarked claim accepts any arrived verdict",
-    from: 'if (arrival.amountRule === "exact") return arrival.amountComparison === "exact";',
-    to: 'if (arrival.amountRule === "exact") return true;',
+    from: 'if (arrival.amountComparison !== "exact") return false;',
+    to: "if (false) return false;",
     wants: "an arrived verdict without its comparison cannot claim",
   },
   {
     name: "an overpayment without its excess widens the band",
-    from: '&& (arrival.amountComparison !== "over" || overage > 0n);',
-    to: "&& true;",
+    from: '&& (arrival.amountComparison !== "over" || overage > 0n)',
+    to: "&& true",
     wants: "an overpayment verdict without a positive excess opens no claim (null)",
   },
   {
