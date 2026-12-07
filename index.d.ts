@@ -1093,6 +1093,7 @@ export interface XmrRecoveryTarget {
 
 export interface XmrRecoveryReadVerdict extends XmrRecoveryTotals {
   readonly transfers: readonly XmrRecoveryTransfer[];
+  /** The node's last reported tip. It can be above `through` when the top moved during an open-window read; use `through` as the resume bound. */
   readonly tip: number | null;
   readonly fromHeight: number;
   readonly toHeight: number | null;
@@ -1149,6 +1150,7 @@ export interface XmrRecoveryWitnessRequest {
 
 export interface XmrRecoveryWitnessVerdict extends XmrRecoveryTotals {
   readonly transfers: readonly XmrRecoveryTransfer[];
+  /** The node's last reported tip. It can be above `through` when the top moved during an open-window read; use `through` as the resume bound. */
   readonly tip: number | null;
   readonly fromHeight: number;
   readonly toHeight: number | null;

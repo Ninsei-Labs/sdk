@@ -1231,7 +1231,7 @@ console.log("=== 9) A ONE- OR TWO-BLOCK TOP DIFFERENCE IS PROPAGATION, NOT A FAI
       const rewrite = (source) => source.replace(/from\s+"(\.[^"]+)"/g,
         (whole, rel) => `from "${pathToFileURL(join(root, "src", rel)).href}"`);
       const movedMutant = original.replace(
-        "if (moved <= TOP_TOLERANCE && coveredPayment) observedTip = Number(after.height);",
+        "if (moved <= TOP_TOLERANCE && coveredStable) observedTip = Number(after.height);",
         "if (false) observedTip = Number(after.height);");
       if (movedMutant === original) bad("the primary-movement anchor was not found");
       const first = join(dir, "arrival-height-moved.mjs");

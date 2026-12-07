@@ -1434,8 +1434,17 @@ export async function readRecovery(request) {
         const after = await getInfo(node, fetchImpl, timeoutMs, { signal });
         if (after.height > info.height) {
           const moved = Number(after.height) - Number(info.height);
-          const coveredPayment = transfers.some((transfer) => transfer.pool !== true);
-          if (moved <= TOP_TOLERANCE && coveredPayment) observedTip = Number(after.height);
+          const covered = transfers.filter((transfer) => transfer.pool !== true && Number.isSafeInteger(transfer.height));
+          let coveredStable = covered.length > 0;
+          // A LATER TOP CAN ALSO BE A REORGANISATION. Re-read each covered payment block before accepting the
+          // movement; a changed hash keeps the read unknown even when the new height is within tolerance.
+          for (const transfer of covered) {
+            try {
+              const anchor = await getBlock(node, transfer.height, fetchImpl, timeoutMs, { signal });
+              if (normalizedHash(anchor.hash) !== normalizedHash(transfer.blockHash)) { coveredStable = false; break; }
+            } catch { coveredStable = false; break; }
+          }
+          if (moved <= TOP_TOLERANCE && coveredStable) observedTip = Number(after.height);
           else {
             poolFailure = { url: node.url, operator: node.operator, code: "stale", why: "height-moved", height: after.height };
             failures = [poolFailure];
@@ -1802,11 +1811,14 @@ export async function readRecoveryWitness(request) {
     }
     spends = [...spendMap.values()];
     refreshTransferState(transfers, { tipHeight: observedTip, nowSec: request.nowSec ?? Math.floor(Date.now() / 1000) });
-    return { transfers, tip: info.height, fromHeight, toHeight, complete: !servedAhead, through, spends, roots, rootMissing, pointRefusals,
+    // A slice that serves past the common target is ordinary propagation when this witness's own top is within
+    // the same two-block tolerance. Beyond it the witness is still ahead and the read stays incomplete.
+    const benignAhead = servedAhead && Number(top) - Number(targetTop) <= TOP_TOLERANCE;
+    return { transfers, tip: info.height, fromHeight, toHeight, complete: !servedAhead || benignAhead, through, spends, roots, rootMissing, pointRefusals,
       ...recoveryTotals(transfers, tracked, spends),
       availableAtomic: availableAtomicOf(transfers, tracked, spends, minConfirmations),
       checkpoint: through ? checkpointRecord({ ...identity, through, transfers, spends, kind: "witness" }) : null,
-      blocked: false, failed: servedAhead ? [{ url: node.url, operator: node.operator, code: "stale", why: "witness-ahead", height: targetTop }] : [] };
+      blocked: false, failed: servedAhead && !benignAhead ? [{ url: node.url, operator: node.operator, code: "stale", why: "witness-ahead", height: targetTop }] : [] };
   };
   for (;;) {
     try {

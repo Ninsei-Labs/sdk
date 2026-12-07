@@ -225,9 +225,14 @@ check(short.complete === false && short.failed.length === 1, "a short transactio
   const ahead = sliceDaemon({ height: 12 });
   const aheadVerdict = await readRecoveryWitness({ ...request(ahead.fetch), tipHeight: 10,
     node: { url: "https://witness.example", operator: "witness", protocol: "witness-v1" } });
-  check(aheadVerdict.complete === false
-    && aheadVerdict.failed.some((failure) => failure.why === "witness-ahead"),
-    "a witness that served a block above the primary tip makes the answer incomplete");
+  check(aheadVerdict.complete === true && aheadVerdict.failed.length === 0,
+    "a witness one block above the primary tip is propagation and completes");
+
+  const far = sliceDaemon({ height: 14 });
+  const farVerdict = await readRecoveryWitness({ ...request(far.fetch), tipHeight: 10,
+    node: { url: "https://witness.example", operator: "witness", protocol: "witness-v1" } });
+  check(farVerdict.complete === false && farVerdict.failed.some((failure) => failure.why === "witness-ahead"),
+    "a witness three blocks above the primary tip stays incomplete");
 }
 
 {
@@ -283,6 +288,25 @@ check(behind.complete === false && behind.failed.some((failure) => failure.why =
   check(slice.calls.filter((call) => call.path === "/get_transactions").length === 1,
     "the whole slice's transactions are fetched in one batch");
 
+  // #554: a slice witness that moves one block during the read is propagation, not a failed witness.
+  const movingFirst = sliceDaemon({ height: 11 });
+  const movingNext = sliceDaemon({ height: 12 });
+  let sliceInfoCalls = 0;
+  const movingSlice = async (url, init) => {
+    const body = JSON.parse(String(init.body || "{}"));
+    if (body.method === "get_info") {
+      sliceInfoCalls += 1;
+      return (sliceInfoCalls === 1 ? movingFirst : movingNext).fetch(url, init);
+    }
+    return movingNext.fetch(url, init);
+  };
+  const movedSliceVerdict = await readRecoveryWitness({ ...request(movingSlice), node: {
+    url: "https://witness.example", operator: "witness", protocol: "witness-v1",
+  } });
+  check(movedSliceVerdict.complete === true && movedSliceVerdict.transfers.length === 1
+    && movedSliceVerdict.failed.length === 0,
+    "a slice witness that moves one block during the read still completes within tolerance");
+
   const oldShape = sliceDaemon({ headers: false });
   const refused = await readRecoveryWitness({ ...request(oldShape.fetch), node: {
     url: "https://witness.example", operator: "witness", protocol: "witness-v1",
@@ -299,9 +323,9 @@ check(behind.complete === false && behind.failed.some((failure) => failure.why =
   const pairB = generateKeyPairSync("ed25519");
   const pairC = generateKeyPairSync("ed25519");
   const witnessHosts = ["w.example", "x.example", "y.example"];
-  const recovery = async (witnesses, { height = 11 } = {}) => {
+  const recovery = async (witnesses, { height = 11, witnessHeight = height } = {}) => {
     const primary = daemon({ height });
-    const witnessDaemons = witnesses.map((witness) => sliceDaemon({ ...witness, height }));
+    const witnessDaemons = witnesses.map((witness) => sliceDaemon({ ...witness, height: witnessHeight }));
     const fetch = async (url, init) => {
       const host = new URL(url).hostname;
       if (host === "a.example") return primary.fetch(url, init);
@@ -328,6 +352,11 @@ check(behind.complete === false && behind.failed.some((failure) => failure.why =
     && agreeing.checkpoints && agreeing.checkpoints.operators.length === 2
     && agreeing.checkpoints.rootsAgree === true && agreeing.checkpoints.commonRoots > 0,
     "two pinned production witnesses with the same root form a signed ready quorum");
+
+  const aheadWitnesses = await recovery([{ pair: pairA }, { pair: pairB }], { witnessHeight: 12 });
+  check(aheadWitnesses.state === "ready" && aheadWitnesses.complete === true
+    && aheadWitnesses.failed.length === 0 && aheadWitnesses.transfers.length === 1,
+    "two production slice witnesses one block ahead are propagation, not a failed read");
 
   const disagreeing = await recovery([{ pair: pairA }, { pair: pairB, tamperHeight: 7 }]);
   check(disagreeing.state === "one-node" && disagreeing.complete === false
