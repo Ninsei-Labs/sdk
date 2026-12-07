@@ -286,6 +286,20 @@ const cases = [
   },
   {
     check: "recovery-read", source: "src/xmr-arrival.mjs",
+    name: "the view-only checkpoint is refused for a spent-status read",
+    from: "if (!sameImages && !(allowViewOnlyCheckpoint && recordImages.length === 0)) return null;",
+    to: "if (!sameImages) return null;",
+    wants: "a spent-status read did not resume from the view-only checkpoint",
+  },
+  {
+    check: "recovery-read", source: "src/xmr-arrival.mjs",
+    name: "a block-derived read accepts a spent-status checkpoint",
+    from: "if (!allowTrustedSpends && (record.spends ?? []).some((spend) => spend.source === \"spent-status\")) return null;",
+    to: "if (false) return null;",
+    wants: "a block-derived read trusted a spent-status checkpoint",
+  },
+  {
+    check: "recovery-read", source: "src/xmr-arrival.mjs",
     name: "a second reorg is reported as a network failure",
     from: "if (String((error && error.message) || \"\") === \"reorg\") {",
     to: "if (false) {",
