@@ -31,6 +31,7 @@ import keccakPkg from "keccak256";
 import { secp256k1 } from "../src/primitives.mjs";
 // THE RECOVERY KEY CHECK: one key, its backup file and the salt-based on-chain search.
 import { recoveryKeyCheck } from "./check-recovery-key.mjs";
+import { recoveryHeightCheck } from "./check-recovery-height.mjs";
 import { moneroKeysCheck } from "./check-monero-keys.mjs";
 import { actionStateCheck } from "./check-action-state.mjs";
 import { vendorBundlesCheck } from "./check-vendor-bundles.mjs";
@@ -2859,6 +2860,7 @@ const CHECKS = {
   terminal: terminalCheck,
   provider: providerCheck,
   "recovery-key": recoveryKeyCheck,
+  "recovery-height": recoveryHeightCheck,
   "recovery-subkey": recoverySubkeyCheck,
   "delivery-receipt": deliveryReceiptCheck,
   "settlement-logs": () => runScriptCheck("check-settlement-logs.mjs", "settlement logs"),
