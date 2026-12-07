@@ -990,7 +990,15 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
 
     // THE ARRIVAL VERDICT WITHOUT THE WATCH LOOP, and the deadline check as a separate call: an interface may
     // want to run both itself. The watch uses exactly these, so there is one decision, not two.
-    verifyArrival: (request) => xmrArrival.verifyArrival(withDefaultFetch(request)),
+    // THE FACADE APPLIES THE CLIENT'S CONFIRMATION TARGET. The pure arrival read defaults to one confirmation;
+    // `swaps.verifyArrival` is the consumer entry and must use the same configured count as `watch` and refund.
+    verifyArrival: (request) => {
+      const next = request && typeof request === "object"
+        && (request.minConfirmations === undefined || request.minConfirmations === null)
+        ? { ...request, minConfirmations: limitOf("xmrConfirmations", 10) }
+        : request;
+      return xmrArrival.verifyArrival(withDefaultFetch(next));
+    },
     verifyArrivalFromRead: (request) => xmrArrival.verifyArrivalFromRead(withDefaultFetch(request)),
     verifyRecovery: (request) => xmrArrival.verifyRecovery(withDefaultFetch(request)),
     readRecovery: (request) => xmrArrival.readRecovery(withDefaultFetch(request)),
@@ -1727,6 +1735,9 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
       // by name (`bad-input`/`verify`); the retired service answer is not a fallback.
       const verifyRequest = request.verify && typeof request.verify === "object"
         ? { ...request.verify,
+            // A BUY WATCH IS AT-LEAST. An overpayment on a buy is not a refusal; the sale paths pass their own
+            // `exact`/`sale-105` rule explicitly. Only an unset rule gets this default.
+            amountRule: request.verify.amountRule ?? "at-least",
             nodes: Array.isArray(request.verify.nodes) ? request.verify.nodes
               : (config && typeof config.nodesFor === "function" ? config.nodesFor(request.verify.network || request.network || xmrNetwork) : []),
             minConfirmations }
