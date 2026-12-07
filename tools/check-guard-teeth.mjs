@@ -298,6 +298,13 @@ const cases = [
     to: "if (false) return null;",
     wants: "a block-derived read trusted a spent-status checkpoint",
   },
+  {
+    check: "recovery-read", source: "src/xmr-arrival.mjs",
+    name: "a second reorg is reported as a network failure",
+    from: "if (String((error && error.message) || \"\") === \"reorg\") {",
+    to: "if (false) {",
+    wants: "a second reorg in readRecovery is named reorg, not network",
+  },
 ];
 
 const originals = new Map();

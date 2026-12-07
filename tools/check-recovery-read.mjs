@@ -4,7 +4,7 @@
 // A fake daemon is the only way to interrupt at every boundary and to move a block hash. The live-node smoke lives
 // in the nightly job; this check is deterministic.
 import { ed25519, keccak256 } from "../src/primitives.mjs";
-import { readRecovery, recoveryEndHeight, verifyArrivalFromRead } from "../src/xmr-arrival.mjs";
+import { readRecovery, readRecoveryWitness, recoveryEndHeight, verifyArrivalFromRead } from "../src/xmr-arrival.mjs";
 import { addressFromKeys } from "../engine/monero/address.js";
 import {
   amountMaskCommitment, bytesToHex, derivedOutputKey, hashToScalar, hexToBytes, keyDerivation,
@@ -578,6 +578,39 @@ check(cancelledError && cancelledError.code === "xmr-no-nodes"
   catch (error) { badT1 = error; }
   check(badT1 && badT1.code === "bad-input" && badT1.params.field === "t1" && badT1.params.why === "seconds",
     "a millisecond deadline is refused, not read as the far future");
+}
+
+// A SECOND REORG IS A NAMED INCOMPLETE READ, NOT A NODE FAILURE. The first reorg replays; a reorg during that
+// replay must still tell the caller the chain moved, so a client can show its chain-disagreement branch.
+function reorgDuringReplay() {
+  const base = daemon();
+  let bumps = 0;
+  const fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (body.method === "get_block" && Number(body.params.height) === 8 && bumps < 2) {
+      bumps += 1;
+      base.setHashShift(bumps === 1 ? 100 : 200);
+    }
+    return base.fetch(url, init);
+  };
+  return { fetch, calls: base.calls, bumps: () => bumps };
+}
+{
+  const primary = reorgDuringReplay();
+  const primaryRead = await readRecovery(request(primary.fetch));
+  check(primary.bumps() === 2 && primaryRead.complete === false
+    && primaryRead.failed.some((failure) => failure.why === "reorg"),
+    "a second reorg in readRecovery is named reorg, not network");
+}
+{
+  const witness = reorgDuringReplay();
+  const witnessRead = await readRecoveryWitness({
+    node: { url: "https://one.example", operator: "one" }, address: ADDRESS,
+    viewSecret: VIEW, spendPub: SPEND_PUB, fromHeight: 5, tipHeight: 10, fetch: witness.fetch,
+  });
+  check(witness.bumps() === 2 && witnessRead.complete === false
+    && witnessRead.failed.some((failure) => failure.why === "reorg"),
+    "a second reorg in readRecoveryWitness is named reorg, not network");
 }
 
 if (problems.length) {

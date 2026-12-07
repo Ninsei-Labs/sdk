@@ -1,11 +1,14 @@
 ## Unreleased
 
 - A recovery read with key images and the trusted spent status can resume from the view-only checkpoint, so the spend pass does not walk the same window again; a read that derives spends from blocks still replays.
+- A recovery read that ends on a reorganisation now returns `why: "reorg"` from `readRecovery` and `readRecoveryWitness`, so a client can tell a moving chain from an unanswered node.
 - `verifyArrival` and `verifyRecovery` accept a witness whose top is at most two blocks above or below the primary's. A witness within that distance is read to the lower top, reports its own confirmation count, and counts toward the payment operators; a node three or more blocks away is still `witness-ahead`/`witness-behind`. An empty answer with unequal tops stays unknown, never absent.
 - A sale now signs the bid-only `ninsei-order-v4` context: the exact `xmrAmount` the seller entered replaces the ETH `amount` in the proof. The ETH amount remains the seller's floor, a signed quote must name the exact XMR and an ETH amount at or above that floor, and its fee is calculated from the actual ETH. Ask and buy remain on `ninsei-order-v3`; a v3 bid proof is refused.
 - **Release note:** a sale funded under the v3 bid context cannot be verified by this SDK after the cutover. The SDK, node and relay must ship the v4 context together, and in-flight v3 sales stay with the older SDK until settled.
 - A recovery scan compares each derived output key with the output text first and strict-decodes only an output that pays the watched address; the public spend key is decoded once per watched address, the watched address is bound once per walk, and the fallback derivation is not recomputed. A malformed output key on an unrelated output is therefore ignored rather than reported as a point refusal.
 - `tools/bench-recovery-scan.mjs` replays 151 recorded mainnet blocks through `readRecovery` with a fake daemon and reports CPU and wall time; the `recovery-scan` CI job keeps the measurement reproducible.
+- `findSwaps` finds the Monero start height with one bounded header range instead of a binary search over the whole chain, and `recoveryEndHeight` does the same for the window's end. A range answer is used only when it covers the target and its timestamps are monotonic; otherwise the exact single-header search remains the fallback. A start stays at or below the old answer and an end at or above it.
+- A found order's start height and block hash can be kept in the caller's `storage`; a later search reuses them after one header read, while a missing record, another network, a changed hash or a later block time falls back to the search.
 
 ## 0.65.2 — 2026-12-06
 
