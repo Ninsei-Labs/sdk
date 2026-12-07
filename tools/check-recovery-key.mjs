@@ -222,6 +222,74 @@ export const recoveryKeyCheck = async () => {
       && withoutPrimary.swaps[0].startHeightReason === "monero-nodes-unreachable",
       `a failed primary still produced a start height: ${withoutPrimary.swaps[0].startHeightReason}`);
   }
+  // THE START HEIGHT SURVIVES A RELOAD WHEN THE CALLER GIVES THE SDK A STORE. A cache hit costs one header read and
+  // does not run the search; a changed hash, another network or an empty store falls back to the search.
+  {
+    const backing = new Map();
+    const store = {
+      get: (key) => (backing.has(key) ? backing.get(key) : null),
+      set: (key, value) => backing.set(key, String(value)),
+      remove: (key) => backing.delete(key),
+    };
+    const header = (height) => ({ height, timestamp: 500 + height * 1_000, hash: height.toString(16).padStart(64, "0") });
+    let rangeCalls = 0;
+    let headerCalls = 0;
+    const range = async (from, to) => {
+      rangeCalls += 1;
+      return Array.from({ length: to - from + 1 }, (_, i) => header(from + i));
+    };
+    const withCache = (extra = {}) => recovery.findSwaps({
+      mnemonic: WORDS, chainId: CHAIN, factory, address: address("bb"),
+      evmLogs: async (request) => request.topics.includes(pad(address("bb"))) ? [v2Log] : [],
+      evmBlockTime: async () => 1_000_000,
+      moneroTip: async () => 2_000,
+      moneroHeader: (height) => { headerCalls += 1; return header(height); },
+      moneroHeaderRange: range,
+      moneroNetwork: "stagenet",
+      storage: store,
+      ...extra,
+    });
+    const cold = await withCache();
+    check(cold.swaps[0].startHeight === 939 && rangeCalls === 1, `the cold cached search did not use one range: ${rangeCalls}`);
+    const writes = [...backing.values()];
+    check(writes.length === 1 && JSON.parse(writes[0]).height === 939 && /^[0-9a-f]{64}$/.test(JSON.parse(writes[0]).hash),
+      "the cold search did not keep the start height and block hash");
+    headerCalls = 0;
+    rangeCalls = 0;
+    const warm = await withCache();
+    check(warm.swaps[0].startHeight === 939 && headerCalls === 1 && rangeCalls === 0,
+      `the cached start height was not reused with one header read: header=${headerCalls}, range=${rangeCalls}`);
+    // A record whose hash no longer matches the chain is discarded and replaced by the search.
+    for (const key of backing.keys()) backing.set(key, JSON.stringify({ version: 1, height: 939, hash: "f".repeat(64) }));
+    headerCalls = 0;
+    rangeCalls = 0;
+    const changed = await withCache();
+    check(changed.swaps[0].startHeight === 939 && rangeCalls === 1 && headerCalls >= 1,
+      `a changed block hash did not force the search: header=${headerCalls}, range=${rangeCalls}`);
+    // A record whose block is later than the order is not a valid start.
+    for (const key of backing.keys()) backing.set(key, JSON.stringify({ version: 1, height: 1001, hash: header(1001).hash }));
+    rangeCalls = 0;
+    const later = await withCache();
+    check(later.swaps[0].startHeight === 939 && rangeCalls === 1,
+      "a start height after the order's block was reused");
+    // A record from another Monero network is not this network's record.
+    headerCalls = 0;
+    rangeCalls = 0;
+    const otherNetwork = await withCache({ moneroNetwork: "mainnet" });
+    check(otherNetwork.swaps[0].startHeight === 939 && rangeCalls === 1,
+      "a record from another network was reused");
+    // An empty store still searches; a call without storage still works.
+    const emptyStore = { get: () => null, set: () => {}, remove: () => {} };
+    const empty = await withCache({ storage: emptyStore });
+    check(empty.swaps[0].startHeight === 939 && rangeCalls >= 1, "an empty store did not fall back to the search");
+    const noStore = await recovery.findSwaps({
+      mnemonic: WORDS, chainId: CHAIN, factory, address: address("bb"),
+      evmLogs: async (request) => request.topics.includes(pad(address("bb"))) ? [v2Log] : [],
+      evmBlockTime: async () => 1_000_000, moneroTip: async () => 2_000,
+      moneroHeader: header, moneroHeaderRange: range,
+    });
+    check(noStore.swaps[0].startHeight === 939, "a search without storage lost its start height");
+  }
 
   const second = recovery.takerHalvesV2({ mnemonic: WORDS, chainId: CHAIN, factory, salt: "0x" + "cd".repeat(32) });
   const secondLog = { ...logFor({ commitment: second.spendCommitment, locker: address("bb"), claimer: address("cc"), salt: "0x" + "cd".repeat(32), index: 1 }),

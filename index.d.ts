@@ -1176,6 +1176,11 @@ export interface XmrRecoveryKeyImage {
 export interface XmrRecoverySpend {
   readonly keyImage: string;
   readonly outputKey: string | null;
+  /**
+   * The spending transaction, height and block hash are present only when the spend was found in a block body.
+   * A spend supplied by the trusted `is_key_image_spent` answer, including a resumed spent pass, has `null` here;
+   * callers must not rely on this provenance after a resume.
+   */
   readonly txid: string | null;
   readonly height: number | null;
   readonly blockHash: string | null;
