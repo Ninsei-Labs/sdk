@@ -59,7 +59,7 @@ const TXS = {
 };
 const EMPTY_TX = { version: 2, unlock_time: 0, extra: [], vout: [], rct_signatures: { type: 6, ecdhInfo: [], outPk: [] } };
 
-function daemon({ failAt: initialFailAt = null, shortAt = null, hashShift: initialHashShift = 0, nullConfirmations = false, poolHashes = [], poolTxs = {}, poolFails = false, topHeight: initialTopHeight = 11, spentStatuses = null, batchHeight = null, batchHashes = [], shortBatchStart = null } = {}) {
+function daemon({ failAt: initialFailAt = null, shortAt = null, hashShift: initialHashShift = 0, nullConfirmations = false, poolHashes = [], poolTxs = {}, poolFails = false, poolStatus = null, poolUntrusted = false, topHeight: initialTopHeight = 11, spentStatuses = null, batchHeight = null, batchHashes = [], shortBatchStart = null } = {}) {
   const calls = [];
   let failAt = initialFailAt, hashShift = initialHashShift, topHeight = initialTopHeight, poolList = [...poolHashes];
   const fetch = async (url, init) => {
@@ -75,7 +75,11 @@ function daemon({ failAt: initialFailAt = null, shortAt = null, hashShift: initi
         height, hash: H(height + hashShift), prev_hash: H(height - 1 + hashShift), num_txes: hashes.length,
       }, tx_hashes: hashes } }) };
     }
-    if (path.endsWith("/get_transaction_pool_hashes")) return poolFails ? { ok: false, status: 503 } : { ok: true, json: async () => ({ tx_hashes: poolList }) };
+    if (path.endsWith("/get_transaction_pool_hashes")) return poolFails ? { ok: false, status: 503 } : { ok: true, json: async () => ({
+      ...(poolStatus === null ? {} : { status: poolStatus }),
+      ...(poolUntrusted ? { untrusted: true } : {}),
+      tx_hashes: poolList,
+    }) };
     if (path.endsWith("/is_key_image_spent")) {
       const images = body.key_images || [];
       return { ok: true, json: async () => ({ status: "OK", spent_status: images.map((image) =>
@@ -239,6 +243,36 @@ check(coldDaemon.calls.filter((c) => c.method === "get_block").map((c) => c.heig
   const poolFailed = await readRecovery(request(daemon({ poolFails: true }).fetch));
   check(poolFailed.complete === false && poolFailed.failed.some((failure) => failure.why === "pool-read"),
     "a failed pool read makes the answer incomplete");
+}
+
+// A BUSY, PAYMENT REQUIRED OR UNTRUSTED POOL ANSWER IS NOT AN EMPTY POOL. The daemon has not finished its own
+// view, so its absent list is not evidence that no payment is waiting.
+for (const [label, options] of [
+  ["BUSY", { poolStatus: "BUSY" }],
+  ["PAYMENT REQUIRED", { poolStatus: "PAYMENT REQUIRED" }],
+  ["untrusted", { poolUntrusted: true }],
+]) {
+  const pool = await readRecovery(request(daemon(options).fetch));
+  check(pool.complete === false && pool.failed.length > 0,
+    `a ${label} pool answer was read as empty`);
+}
+
+// THE HEIGHT IS READ AFTER THE POOL. A block mined between the block walk and the pool read can hide a payment
+// that was in the pool at the first answer; the result is unknown, never absent.
+{
+  const base = daemon({ topHeight: 11 });
+  let moved = false;
+  const fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (new URL(url).pathname.endsWith("/get_transaction_pool_hashes") && !moved) {
+      moved = true;
+      base.setTopHeight(12);
+    }
+    return base.fetch(url, init);
+  };
+  const raced = await readRecovery(request(fetch));
+  check(raced.complete === false && raced.failed.some((failure) => failure.why === "height-moved"),
+    "a block mined during the pool read was reported as absent");
 }
 
 // A pool transfer must not be persisted: after it confirms, the resume must return it once, not twice.

@@ -1,5 +1,6 @@
 ## Unreleased
 
+- A recovery read treats a `BUSY`, `PAYMENT REQUIRED` or untrusted pool answer as incomplete, and reads the height again after the pool. A block mined while the pool is read makes the answer unknown, never absent.
 - A recovery read with key images and the trusted spent status can resume from the view-only checkpoint, so the spend pass does not walk the same window again; a read that derives spends from blocks still replays.
 - A recovery read that ends on a reorganisation now returns `why: "reorg"` from `readRecovery` and `readRecoveryWitness`, so a client can tell a moving chain from an unanswered node.
 - `verifyArrival` and `verifyRecovery` accept a witness whose top is at most two blocks above or below the primary's. A witness within that distance is read to the lower top, reports its own confirmation count, and counts toward the payment operators; a node three or more blocks away is still `witness-ahead`/`witness-behind`. An empty answer with unequal tops stays unknown, never absent.
