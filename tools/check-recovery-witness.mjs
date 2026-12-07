@@ -154,7 +154,23 @@ check(witness.calls.every((call) => call.path !== "/v1/witness/slice"), "the pla
   const requested = closed.calls.filter((call) => call.method === "get_block").map((call) => call.height);
   check(verdict.complete === true && verdict.toHeight === 7 && verdict.transfers.length === 1,
     "a closed witness window returns the transfer and completes");
-  check(requested.join(",") === "0,1,2,3,4,5,6,7", `a closed witness window read past its end: ${requested.join(",")}`);
+  check(requested.join(",") === "0,1,2,3,4,5,6,7,8,9,10",
+    `a closed witness window did not read the whole grid window: ${requested.join(",")}`);
+}
+
+// THREE ENDS INSIDE ONE WINDOW ARE ONE WITNESS REQUEST. A plain daemon must not learn which block is the order's
+// exact end from the last block it is asked for.
+{
+  const sequences = [];
+  for (const end of [112, 117, 119]) {
+    const wide = daemon({ height: 130 });
+    await readRecoveryWitness(request(wide.fetch, null, { toHeight: end, tipHeight: 130, fromHeight: 101 }));
+    sequences.push(wide.calls.filter((call) => call.method === "get_block").map((call) => call.height).join(","));
+  }
+  check(sequences[0] === sequences[1] && sequences[1] === sequences[2],
+    "three ends inside one window produced different witness requests");
+  check(sequences[0].endsWith(",119"),
+    `the witness request ended before the grid window: ${sequences[0].slice(-40)}`);
 }
 
 const sameWindow = daemon();

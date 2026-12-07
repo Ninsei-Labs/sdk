@@ -865,15 +865,16 @@ async function moneroReadersFromNodes({ nodes = [], network = null, fetchImpl = 
   const urls = (Array.isArray(nodes) ? nodes : [])
     .map((entry) => typeof entry === "string" ? entry : entry && entry.url).filter(Boolean);
   if (!urls.length) return { readers: null, reason: "no-height-readers" };
-  const answers = await Promise.all(urls.map(async (url) => {
-    try { return { ...(await probeMoneroNode({ url, fetchImpl })), url }; }
-    catch { return { ok: false, why: "unreachable", url }; }
-  }));
-  const node = answers.find((answer) => answer.ok === true && (!network || answer.network === network));
-  if (!node) {
+  // ONLY THE NODE THE CALLER NAMED AS TRUSTED MAY ANSWER THE HEADER SEARCH. A third-party witness must never learn
+  // the exact start height; if the first node is down the search is unavailable, not moved to another operator.
+  const url = urls[0];
+  let node;
+  try { node = { ...(await probeMoneroNode({ url, fetchImpl })), url }; }
+  catch { node = { ok: false, why: "unreachable", url }; }
+  if (node.ok !== true || (network && node.network !== network)) {
     // TWO DIFFERENT FAILURES, TWO DIFFERENT REASONS. A node that answered but runs another network is not the
     // same as no node answering at all; a page must be able to tell the person which one to fix.
-    const answered = answers.some((answer) => answer.ok === true);
+    const answered = node.ok === true;
     return { readers: null, reason: answered ? "monero-network-mismatch" : "monero-nodes-unreachable" };
   }
   const call = async (method, params) => {

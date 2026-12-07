@@ -197,6 +197,31 @@ export const recoveryKeyCheck = async () => {
   check(withHeight.swaps[0].startHeight === 939 && withHeight.swaps[0].startHeightReason === null, `the start height is ${withHeight.swaps[0].startHeight}`);
   check(withHeight.swaps[0].blockTime === 1_000_000, "the block time was lost");
 
+  // THE HEADER SEARCH STAYS ON THE NAMED NODE. If the first node is down, a third-party witness must not receive
+  // the converging header probes that reveal the exact start.
+  {
+    const probes = [];
+    const down = "https://ours.example";
+    const third = "https://third.example";
+    const downHost = new URL(down).host;
+    const thirdHost = new URL(third).host;
+    const fetchImpl = async (url, init) => {
+      probes.push({ host: new URL(url).host, method: JSON.parse(String(init.body)).method });
+      if (new URL(url).host === downHost) throw new Error("down");
+      return { ok: true, json: async () => ({ result: { height: 2001, nettype: "stagenet" } }) };
+    };
+    const withoutPrimary = await recovery.findSwaps({
+      mnemonic: WORDS, chainId: CHAIN, factory, address: address("bb"),
+      evmLogs: async (request) => request.topics.includes(pad(address("bb"))) ? [v2Log] : [],
+      xmrNodes: [{ url: down, operator: "ours" }, { url: third, operator: "third" }],
+      moneroNetwork: "stagenet", fetchImpl,
+    });
+    check(!probes.some((probe) => probe.host === thirdHost),
+      "findSwaps sent its header search to a third-party node after the named node failed");
+    check(withoutPrimary.swaps[0].startHeight === null
+      && withoutPrimary.swaps[0].startHeightReason === "monero-nodes-unreachable",
+      `a failed primary still produced a start height: ${withoutPrimary.swaps[0].startHeightReason}`);
+  }
   // THE START HEIGHT SURVIVES A RELOAD WHEN THE CALLER GIVES THE SDK A STORE. A cache hit costs one header read and
   // does not run the search; a changed hash, another network or an empty store falls back to the search.
   {

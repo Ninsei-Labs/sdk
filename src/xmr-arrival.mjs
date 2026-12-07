@@ -1720,7 +1720,9 @@ export async function readRecoveryWitness(request) {
           if (node.operatorKey && why.startsWith("witness-checkpoint")) rootMissing.push({ slice: window });
         }
       }
-      const end = slice === null ? Math.min(witnessSliceEnd(window), targetTop) : Math.min(slice.to, targetTop);
+      // THE PLAIN WITNESS GETS WHOLE GRID WINDOWS, NOT THE CALLER'S EXACT END. Three order ends inside one window
+      // must produce the same request sequence; a witness that sees the exact end learns where the swap is.
+      const end = slice === null ? Math.min(witnessSliceEnd(window), top) : Math.min(slice.to, targetTop);
       for (let height = start; height <= end; height += 1) {
         if (signal && signal.aborted) throw new SdkError("xmr-no-nodes", { node: node.url, name: "AbortError", why: "cancelled" });
         let block;
