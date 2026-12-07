@@ -1,5 +1,6 @@
 ## Unreleased
 
+- A plain witness is read over whole grid windows, so three ends inside one window produce the same requests; `findSwaps` keeps its header search on the first named node and does not move it to a third party when that node is down.
 - An unmarked sale claim now refuses when `seenAtomic` shows a further visible transfer that would take an exact payment over its signed amount or a `sale-105` payment over its acceptance band.
 - A buy `swaps.watch` without an amount rule uses `at-least`, so an overpayment is not a timeout; `swaps.verifyArrival` without an explicit target uses the configured confirmation count instead of one.
 - A recovery read treats a `BUSY`, `PAYMENT REQUIRED` or untrusted pool answer as incomplete, and reads the height again after the pool. A block mined while the pool is read makes the answer unknown, never absent.
