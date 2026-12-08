@@ -608,11 +608,10 @@ function escrowEventKey(event) {
 }
 
 const ORDER_TERMS_WORDS = 15;
-// A RESUMED HISTORY REPLAYS A SHORT WINDOW BELOW ITS CHECKPOINT. An RPC can answer logs only up to a block below
-// the head it just named; the checkpoint is at that head. Resuming exactly at checkpoint + 1 would lose an event
-// that was already on chain but not in the earlier answer. Twelve blocks cover the lag the reads are tested with;
-// the common keys deduplicate the replayed events, so a replay is not a duplicate row.
-const HISTORY_REPLAY_BLOCKS = 12;
+// A RESUMED HISTORY REPLAYS THE CALLER RANGE. An RPC can answer logs only up to a block below the head it just named,
+// and nothing in the checkpoint says how far behind that answer was. A fixed replay window therefore loses an event
+// for good once the lag is larger; replaying from `fromBlock` and deduplicating the previous events is the only
+// answer that keeps a resumed read equal to a full one for every lag.
 const searchStartBlock = (madeBlock, deploymentBlock) => {
   const made = Number(madeBlock);
   const deployment = Number(deploymentBlock);
@@ -717,12 +716,10 @@ export async function readEscrowHistory({ escrows, evmLogs, fromBlock = 0, toBlo
         const expected = String(checkpoint.hash).replace(/^0x/i, "").toLowerCase();
         const got = String(anchored && anchored.hash || "").replace(/^0x/i, "").toLowerCase();
         if (anchored && got && got === expected) {
-          // Replay below the checkpoint, not exactly above it: the previous answer may have lagged the block it
-          // anchored. A moved checkpoint still replays the whole caller range.
+          // Replay the whole caller range: the previous answer may have lagged the block it anchored by any
+          // distance. The previous rows are merged below and the event keys deduplicate the replay.
           const floor = Number(fromBlock);
-          effectiveFrom = Number.isSafeInteger(floor)
-            ? Math.max(floor, Number(checkpoint.number) - HISTORY_REPLAY_BLOCKS)
-            : Number(checkpoint.number) + 1;
+          effectiveFrom = Number.isSafeInteger(floor) ? Math.max(0, floor) : 0;
         } else replayed = true;
       } catch { replayed = true; }
     }
