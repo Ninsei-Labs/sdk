@@ -27,6 +27,8 @@
     "check:dleq-vectors": "node tools/check-dleq-vectors.mjs",
     "check:swap-network": "node tools/check.mjs --only=swap-network",
     "check:dleq-oracle": "node tools/check-dleq-oracle.mjs",
+    "check:dleq-properties": "node tools/check-dleq-properties.mjs",
+    "check:dleq-wire": "node tools/check-dleq-wire.mjs",
     "check:vendor-bundles-mutations": "node tools/run-teeth-isolated.mjs tools/check-vendor-bundles-teeth.mjs",
     "check:types": "node tools/check.mjs --only=types",
     "check:types-mutations": "node tools/run-teeth-isolated.mjs tools/check-types-teeth.mjs",
