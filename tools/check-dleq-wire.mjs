@@ -53,7 +53,7 @@ expectTrue("the committed vector still verifies", base.proof);
   uppercase.XB = "0X" + uppercase.XB.replace(/^0x/i, "");
   uppercase.pokA.R = "0X" + uppercase.pokA.R.replace(/^0x/i, "");
   uppercase.pokB.R = "0X" + uppercase.pokB.R.replace(/^0x/i, "");
-  uppercase.pokA.s = "0X" + uppercase.pokA.s;
+  uppercase.pokA.s = "0X" + uppercase.pokA.s.replace(/^0x/i, "");
   uppercase.proofs[0].cA = "0X" + uppercase.proofs[0].cA.replace(/^0x/i, "");
   expectTrue("an 0X prefix is canonicalised", uppercase);
 

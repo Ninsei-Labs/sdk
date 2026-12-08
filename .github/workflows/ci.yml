@@ -183,6 +183,12 @@ jobs:
         if: matrix.block == 'core'
         run: pnpm run check:action-decision-mutations
 
+      # DLEQ WIRE IS JS-ONLY. Keeping it out of the oracle job means a Go/Rust build failure cannot hide a parser
+      # regression, and the check does not wait for the external binaries.
+      - name: Fuzz the DLEQ wire shape
+        if: matrix.block == 'core'
+        run: pnpm run check:dleq-wire
+
       # THE CLAIM AND FUNDING CHECKS: the second money path. Keeping them beside the core checks would make one job wait
       # for the 27-minute action-window suite before it starts.
       - name: Break the 0.61.0 claim guards (RED, then restored)
@@ -500,15 +506,14 @@ jobs:
           DLEQ_RUST_BIN=test/dleq-oracle/rust/target/release/dleq-verify \
           DLEQ_REQUIRE_RUST=1 \
           pnpm run check:dleq-oracle
-      # The fixed vectors are the historical contract; these checks add seeded witnesses and adversarial wire
-      # shapes, so a regression in reduction, transcript assembly or parsing is not hidden by one known-good proof.
-      - name: Fuzz the DLEQ construction and its wire shape
+      # The fixed vectors are the historical contract; this check adds seeded witnesses, so a regression in
+      # reduction, transcript assembly or proof generation is not hidden by one known-good proof.
+      - name: Fuzz the DLEQ construction
         run: |
           DLEQ_GO_BIN=test/dleq-oracle/go/oracle \
           DLEQ_RUST_BIN=test/dleq-oracle/rust/target/release/dleq-verify \
           DLEQ_REQUIRE_RUST=1 \
           pnpm run check:dleq-properties
-          pnpm run check:dleq-wire
 
   recovery-scan:
     name: Recovery scan benchmark
