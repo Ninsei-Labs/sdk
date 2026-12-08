@@ -1573,6 +1573,10 @@ console.log("=== 12) A REPLACED BLOCK CANNOT LEAVE A SPENT WITHDRAWAL ===");
   okIf(after.complete === true && after.withdrawalState === "unspent"
     && after.spentAtomic === "0" && after.unspentAtomic === amount.toString(),
     "the next read with the clean checkpoint is unspent");
+  const bare = await read(source({ replaceAt: "before" }));
+  okIf(bare.complete === true && bare.withdrawalState === "unspent"
+    && bare.spentAtomic === "0" && bare.unspentAtomic === amount.toString(),
+    "a read with nothing kept agrees with the resumed read");
   const pending = await read(source({ status: 2 }));
   okIf(pending.complete === true && pending.withdrawalState === "pending"
     && pending.spends.length === 1 && pending.spends[0].pool === true,
