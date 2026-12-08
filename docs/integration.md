@@ -212,7 +212,10 @@ split payments are data there, not refusals. Pass `toHeight` (the first block pa
 closed window at that block; without it the read goes to the head. A checkpoint carries the window end and the
 key-image set, so changing either replays from the start. The primary read asks its trusted node for the spent
 status of the key images; a witness never receives them. The answer carries `receivedAtomic`, `spentAtomic`,
-`unspentAtomic` and `withdrawalState` (`empty`, `unspent`, `partly-withdrawn`, `withdrawn`, `unknown`). The totals
+`unspentAtomic` and `withdrawalState` (`empty`, `unspent`, `partly-withdrawn`, `withdrawn`, `unknown`). A spend's
+`txid`, `height` and `blockHash` are present only when the spend was found in a block body; a spend supplied by the
+trusted spent-status answer, including a resumed spend pass, has them `null`, so a caller must not rely on that
+provenance after a resume. The totals
 cover the transfers the read returned, including a pool transfer; `availableAtomic` still counts only confirmed,
 unspent outputs. An unverified amount, or an output with no entry in the supplied key-image set, makes every total
 unknown. `verifyArrival` now uses the one read with the exact rule; the old exact walk remains available as `verifyArrivalLegacy` only for regression checks. The one-read arrival path requires `fromHeight` (`0` is an explicit genesis start) and accepts the same

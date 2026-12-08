@@ -3,7 +3,7 @@
 `verifyArrival` is the one read behind `swaps.watch`, `sellWatch`, `refundIfXmrMissing` and the action decision. A
 consumer that maps a verdict must not infer an action from its name alone: `actionDecision` owns that mapping.
 
-The default rule is `exact` for a sale. A caller that needs the old `at-least` rule passes `amountRule: "at-least"`.
+The default rule is `exact` for a sale. A caller that needs the old `at-least` rule passes `amountRule: "at-least"`. The buy `swaps.watch` applies `at-least` when the caller names no rule, so an overpayment is an arrival; an explicit `exact` or `sale-105` is kept.
 A sale signed under the node's 105% acceptance rule passes `amountRule: "sale-105"`: the signed amount through
 `floor(signed * 105 / 100)`, inclusive, is `arrived` with the actual excess in `overageAtomic`; one piconero above it
 is `over` and opens no unmarked claim. Sales signed under the old exact rule keep `amountRule: "exact"`.
@@ -48,5 +48,21 @@ confirmations, not short; `actionDecision` reports `later / confirmations`.
 A point refusal keeps `code: "xmr-point-invalid"` in `pointRefusals`. A refused output key cannot match our prime-order
 key and does not block a complete range. A refused derivation input (`txPublicKey` or `additionalPublicKey`) can hide
 our output; it leaves the range unknown unless another operator covers the payment, and that operator's row is `failed`
-with the refusal's code rather than `saw-nothing`. A witness that served a block above
-the primary tip still leaves the read incomplete rather than raising the target.
+with the refusal's code rather than `saw-nothing`. A witness one or two blocks above or below the primary is read to
+the lower top and counts toward a payment; three or more blocks away is `witness-ahead` or `witness-behind`. Each
+operator's row reports the confirmations its own top supports, and the combined count remains the lowest of the rows.
+A top that moves within that tolerance during the read keeps a covered payment arrived at the later count; an empty
+read with a moved top stays unknown, never absent.
+
+## Check before a withdrawal
+
+`swaps.readWithdrawalCheck` answers the pre-withdrawal question from the arrival read's record instead of walking the
+Monero window again. The caller passes the arrival verdict (or its checkpoint) and the key images derived from the
+verified outputs. The check asks the selected trusted node for the exact arrival transactions and the live
+`is_key_image_spent` status; it sends no block or block-range request. It reports the same `transfers`, totals and
+`withdrawalState` fields as the recovery read, and `through: null` because no block range was read. An unusable
+record falls back to the full recovery read when `fromHeight` and the address are supplied.
+
+The live spent answer is authoritative: status 1 is a confirmed spend, status 2 is pending, and status 0 beside a
+block-derived spend makes the withdrawal unknown rather than unspent. A trusted spend kept from an earlier
+spent-status answer is dropped when the live answer says 0, so a resumed read matches a read with nothing kept.

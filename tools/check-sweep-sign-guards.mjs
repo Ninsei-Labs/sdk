@@ -68,32 +68,85 @@ test("checkAddress names the actual network in a wrong-network refusal", async (
   assert.equal(result.network, "mainnet");
 });
 
-test("the exported withdrawal adapter carries restore and sign", async () => {
-  const calls = { sweep: 0 };
+test("the exported withdrawal adapter signs with a shared factory wallet", async () => {
+  let builds = 0;
   const library = {
-    async getAddress() { return ADDRESS; },
     async setRestoreHeight() {},
+    async rescanBlockchain() {},
+    async rescanSpent() {},
     async getBalance() { return 5_000_000_000_000n; },
     async getHeight() { return 200; },
     async getDaemonHeight() { return 200; },
-    async rescanBlockchain() {},
     async sync() {},
     async getUnlockedBalance() { return 5_000_000_000_000n; },
-    async sweepUnlocked() {
-      calls.sweep += 1;
-      return [{ getInputs: () => [{ getKeyImage: () => ({ getHex: () => KEY_IMAGE }) }], getFee: () => 30_000_000n }];
-    },
+    async sweepUnlocked() { return [{ getInputs: () => [{ getKeyImage: () => ({ getHex: () => KEY_IMAGE }) }], getFee: () => 30_000_000n }]; },
     async relayTxs() { return ["tx-1"]; },
     async close() {},
   };
-  const withdrawal = moneroWallet({ createWallet: async () => library, networkType: "stagenet", serverUri: "https://node.example" });
-  await withdrawal.open({ address: ADDRESS, restoreHeight: 100 });
+  const withdrawal = moneroWallet({ createWallet: async () => { builds += 1; return library; },
+    networkType: "stagenet", serverUri: "https://node.example" });
+  await withdrawal.open({ address: ADDRESS, restoreHeight: 2_206_635 });
   const sweep = createSweep({});
-  const scan = await sweep.restore({ wallet: withdrawal, fromHeight: 100 });
-  assert.equal(scan.scanComplete, true);
+  await sweep.restore({ wallet: withdrawal, fromHeight: 100 });
   const signed = await sweep.sign({ ...(await planRequest()), wallet: withdrawal });
   assert.equal(signed.amount, "5000000000000");
-  assert.equal(calls.sweep, 1);
+  assert.equal(builds, 1, "a shared factory wallet was rebuilt");
+});
+
+test("the exported withdrawal adapter keeps the scanned library wallet", async () => {
+  let builds = 0;
+  const makeLibrary = () => ({
+    async setRestoreHeight() {},
+    async rescanBlockchain() {},
+    async rescanSpent() {},
+    async getBalance() { return 5_000_000_000_000n; },
+    async getHeight() { return 200; },
+    async getDaemonHeight() { return 200; },
+    async sync() {},
+    async getUnlockedBalance() { return 5_000_000_000_000n; },
+    async sweepUnlocked() { return [{ getInputs: () => [{ getKeyImage: () => ({ getHex: () => KEY_IMAGE }) }], getFee: () => 30_000_000n }]; },
+    async relayTxs() { return ["tx-1"]; },
+    async close() {},
+  });
+  const withdrawal = moneroWallet({ createWallet: async () => { builds += 1; return makeLibrary(); },
+    networkType: "stagenet", serverUri: "https://node.example" });
+  await withdrawal.open({ address: ADDRESS, restoreHeight: 2_206_635 });
+  const sweep = createSweep({});
+  await sweep.restore({ wallet: withdrawal, fromHeight: 100 });
+  const signed = await sweep.sign({ ...(await planRequest()), wallet: withdrawal });
+  assert.equal(signed.amount, "5000000000000");
+  assert.equal(builds, 1, "sign built a second, unscanned library wallet");
+});
+
+test("sign refuses an adapter that replaces the scanned wallet on open", async () => {
+  const makeLibrary = () => ({
+    async setRestoreHeight() {},
+    async rescanBlockchain() {},
+    async rescanSpent() {},
+    async getBalance() { return 5_000_000_000_000n; },
+    async getHeight() { return 200; },
+    async getDaemonHeight() { return 200; },
+    async sync() {},
+    async getUnlockedBalance() { return 5_000_000_000_000n; },
+    async sweepUnlocked() { return [{ getInputs: () => [{ getKeyImage: () => ({ getHex: () => KEY_IMAGE }) }], getFee: () => 30_000_000n }]; },
+    async relayTxs() { return ["tx-1"]; },
+    async close() {},
+  });
+  let current = makeLibrary();
+  const adapter = {
+    async open() { current = makeLibrary(); },
+    driver() { return current; },
+    async sync() {}, async unlockedBalance() { return 5_000_000_000_000n; },
+    async sweepUnlocked() { return []; }, async relay() { return []; }, async close() {},
+    async fee() { return 30_000_000n; },
+  };
+  const sweep = createSweep({});
+  await sweep.restore({ wallet: adapter, fromHeight: 100 });
+  let refused = null;
+  try { await sweep.sign({ ...(await planRequest()), wallet: adapter }); }
+  catch (error) { refused = error; }
+  assert.equal(refused && refused.code, "sweep-scan-incomplete");
+  assert.equal(refused && refused.params && refused.params.reason, "wallet-reopened");
 });
 
 test("a partially spent window leaves the unspent part signable", async () => {

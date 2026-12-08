@@ -135,6 +135,11 @@ const witness = daemon();
 const cold = await readRecoveryWitness(request(witness.fetch));
 check(cold.complete === true && cold.transfers.length === 1, "the whole fixed window is read and the transfer is returned");
 {
+  const ownTop = await readRecoveryWitness(request(daemon({ height: 12 }).fetch, null, { tipHeight: 10 }));
+  check(ownTop.complete === true && ownTop.transfers[0].confirmations === 6,
+    "a witness counts confirmations from its own top, not from the primary's target");
+}
+{
   const withoutSpend = await readRecoveryWitness(request(daemon().fetch, null, { spendPub: undefined }));
   check(withoutSpend.complete === true && withoutSpend.transfers.length === 1
     && withoutSpend.transfers[0].txid === PAYOUT,
@@ -154,7 +159,23 @@ check(witness.calls.every((call) => call.path !== "/v1/witness/slice"), "the pla
   const requested = closed.calls.filter((call) => call.method === "get_block").map((call) => call.height);
   check(verdict.complete === true && verdict.toHeight === 7 && verdict.transfers.length === 1,
     "a closed witness window returns the transfer and completes");
-  check(requested.join(",") === "0,1,2,3,4,5,6,7", `a closed witness window read past its end: ${requested.join(",")}`);
+  check(requested.join(",") === "0,1,2,3,4,5,6,7,8,9,10",
+    `a closed witness window did not read the whole grid window: ${requested.join(",")}`);
+}
+
+// THREE ENDS INSIDE ONE WINDOW ARE ONE WITNESS REQUEST. A plain daemon must not learn which block is the order's
+// exact end from the last block it is asked for.
+{
+  const sequences = [];
+  for (const end of [112, 117, 119]) {
+    const wide = daemon({ height: 130 });
+    await readRecoveryWitness(request(wide.fetch, null, { toHeight: end, tipHeight: 130, fromHeight: 101 }));
+    sequences.push(wide.calls.filter((call) => call.method === "get_block").map((call) => call.height).join(","));
+  }
+  check(sequences[0] === sequences[1] && sequences[1] === sequences[2],
+    "three ends inside one window produced different witness requests");
+  check(sequences[0].endsWith(",119"),
+    `the witness request ended before the grid window: ${sequences[0].slice(-40)}`);
 }
 
 const sameWindow = daemon();
@@ -204,9 +225,14 @@ check(short.complete === false && short.failed.length === 1, "a short transactio
   const ahead = sliceDaemon({ height: 12 });
   const aheadVerdict = await readRecoveryWitness({ ...request(ahead.fetch), tipHeight: 10,
     node: { url: "https://witness.example", operator: "witness", protocol: "witness-v1" } });
-  check(aheadVerdict.complete === false
-    && aheadVerdict.failed.some((failure) => failure.why === "witness-ahead"),
-    "a witness that served a block above the primary tip makes the answer incomplete");
+  check(aheadVerdict.complete === true && aheadVerdict.failed.length === 0,
+    "a witness one block above the primary tip is propagation and completes");
+
+  const far = sliceDaemon({ height: 14 });
+  const farVerdict = await readRecoveryWitness({ ...request(far.fetch), tipHeight: 10,
+    node: { url: "https://witness.example", operator: "witness", protocol: "witness-v1" } });
+  check(farVerdict.complete === false && farVerdict.failed.some((failure) => failure.why === "witness-ahead"),
+    "a witness three blocks above the primary tip stays incomplete");
 }
 
 {
@@ -262,6 +288,25 @@ check(behind.complete === false && behind.failed.some((failure) => failure.why =
   check(slice.calls.filter((call) => call.path === "/get_transactions").length === 1,
     "the whole slice's transactions are fetched in one batch");
 
+  // #554: a slice witness that moves one block during the read is propagation, not a failed witness.
+  const movingFirst = sliceDaemon({ height: 11 });
+  const movingNext = sliceDaemon({ height: 12 });
+  let sliceInfoCalls = 0;
+  const movingSlice = async (url, init) => {
+    const body = JSON.parse(String(init.body || "{}"));
+    if (body.method === "get_info") {
+      sliceInfoCalls += 1;
+      return (sliceInfoCalls === 1 ? movingFirst : movingNext).fetch(url, init);
+    }
+    return movingNext.fetch(url, init);
+  };
+  const movedSliceVerdict = await readRecoveryWitness({ ...request(movingSlice), node: {
+    url: "https://witness.example", operator: "witness", protocol: "witness-v1",
+  } });
+  check(movedSliceVerdict.complete === true && movedSliceVerdict.transfers.length === 1
+    && movedSliceVerdict.failed.length === 0,
+    "a slice witness that moves one block during the read still completes within tolerance");
+
   const oldShape = sliceDaemon({ headers: false });
   const refused = await readRecoveryWitness({ ...request(oldShape.fetch), node: {
     url: "https://witness.example", operator: "witness", protocol: "witness-v1",
@@ -278,9 +323,9 @@ check(behind.complete === false && behind.failed.some((failure) => failure.why =
   const pairB = generateKeyPairSync("ed25519");
   const pairC = generateKeyPairSync("ed25519");
   const witnessHosts = ["w.example", "x.example", "y.example"];
-  const recovery = async (witnesses, { height = 11 } = {}) => {
+  const recovery = async (witnesses, { height = 11, witnessHeight = height } = {}) => {
     const primary = daemon({ height });
-    const witnessDaemons = witnesses.map((witness) => sliceDaemon({ ...witness, height }));
+    const witnessDaemons = witnesses.map((witness) => sliceDaemon({ ...witness, height: witnessHeight }));
     const fetch = async (url, init) => {
       const host = new URL(url).hostname;
       if (host === "a.example") return primary.fetch(url, init);
@@ -307,6 +352,11 @@ check(behind.complete === false && behind.failed.some((failure) => failure.why =
     && agreeing.checkpoints && agreeing.checkpoints.operators.length === 2
     && agreeing.checkpoints.rootsAgree === true && agreeing.checkpoints.commonRoots > 0,
     "two pinned production witnesses with the same root form a signed ready quorum");
+
+  const aheadWitnesses = await recovery([{ pair: pairA }, { pair: pairB }], { witnessHeight: 12 });
+  check(aheadWitnesses.state === "ready" && aheadWitnesses.complete === true
+    && aheadWitnesses.failed.length === 0 && aheadWitnesses.transfers.length === 1,
+    "two production slice witnesses one block ahead are propagation, not a failed read");
 
   const disagreeing = await recovery([{ pair: pairA }, { pair: pairB, tamperHeight: 7 }]);
   check(disagreeing.state === "one-node" && disagreeing.complete === false

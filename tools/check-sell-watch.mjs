@@ -152,6 +152,15 @@ console.log("=== 4aa) EXACT PROOF OPENS THE UNMARKED CLAIM ===");
     check(result.state === "claim-not-proven" && result.claimOpen === false,
       "a short proof does not open the unmarked claim");
   } catch (error) { check(false, "short proof path failed: " + JSON.stringify(error && (error.code || error.message))); }
+  // A FURTHER VISIBLE PAYMENT IS NOT SETTLED MONEY. The confirmed subtotal can be exact while another transfer
+  // is still visible; the public sale wait must not offer the claim on that subtotal alone.
+  try {
+    const result = await swapsWith(reader, { now: () => (readyBy + 1) * 1000 })
+      .sellWatch({ escrow, pollMs: 1, timeoutMs: 2_000,
+        arrival: { ...exact, seenAtomic: "1500" } });
+    check(result.state === "claim-not-proven" && result.claimOpen === false,
+      "a visible extra payment opened the unmarked claim");
+  } catch (error) { check(false, "visible extra path failed: " + JSON.stringify(error && (error.code || error.message))); }
   // A DEVICE CLOCK AHEAD OF THE CHAIN DOES NOT OPEN THE CLAIM. The decision uses the chain block's timestamp.
   try {
     await swapsWith(reader, { now: () => (readyBy + 100) * 1000,

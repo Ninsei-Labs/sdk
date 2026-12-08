@@ -1,7 +1,9 @@
 name: CI
 
-# The checks run on every pull request and on every push to main. The registry battery runs once under coverage;
-# the steps here are setup, the guard-breaking runs and the checks that need an anvil or a live network.
+# The checks run on every pull request and on every push to main. A cheap preflight fails fast on a stale browser
+# bundle, a manifest mismatch or a secret-shaped literal. The expensive work then runs in three parallel matrix
+# blocks: the full coverage battery, the core guard checks, and the claim and funding checks. The matrix
+# uses fail-fast, so one red block cancels its siblings instead of leaving the workflow running for another hour.
 on:
   pull_request:
     # `ready_for_review` is not part of the default pull_request types: without it, marking a draft ready would not
@@ -19,11 +21,102 @@ permissions:
   contents: read
 
 jobs:
-  checks:
-    name: SDK checks
+  # THE FAST, DETERMINISTIC CHECKS RUN BEFORE ANY EXPENSIVE JOB. A stale bundle or a manifest mismatch is the
+  # cheapest failure to find and the most expensive one to discover after the coverage and guard-check blocks.
+  preflight:
+    name: SDK preflight
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      # THE HOUSE RULES ARE A PREFLIGHT, NOT A SEPARATE RACE. The shared house-rules workflow still reports its
+      # own check, but the same commit and pull-request text rules run here first so a bad title or commit subject
+      # stops the coverage and guard-check matrix before it starts.
+      - name: Check commit and pull-request form
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.event.after }}
+        run: |
+          form='^((feat|fix|docs|test|refactor|perf|build|ci|style|chore|revert)(\([^()]+\))?!?: \S|Merge |Revert ")'
+          attrib='^co-authored-by:|generated with \['
+          if [ "$BASE" = 0000000000000000000000000000000000000000 ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            # A new branch or a forced push: there is no earlier tip to compare with, so the last commit alone.
+            msgs() { git log -1 --format="$1" "$HEAD"; }
+          else
+            msgs() { git log --format="$1" "$BASE..$HEAD"; }
+          fi
+          fail=0
+          say() { echo "::error::$1"; fail=1; }
+          if [ -n "$TITLE" ] && ! printf '%s\n' "$TITLE" | grep -P "$form" >/dev/null; then say "the pull request's title is not type(scope): summary"; fi
+          if msgs %s | grep -vP "$form"; then say "a commit subject is not type(scope): summary"; fi
+          if { msgs %B; printf '%s\n' "$BODY"; } | grep -niE "$attrib"; then say "a tool attribution line"; fi
+          exit $fail
+
+      - name: Set up pnpm (from packageManager)
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24.23.0'
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # A SECRET-SHAPED TEST LITERAL MUST NOT COST THE LONG BATTERY. The other preflight checks are equally cheap.
+      - name: Check secrets, version and deployment pins
+        run: node tools/check.mjs --only=version,secrets,vendor-bundles,factory-policy,deployment-pins
+
+      # THE BROWSER ARTIFACT IS BUILT, NOT HAND-EDITED. A stale bundle is a second version of the core that the
+      # page would load; rebuilding it here and refusing a diff keeps the committed file and the source together.
+      - name: Build the browser bundle and check it is current
+        run: |
+          pnpm run build:sdk
+          if ! git diff --quiet -- assets/vendors/sdk/sdk-browser.js; then
+            echo "::error::assets/vendors/sdk/sdk-browser.js is stale; rebuild it with pnpm run build:sdk:docker"
+            git diff --stat -- assets/vendors/sdk/sdk-browser.js
+            exit 1
+          fi
+
+      - name: Keep the rebuilt bundle when it is stale
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sdk-browser-rebuilt
+          path: assets/vendors/sdk/sdk-browser.js
+          if-no-files-found: ignore
+          retention-days: 3
+
+      - name: Check that every script CI names exists
+        run: pnpm run check:ci-scripts
+
+  # THREE INDEPENDENT BLOCKS, ONE JOB ID. `fail-fast` cancels the other matrix legs when one fails. Coverage is
+  # deliberately one block: its baseline is computed over the complete registry, so splitting the registry would
+  # change the meaning of the gate.
+  checks:
+    name: ${{ matrix.label }}
+    needs: preflight
+    strategy:
+      fail-fast: true
+      max-parallel: 3
+      matrix:
+        include:
+          - block: coverage
+            label: SDK coverage
+          - block: core
+            label: SDK core
+          - block: claim
+            label: SDK claim
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -39,12 +132,182 @@ jobs:
           node-version: '24.23.0'
           cache: pnpm
 
-      # ANVIL AND CAST COME FROM THE SAME PINNED FOUNDRY THE CONTRACT REPOSITORY USES. The fork check below needs
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # THE AGGREGATE BATTERY RUNS ONCE, IN THE COVERAGE BLOCK. It covers every registered check under V8
+      # instrumentation; the named checks here are the ones the registry does not own.
+      - name: Run every registered SDK check and enforce coverage
+        if: matrix.block == 'coverage'
+        run: pnpm run coverage
+
+      - name: Check factory selectors
+        if: matrix.block == 'coverage'
+        run: pnpm run check:factory-selectors
+
+      - name: Break the pack guard (both containers read, unknown shapes refused)
+        if: matrix.block == 'core'
+        run: pnpm run check:pack-mutations
+
+      - name: Break the vendor-bundle guard (RED, then named)
+        if: matrix.block == 'core'
+        run: pnpm run check:vendor-bundles-mutations
+
+      - name: Break the action-window and sell guards (RED, then restored)
+        if: matrix.block == 'core'
+        run: pnpm run check:guard-mutations
+
+      - name: Break the entry-types guard (RED, then restored)
+        if: matrix.block == 'core'
+        run: pnpm run check:types-mutations
+
+      - name: Break the refusals guard (RED, then restored)
+        if: matrix.block == 'core'
+        run: pnpm run check:refusals-mutations
+
+      # THE NATIVE AMOUNT AND THE SIGNED XMR ATOMIC. The native check runs in the coverage battery; this step
+      # proves its rounding guards are load-bearing.
+      - name: Break the native amount guard (RED, then restored)
+        if: matrix.block == 'core'
+        run: pnpm run check:native-amount-mutations
+
+      - name: Break the decline guard (RED, then restored)
+        if: matrix.block == 'core'
+        run: pnpm run check:decline-mutations
+
+      - name: Break the terminal-states guard (RED, then restored)
+        if: matrix.block == 'core'
+        run: pnpm run check:terminal-mutations
+
+      - name: Break the action-decision guard (RED, then restored)
+        if: matrix.block == 'core'
+        run: pnpm run check:action-decision-mutations
+
+      # THE CLAIM AND FUNDING CHECKS: the second money path. Keeping them beside the core checks would make one job wait
+      # for the 27-minute action-window suite before it starts.
+      - name: Break the 0.61.0 claim guards (RED, then restored)
+        if: matrix.block == 'claim'
+        run: pnpm run check:claim-mutations
+
+      # The explicit retry of an ambiguous send is a money-adjacent decision: prove the release gate is load-bearing.
+      - name: Break the funding reconcile guard (RED, then restored)
+        if: matrix.block == 'claim'
+        run: pnpm run check:funding-reconcile-mutations
+
+      # The release workflow's tag rule is a decision, so it is exercised on every change, not only at release time.
+      - name: Check the release tag rule (version -> npm dist-tag)
+        if: matrix.block == 'coverage'
+        run: node tools/npm-tag.test.mjs
+
+      # The withdrawal core's refusal behaviour is a package agreement as well: an empty remainder is a NAMED
+      # refusal (insufficient-funds), and a low-level wallet error never escapes without a code. A unit run - no
+      # browser, no contour: the wallet is a stand-in and the recovery file is built by the engine itself.
+      - name: Check the withdrawal refusal (empty remainder -> insufficient-funds)
+        if: matrix.block == 'coverage'
+        run: pnpm run check:sweep
+
+      # READING AN ARRIVAL WITHOUT A WALLET: the address and its keys, the little-endian scalar, whether a view key
+      # matches, and the unlock_time rule. A second copy of the last one is the expensive kind - locked money reads
+      # as an arrival.
+      - name: Check the arrival read (address, key, unlock_time)
+        if: matrix.block == 'coverage'
+        run: pnpm run check:arrival-read
+
+      # WHERE A MONERO NODE MAY LIVE. https anywhere, http on loopback, http to a remote host only on stagenet and
+      # testnet - one policy for the node and for the page that lets an operator type an address.
+      - name: Check the daemon address policy (https, loopback, network)
+        if: matrix.block == 'coverage'
+        run: pnpm run check:daemon-address
+
+      # WHAT A TRANSACTION WILL COST, BEFORE IT IS BUILT. The daemon's price per KB, by priority, and the one
+      # arithmetic that turns it into a fee - rounded UP, because one unit short is still short.
+      - name: Check the fee estimate (the price per KB and the fee for a size)
+        if: matrix.block == 'coverage'
+        run: pnpm run check:fee-estimate
+
+      # SECONDS AT THE CHAIN, MILLISECONDS EVERYWHERE ELSE. One line once carried both, and a millisecond margin
+      # subtracted from a seconds deadline looked like 1970 - the deadline was "past" before the check ever ran.
+      - name: Check the deadline scale (seconds, milliseconds, one conversion)
+        if: matrix.block == 'coverage'
+        run: pnpm run check:deadline-scale
+
+      # The restore pass is a package rule. It scans ten blocks below the named height, rescans, and runs one second
+      # pass when coins exist but none is spendable. A wrong height or a missing pass looks like an empty wallet.
+      - name: Check the restore pass (height, rescan, the one locked second pass)
+        if: matrix.block == 'coverage'
+        run: pnpm run check:restore
+
+      - name: Check the CI boundary (no private repository checkout)
+        if: matrix.block == 'coverage'
+        run: pnpm run check:ci-boundary
+
+      - name: Check the packed consumer (pack, install, import every subpath)
+        if: matrix.block == 'coverage'
+        run: pnpm run check:packed-consumer
+
+      # The wallet is built without knowing the library. The caller passes the namespace, and an unknown nettype is
+      # null rather than a guess.
+      - name: Check the wallet factory (the network word becomes the library's enum)
+        if: matrix.block == 'coverage'
+        run: pnpm run check:wallet-factory
+
+      # XMR AMOUNTS ARE TWELVE DECIMALS AND BIGINT. A JavaScript number is exact only to about 9007 XMR in
+      # piconero, and rounding an amount is a wrong payment that looks successful. Formatting keeps dust, parsing
+      # refuses more than twelve decimals, and both are cut in a copy to prove the guard reddens.
+      - name: Check XMR amounts (twelve decimals, no silent rounding)
+        if: matrix.block == 'coverage'
+        run: pnpm run check:xmr-amount
+
+      # WHAT THE TRANSFER COSTS. A withdrawal moves the whole free remainder, so the fee comes out of it and the
+      # recipient receives the rest. A wallet that cannot report a fee says null - a zero would be a claim the
+      # package cannot support, and the interface would show a free transfer.
+      - name: Check the signing preview (fee and what the recipient receives)
+        if: matrix.block == 'coverage'
+        run: pnpm run check:sign-preview
+
+      # WHERE THE XMR GOES. The file names the recipient; sending elsewhere is a different payment, so the comparison
+      # with the promise and with the file's network is the package's, not the interface's.
+      - name: Check the destination (the promise, the network, the shape)
+        if: matrix.block == 'coverage'
+        run: pnpm run check:destination
+
+      # WHAT A REFUSAL MEANS: may the interface offer a retry, and whose problem is it. The table sits beside the
+      # vocabulary, and this guard keeps the two in step - a code with no meaning is a wrong piece of advice.
+      - name: Check the refusal table (every code has a meaning)
+        if: matrix.block == 'coverage'
+        run: pnpm run check:codes-meta
+
+      # IS THE NODE USABLE. One get_info request, and an answer that names why not - "unreachable" and "this node
+      # names an unknown network" are different problems, and a preflight must agree with the wallet builder.
+      - name: Check the node preflight (height, network, every failure named)
+        if: matrix.block == 'coverage'
+        run: pnpm run check:node-probe
+
+  # THE CHECKS THAT NEED A NODE, A FORK OR ANOTHER REPOSITORY. They are quick, but they are kept separate from the
+  # matrix so an external RPC or anvil failure does not cancel the coverage and guard-check evidence.
+  integration:
+    name: SDK integration
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up pnpm (from packageManager)
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24.23.0'
+          cache: pnpm
+
+      # ANVIL AND CAST COME FROM THE SAME PINNED FOUNDRY THE CONTRACT REPOSITORY USES. The fork checks below need
       # both; pinning here keeps the local run and CI on one node implementation.
       # FOUNDRYUP IS NOT USED. The toolchain action runs foundryup, whose installer resolves the `latest` release
-      # from GitHub; a 504 on that one URL stopped every SDK job. The release download URL had the same 504, while
-      # the API asset endpoint still served the file. This downloads the pinned asset by id and checks its published
-      # SHA-256 before anything from it runs.
+      # from GitHub; a 504 on that one URL stopped every SDK job. This downloads the pinned asset by id and checks
+      # its published SHA-256 before anything from it runs.
       - name: Install the pinned Foundry release
         env:
           FOUNDRY_VERSION: v1.10.0
@@ -75,124 +338,8 @@ jobs:
           "$RUNNER_TEMP/foundry/anvil" --version
           "$RUNNER_TEMP/foundry/cast" --version
 
-      # --frozen-lockfile: the lock file is the input, not something CI may rewrite.
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-
-      # A SECRET-SHAPED TEST LITERAL MUST NOT COST THE LONG BATTERY. This runs before the bundle build and the
-      # named checks so a hardcoded mnemonic fails the job in seconds, not after an hour.
-      - name: Check for secret-shaped literals
-        run: node tools/check.mjs --only=secrets
-
-      # THE BROWSER ARTIFACT IS BUILT, NOT HAND-EDITED. A stale bundle is a second version of the core that the
-      # page would load; rebuilding it here and refusing a diff keeps the committed file and the source together.
-      - name: Build the browser bundle and check it is current
-        run: |
-          pnpm run build:sdk
-          if ! git diff --quiet -- assets/vendors/sdk/sdk-browser.js; then
-            echo "::error::assets/vendors/sdk/sdk-browser.js is stale; rebuild it with pnpm run build:sdk:docker"
-            git diff --stat -- assets/vendors/sdk/sdk-browser.js
-            exit 1
-          fi
-
-      - name: Keep the rebuilt bundle when it is stale
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: sdk-browser-rebuilt
-          path: assets/vendors/sdk/sdk-browser.js
-          if-no-files-found: ignore
-          retention-days: 3
-
-      - name: Check factory selectors
-        run: pnpm run check:factory-selectors
-
-      - name: Break the pack guard (both containers read, unknown shapes refused)
-        run: pnpm run check:pack-teeth
-
-      - name: Break the vendor-bundle guard (RED, then named)
-        run: pnpm run check:vendor-bundles-teeth
-
-      - name: Break the action-window and sell guards (RED, then restored)
-        run: pnpm run check:guard-teeth
-
-      - name: Break the 0.61.0 claim guards (RED, then restored)
-        run: pnpm run check:claim-teeth
-
-      - name: Break the entry-types guard (RED, then restored)
-        run: pnpm run check:types-teeth
-
-      - name: Break the refusals guard (RED, then restored)
-        run: pnpm run check:refusals-teeth
-
-      # THE NATIVE AMOUNT AND THE SIGNED XMR ATOMIC. The native check runs in the coverage battery; this step
-      # proves its rounding guards are load-bearing.
-      - name: Break the native amount guard (RED, then restored)
-        run: pnpm run check:native-amount-teeth
-
-      - name: Break the decline guard (RED, then restored)
-        run: pnpm run check:decline-teeth
-
-      - name: Break the terminal-states guard (RED, then restored)
-        run: pnpm run check:terminal-teeth
-
-      - name: Break the action-decision guard (RED, then restored)
-        run: pnpm run check:action-decision-teeth
-
-      # The explicit retry of an ambiguous send is a money-adjacent decision: prove the release gate is load-bearing.
-      - name: Break the funding reconcile guard (RED, then restored)
-        run: pnpm run check:funding-reconcile-teeth
-
-      # The release workflow's tag rule is a decision, so it is exercised on every change, not only at release time.
-      - name: Check the release tag rule (version -> npm dist-tag)
-        run: node tools/npm-tag.test.mjs
-
-      # The withdrawal core's refusal behaviour is a package agreement as well: an empty remainder is a NAMED
-      # refusal (insufficient-funds), and a low-level wallet error never escapes without a code. A unit run - no
-      # browser, no contour: the wallet is a stand-in and the recovery file is built by the engine itself.
-      - name: Check the withdrawal refusal (empty remainder -> insufficient-funds)
-        run: pnpm run check:sweep
-
-      # A revealed half is one 32-byte word. Read the full word, never an address tail. The guard is in the
-      # coverage battery (`sweep-half`); no named step here, or it would run twice.
-
-      # READING AN ARRIVAL WITHOUT A WALLET: the address and its keys, the little-endian scalar, whether a view key
-      # matches, and the unlock_time rule. A second copy of the last one is the expensive kind - locked money reads
-      # as an arrival.
-      - name: Check the arrival read (address, key, unlock_time)
-        run: pnpm run check:arrival-read
-
-      # WHERE A MONERO NODE MAY LIVE. https anywhere, http on loopback, http to a remote host only on stagenet and
-      # testnet - one policy for the node and for the page that lets an operator type an address.
-      - name: Check the daemon address policy (https, loopback, network)
-        run: pnpm run check:daemon-address
-
-      # EVERY SCRIPT THE CI NAMES MUST EXIST. package.json and the workflows are edited in parallel, and a dropped
-      # script failed only in CI, as ERR_PNPM_NO_SCRIPT, after a push.
-      - name: Check that every script CI names exists
-        run: pnpm run check:ci-scripts
-
-      # WHAT A TRANSACTION WILL COST, BEFORE IT IS BUILT. The daemon's price per KB, by priority, and the one
-      # arithmetic that turns it into a fee - rounded UP, because one unit short is still short.
-      - name: Check the fee estimate (the price per KB and the fee for a size)
-        run: pnpm run check:fee-estimate
-
-      # SECONDS AT THE CHAIN, MILLISECONDS EVERYWHERE ELSE. One line once carried both, and a millisecond margin
-      # subtracted from a seconds deadline looked like 1970 - the deadline was "past" before the check ever ran.
-      - name: Check the deadline scale (seconds, milliseconds, one conversion)
-        run: pnpm run check:deadline-scale
-
-
-      # The restore pass is a package rule. It scans ten blocks below the named height, rescans, and runs one second
-      # pass when coins exist but none is spendable. A wrong height or a missing pass looks like an empty wallet.
-      - name: Check the restore pass (height, rescan, the one locked second pass)
-        run: pnpm run check:restore
-
-      - name: Check the CI boundary (no private repository checkout)
-        run: pnpm run check:ci-boundary
-
-      - name: Check the packed consumer (pack, install, import every subpath)
-        run: pnpm run check:packed-consumer
 
       - name: Check the live testnet contract (read-only)
         env:
@@ -213,11 +360,6 @@ jobs:
           ANVIL_RPC: http://127.0.0.1:8545
         run: pnpm run check:anvil-fork
 
-      # THE DEX INTENT PROVIDERS ARE AGREEMENTS WITH OTHER PROTOCOLS. CoW, Kyber, UniswapX and Uniswap Relay each
-      # pin a real order vector, the EIP-712 digest that recovers its signer and the calldata encoding. They are
-      # registered checks (`cow`, `kyber`, `uniswapx`, `uniswap-relay` and their refusals), so the coverage step
-      # below runs them; a separate named step would run the same checks twice.
-
       # THE DEX CALLDATA AGAINST THE REAL ROUTER. A second fork of Ethereum mainnet carries the real USDC/WETH
       # pools and UniversalRouter. The test impersonates a USDC holder, moves the input to the router (the relay
       # shape pays from the router's own balance), executes the SDK's calldata and checks that native ETH reached
@@ -232,43 +374,6 @@ jobs:
         env:
           ANVIL_RPC: http://127.0.0.1:8546
         run: pnpm run check:anvil-uniswap
-
-      # The wallet is built without knowing the library. The caller passes the namespace, and an unknown nettype is
-      # null rather than a guess.
-      - name: Check the wallet factory (the network word becomes the library's enum)
-        run: pnpm run check:wallet-factory
-
-      # XMR AMOUNTS ARE TWELVE DECIMALS AND BIGINT. A JavaScript number is exact only to about 9007 XMR in
-      # piconero, and rounding an amount is a wrong payment that looks successful. Formatting keeps dust, parsing
-      # refuses more than twelve decimals, and both are cut in a copy to prove the guard reddens.
-      - name: Check XMR amounts (twelve decimals, no silent rounding)
-        run: pnpm run check:xmr-amount
-
-      # WHAT THE TRANSFER COSTS. A withdrawal moves the whole free remainder, so the fee comes out of it and the
-      # recipient receives the rest. A wallet that cannot report a fee says null - a zero would be a claim the
-      # package cannot support, and the interface would show a free transfer.
-      - name: Check the signing preview (fee and what the recipient receives)
-        run: pnpm run check:sign-preview
-
-      # WHERE THE XMR GOES. The file names the recipient; sending elsewhere is a different payment, so the comparison
-      # with the promise and with the file's network is the package's, not the interface's.
-      - name: Check the destination (the promise, the network, the shape)
-        run: pnpm run check:destination
-
-      # WHAT A REFUSAL MEANS: may the interface offer a retry, and whose problem is it. The table sits beside the
-      # vocabulary, and this guard keeps the two in step - a code with no meaning is a wrong piece of advice.
-      - name: Check the refusal table (every code has a meaning)
-        run: pnpm run check:codes-meta
-
-      # IS THE NODE USABLE. One get_info request, and an answer that names why not - "unreachable" and "this node
-      # names an unknown network" are different problems, and a preflight must agree with the wallet builder.
-      - name: Check the node preflight (height, network, every failure named)
-        run: pnpm run check:node-probe
-
-      # The registry is the list. This step runs every registered check under NODE_V8_COVERAGE, so the battery and
-      # the coverage floor are one pass. Do not add a named step that invokes a registered check: it would run twice.
-      - name: Run every registered SDK check and enforce coverage
-        run: pnpm run coverage
 
       # THE SAME INTEROP FROM THE SDK SIDE. witness-node#13 already drives this SDK from its workflow; this step
       # closes the reverse direction. The witness commit is pinned so a passing run names both sides exactly.
@@ -289,10 +394,11 @@ jobs:
   # log without turning the rest of CI red. The core checks do not depend on it.
   anvil-fee:
     name: Nonzero-fee fork (external RPC, non-blocking)
+    needs: preflight
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     continue-on-error: true
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -360,7 +466,7 @@ jobs:
 
   dleq-oracle:
     name: Go/Rust DLEQ oracle
-    needs: checks
+    needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -395,6 +501,30 @@ jobs:
           DLEQ_REQUIRE_RUST=1 \
           pnpm run check:dleq-oracle
 
+  recovery-scan:
+    name: Recovery scan benchmark
+    needs: preflight
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Set up pnpm (from packageManager)
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24.23.0'
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      # THE CPU WORK, NOT THE PHONE'S NETWORK WAIT. The fixture is recorded and the daemon is a local fake, so the
+      # report is comparable between the old and new SDK on the same host. The issue's 1.25x rule is checked by
+      # running this same command on both revisions; this job keeps the harness alive in CI.
+      - name: Replay the recorded recovery scan
+        run: pnpm run bench:recovery-scan -- --iterations=3
+
   # ONE REQUIRED CHECK FOR BRANCH PROTECTION. A repository can require this job instead of every leaf job; it
   # runs even when a dependency fails (`always()`), so a skipped or cancelled dependency cannot look like a pass.
   required:
@@ -402,11 +532,14 @@ jobs:
     # A draft run must not turn skipped dependencies into a red required check. On `ready_for_review` the draft
     # flag is false, and this job asserts the real results.
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
-    needs: [checks, dleq-oracle]
+    needs: [preflight, checks, integration, recovery-scan, dleq-oracle]
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - name: Require every CI job to succeed
         run: |
+          test "${{ needs.preflight.result }}" = "success"
           test "${{ needs.checks.result }}" = "success"
+          test "${{ needs.integration.result }}" = "success"
+          test "${{ needs.recovery-scan.result }}" = "success"
           test "${{ needs.dleq-oracle.result }}" = "success"

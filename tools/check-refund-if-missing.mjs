@@ -9,7 +9,7 @@
 // failure to check still throws before a signature.
 import { SdkError } from "../src/errors.mjs";
 import { createSwaps, recordInputOf } from "../src/swaps.mjs";
-import { verifyArrivalLegacy as verifyArrival } from "../src/xmr-arrival.mjs";
+import { verifyArrival as verifyArrivalPublic, verifyArrivalLegacy as verifyArrival } from "../src/xmr-arrival.mjs";
 import { encodeRead, encodeStatus, encodeT1 } from "../engine/evm/escrow.js";
 import { ed25519, keccak256 } from "../src/primitives.mjs";
 import { addressFromKeys } from "../engine/monero/address.js";
@@ -281,6 +281,54 @@ export const refundIfMissingCheck = async () => {
     });
     check(got.result && got.result.refunded === true && got.refunds === 1 && reads > 0,
       "a wallet-only reader did not reach the refund through its own provider");
+  }
+
+  // THE SAME CASES THROUGH THE PUBLIC REFUND HELPER. The pool answer and a height that moves after the pool
+  // are not an absence; no wallet may be called. The verify seam is the public one-read function, not a canned
+  // verdict.
+  {
+    const H = (height) => (height < 0 ? "00" : height.toString(16).padStart(2, "0")).repeat(32);
+    const daemon = ({ busy = false, moved = false } = {}) => {
+      let top = 6;
+      return async (url, init) => {
+        const body = JSON.parse(init.body);
+        const path = new URL(url).pathname;
+        if (body.method === "get_info") {
+          return { ok: true, json: async () => ({ result: { height: top, synchronized: true, nettype: "stagenet" } }) };
+        }
+        if (body.method === "get_block") {
+          const height = Number(body.params.height);
+          return { ok: true, json: async () => ({ result: { block_header: { height, hash: H(height), prev_hash: H(height - 1), num_txes: 0 }, tx_hashes: [] } }) };
+        }
+        if (path.endsWith("/get_transaction_pool_hashes")) {
+          // A BLOCK LANDS BETWEEN THE WALK AND THIS POOL ANSWER. The height changes only after the pool is
+          // asked, so the initial tops stay equal and the case can only be closed by the post-pool re-read.
+          if (moved) top = 7;
+          return { ok: true, json: async () => (busy ? { status: "BUSY" } : { tx_hashes: [] }) };
+        }
+        if (path.endsWith("/get_transactions")) return { ok: true, json: async () => ({ txs: [], txs_as_json: [] }) };
+        return { ok: false, status: 404 };
+      };
+    };
+    for (const [name, options] of [["a busy pool", { busy: true }],
+      ["a height moved after the pool", { moved: true }]]) {
+      const fetch = daemon(options);
+      let refunds = 0;
+      const result = await createSwaps().refundIfXmrMissing({
+        ...base, fromHeight: 1, expectedAtomic: "1", nodes: [
+          { url: "http://one.example", operator: "one" },
+          { url: "http://two.example", operator: "two" },
+        ], fetch,
+      }, {
+        verify: (request) => verifyArrivalPublic({ ...request, fetch }),
+        refund: async () => { refunds += 1; return { hash: "0x" + "bb".repeat(32) }; },
+        now: () => now,
+      });
+      check(result.refunded === false && result.state === "arrival-pending" && refunds === 0,
+        `${name} did not stay a pending arrival`);
+      check(result.verdict && result.verdict.absent === false,
+        `${name} did not stay not absent: ${JSON.stringify(result.verdict && { absent: result.verdict.absent, failed: result.verdict.failed })}`);
+    }
   }
 
   return {

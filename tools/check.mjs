@@ -31,6 +31,7 @@ import keccakPkg from "keccak256";
 import { secp256k1 } from "../src/primitives.mjs";
 // THE RECOVERY KEY CHECK: one key, its backup file and the salt-based on-chain search.
 import { recoveryKeyCheck } from "./check-recovery-key.mjs";
+import { recoveryHeightCheck } from "./check-recovery-height.mjs";
 import { moneroKeysCheck } from "./check-monero-keys.mjs";
 import { actionStateCheck } from "./check-action-state.mjs";
 import { vendorBundlesCheck } from "./check-vendor-bundles.mjs";
@@ -2743,7 +2744,7 @@ const backupConfirmationCheck = () => runScriptCheck("check-backup-confirmation.
 const keyViewCheck = () => runScriptCheck("check-key-view.mjs", "key view", 600_000);
 const orderReadCheck = () => runScriptCheck("check-order-read.mjs", "order read");
 const keyImageCheck = () => runScriptCheck("check-key-image.mjs", "key image");
-const keyImageTeethCheck = () => runScriptCheck("check-key-image-teeth.mjs", "key image teeth");
+const keyImageMutationsCheck = () => runScriptCheck("check-key-image-teeth.mjs", "key image mutations");
 const recoveryReadCheck = () => runScriptCheck("check-recovery-read.mjs", "recovery read");
 const recoverySubkeyCheck = () => runScriptCheck("check-recovery-subkey.mjs", "recovery subkeys");
 const deliveryReceiptCheck = () => runScriptCheck("check-delivery-receipt.mjs", "delivery receipt");
@@ -2832,7 +2833,7 @@ const CHECKS = {
   "adapter-contract": () => nodeTestCheck("check-adapter-contract.mjs", { tests: 3, pass: 3, fail: 0, skipped: 0 }),
   "spent-status": () => nodeTestCheck("check-spent-status.mjs", { tests: 9, pass: 9, fail: 0, skipped: 0 }),
   "sweep-relay": () => nodeTestCheck("check-sweep-relay.mjs", { tests: 3, pass: 3, fail: 0, skipped: 0 }),
-  "sweep-sign-guards": () => nodeTestCheck("check-sweep-sign-guards.mjs", { tests: 13, pass: 13, fail: 0, skipped: 0 }),
+  "sweep-sign-guards": () => nodeTestCheck("check-sweep-sign-guards.mjs", { tests: 15, pass: 15, fail: 0, skipped: 0 }),
   "sweep-inputs": () => nodeTestCheck("check-sweep-inputs.mjs", { tests: 5, pass: 5, fail: 0, skipped: 0 }),
   "sweep-reconcile": sweepReconcileCheck,
   syntax: syntaxCheck,
@@ -2859,10 +2860,11 @@ const CHECKS = {
   terminal: terminalCheck,
   provider: providerCheck,
   "recovery-key": recoveryKeyCheck,
+  "recovery-height": recoveryHeightCheck,
   "recovery-subkey": recoverySubkeyCheck,
   "delivery-receipt": deliveryReceiptCheck,
   "settlement-logs": () => runScriptCheck("check-settlement-logs.mjs", "settlement logs"),
-  "settlement-logs-teeth": () => runScriptCheck("check-settlement-logs-teeth.mjs", "settlement logs teeth"),
+  "settlement-logs-mutations": () => runScriptCheck("check-settlement-logs-teeth.mjs", "settlement logs mutations"),
   "monero-keys": moneroKeysCheck,
   "action-state": actionStateCheck,
   "vendor-bundles": vendorBundlesCheck,
@@ -2873,7 +2875,7 @@ const CHECKS = {
   "key-view": keyViewCheck,
   "order-read": orderReadCheck,
   "key-image": keyImageCheck,
-  "key-image-teeth": keyImageTeethCheck,
+  "key-image-mutations": keyImageMutationsCheck,
   "pending-teeth": pendingTeethCheck,
   "status-teeth": statusTeethCheck,
   "relay-view": relayViewCheck,

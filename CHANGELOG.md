@@ -1,14 +1,28 @@
 ## Unreleased
 
 - The instance `evmCall` option now documents its `block` argument, and `evmBlock` documents that it accepts a tag or a concrete height and returns the block's number, hash and timestamp. The order and action reads pin a height so their fields belong to one chain cut.
+- The exported `moneroWallet` reuses the library wallet opened before `sweep.restore`; `sweep.sign` refuses with `sweep-scan-incomplete` / `wallet-reopened` when an adapter replaces the scanned wallet. A factory that returns a new wallet on every call no longer hides an unscanned signer.
+- The pre-withdrawal check treats an untrusted spent-status answer as `unknown`, never `withdrawn`, and every failure branch keeps the declared verdict shape (`availableAtomic: null`, an empty `spends` array).
+- A pre-withdrawal check (`swaps.readWithdrawalCheck`) answers from the arrival record's exact outputs and the selected node's live transaction and key-image answers, without a block walk. An unusable record falls back to the full recovery read when the caller supplies its range.
+- A live spent-status answer wins over a block or a kept record: status 0 beside a block-derived spend makes the withdrawal unknown, status 2 is pending, and a kept trusted spend is dropped when the live answer says unspent.
+- A sale payment that both operators cover stays `arrived` when a top moves one or two blocks during the read; the confirmation count is refreshed at the later top. Each operator's row keeps its own confirmation count, and an empty read whose top moved stays `unknown`, never `absent`.
+- A plain witness is read over whole grid windows, so three ends inside one window produce the same requests; `findSwaps` keeps its header search on the first named node and does not move it to a third party when that node is down.
+- An unmarked sale claim now refuses when `seenAtomic` shows a further visible transfer that would take an exact payment over its signed amount or a `sale-105` payment over its acceptance band.
+- A buy `swaps.watch` without an amount rule uses `at-least`, so an overpayment is not a timeout; `swaps.verifyArrival` without an explicit target uses the configured confirmation count instead of one.
+- A recovery read treats a `BUSY`, `PAYMENT REQUIRED` or untrusted pool answer as incomplete, and reads the height again after the pool. A block mined while the pool is read makes the answer unknown, never absent.
+- A recovery read with key images and the trusted spent status can resume from the view-only checkpoint, so the spend pass does not walk the same window again; a read that derives spends from blocks still replays.
+- A recovery read that ends on a reorganisation now returns `why: "reorg"` from `readRecovery` and `readRecoveryWitness`, so a client can tell a moving chain from an unanswered node.
+- `verifyArrival` and `verifyRecovery` accept a witness whose top is at most two blocks above or below the primary's. A witness within that distance is read to the lower top, reports its own confirmation count, and counts toward the payment operators; a node three or more blocks away is still `witness-ahead`/`witness-behind`. An empty answer with unequal tops stays unknown, never absent.
 - A sale now signs the bid-only `ninsei-order-v4` context: the exact `xmrAmount` the seller entered replaces the ETH `amount` in the proof. The ETH amount remains the seller's floor, a signed quote must name the exact XMR and an ETH amount at or above that floor, and its fee is calculated from the actual ETH. Ask and buy remain on `ninsei-order-v3`; a v3 bid proof is refused.
 - **Release note:** a sale funded under the v3 bid context cannot be verified by this SDK after the cutover. The SDK, node and relay must ship the v4 context together, and in-flight v3 sales stay with the older SDK until settled.
+- A recovery scan compares each derived output key with the output text first and strict-decodes only an output that pays the watched address; the public spend key is decoded once per watched address, the watched address is bound once per walk, and the fallback derivation is not recomputed. A malformed output key on an unrelated output is therefore ignored rather than reported as a point refusal.
+- `tools/bench-recovery-scan.mjs` replays 151 recorded mainnet blocks through `readRecovery` with a fake daemon and reports CPU and wall time; the `recovery-scan` CI job keeps the measurement reproducible.
+- `findSwaps` finds the Monero start height with one bounded header range instead of a binary search over the whole chain, and `recoveryEndHeight` does the same for the window's end. A range answer is used only when it covers the target and its timestamps are monotonic; otherwise the exact single-header search remains the fallback. A start stays at or below the old answer and an end at or above it.
+- A found order's start height and block hash can be kept in the caller's `storage`; a later search reuses them after one header read, while a missing record, another network, a changed hash or a later block time falls back to the search.
 
 ## 0.65.2 — 2026-12-06
 
-- The supported version line is `0.65.x`; `package.json` and the baked-in `SDK_VERSION` move to `0.65.2`.
 - `findSwaps` reads the salt owner for every distinct `(factory, salt)` in the event answer before matching, instead of only for orders that already matched the key. A key with one match and a key with none now send the same `escrowBySalt` request list; matching still decides which orders are returned, and an ambiguous salt stays ambiguous.
-- `verifyArrival` and `verifyRecovery` accept a witness whose top is at most two blocks above or below the primary's, read it to the lower top, and count its own confirmation count. Three or more blocks away is still `witness-ahead` or `witness-behind`; an empty answer with unequal tops stays unknown, never absent.
 - The secret scan runs in the preflight, before the long registry, and the salt-owner test uses a generated key with no matches instead of a hardcoded mnemonic.
 
 ## 0.65.1 — 2026-12-05

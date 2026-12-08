@@ -4,7 +4,8 @@
 // A fake daemon is the only way to interrupt at every boundary and to move a block hash. The live-node smoke lives
 // in the nightly job; this check is deterministic.
 import { ed25519, keccak256 } from "../src/primitives.mjs";
-import { readRecovery, recoveryEndHeight, verifyArrivalFromRead } from "../src/xmr-arrival.mjs";
+import { readRecovery, readRecoveryWitness, recoveryEndHeight, verifyArrivalFromRead } from "../src/xmr-arrival.mjs";
+import { createSwaps } from "../src/swaps.mjs";
 import { addressFromKeys } from "../engine/monero/address.js";
 import {
   amountMaskCommitment, bytesToHex, derivedOutputKey, hashToScalar, hexToBytes, keyDerivation,
@@ -59,7 +60,7 @@ const TXS = {
 };
 const EMPTY_TX = { version: 2, unlock_time: 0, extra: [], vout: [], rct_signatures: { type: 6, ecdhInfo: [], outPk: [] } };
 
-function daemon({ failAt: initialFailAt = null, shortAt = null, hashShift: initialHashShift = 0, nullConfirmations = false, poolHashes = [], poolTxs = {}, poolFails = false, topHeight: initialTopHeight = 11, spentStatuses = null, batchHeight = null, batchHashes = [], shortBatchStart = null } = {}) {
+function daemon({ failAt: initialFailAt = null, shortAt = null, hashShift: initialHashShift = 0, nullConfirmations = false, poolHashes = [], poolTxs = {}, poolFails = false, poolStatus = null, poolUntrusted = false, topHeight: initialTopHeight = 11, spentStatuses = null, batchHeight = null, batchHashes = [], shortBatchStart = null } = {}) {
   const calls = [];
   let failAt = initialFailAt, hashShift = initialHashShift, topHeight = initialTopHeight, poolList = [...poolHashes];
   const fetch = async (url, init) => {
@@ -75,7 +76,11 @@ function daemon({ failAt: initialFailAt = null, shortAt = null, hashShift: initi
         height, hash: H(height + hashShift), prev_hash: H(height - 1 + hashShift), num_txes: hashes.length,
       }, tx_hashes: hashes } }) };
     }
-    if (path.endsWith("/get_transaction_pool_hashes")) return poolFails ? { ok: false, status: 503 } : { ok: true, json: async () => ({ tx_hashes: poolList }) };
+    if (path.endsWith("/get_transaction_pool_hashes")) return poolFails ? { ok: false, status: 503 } : { ok: true, json: async () => ({
+      ...(poolStatus === null ? {} : { status: poolStatus }),
+      ...(poolUntrusted ? { untrusted: true } : {}),
+      tx_hashes: poolList,
+    }) };
     if (path.endsWith("/is_key_image_spent")) {
       const images = body.key_images || [];
       return { ok: true, json: async () => ({ status: "OK", spent_status: images.map((image) =>
@@ -218,12 +223,27 @@ check(coldDaemon.calls.filter((c) => c.method === "get_block").map((c) => c.heig
   check(spendRead.availableAtomic === "200000000000", "the spent output is excluded from the available remainder");
   check(spendCheckpoint.value.spends.length === 1, "the spend is stored in the checkpoint");
 }
+console.log("=== 1c2) A LIVE STATUS 0 LEAVES NO STALE SPEND IN THE CHECKPOINT ===");
+{
+  const conflictCheckpoint = memoryCheckpoint();
+  const conflict = await readRecovery(request(daemon({ spentStatuses: { [SPENT_IMAGE]: 0 } }).fetch,
+    conflictCheckpoint, {
+      keyImages: [{ keyImage: SPENT_IMAGE, outputKey: FUNDING_6_KEY }],
+    }));
+  check(conflict.complete === false && conflict.withdrawalState === "unknown"
+    && !conflict.spends.some((spend) => spend.keyImage === SPENT_IMAGE)
+    && conflict.failed.some((failure) => failure.why === "spent-status-unspent"),
+    "a live unspent answer makes a block spend unknown");
+  check(conflictCheckpoint.value.spends.length === 0,
+    "the checkpoint does not keep a spend the live answer refused");
+}
 
 // A withdrawal in the fresh pool is a spend even when the block height did not move.
 {
   const poolSpend = "ef".repeat(32);
   const poolRead = await readRecovery(request(daemon({
     poolHashes: [poolSpend],
+    spentStatuses: { [UNSPENT_IMAGE]: 2 },
     poolTxs: { [poolSpend]: { version: 2, unlock_time: 0, extra: [], vin: [{ key: { k_image: UNSPENT_IMAGE } }], vout: [], rct_signatures: { type: 6, ecdhInfo: [], outPk: [] } } },
   }).fetch, null, {
     keyImages: [{ keyImage: SPENT_IMAGE, outputKey: FUNDING_6_KEY }, { keyImage: UNSPENT_IMAGE, outputKey: FUNDING_9_KEY }],
@@ -239,6 +259,54 @@ check(coldDaemon.calls.filter((c) => c.method === "get_block").map((c) => c.heig
   const poolFailed = await readRecovery(request(daemon({ poolFails: true }).fetch));
   check(poolFailed.complete === false && poolFailed.failed.some((failure) => failure.why === "pool-read"),
     "a failed pool read makes the answer incomplete");
+}
+
+// A BUSY, PAYMENT REQUIRED OR UNTRUSTED POOL ANSWER IS NOT AN EMPTY POOL. The daemon has not finished its own
+// view, so its absent list is not evidence that no payment is waiting.
+for (const [label, options] of [
+  ["BUSY", { poolStatus: "BUSY" }],
+  ["PAYMENT REQUIRED", { poolStatus: "PAYMENT REQUIRED" }],
+  ["untrusted", { poolUntrusted: true }],
+]) {
+  const pool = await readRecovery(request(daemon(options).fetch));
+  check(pool.complete === false && pool.failed.length > 0,
+    `a ${label} pool answer was read as empty`);
+}
+
+// THE HEIGHT IS READ AFTER THE POOL. A block mined between the block walk and the pool read can hide another
+// payment that was in the pool at the first answer. A covered payment stays complete at the later top; an empty
+// range is unknown, never absent.
+{
+  const base = daemon({ topHeight: 11 });
+  let moved = false;
+  const fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (new URL(url).pathname.endsWith("/get_transaction_pool_hashes") && !moved) {
+      moved = true;
+      base.setTopHeight(12);
+    }
+    return base.fetch(url, init);
+  };
+  const raced = await readRecovery(request(fetch));
+  check(raced.complete === true && raced.transfers.length >= 1 && raced.failed.length === 0,
+    "a covered payment stays complete when a block is mined during the pool read: "
+      + JSON.stringify({ complete: raced.complete, transfers: raced.transfers.length, failed: raced.failed }));
+
+  const emptyBase = daemon({ topHeight: 11 });
+  let emptyMoved = false;
+  const emptyFetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (new URL(url).pathname.endsWith("/get_transaction_pool_hashes") && !emptyMoved) {
+      emptyMoved = true;
+      emptyBase.setTopHeight(12);
+    }
+    return emptyBase.fetch(url, init);
+  };
+  const racedEmpty = await readRecovery(request(emptyFetch, null, { fromHeight: 10 }));
+  check(racedEmpty.complete === false && racedEmpty.transfers.length === 0
+    && racedEmpty.failed.some((failure) => failure.why === "height-moved"),
+    "a block mined during the pool read leaves an empty range unknown: "
+      + JSON.stringify({ complete: racedEmpty.complete, transfers: racedEmpty.transfers.length, failed: racedEmpty.failed }));
 }
 
 // A pool transfer must not be persisted: after it confirms, the resume must return it once, not twice.
@@ -369,7 +437,8 @@ const badRead = await readRecovery(request(badDaemon.fetch, badCheckpoint));
 check(badRead.complete === true && badDaemon.calls.some((c) => c.method === "get_block" && c.height === 5),
   "a bad digest forces a replay");
 
-// A RESUME AT A LATER TIP RECOMPUTES CONFIRMATIONS; A DIFFERENT KEY-IMAGE SET REPLAYS FROM THE START.
+// A RESUME AT A LATER TIP RECOMPUTES CONFIRMATIONS; A TRUSTED SPENT-STATUS READ REUSES THE VIEW-ONLY
+// CHECKPOINT, WHILE A BLOCK-DERIVED SPEND READ STILL REPLAYS.
 {
   const d = daemon({ topHeight: 11, nullConfirmations: true });
   const c = memoryCheckpoint();
@@ -381,12 +450,42 @@ check(badRead.complete === true && badDaemon.calls.some((c) => c.method === "get
     `a resumed read kept the old confirmation count: ${transfer && transfer.confirmations}`);
   const images = [{ keyImage: SPENT_IMAGE, outputKey: FUNDING_6_KEY }];
   const withImages = memoryCheckpoint();
+  d.setTopHeight(11);
   await readRecovery(request(d.fetch, withImages));
-  const before = d.calls.filter((entry) => entry.method === "get_block").map((entry) => Number(entry.height));
+  d.setTopHeight(21);
+  const beforeCount = d.calls.length;
   const changed = await readRecovery(request(d.fetch, withImages, { keyImages: images }));
-  const after = d.calls.filter((entry) => entry.method === "get_block").map((entry) => Number(entry.height)).slice(before.length);
-  check(changed.complete === true && after.includes(5) && after.includes(20),
-    "a different key-image set reused a checkpoint written without it");
+  const secondPass = d.calls.slice(beforeCount);
+  const secondBlocks = secondPass.filter((entry) => entry.method === "get_block").map((entry) => Number(entry.height));
+  const secondBodies = secondPass.filter((entry) => entry.path.endsWith("/get_transactions"));
+  check(changed.complete === true && secondBlocks.includes(10) && secondBlocks.includes(20)
+    && !secondBlocks.includes(5) && secondBodies.length === 0 && changed.spends.some((spend) => spend.keyImage === SPENT_IMAGE),
+    `a spent-status read did not resume from the view-only checkpoint: blocks ${secondBlocks.join(",")}`);
+  check(withImages.value && withImages.value.spends.some((spend) => spend.source === "spent-status"),
+    "the spent-status read did not save the trusted spend in the checkpoint");
+  const coldPass = await readRecovery(request(daemon({ topHeight: 21, nullConfirmations: true }).fetch, null, { keyImages: images }));
+  const sameFields = ["transfers", "availableAtomic", "receivedAtomic", "spentAtomic", "unspentAtomic", "withdrawalState"]
+    .filter((field) => JSON.stringify(changed[field]) !== JSON.stringify(coldPass[field]));
+  // The trusted spent answer names the image, not the transaction that spends it; the spending txid is only
+  // available from a block body. Compare the money and the image identities, not that provenance.
+  const spendIdentity = (spends) => spends.map((spend) => ({ keyImage: spend.keyImage, outputKey: spend.outputKey }));
+  const sameSpends = JSON.stringify(spendIdentity(changed.spends)) === JSON.stringify(spendIdentity(coldPass.spends));
+  check(sameFields.length === 0 && sameSpends, "a resumed spent-status read differs from a cold read");
+  const beforeBlockProvenance = d.calls.length;
+  const blockProvenance = await readRecovery(request(d.fetch, withImages, { keyImages: images, spentStatus: false }));
+  const provenanceBlocks = d.calls.slice(beforeBlockProvenance)
+    .filter((entry) => entry.method === "get_block").map((entry) => Number(entry.height));
+  check(blockProvenance.complete === true && provenanceBlocks.includes(5)
+    && blockProvenance.spends.length === 1 && blockProvenance.spends[0].height === 7
+    && blockProvenance.spends[0].txid !== null,
+    "a block-derived read trusted a spent-status checkpoint");
+  const withoutStatus = memoryCheckpoint();
+  await readRecovery(request(d.fetch, withoutStatus));
+  const withoutStatusCount = d.calls.length;
+  const fromBlocks = await readRecovery(request(d.fetch, withoutStatus, { keyImages: images, spentStatus: false }));
+  const blockPass = d.calls.slice(withoutStatusCount).filter((entry) => entry.method === "get_block").map((entry) => Number(entry.height));
+  check(fromBlocks.complete === true && blockPass.includes(5) && fromBlocks.spends.length === 1,
+    "a block-derived spend read replayed instead of trusting a view-only checkpoint");
 }
 // A HEIGHT LOCK THAT MATURES BETWEEN THE TWO READS IS NOT CARRIED OVER. Both `locked` and the nested `unlock`
 // answer must describe the new tip, so a resumed read equals a cold one field by field.
@@ -547,6 +646,85 @@ check(cancelledError && cancelledError.code === "xmr-no-nodes"
   catch (error) { badT1 = error; }
   check(badT1 && badT1.code === "bad-input" && badT1.params.field === "t1" && badT1.params.why === "seconds",
     "a millisecond deadline is refused, not read as the far future");
+}
+
+// THE FACADE USES THE CLIENT'S CONFIRMATION TARGET AND THE BUY WATCH USES AT-LEAST. The pure read defaults to
+// one confirmation and the exact amount rule; these two consumer defaults belong to `createSwaps`.
+{
+  const facade = createSwaps({
+    fetchImpl: daemon().fetch,
+    logs: () => Promise.resolve([]),
+    config: { limits: { xmrConfirmations: 10 } },
+  });
+  const verify = await facade.verifyArrival({
+    nodes: [{ url: "https://one.example", operator: "one" }],
+    address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB,
+    expectedAtomic: "100000000000", fromHeight: 5,
+  });
+  check(verify.state !== "arrived" && verify.needConfirmations === 10,
+    `swaps.verifyArrival used ${verify.needConfirmations}, not the configured confirmation target`);
+  const nullTarget = await facade.verifyArrival({
+    nodes: [{ url: "https://one.example", operator: "one" }],
+    address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB,
+    expectedAtomic: "100000000000", fromHeight: 5, minConfirmations: null,
+  });
+  check(nullTarget.state !== "arrived" && nullTarget.needConfirmations === 10,
+    `a null confirmation target used ${nullTarget.needConfirmations}, not the configured count`);
+  let watched = null;
+  try {
+    watched = await facade.watch({
+      id: "watch-default",
+      escrow: "0x" + "12".repeat(20),
+      readyWindow: { readyMinSeconds: 2400, readyMaxSeconds: 3000, side: "ask" },
+      readyBySec: Math.floor(Date.now() / 1000) + 3600,
+      verify: {
+        nodes: [{ url: "https://one.example", operator: "one" }, { url: "https://two.example", operator: "two" }],
+        address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB,
+        expectedAtomic: "50000000000", fromHeight: 5,
+      },
+      minConfirmations: 1,
+      pollMs: 1, timeoutMs: 100,
+    });
+  } catch (error) {
+    watched = error;
+  }
+  if (!(watched && watched.seen === true && watched.receivedXmr >= 0.1)) {
+    console.log("  WATCH  " + JSON.stringify(watched && (watched.code ? { code: watched.code, params: watched.params } : watched)));
+  }
+  check(watched && watched.seen === true && watched.receivedXmr >= 0.1,
+    "a buy watch with no amount rule did not accept an overpayment");
+}
+// A SECOND REORG IS A NAMED INCOMPLETE READ, NOT A NODE FAILURE. The first reorg replays; a reorg during that
+// replay must still tell the caller the chain moved, so a client can show its chain-disagreement branch.
+function reorgDuringReplay() {
+  const base = daemon();
+  let bumps = 0;
+  const fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (body.method === "get_block" && Number(body.params.height) === 8 && bumps < 2) {
+      bumps += 1;
+      base.setHashShift(bumps === 1 ? 100 : 200);
+    }
+    return base.fetch(url, init);
+  };
+  return { fetch, calls: base.calls, bumps: () => bumps };
+}
+{
+  const primary = reorgDuringReplay();
+  const primaryRead = await readRecovery(request(primary.fetch));
+  check(primary.bumps() === 2 && primaryRead.complete === false
+    && primaryRead.failed.some((failure) => failure.why === "reorg"),
+    "a second reorg in readRecovery is named reorg, not network");
+}
+{
+  const witness = reorgDuringReplay();
+  const witnessRead = await readRecoveryWitness({
+    node: { url: "https://one.example", operator: "one" }, address: ADDRESS,
+    viewSecret: VIEW, spendPub: SPEND_PUB, fromHeight: 5, tipHeight: 10, fetch: witness.fetch,
+  });
+  check(witness.bumps() === 2 && witnessRead.complete === false
+    && witnessRead.failed.some((failure) => failure.why === "reorg"),
+    "a second reorg in readRecoveryWitness is named reorg, not network");
 }
 
 if (problems.length) {
