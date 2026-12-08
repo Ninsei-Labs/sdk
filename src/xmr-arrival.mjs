@@ -1225,16 +1225,16 @@ export async function readWithdrawalCheck(request = {}) {
   }
   // THE CHECK ASKS ONLY ABOUT THE OUTPUTS THE ARRIVAL RECORD ACTUALLY FOUND. Extra caller images are not sent: a
   // status for an unrelated output would add a spend the arrival read never verified.
-  const scopedImages = [];
+  const scopedImages = new Map();
   for (const transfer of transfers) {
     for (const output of transfer.outputs || []) {
       const outputKey = String(output.key || "").toLowerCase();
       const keyImage = tracked.byOutput.get(outputKey);
       if (!keyImage) return { ...(await fallback()), fromArrival: false };
-      scopedImages.push({ keyImage, outputKey });
+      scopedImages.set(keyImage, { keyImage, outputKey });
     }
   }
-  const scopedTracked = normalizeKeyImages(scopedImages);
+  const scopedTracked = normalizeKeyImages([...scopedImages.values()]);
   if (!scopedTracked.byImage.size) return { ...(await fallback()), fromArrival: false };
   let answers;
   try { answers = await readArrivalTransactions(node, txids, fetchImpl, timeoutMs, { signal }); }
