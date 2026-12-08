@@ -1120,12 +1120,12 @@ export interface XmrRecoveryReadVerdict extends XmrRecoveryTotals {
 
 /** The arrival record a client keeps between the arrival read and the check before a withdrawal. */
 export interface XmrWithdrawalCheckRequest {
+  /** The trusted node selected for this check; no other node receives key images. */
   readonly node: XmrNode | string;
   /** The arrival verdict, its checkpoint, or the checkpoint wrapped with `complete`. */
   readonly arrival?: XmrRecoveryReadVerdict | XmrRecoveryCheckpoint
     | { readonly complete?: boolean; readonly checkpoint?: XmrRecoveryCheckpoint | null };
   readonly keyImages: readonly (string | XmrRecoveryKeyImage)[];
-  /** The trusted node selected for this check; no other node receives key images. */
   readonly address?: string;
   readonly network?: string;
   /** Needed only for the full-read fallback. */

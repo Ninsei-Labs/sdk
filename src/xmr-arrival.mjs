@@ -1223,6 +1223,19 @@ export async function readWithdrawalCheck(request = {}) {
       if (!tracked.byOutput.has(String(output.key || "").toLowerCase())) return { ...(await fallback()), fromArrival: false };
     }
   }
+  // THE CHECK ASKS ONLY ABOUT THE OUTPUTS THE ARRIVAL RECORD ACTUALLY FOUND. Extra caller images are not sent: a
+  // status for an unrelated output would add a spend the arrival read never verified.
+  const scopedImages = [];
+  for (const transfer of transfers) {
+    for (const output of transfer.outputs || []) {
+      const outputKey = String(output.key || "").toLowerCase();
+      const keyImage = tracked.byOutput.get(outputKey);
+      if (!keyImage) return { ...(await fallback()), fromArrival: false };
+      scopedImages.push({ keyImage, outputKey });
+    }
+  }
+  const scopedTracked = normalizeKeyImages(scopedImages);
+  if (!scopedTracked.byImage.size) return { ...(await fallback()), fromArrival: false };
   let answers;
   try { answers = await readArrivalTransactions(node, txids, fetchImpl, timeoutMs, { signal }); }
   catch (error) {
@@ -1236,7 +1249,7 @@ export async function readWithdrawalCheck(request = {}) {
       failed: answers.failed, fromArrival: true };
   }
   let status;
-  try { status = await readSpentStatus(node, tracked, fetchImpl, timeoutMs, { signal }); }
+  try { status = await readSpentStatus(node, scopedTracked, fetchImpl, timeoutMs, { signal }); }
   catch (error) { return { transfers: [], tip: null, fromHeight: usable.fromHeight, toHeight: usable.toHeight,
     ...UNKNOWN_TOTALS, through: null, complete: false, checkpoint: null, blocked: false,
     failed: [failureOf(error, node)], fromArrival: true }; }
@@ -1246,7 +1259,7 @@ export async function readWithdrawalCheck(request = {}) {
       failed: status.failed, fromArrival: true };
   }
   const spends = status.statuses.filter((answer) => answer.status === 1 || answer.status === 2).map((answer) => ({
-    keyImage: answer.keyImage, outputKey: tracked.byImage.get(answer.keyImage)?.outputKey ?? null,
+    keyImage: answer.keyImage, outputKey: scopedTracked.byImage.get(answer.keyImage)?.outputKey ?? null,
     txid: null, height: null, blockHash: null, pool: answer.status === 2, source: "spent-status",
   }));
   const refreshed = [];
@@ -1259,13 +1272,18 @@ export async function readWithdrawalCheck(request = {}) {
       confirmations: answer.pool ? 0 : answer.confirmations, confirmed: !answer.pool && answer.confirmations >= 1 };
     if (!answer.pool) refreshTransferState([next], { tipHeight: Math.max(0, answer.height + answer.confirmations - 1),
       nowSec: request.nowSec ?? Math.floor(Date.now() / 1000) });
-    else next.locked = false;
+    else {
+      // THE NESTED UNLOCK FLAG IS PART OF THE SAME FACT. A pool transfer is not locked, and a consumer reading
+      // `unlock.locked` must not see the arrival record's stale value.
+      next.locked = false;
+      if (next.unlock && typeof next.unlock === "object") next.unlock = { ...next.unlock, locked: false };
+    }
     refreshed.push(next);
   }
-  const totals = complete ? recoveryTotals(refreshed, tracked, spends) : { ...UNKNOWN_TOTALS };
+  const totals = complete ? recoveryTotals(refreshed, scopedTracked, spends) : { ...UNKNOWN_TOTALS };
   const outgoing = { transfers: refreshed, tip: null, fromHeight: usable.fromHeight, toHeight: usable.toHeight,
     ...totals, through: null, complete, checkpoint: null, blocked: false, failed: failures, fromArrival: true,
-    availableAtomic: complete ? availableAtomicOf(refreshed, tracked, spends, Number(request.minConfirmations) || 1) : null,
+    availableAtomic: complete ? availableAtomicOf(refreshed, scopedTracked, spends, Number(request.minConfirmations) || 1) : null,
     availableSource: { url: node.url, operator: node.operator } };
   return outgoing;
 }
@@ -1285,15 +1303,20 @@ async function readArrivalTransactions(node, txids, fetchImpl, timeoutMs, option
     }
     const rawHeight = wrapper.block_height;
     const height = rawHeight === null || rawHeight === undefined || rawHeight === "" ? null : Number(rawHeight);
-    const pool = wrapper.in_pool === true || height === null || height === 0;
-    if (!pool && (!Number.isSafeInteger(height) || height < 0)) {
+    // ONLY AN EXPLICIT `in_pool: true` IS A POOL ANSWER. A reorged-out transaction can be returned with a zero
+    // height and no `in_pool` marker; calling that "in the pool" would turn an unknown spend into unspent.
+    if (wrapper.in_pool === true) {
+      byTxid.set(txid, { txid, height: null, confirmations: 0, pool: true });
+      continue;
+    }
+    if (!Number.isSafeInteger(height) || height <= 0) {
       throw new SdkError("xmr-no-nodes", { node: node.url, why: "partial-answer" });
     }
-    const confirmations = pool ? 0 : Number(wrapper.confirmations);
-    if (!pool && (!Number.isSafeInteger(confirmations) || confirmations < 1)) {
+    const confirmations = Number(wrapper.confirmations);
+    if (!Number.isSafeInteger(confirmations) || confirmations < 1) {
       throw new SdkError("xmr-no-nodes", { node: node.url, why: "partial-answer" });
     }
-    byTxid.set(txid, { txid, height: pool ? null : height, confirmations, pool });
+    byTxid.set(txid, { txid, height, confirmations, pool: false });
   }
   if (byTxid.size !== txids.length) {
     return { complete: false, byTxid, failed: [{ url: node.url, operator: node.operator, code: "stale",
