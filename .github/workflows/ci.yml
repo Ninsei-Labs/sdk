@@ -500,6 +500,15 @@ jobs:
           DLEQ_RUST_BIN=test/dleq-oracle/rust/target/release/dleq-verify \
           DLEQ_REQUIRE_RUST=1 \
           pnpm run check:dleq-oracle
+      # The fixed vectors are the historical contract; these checks add seeded witnesses and adversarial wire
+      # shapes, so a regression in reduction, transcript assembly or parsing is not hidden by one known-good proof.
+      - name: Fuzz the DLEQ construction and its wire shape
+        run: |
+          DLEQ_GO_BIN=test/dleq-oracle/go/oracle \
+          DLEQ_RUST_BIN=test/dleq-oracle/rust/target/release/dleq-verify \
+          DLEQ_REQUIRE_RUST=1 \
+          pnpm run check:dleq-properties
+          pnpm run check:dleq-wire
 
   recovery-scan:
     name: Recovery scan benchmark
