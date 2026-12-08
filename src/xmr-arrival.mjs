@@ -835,10 +835,11 @@ function addSpends(target, records) {
   }
 }
 
-// THE LIVE ANSWER WINS OVER A BLOCK OR A KEPT RECORD. A status of 0 beside a spend already found (in this walk or
-// in the caller's checkpoint) is not "unspent": the block may have been replaced between the two reads. Drop the
-// stale spend and make the whole withdrawal unknown. A live 2 is a pool spend even when the block walk found a
-// confirmed one; a live 1 keeps the block's provenance when it has one.
+// THE LIVE ANSWER WINS OVER A BLOCK OR A KEPT RECORD. A status of 0 beside a block-derived spend (in this walk or
+// in a legacy checkpoint) is not "unspent": the block may have been replaced between the two reads. Drop the stale
+// spend and make the whole withdrawal unknown. A trust-spend from a previous spent-status answer is different: the
+// live answer replaces it, as a read with nothing kept would. A live 2 is a pool spend even when the block walk found
+// a confirmed one; a live 1 keeps the block's provenance when it has one.
 function applySpentStatus(spendMap, statuses, node, tracked = null) {
   const conflicts = [];
   for (const answer of statuses) {
