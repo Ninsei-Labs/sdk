@@ -8,8 +8,8 @@ paths as security reports even when the immediate impact is not yet clear.
 
 | Version | Supported |
 | --- | --- |
-| `0.63.x` (latest release) | Yes |
-| `< 0.63` | No |
+| `0.65.x` (latest release) | Yes |
+| `< 0.65` | No |
 
 Before 1.0, security fixes are made on the current line and published in the latest release. We do not backport to
 older lines unless a supported integrator cannot move to the current release. The package requires Node.js 24.23.0
