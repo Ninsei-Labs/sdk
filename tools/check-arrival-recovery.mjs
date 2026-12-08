@@ -1519,6 +1519,98 @@ console.log("=== 11) MULTI-TRANSACTION PRE-WITHDRAWAL CHECK ===");
       `${name} transaction/status answer is unknown`);
   }
 }
+console.log("=== 12) A REPLACED BLOCK CANNOT LEAVE A SPENT WITHDRAWAL ===");
+{
+  const node = { url: "https://a.example", operator: "A" };
+  const amount = 100_000_000_000n;
+  const funding = fixture(amount);
+  const discovery = await readRecovery({ ...request(rpc({ blocks: { 6: [T1] }, txs: { [T1]: funding } }), [node]),
+    fromHeight: 6, toHeight: 6 });
+  const images = await createSweep().keyImages({
+    keys: { privateSpendKey: le32(SPEND), privateViewKey: le32(VIEW), address: ADDRESS },
+    arrival: discovery.transfers[0],
+  });
+  const image = images[0].keyImage;
+  const spendHash = "cd".repeat(32);
+  const spendTx = { version: 2, unlock_time: 0, extra: [], vin: [{ key: { k_image: image } }], vout: [] };
+  const store = () => { let record = null; return {
+    get record() { return record; },
+    read() { return record; },
+    save(next) { record = next; },
+    discard() { record = null; },
+  }; };
+  const source = ({ status = 0, replaceAt = "pool", short = false } = {}) => {
+    const blocks = { 6: [T1], 7: replaceAt === "before" ? [] : [spendHash] };
+    const base = rpc({ blocks, txs: { [T1]: funding, [spendHash]: spendTx }, spent: { [image]: status } });
+    return async (url, init) => {
+      const body = JSON.parse(init.body);
+      if (body.method === "get_info") return { ok: true, json: async () => ({
+        result: { height: 8, synchronized: true, nettype: "stagenet" } }) };
+      if (url.endsWith("/get_transaction_pool_hashes") && replaceAt === "pool") blocks[7] = [];
+      if (url.endsWith("/is_key_image_spent")) {
+        if (replaceAt === "status") blocks[7] = [];
+        if (short) return { ok: true, json: async () => ({ status: "OK", spent_status: [] }) };
+      }
+      return base(url, init);
+    };
+  };
+  const read = (sourceImpl, checkpoint = undefined, toHeight = 7) => readRecovery({
+    node, address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB, fromHeight: 6, toHeight,
+    keyImages: images, checkpoint, fetch: sourceImpl,
+  });
+  const goneAtPool = store();
+  const gonePool = await read(source({ replaceAt: "pool" }), goneAtPool);
+  okIf(gonePool.complete === false && gonePool.withdrawalState === "unknown"
+    && gonePool.spends.every((spend) => spend.keyImage !== image)
+    && gonePool.checkpoint && gonePool.checkpoint.spends.every((spend) => spend.keyImage !== image),
+    "a block replaced at the pool request leaves the withdrawal unknown and the checkpoint clean");
+  const goneAtStatus = store();
+  const goneStatus = await read(source({ replaceAt: "status" }), goneAtStatus);
+  okIf(goneStatus.complete === false && goneStatus.withdrawalState === "unknown"
+    && goneStatus.spends.every((spend) => spend.keyImage !== image),
+    "a block replaced at the spent-status request leaves the withdrawal unknown");
+  const after = await read(source({ replaceAt: "pool" }), goneAtPool);
+  okIf(after.complete === true && after.withdrawalState === "unspent"
+    && after.spentAtomic === "0" && after.unspentAtomic === amount.toString(),
+    "the next read with the clean checkpoint is unspent");
+  const pending = await read(source({ status: 2 }));
+  okIf(pending.complete === true && pending.withdrawalState === "pending"
+    && pending.spends.length === 1 && pending.spends[0].pool === true,
+    "a replaced block whose spend is back in the pool is pending");
+  const visit = store();
+  const first = await read(source({ status: 1 }), visit, 6);
+  okIf(first.complete === true && first.withdrawalState === "withdrawn"
+    && first.checkpoint && first.checkpoint.spends.some((spend) => spend.keyImage === image),
+    "a confirmed spend is kept at the closing block");
+  const resumed = await read(source({ replaceAt: "before" }), visit);
+  okIf(resumed.complete === true && resumed.withdrawalState === "unspent"
+    && resumed.spentAtomic === "0" && resumed.unspentAtomic === amount.toString(),
+    "a resumed read drops a spend the replaced block no longer has");
+  const confirmed = await read(source({ status: 1 }));
+  okIf(confirmed.complete === true && confirmed.withdrawalState === "withdrawn"
+    && confirmed.spentAtomic === amount.toString() && confirmed.unspentAtomic === "0",
+    "an unreplaced block still answers withdrawn");
+  const short = await read(source({ short: true }));
+  okIf(short.complete === false && short.withdrawalState === "unknown",
+    "a short status list is a failed read");
+  const secondFunding = fixture(amount, 0, R + 1n);
+  const twoDiscovery = await readRecovery({ ...request(rpc({ blocks: { 5: [T1], 6: [T2] },
+    txs: { [T1]: funding, [T2]: secondFunding } }), [node]), fromHeight: 5, toHeight: 6 });
+  const twoImages = await createSweep().keyImages({
+    keys: { privateSpendKey: le32(SPEND), privateViewKey: le32(VIEW), address: ADDRESS },
+    arrival: { outputs: twoDiscovery.transfers.flatMap((transfer) => transfer.outputs) },
+  });
+  const twoSpendImage = twoImages[0].keyImage;
+  const twoSpendTx = { version: 2, unlock_time: 0, extra: [], vin: [{ key: { k_image: twoSpendImage } }], vout: [] };
+  const two = await readRecovery({ node, address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB,
+    fromHeight: 5, toHeight: 7, keyImages: twoImages,
+    fetch: rpc({ blocks: { 5: [T1], 6: [T2], 7: [spendHash] },
+      txs: { [T1]: funding, [T2]: secondFunding, [spendHash]: twoSpendTx },
+      spent: { [twoSpendImage]: 1 } }) });
+  okIf(two.complete === true && two.withdrawalState === "partly-withdrawn"
+    && two.spentAtomic === amount.toString() && two.unspentAtomic === amount.toString()
+    && two.spends.length === 1, "one of two outputs spent, the other status 0, answers partly-withdrawn");
+}
 return { note: "recovery reads every transfer without the quoted amount", problems: fails, notes: fails.length ? [] : ["short, over, split and pool transfers are returned"] };
 };
 
