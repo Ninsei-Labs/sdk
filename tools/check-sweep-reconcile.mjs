@@ -39,7 +39,11 @@ function daemon(mode = "absent") {
     calls.push([path, init && init.headers ? init.headers["Content-Type"] : null]);
     const body = JSON.parse(init.body);
     if (path.endsWith("/json_rpc")) {
-      if (isRecorded && mode === "recorded-present-block") return recordedResponse("header-2227758");
+      if (isRecorded && mode === "recorded-present-block") {
+        const height = Number(body.params && body.params.height);
+        if (height !== RECORDED_BLOCK_HEIGHT) return { ok: false, status: 404 };
+        return recordedResponse("header-2227758");
+      }
       if (mode === "header-fail") return { ok: false, status: 503 };
       const height = Number(body.params.height);
       return { ok: true, json: async () => ({ result: { block_header: { height, hash: H(height) }, status: "OK" } }) };
@@ -101,10 +105,14 @@ function daemon(mode = "absent") {
     }
     if (path.endsWith("/is_key_image_spent")) {
       if (isRecorded) {
+        const expected = mode === "recorded-unknown-unspent" ? UNSPENT_IMAGE
+          : mode === "recorded-unknown-spent-block" ? RECORDED_BLOCK_IMAGE
+          : mode === "recorded-unknown-spent-pool" ? RECORDED_POOL_IMAGE : null;
+        const asked = Array.isArray(body.key_images) ? body.key_images.map((image) => String(image).toLowerCase()) : [];
+        if (!expected || asked.length !== 1 || asked[0] !== expected) return { ok: false, status: 404 };
         if (mode === "recorded-unknown-unspent") return recordedResponse("unspent");
         if (mode === "recorded-unknown-spent-block") return recordedResponse("spent-block");
         if (mode === "recorded-unknown-spent-pool") return recordedResponse("spent-pool");
-        return { ok: false, status: 404 };
       }
       if (mode === "spent-fail") return { ok: false, status: 503 };
       if (mode === "spent-status") return { ok: true, json: async () => ({ status: "Failed", spent_status: [0] }) };
