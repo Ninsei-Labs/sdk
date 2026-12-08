@@ -31,6 +31,33 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      # THE HOUSE RULES ARE A PREFLIGHT, NOT A SEPARATE RACE. The shared house-rules workflow still reports its
+      # own check, but the same commit and pull-request text rules run here first so a bad title or commit subject
+      # stops the coverage and guard-check matrix before it starts.
+      - name: Check commit and pull-request form
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.event.after }}
+        run: |
+          form='^((feat|fix|docs|test|refactor|perf|build|ci|style|chore|revert)(\([^()]+\))?!?: \S|Merge |Revert ")'
+          attrib='^co-authored-by:|generated with \['
+          if [ "$BASE" = 0000000000000000000000000000000000000000 ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            # A new branch or a forced push: there is no earlier tip to compare with, so the last commit alone.
+            msgs() { git log -1 --format="$1" "$HEAD"; }
+          else
+            msgs() { git log --format="$1" "$BASE..$HEAD"; }
+          fi
+          fail=0
+          say() { echo "::error::$1"; fail=1; }
+          if [ -n "$TITLE" ] && ! printf '%s\n' "$TITLE" | grep -P "$form" >/dev/null; then say "the pull request's title is not type(scope): summary"; fi
+          if msgs %s | grep -vP "$form"; then say "a commit subject is not type(scope): summary"; fi
+          if { msgs %B; printf '%s\n' "$BODY"; } | grep -niE "$attrib"; then say "a tool attribution line"; fi
+          exit $fail
 
       - name: Set up pnpm (from packageManager)
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
