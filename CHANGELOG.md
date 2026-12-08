@@ -1,5 +1,6 @@
 ## Unreleased
 
+- The exported `moneroWallet` reuses the library wallet opened before `sweep.restore`; `sweep.sign` refuses with `sweep-scan-incomplete` / `wallet-reopened` when an adapter replaces the scanned wallet. A factory that returns a new wallet on every call no longer hides an unscanned signer.
 - A sale payment that both operators cover stays `arrived` when a top moves one or two blocks during the read; the confirmation count is refreshed at the later top. Each operator's row keeps its own confirmation count, and an empty read whose top moved stays `unknown`, never `absent`.
 - A plain witness is read over whole grid windows, so three ends inside one window produce the same requests; `findSwaps` keeps its header search on the first named node and does not move it to a third party when that node is down.
 - An unmarked sale claim now refuses when `seenAtomic` shows a further visible transfer that would take an exact payment over its signed amount or a `sale-105` payment over its acceptance band.
