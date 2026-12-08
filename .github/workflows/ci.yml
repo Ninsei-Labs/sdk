@@ -2,7 +2,7 @@ name: CI
 
 # The checks run on every pull request and on every push to main. A cheap preflight fails fast on a stale browser
 # bundle, a manifest mismatch or a secret-shaped literal. The expensive work then runs in three parallel matrix
-# blocks: the full coverage battery, the teeth that cover the core guards, and the claim/funding teeth. The matrix
+# blocks: the full coverage battery, the core guard checks, and the claim and funding checks. The matrix
 # uses fail-fast, so one red block cancels its siblings instead of leaving the workflow running for another hour.
 on:
   pull_request:
@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   # THE FAST, DETERMINISTIC CHECKS RUN BEFORE ANY EXPENSIVE JOB. A stale bundle or a manifest mismatch is the
-  # cheapest failure to find and the most expensive one to discover after the coverage and teeth blocks.
+  # cheapest failure to find and the most expensive one to discover after the coverage and guard-check blocks.
   preflight:
     name: SDK preflight
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
@@ -84,9 +84,9 @@ jobs:
         include:
           - block: coverage
             label: SDK coverage
-          - block: teeth-core
+          - block: core
             label: SDK core
-          - block: teeth-claim
+          - block: claim
             label: SDK claim
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -119,53 +119,53 @@ jobs:
         run: pnpm run check:factory-selectors
 
       - name: Break the pack guard (both containers read, unknown shapes refused)
-        if: matrix.block == 'teeth-core'
-        run: pnpm run check:pack-teeth
+        if: matrix.block == 'core'
+        run: pnpm run check:pack-mutations
 
       - name: Break the vendor-bundle guard (RED, then named)
-        if: matrix.block == 'teeth-core'
-        run: pnpm run check:vendor-bundles-teeth
+        if: matrix.block == 'core'
+        run: pnpm run check:vendor-bundles-mutations
 
       - name: Break the action-window and sell guards (RED, then restored)
-        if: matrix.block == 'teeth-core'
-        run: pnpm run check:guard-teeth
+        if: matrix.block == 'core'
+        run: pnpm run check:guard-mutations
 
       - name: Break the entry-types guard (RED, then restored)
-        if: matrix.block == 'teeth-core'
-        run: pnpm run check:types-teeth
+        if: matrix.block == 'core'
+        run: pnpm run check:types-mutations
 
       - name: Break the refusals guard (RED, then restored)
-        if: matrix.block == 'teeth-core'
-        run: pnpm run check:refusals-teeth
+        if: matrix.block == 'core'
+        run: pnpm run check:refusals-mutations
 
       # THE NATIVE AMOUNT AND THE SIGNED XMR ATOMIC. The native check runs in the coverage battery; this step
       # proves its rounding guards are load-bearing.
       - name: Break the native amount guard (RED, then restored)
-        if: matrix.block == 'teeth-core'
-        run: pnpm run check:native-amount-teeth
+        if: matrix.block == 'core'
+        run: pnpm run check:native-amount-mutations
 
       - name: Break the decline guard (RED, then restored)
-        if: matrix.block == 'teeth-core'
-        run: pnpm run check:decline-teeth
+        if: matrix.block == 'core'
+        run: pnpm run check:decline-mutations
 
       - name: Break the terminal-states guard (RED, then restored)
-        if: matrix.block == 'teeth-core'
-        run: pnpm run check:terminal-teeth
+        if: matrix.block == 'core'
+        run: pnpm run check:terminal-mutations
 
       - name: Break the action-decision guard (RED, then restored)
-        if: matrix.block == 'teeth-core'
-        run: pnpm run check:action-decision-teeth
+        if: matrix.block == 'core'
+        run: pnpm run check:action-decision-mutations
 
-      # THE CLAIM/FUNDING TEETH: the second money path. Keeping them beside the core teeth would make one job wait
+      # THE CLAIM AND FUNDING CHECKS: the second money path. Keeping them beside the core checks would make one job wait
       # for the 27-minute action-window suite before it starts.
       - name: Break the 0.61.0 claim guards (RED, then restored)
-        if: matrix.block == 'teeth-claim'
-        run: pnpm run check:claim-teeth
+        if: matrix.block == 'claim'
+        run: pnpm run check:claim-mutations
 
       # The explicit retry of an ambiguous send is a money-adjacent decision: prove the release gate is load-bearing.
       - name: Break the funding reconcile guard (RED, then restored)
-        if: matrix.block == 'teeth-claim'
-        run: pnpm run check:funding-reconcile-teeth
+        if: matrix.block == 'claim'
+        run: pnpm run check:funding-reconcile-mutations
 
       # The release workflow's tag rule is a decision, so it is exercised on every change, not only at release time.
       - name: Check the release tag rule (version -> npm dist-tag)
@@ -257,7 +257,7 @@ jobs:
         run: pnpm run check:node-probe
 
   # THE CHECKS THAT NEED A NODE, A FORK OR ANOTHER REPOSITORY. They are quick, but they are kept separate from the
-  # matrix so an external RPC or anvil failure does not cancel the coverage and teeth evidence.
+  # matrix so an external RPC or anvil failure does not cancel the coverage and guard-check evidence.
   integration:
     name: SDK integration
     needs: preflight
