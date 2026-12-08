@@ -1375,7 +1375,7 @@ console.log("=== 10) THE PRE-WITHDRAWAL CHECK STAYS ON THE ARRIVAL RECORD ===");
     if (url.endsWith("/get_transactions")) {
       const hashes = body.txs_hashes || [];
       return { ok: true, json: async () => ({ status: "OK", txs: hashes.map((txid) => ({ tx_hash: txid,
-        block_height: 0, confirmations: 0, in_pool: false })) }) };
+        block_height: 0, confirmations: 10, in_pool: false })) }) };
     }
     if (url.endsWith("/is_key_image_spent")) return { ok: true, json: async () => ({ status: "OK", spent_status: [0] }) };
     throw new Error("unexpected request " + url);
@@ -1420,6 +1420,28 @@ console.log("=== 10) THE PRE-WITHDRAWAL CHECK STAYS ON THE ARRIVAL RECORD ===");
   okIf(trusted.complete === true && trusted.withdrawalState === "withdrawn"
     && next.complete === true && next.withdrawalState === "unspent" && next.spentAtomic === "0",
     "a kept trusted spend is replaced by the live spent status on the next read");
+  {
+    const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+    const original = readFileSync(join(root, "src", "xmr-arrival.mjs"), "utf8").replace(/\r\n/g, "\n");
+    const dir = mkdtempSync(join(tmpdir(), "sdk-withdrawal-height-teeth-"));
+    try {
+      const rewrite = (source) => source.replace(/from\s+"(\.[^"]+)"/g,
+        (whole, rel) => `from "${pathToFileURL(join(root, "src", rel)).href}"`);
+      const mutant = original.replace(
+        "|| height <= 0) {",
+        "|| height < 0) {");
+      if (mutant === original) bad("the height guard anchor was not found");
+      const file = join(dir, "arrival-withdrawal-height.mjs");
+      writeFileSync(file, rewrite(mutant), "utf8");
+      const broken = await (await import(pathToFileURL(file).href + "?v=teeth")).readWithdrawalCheck({
+        node: { url: "https://a.example", operator: "A" }, arrival: { complete: true, checkpoint: arrived.checkpoint },
+        keyImages: images, address: ADDRESS, network: "stagenet", minConfirmations: 10, fetch: ambiguous,
+      });
+      okIf(broken.withdrawalState !== "unknown", "removing the zero-height guard reddens the ambiguous transaction case");
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  }
 }
 return { note: "recovery reads every transfer without the quoted amount", problems: fails, notes: fails.length ? [] : ["short, over, split and pool transfers are returned"] };
 };
