@@ -68,6 +68,31 @@ test("checkAddress names the actual network in a wrong-network refusal", async (
   assert.equal(result.network, "mainnet");
 });
 
+test("the exported withdrawal adapter signs with a shared factory wallet", async () => {
+  let builds = 0;
+  const library = {
+    async setRestoreHeight() {},
+    async rescanBlockchain() {},
+    async rescanSpent() {},
+    async getBalance() { return 5_000_000_000_000n; },
+    async getHeight() { return 200; },
+    async getDaemonHeight() { return 200; },
+    async sync() {},
+    async getUnlockedBalance() { return 5_000_000_000_000n; },
+    async sweepUnlocked() { return [{ getInputs: () => [{ getKeyImage: () => ({ getHex: () => KEY_IMAGE }) }], getFee: () => 30_000_000n }]; },
+    async relayTxs() { return ["tx-1"]; },
+    async close() {},
+  };
+  const withdrawal = moneroWallet({ createWallet: async () => { builds += 1; return library; },
+    networkType: "stagenet", serverUri: "https://node.example" });
+  await withdrawal.open({ address: ADDRESS, restoreHeight: 2_206_635 });
+  const sweep = createSweep({});
+  await sweep.restore({ wallet: withdrawal, fromHeight: 100 });
+  const signed = await sweep.sign({ ...(await planRequest()), wallet: withdrawal });
+  assert.equal(signed.amount, "5000000000000");
+  assert.equal(builds, 1, "a shared factory wallet was rebuilt");
+});
+
 test("the exported withdrawal adapter keeps the scanned library wallet", async () => {
   let builds = 0;
   const makeLibrary = () => ({
