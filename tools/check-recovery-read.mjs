@@ -223,12 +223,27 @@ check(coldDaemon.calls.filter((c) => c.method === "get_block").map((c) => c.heig
   check(spendRead.availableAtomic === "200000000000", "the spent output is excluded from the available remainder");
   check(spendCheckpoint.value.spends.length === 1, "the spend is stored in the checkpoint");
 }
+console.log("=== 1c2) A LIVE STATUS 0 LEAVES NO STALE SPEND IN THE CHECKPOINT ===");
+{
+  const conflictCheckpoint = memoryCheckpoint();
+  const conflict = await readRecovery(request(daemon({ spentStatuses: { [SPENT_IMAGE]: 0 } }).fetch,
+    conflictCheckpoint, {
+      keyImages: [{ keyImage: SPENT_IMAGE, outputKey: FUNDING_6_KEY }],
+    }));
+  check(conflict.complete === false && conflict.withdrawalState === "unknown"
+    && !conflict.spends.some((spend) => spend.keyImage === SPENT_IMAGE)
+    && conflict.failed.some((failure) => failure.why === "spent-status-unspent"),
+    "a live unspent answer makes a block spend unknown");
+  check(conflictCheckpoint.value.spends.length === 0,
+    "the checkpoint does not keep a spend the live answer refused");
+}
 
 // A withdrawal in the fresh pool is a spend even when the block height did not move.
 {
   const poolSpend = "ef".repeat(32);
   const poolRead = await readRecovery(request(daemon({
     poolHashes: [poolSpend],
+    spentStatuses: { [UNSPENT_IMAGE]: 2 },
     poolTxs: { [poolSpend]: { version: 2, unlock_time: 0, extra: [], vin: [{ key: { k_image: UNSPENT_IMAGE } }], vout: [], rct_signatures: { type: 6, ecdhInfo: [], outPk: [] } } },
   }).fetch, null, {
     keyImages: [{ keyImage: SPENT_IMAGE, outputKey: FUNDING_6_KEY }, { keyImage: UNSPENT_IMAGE, outputKey: FUNDING_9_KEY }],

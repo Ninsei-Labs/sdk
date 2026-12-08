@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ed25519, keccak256 } from "../src/primitives.mjs";
 import { ED25519_TORSION_SUBGROUP } from "@noble/curves/ed25519.js";
-import { readRecovery, verifyArrival, verifyRecovery } from "../src/xmr-arrival.mjs";
+import { readRecovery, readWithdrawalCheck, verifyArrival, verifyRecovery } from "../src/xmr-arrival.mjs";
 import { actionDecision } from "../src/action-decision.mjs";
 import { createSweep } from "../src/sweep.mjs";
 import { keyImageFromSpendKey } from "../engine/monero/keyImage.js";
@@ -54,14 +54,14 @@ function factor(label, scalarLE) {
   buf.set(name, 0); buf.set(scalarLE, name.length);
   return keccak256(buf);
 }
-function fixture(amount) {
-  const txPublicKey = G.multiply(R).toHex();
+function fixture(amount, index = 0, r = R) {
+  const txPublicKey = G.multiply(r).toHex();
   const derivation = keyDerivation(txPublicKey, VIEW);
   const scalarLE = scalarToBytesLE(hashToScalar(derivation, varint(0)));
   const amountCipher = xorBytes(le8(amount), factor("amount", scalarLE));
   const mask = hashToScalar(new TextEncoder().encode("commitment_mask"), scalarLE);
   const outPk = amountMaskCommitment(amount, mask);
-  const key = derivedOutputKey(derivation, 0, SPEND_PUB);
+  const key = derivedOutputKey(derivation, index, SPEND_PUB);
   return {
     version: 2,
     unlock_time: 0,
@@ -81,7 +81,7 @@ const T4 = "d".repeat(64);
 const T5 = "e".repeat(64);
 const T6 = "f".repeat(64);
 
-function rpc({ blockTxids = [], blocks = {}, poolHashes = [], poolFails = false, txs = {}, poolTxs = {}, failAt = null, network = "stagenet", txConfirmations = 16 } = {}) {
+function rpc({ blockTxids = [], blocks = {}, poolHashes = [], poolFails = false, txs = {}, poolTxs = {}, failAt = null, network = "stagenet", txConfirmations = 16, spent = {} } = {}) {
   const blockHashes = new Set([...blockTxids, ...Object.values(blocks).flat()]);
   return async (url, init) => {
     const body = JSON.parse(init.body);
@@ -105,7 +105,7 @@ function rpc({ blockTxids = [], blocks = {}, poolHashes = [], poolFails = false,
     }
     if (url.endsWith("/is_key_image_spent")) {
       const images = body.key_images || [];
-      return { ok: true, json: async () => ({ status: "OK", spent_status: images.map(() => 0) }) };
+      return { ok: true, json: async () => ({ status: "OK", spent_status: images.map((image) => spent[image] ?? 0) }) };
     }
     const hashes = body.txs_hashes || [];
     const inPool = !hashes.some((hash) => blockHashes.has(hash));
@@ -462,7 +462,8 @@ console.log("=== 1c) A SPENT FUNDING OUTPUT IS EXCLUDED FROM THE AVAILABLE REMAI
   const outputKey = funded.vout[0].target.tagged_key.key;
   const spendImage = "ab".repeat(32);
   const verdict = await verifyRecovery({
-    ...request(rpc({ blockTxids: [T1], txs: { [T1]: { ...funded, vin: [{ key: { k_image: spendImage } }] } } })),
+    ...request(rpc({ blockTxids: [T1], txs: { [T1]: { ...funded, vin: [{ key: { k_image: spendImage } }] } },
+      spent: { [spendImage]: 1 } })),
     keyImages: [{ keyImage: spendImage, outputKey }],
   });
   if (verdict.complete === true && verdict.spends.length === 1 && verdict.spends[0].keyImage === spendImage
@@ -473,6 +474,58 @@ console.log("=== 1c) A SPENT FUNDING OUTPUT IS EXCLUDED FROM THE AVAILABLE REMAI
   } else bad("spend/available recovery: " + JSON.stringify({ spends: verdict.spends, availableAtomic: verdict.availableAtomic }));
 }
 
+console.log("=== 1c2) A LIVE STATUS 0 OVERRIDES A BLOCK SPEND ===");
+{
+  const funded = fixture(ATOMIC_SHORT);
+  const outputKey = funded.vout[0].target.tagged_key.key;
+  const spendImage = "ab".repeat(32);
+  const verdict = await verifyRecovery({
+    ...request(rpc({ blockTxids: [T1], txs: { [T1]: { ...funded, vin: [{ key: { k_image: spendImage } }] } } })),
+    keyImages: [{ keyImage: spendImage, outputKey }],
+  });
+  okIf(verdict.complete === false && verdict.withdrawalState === "unknown" && verdict.spends.length === 0
+    && verdict.spentAtomic === null && verdict.unspentAtomic === null
+    && verdict.failed.some((failure) => failure.why === "spent-status-unspent"),
+    "a live unspent answer drops a block spend and makes the read unknown");
+}
+console.log("=== 1c3) A LIVE STATUS 2 IS PENDING, NOT WITHDRAWN ===");
+{
+  const funded = fixture(ATOMIC_SHORT);
+  const outputKey = funded.vout[0].target.tagged_key.key;
+  const spendImage = "ab".repeat(32);
+  const verdict = await verifyRecovery({
+    ...request(rpc({ blockTxids: [T1], txs: { [T1]: { ...funded, vin: [{ key: { k_image: spendImage } }] } },
+      spent: { [spendImage]: 2 } })),
+    keyImages: [{ keyImage: spendImage, outputKey }],
+  });
+  okIf(verdict.complete === true && verdict.withdrawalState === "pending"
+    && verdict.spends.length === 1 && verdict.spends[0].pool === true,
+    "a live pool answer turns a block spend into pending");
+}
+console.log("=== 1c4) THE LIVE-STATUS GUARD HAS TEETH ===");
+{
+  const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+  const original = readFileSync(join(root, "src", "xmr-arrival.mjs"), "utf8").replace(/\r\n/g, "\n");
+  const dir = mkdtempSync(join(tmpdir(), "sdk-spent-status-teeth-"));
+  try {
+    const rewrite = (source) => source.replace(/from\s+"(\.[^"]+)"/g,
+      (whole, rel) => `from "${pathToFileURL(join(root, "src", rel)).href}"`);
+    const mutant = original.replace(
+      "if (previous.source !== \"spent-status\" && previous.pool !== true) conflicts.push(answer.keyImage);",
+      "if (false) conflicts.push(answer.keyImage);");
+    if (mutant === original) bad("the live-status conflict anchor was not found");
+    const file = join(dir, "arrival-spent-status.mjs");
+    writeFileSync(file, rewrite(mutant), "utf8");
+    const changed = await (await import(pathToFileURL(file).href + "?v=teeth")).verifyRecovery({
+      ...request(rpc({ blockTxids: [T1], txs: { [T1]: { ...fixture(ATOMIC_SHORT),
+        vin: [{ key: { k_image: "ab".repeat(32) } }] } } })),
+      keyImages: [{ keyImage: "ab".repeat(32), outputKey: fixture(ATOMIC_SHORT).vout[0].target.tagged_key.key }],
+    });
+    okIf(changed.withdrawalState !== "unknown", "removing the live-status conflict guard reddens the zero-status case");
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+}
 console.log("=== 1d) A CLOSED WINDOW USES THE PRIMARY TIP FOR CONFIRMATIONS AND SKIPS THE WITNESS POOL ===");
 {
   const txs = { [T1]: fixture(ATOMIC_QUOTE) };
@@ -1276,6 +1329,196 @@ console.log("=== 9) A ONE- OR TWO-BLOCK TOP DIFFERENCE IS PROPAGATION, NOT A FAI
   if (stable) ok("five polls around a fixed transfer keep both operators and raise confirmations with the tops");
 }
 
+console.log("=== 10) THE PRE-WITHDRAWAL CHECK STAYS ON THE ARRIVAL RECORD ===");
+{
+  const keys = { privateSpendKey: le32(SPEND), privateViewKey: le32(VIEW), address: ADDRESS };
+  const source = rpc({ blockTxids: [T1], txs: { [T1]: fixture(ATOMIC_QUOTE) } });
+  const discovery = await verifyRecovery(request(source, undefined, { toHeight: 105 }));
+  const transfer = discovery.transfers && discovery.transfers[0];
+  const images = transfer ? await createSweep().keyImages({ keys, arrival: transfer }) : [];
+  const arrived = await readRecovery({ ...request(source), toHeight: 105, keyImages: images, spentStatus: false });
+  let seenImages = [];
+  const status = (values, confirmations = 10, extra = {}) => async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (url.endsWith("/get_transactions")) {
+      const hashes = body.txs_hashes || [];
+      return { ok: true, json: async () => ({ status: "OK", txs: hashes.map((txid) => ({ tx_hash: txid, block_height: 105,
+        confirmations, in_pool: false })) }) };
+    }
+    if (url.endsWith("/is_key_image_spent")) {
+      seenImages = body.key_images || [];
+      return { ok: true, json: async () => ({ status: "OK", ...extra, spent_status: values }) };
+    }
+    throw new Error("block request in the no-walk check: " + url);
+  };
+  const check = (values) => readWithdrawalCheck({ node: { url: "https://a.example", operator: "A" },
+    arrival: { complete: true, checkpoint: arrived.checkpoint }, keyImages: images, address: ADDRESS,
+    network: "stagenet", minConfirmations: 10, fetch: status(values) });
+  const unspent = await check([0]);
+  okIf(unspent.complete === true && unspent.withdrawalState === "unspent" && unspent.transfers.length === 1
+    && unspent.transfers[0].confirmations === 10 && unspent.receivedAtomic === ATOMIC_QUOTE.toString(),
+    "the arrival record answers unspent with no block request: " + JSON.stringify(unspent.failed));
+  const extra = { keyImage: "de".repeat(32), outputKey: "be".repeat(32) };
+  const extraRead = await readWithdrawalCheck({ node: { url: "https://a.example", operator: "A" },
+    arrival: { complete: true, checkpoint: arrived.checkpoint }, keyImages: [...images, extra], address: ADDRESS,
+    network: "stagenet", minConfirmations: 10, fetch: status([0]) });
+  okIf(extraRead.complete === true && seenImages.length === 1 && seenImages[0] === images[0].keyImage,
+    "an extra caller key image is not sent to the node: " + JSON.stringify(seenImages));
+  const low = await readWithdrawalCheck({ node: { url: "https://a.example", operator: "A" },
+    arrival: { complete: true, checkpoint: arrived.checkpoint }, keyImages: images, address: ADDRESS,
+    network: "stagenet", minConfirmations: 10, fetch: status([0], 9) });
+  okIf(low.complete === true && low.withdrawalState === "unspent" && low.availableAtomic === "0"
+    && low.unspentAtomic === ATOMIC_QUOTE.toString(),
+    "a nine-confirmation output is unspent but not available at ten");
+  const ambiguous = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (url.endsWith("/get_transactions")) {
+      const hashes = body.txs_hashes || [];
+      return { ok: true, json: async () => ({ status: "OK", txs: hashes.map((txid) => ({ tx_hash: txid,
+        block_height: 0, confirmations: 10, in_pool: false })) }) };
+    }
+    if (url.endsWith("/is_key_image_spent")) return { ok: true, json: async () => ({ status: "OK", spent_status: [0] }) };
+    throw new Error("unexpected request " + url);
+  };
+  const ambiguousRead = await readWithdrawalCheck({ node: { url: "https://a.example", operator: "A" },
+    arrival: { complete: true, checkpoint: arrived.checkpoint }, keyImages: images, address: ADDRESS,
+    network: "stagenet", minConfirmations: 10, fetch: ambiguous });
+  okIf(ambiguousRead.complete === false && ambiguousRead.withdrawalState === "unknown",
+    "a zero-height transaction without an explicit pool marker is unknown");
+  const missing = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (url.endsWith("/get_transactions")) return { ok: true, json: async () => ({ status: "OK", txs: [] }) };
+    if (url.endsWith("/is_key_image_spent")) return { ok: true, json: async () => ({ status: "OK", spent_status: [0] }) };
+    throw new Error("unexpected request " + url);
+  };
+  const missingRead = await readWithdrawalCheck({ node: { url: "https://a.example", operator: "A" },
+    arrival: { complete: true, checkpoint: arrived.checkpoint }, keyImages: images, address: ADDRESS,
+    network: "stagenet", minConfirmations: 10, fetch: missing });
+  okIf(missingRead.complete === false && missingRead.withdrawalState === "unknown",
+    "a missing arrival transaction is unknown");
+  const withdrawn = await check([1]);
+  okIf(withdrawn.complete === true && withdrawn.withdrawalState === "withdrawn"
+    && withdrawn.spentAtomic === ATOMIC_QUOTE.toString(), "a live 1 answers withdrawn from the arrival record");
+  const pending = await check([2]);
+  okIf(pending.complete === true && pending.withdrawalState === "pending"
+    && pending.transfers[0].pool === false, "a live 2 answers pending from the arrival record");
+  const untrustedRead = await readWithdrawalCheck({ node: { url: "https://a.example", operator: "A" },
+    arrival: { complete: true, checkpoint: arrived.checkpoint }, keyImages: images, address: ADDRESS,
+    network: "stagenet", minConfirmations: 10, fetch: status([1], 10, { untrusted: true }) });
+  okIf(untrustedRead.complete === false && untrustedRead.withdrawalState === "unknown"
+    && untrustedRead.availableAtomic === null && Array.isArray(untrustedRead.spends) && untrustedRead.spends.length === 0,
+    "an untrusted spent-status answer is unknown, not withdrawn");
+  const longStatus = await check([0, 1]);
+  okIf(longStatus.complete === false && longStatus.withdrawalState === "unknown",
+    "a long spent-status list is unknown");
+  okIf(missingRead.availableAtomic === null && Array.isArray(missingRead.spends) && missingRead.spends.length === 0,
+    "a failed no-walk answer keeps availableAtomic:null and an empty spends array");
+  const noRange = await readWithdrawalCheck({ node: { url: "https://a.example", operator: "A" },
+    keyImages: images, address: ADDRESS, network: "stagenet", minConfirmations: 10, fetch: status([0]) });
+  okIf(noRange.availableAtomic === null && Array.isArray(noRange.spends) && noRange.spends.length === 0,
+    "the no-range fallback keeps the same verdict shape");
+  const fallback = await readWithdrawalCheck({ ...request(source), node: { url: "https://a.example", operator: "A" },
+    arrival: { complete: false, checkpoint: arrived.checkpoint }, keyImages: images, fromHeight: 100, toHeight: 105,
+    address: ADDRESS, network: "stagenet", fetch: source });
+  okIf(fallback.fromArrival === false && fallback.complete === true && fallback.transfers.length === 1,
+    "an incomplete arrival record falls back to the full read");
+  const noRecord = await readWithdrawalCheck({ ...request(source), node: { url: "https://a.example", operator: "A" },
+    arrival: null, keyImages: images, fromHeight: 100, toHeight: 105, address: ADDRESS, network: "stagenet", fetch: source });
+  okIf(noRecord.fromArrival === false && noRecord.complete === true && noRecord.transfers.length === 1,
+    "a missing arrival record falls back to the full read");
+  // A trusted spend saved by one visit is replaced by the live 0 on the next: the resumed answer is unspent, not
+  // withdrawn, and matches a read with nothing kept.
+  const trustedSource = rpc({ blockTxids: [T1], txs: { [T1]: fixture(ATOMIC_QUOTE) },
+    spent: { [images[0].keyImage]: 1 } });
+  const trusted = await readRecovery({ ...request(trustedSource), toHeight: 105, keyImages: images, spentStatus: true });
+  const next = await readRecovery({ ...request(source), toHeight: 105, keyImages: images, spentStatus: true,
+    checkpoint: { read: () => trusted.checkpoint, save: () => {}, discard: () => {} } });
+  okIf(trusted.complete === true && trusted.withdrawalState === "withdrawn"
+    && next.complete === true && next.withdrawalState === "unspent" && next.spentAtomic === "0",
+    "a kept trusted spend is replaced by the live spent status on the next read");
+  {
+    const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+    const original = readFileSync(join(root, "src", "xmr-arrival.mjs"), "utf8").replace(/\r\n/g, "\n");
+    const dir = mkdtempSync(join(tmpdir(), "sdk-withdrawal-height-teeth-"));
+    try {
+      const rewrite = (source) => source.replace(/from\s+"(\.[^"]+)"/g,
+        (whole, rel) => `from "${pathToFileURL(join(root, "src", rel)).href}"`);
+      const mutant = original.replace(
+        "|| height <= 0) {",
+        "|| height < 0) {");
+      if (mutant === original) bad("the height guard anchor was not found");
+      const file = join(dir, "arrival-withdrawal-height.mjs");
+      writeFileSync(file, rewrite(mutant), "utf8");
+      const broken = await (await import(pathToFileURL(file).href + "?v=teeth")).readWithdrawalCheck({
+        node: { url: "https://a.example", operator: "A" }, arrival: { complete: true, checkpoint: arrived.checkpoint },
+        keyImages: images, address: ADDRESS, network: "stagenet", minConfirmations: 10, fetch: ambiguous,
+      });
+      okIf(broken.withdrawalState !== "unknown", "removing the zero-height guard reddens the ambiguous transaction case");
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  }
+}
+console.log("=== 11) MULTI-TRANSACTION PRE-WITHDRAWAL CHECK ===");
+{
+  const keys = { privateSpendKey: le32(SPEND), privateViewKey: le32(VIEW), address: ADDRESS };
+  const t1 = fixture(3n, 0, R);
+  const t2 = fixture(7n, 0, R + 1n);
+  const source = rpc({ blocks: { 105: [T1], 106: [T2] }, txs: { [T1]: t1, [T2]: t2 } });
+  const discovery = await readRecovery({ ...request(source), toHeight: 106 });
+  const outputs = discovery.transfers.flatMap((transfer) => transfer.outputs);
+  const images = await createSweep().keyImages({ keys, arrival: { outputs } });
+  const arrived = await readRecovery({ ...request(source), toHeight: 106, keyImages: images, spentStatus: false });
+  const check = (spentStatuses, { mode = "normal", confirmations = 10 } = {}) => {
+    let requests = 0;
+    const fetch = async (url, init) => {
+      requests += 1;
+      const body = JSON.parse(init.body);
+      if (url.endsWith("/get_transactions")) {
+        if (mode === "untrusted") return { ok: true, json: async () => ({ status: "OK", untrusted: true }) };
+        if (mode === "busy") return { ok: true, json: async () => ({ status: "BUSY" }) };
+        const hashes = body.txs_hashes || [];
+        const rows = hashes.map((txid) => ({ tx_hash: txid,
+          block_height: mode === "remined" && txid === T2 ? 200 : (txid === T1 ? 105 : 106),
+          confirmations: mode === "remined" && txid === T2 ? 9 : confirmations,
+          in_pool: mode === "pool" && txid === T2 }));
+        return { ok: true, json: async () => ({ status: "OK", txs: mode === "missing" ? rows.slice(0, -1) : rows }) };
+      }
+      if (url.endsWith("/is_key_image_spent")) {
+        return { ok: true, json: async () => ({ status: "OK", spent_status: spentStatuses }) };
+      }
+      throw new Error("unexpected request " + url);
+    };
+    return readWithdrawalCheck({ node: { url: "https://a.example", operator: "A" },
+      arrival: { complete: true, checkpoint: arrived.checkpoint }, keyImages: images, address: ADDRESS,
+      network: "stagenet", minConfirmations: 10, fetch }).then((result) => ({ ...result, requests }));
+  };
+  const base = await check([0, 0]);
+  okIf(base.complete === true && base.withdrawalState === "unspent" && base.receivedAtomic === "10"
+    && base.availableAtomic === "10" && base.transfers.length === 2 && base.requests <= 6 && base.spends.length === 0,
+    "two arrival transactions answer together with no block walk and at most six requests: " + JSON.stringify(base.failed));
+  const partly = await check([1, 0]);
+  okIf(partly.complete === true && partly.withdrawalState === "partly-withdrawn"
+    && partly.spentAtomic === "3" && partly.unspentAtomic === "7" && partly.spends.length === 1,
+    "one of two outputs spent answers partly-withdrawn");
+  const pool = await check([0, 0], { mode: "pool" });
+  okIf(pool.complete === true && pool.withdrawalState === "unspent" && pool.availableAtomic === "3",
+    "a transfer back in the pool is not offered as available");
+  const remined = await check([0, 0], { mode: "remined" });
+  okIf(remined.complete === true && remined.availableAtomic === "3" && remined.unspentAtomic === "10",
+    "a transfer mined again at nine confirmations is not available at ten");
+  for (const [name, result] of [
+    ["missing", await check([0, 0], { mode: "missing" })],
+    ["untrusted", await check([0, 0], { mode: "untrusted" })],
+    ["busy", await check([0, 0], { mode: "busy" })],
+    ["short", await check([1])],
+    ["long", await check([1, 0, 0])],
+    ["value", await check([1, 3])],
+  ]) {
+    okIf(result.complete === false && result.withdrawalState === "unknown",
+      `${name} transaction/status answer is unknown`);
+  }
+}
 return { note: "recovery reads every transfer without the quoted amount", problems: fails, notes: fails.length ? [] : ["short, over, split and pool transfers are returned"] };
 };
 
