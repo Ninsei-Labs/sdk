@@ -462,11 +462,15 @@ export function createSweep({ call = null, fetchImpl = null } = {}) {
       // COPY THE VERDICT. The returned object belongs to the caller; keeping that reference would let a page flip
       // `scanComplete` after the fact and turn the guard off.
       if (merged.wallet && result && typeof result === "object") {
+        let scannedDriver = null;
+        try { if (typeof merged.wallet.driver === "function") scannedDriver = merged.wallet.driver(); }
+        catch { scannedDriver = null; }
         scans.set(merged.wallet, {
           scanComplete: result.scanComplete === true,
           ...(result.scanIncompleteReason ? { scanIncompleteReason: result.scanIncompleteReason } : {}),
           walletHeight: result.walletHeight ?? null,
           nodeHeight: result.nodeHeight ?? null,
+          scannedDriver,
         });
       }
       return result;
@@ -524,6 +528,18 @@ export function createSweep({ call = null, fetchImpl = null } = {}) {
       }
 
       await wallet.open(plan);
+      // THE SCAN BELONGS TO THE WALLET THAT WAS SCANNED, NOT MERELY TO THE ADAPTER OBJECT. An adapter that rebuilds
+      // its library wallet on open would otherwise pass the WeakMap guard with an unscanned wallet. A changed
+      // driver is refused by name; an adapter without `driver` keeps the adapter-level check above.
+      if (scan.scannedDriver && typeof wallet.driver === "function") {
+        let currentDriver = null;
+        try { currentDriver = wallet.driver(); } catch { currentDriver = null; }
+        if (currentDriver !== scan.scannedDriver) {
+          throw new SdkError("sweep-scan-incomplete", { reason: "wallet-reopened",
+            walletHeight: scan.walletHeight !== undefined ? scan.walletHeight : null,
+            nodeHeight: scan.nodeHeight !== undefined ? scan.nodeHeight : null });
+        }
+      }
       try {
         // A SYNC PASS - BEST-EFFORT, NOT THE VERDICT. A node whose chain the wallet cannot scan makes the library
         // throw; that must not pre-empt the funds verdict below, and it must not leave as raw text.

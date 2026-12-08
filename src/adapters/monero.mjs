@@ -15,11 +15,27 @@ export function moneroWallet({ createWallet, networkType, serverUri, password = 
   // Refusals - with CODES, as everywhere in the core: the phrase for a person is said by the interface, not the adapter.
   const need = () => { if (!wallet) throw new SdkError("bad-input", { field: "wallet", state: "closed" }); };
   let wallet = null;
+  let opened = null;
+  const samePlan = (plan) => opened
+    && opened.networkType === (plan.networkType || networkType)
+    && opened.serverUri === serverUri
+    && opened.password === password
+    && opened.restoreHeight === (Number(plan.restoreHeight) || 0)
+    && opened.address === plan.address;
+  const closeWallet = async () => {
+    if (wallet) { try { await wallet.close(); } catch { /* closing must not break the report */ } }
+    wallet = null;
+    opened = null;
+  };
 
   return {
     async open(plan) {
       if (!build) throw new SdkError("bad-input", { field: "createWallet" });
-      wallet = await build({
+      // THE SAME OPEN WALLET IS THE WALLET THE RESTORE SCANNED. Rebuilding it on every open would leave the
+      // adapter's scan verdict pointing at one library wallet while `sign` signs with another.
+      if (wallet && samePlan(plan)) return undefined;
+      if (wallet) await closeWallet();
+      const next = await build({
         networkType: plan.networkType || networkType,
         server: { uri: serverUri },
         password,
@@ -27,6 +43,13 @@ export function moneroWallet({ createWallet, networkType, serverUri, password = 
         address: plan.address,
         ...fields,
       });
+      wallet = next;
+      opened = {
+        networkType: plan.networkType || networkType,
+        serverUri, password,
+        restoreHeight: Number(plan.restoreHeight) || 0,
+        address: plan.address,
+      };
       return undefined;
     },
     async sync() {
@@ -61,7 +84,7 @@ export function moneroWallet({ createWallet, networkType, serverUri, password = 
       return await wallet.relayTxs(signed);
     },
     async close() {
-      if (wallet) { try { await wallet.close(); } catch { /* closing must not break the report */ } wallet = null; }
+      await closeWallet();
     },
   };
 }
