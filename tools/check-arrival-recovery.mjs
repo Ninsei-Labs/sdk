@@ -74,6 +74,7 @@ function fixture(amount, index = 0, r = R) {
 const ATOMIC_SHORT = 150_000_000_000n; // 0.15 XMR
 const ATOMIC_QUOTE = 300_000_000_000n; // 0.3 XMR
 const ATOMIC_OVER = 450_000_000_000n; // 0.45 XMR
+const ATOMIC_ACCEPT = 50_000_000_000n; // 0.05 XMR, the accepted arrival amount
 const T1 = "a".repeat(64);
 const T2 = "b".repeat(64);
 const T3 = "c".repeat(64);
@@ -81,7 +82,7 @@ const T4 = "d".repeat(64);
 const T5 = "e".repeat(64);
 const T6 = "f".repeat(64);
 
-function rpc({ blockTxids = [], blocks = {}, poolHashes = [], poolFails = false, txs = {}, poolTxs = {}, failAt = null, network = "stagenet", txConfirmations = 16, spent = {} } = {}) {
+function rpc({ blockTxids = [], blocks = {}, poolHashes = [], poolFails = false, txs = {}, poolTxs = {}, failAt = null, network = "stagenet", txConfirmations = 16, blockHeight = 105, spent = {} } = {}) {
   const blockHashes = new Set([...blockTxids, ...Object.values(blocks).flat()]);
   return async (url, init) => {
     const body = JSON.parse(init.body);
@@ -89,11 +90,16 @@ function rpc({ blockTxids = [], blocks = {}, poolHashes = [], poolFails = false,
     if (body.method === "get_block") {
       const height = Number(body.params.height);
       if (height === failAt) return { ok: false, status: 503 };
-      const hashes = blocks[height] || (height === 105 ? blockTxids : []);
+      const hashes = blocks[height] || (height === blockHeight ? blockTxids : []);
+      const blockHash = (value) => {
+        if (value < 0) return "00";
+        const hex = Math.max(0, value).toString(16).padStart(2, "0");
+        return hex.repeat(32).slice(0, 64);
+      };
       return { ok: true, json: async () => ({ result: {
         block_header: {
-          height, hash: (height < 0 ? "00" : height.toString(16).padStart(2, "0")).repeat(32),
-          prev_hash: (height <= 0 ? "00" : (height - 1).toString(16).padStart(2, "0")).repeat(32),
+          height, hash: blockHash(height),
+          prev_hash: blockHash(height - 1),
           num_txes: hashes.length,
         },
         tx_hashes: hashes,
@@ -111,7 +117,7 @@ function rpc({ blockTxids = [], blocks = {}, poolHashes = [], poolFails = false,
     const inPool = !hashes.some((hash) => blockHashes.has(hash));
     const source = inPool ? (Object.keys(poolTxs).length ? poolTxs : txs) : txs;
     return { ok: true, json: async () => ({
-      txs: hashes.map((hash) => ({ tx_hash: hash, block_height: inPool ? null : 105,
+      txs: hashes.map((hash) => ({ tx_hash: hash, block_height: inPool ? null : blockHeight,
         confirmations: inPool ? 0 : txConfirmations })),
       txs_as_json: hashes.map((hash) => JSON.stringify(source[hash] || { extra: [], vout: [] })),
     }) };
@@ -1124,6 +1130,42 @@ console.log("=== 9) A ONE- OR TWO-BLOCK TOP DIFFERENCE IS PROPAGATION, NOT A FAI
   const aheadOne = await verifyRecovery(request(heightsFetch(payment, { "a.example": 121, "b.example": 122 })));
   okIf(aheadOne.complete === true && aheadOne.failed.length === 0 && aheadOne.transfers.length === 1,
     "a witness one block above the primary counts");
+
+  // THE ACCEPTANCE FOR EACH OPERATOR'S OWN CONFIRMATIONS. Block 995, a 0.05 XMR transfer, and two effective tops:
+  // 1000/1001 and 1000/999. The test harness's `get_info` height is one above the effective top, so 1001/1002 and
+  // 1001/1000 give those pairs. Both per-operator lists and the combined minimum are checked.
+  {
+    const acceptPayment = rpc({ blockTxids: [T1], txs: { [T1]: fixture(ATOMIC_ACCEPT) },
+      blockHeight: 995, txConfirmations: null });
+    const orders = {
+      "A first": [{ url: "https://a.example", operator: "A" }, { url: "https://b.example", operator: "B" }],
+      "B first": [{ url: "https://b.example", operator: "B" }, { url: "https://a.example", operator: "A" }],
+    };
+    const topCases = [
+      { name: "tops 1000 and 1001", heights: { "a.example": 1001, "b.example": 1002 }, rows: { A: 6, B: 7 }, combined: 6 },
+      { name: "tops 1000 and 999", heights: { "a.example": 1001, "b.example": 1000 }, rows: { A: 6, B: 5 }, combined: 5 },
+    ];
+    for (const rule of ["at-least", "exact"]) {
+      for (const [order, nodes] of Object.entries(orders)) {
+        for (const topCase of topCases) {
+          const verdict = await verifyArrival({
+            ...request(heightsFetch(acceptPayment, topCase.heights), nodes, {
+              amountRule: rule, expectedAtomic: ATOMIC_ACCEPT,
+            }),
+          });
+          const agreed = Object.fromEntries((verdict.agreedBy || []).map((row) => [row.operator, row.confirmations]));
+          const answers = Object.fromEntries((verdict.operatorAnswers || []).map((row) => [row.operator, row.confirmations]));
+          okIf(verdict.state === "arrived" && verdict.seen === true && verdict.confirmations === topCase.combined
+            && verdict.transfers.length === 1 && verdict.transfers[0].confirmations === topCase.combined
+            && agreed.A === topCase.rows.A && agreed.B === topCase.rows.B
+            && answers.A === topCase.rows.A && answers.B === topCase.rows.B,
+            `${rule}, ${order}, ${topCase.name}: each operator keeps its own confirmations and the combined count stays ${topCase.combined}: `
+              + JSON.stringify({ state: verdict.state, combined: verdict.confirmations, agreed, answers,
+                failed: verdict.failed, checked: verdict.checked }));
+        }
+      }
+    }
+  }
 
   const behind = await verifyRecovery(request(heightsFetch(payment, { "a.example": 121, "b.example": 119 })));
   okIf(behind.complete === true && behind.failed.length === 0 && behind.transfers.length === 1
