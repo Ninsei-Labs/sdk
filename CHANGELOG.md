@@ -1,5 +1,7 @@
 ## Unreleased
 
+- A pre-withdrawal check (`swaps.readWithdrawalCheck`) answers from the arrival record's exact outputs and the selected node's live transaction and key-image answers, without a block walk. An unusable record falls back to the full recovery read when the caller supplies its range.
+- A live spent-status answer wins over a block or a kept record: status 0 beside a block-derived spend makes the withdrawal unknown, status 2 is pending, and a kept trusted spend is dropped when the live answer says unspent.
 - A sale payment that both operators cover stays `arrived` when a top moves one or two blocks during the read; the confirmation count is refreshed at the later top. Each operator's row keeps its own confirmation count, and an empty read whose top moved stays `unknown`, never `absent`.
 - A plain witness is read over whole grid windows, so three ends inside one window produce the same requests; `findSwaps` keeps its header search on the first named node and does not move it to a third party when that node is down.
 - An unmarked sale claim now refuses when `seenAtomic` shows a further visible transfer that would take an exact payment over its signed amount or a `sale-105` payment over its acceptance band.

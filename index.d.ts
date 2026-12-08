@@ -822,6 +822,12 @@ export interface SwapsApi {
    */
   readRecovery(request: XmrRecoveryReadRequest): Promise<XmrRecoveryReadVerdict>;
   /**
+   * THE CHECK BEFORE A WITHDRAWAL, WITH NO BLOCK WALK. It answers from the arrival record's exact outputs and the
+   * selected node's live transaction and key-image answers. An unusable record falls back to `readRecovery` when the
+   * caller supplies the range.
+   */
+  readWithdrawalCheck(request: XmrWithdrawalCheckRequest): Promise<XmrWithdrawalCheckVerdict>;
+  /**
    * THE WITNESS READ ON A PLAIN MONEROD. It asks for whole fixed windows of the zero-aligned grid, never for the
    * exact start or a payout height, and reads every height and every transaction hash of each window. A matching
    * transfer does not stop the walk. `tipHeight` is the primary read's top; a witness below it is incomplete.
@@ -1110,6 +1116,48 @@ export interface XmrRecoveryReadVerdict extends XmrRecoveryTotals {
   readonly checkpoint: XmrRecoveryCheckpoint | null;
   readonly blocked: boolean;
   readonly failed: readonly { readonly url: string; readonly operator: string; readonly code?: string; readonly why?: string; readonly height?: number; readonly status?: number }[];
+}
+
+/** The arrival record a client keeps between the arrival read and the check before a withdrawal. */
+export interface XmrWithdrawalCheckRequest {
+  readonly node: XmrNode | string;
+  /** The arrival verdict, its checkpoint, or the checkpoint wrapped with `complete`. */
+  readonly arrival: XmrRecoveryReadVerdict | XmrRecoveryCheckpoint
+    | { readonly complete?: boolean; readonly checkpoint?: XmrRecoveryCheckpoint | null };
+  readonly keyImages: readonly (string | XmrRecoveryKeyImage)[];
+  /** The trusted node selected for this check; no other node receives key images. */
+  readonly address?: string;
+  readonly network?: string;
+  /** Needed only for the full-read fallback. */
+  readonly viewSecret?: string | bigint;
+  readonly spendPub?: string;
+  readonly fromHeight?: number;
+  readonly toHeight?: number | null;
+  readonly minConfirmations?: number;
+  readonly nowSec?: number;
+  readonly timeoutMs?: number;
+  readonly fetch?: FetchLike;
+  readonly spentStatus?: boolean;
+  readonly checkpoint?: XmrRecoveryCheckpointStore;
+  readonly signal?: AbortSignal;
+}
+
+export interface XmrWithdrawalCheckVerdict extends XmrRecoveryTotals {
+  readonly transfers: readonly XmrRecoveryTransfer[];
+  readonly tip: number | null;
+  readonly fromHeight: number | null;
+  readonly toHeight: number | null;
+  readonly complete: boolean;
+  /** The check reads no block range; null is deliberate. */
+  readonly through: null;
+  readonly spends?: readonly XmrRecoverySpend[];
+  readonly availableAtomic: string | null;
+  readonly availableSource?: { readonly url: string; readonly operator: string };
+  readonly checkpoint: XmrRecoveryCheckpoint | null;
+  readonly blocked: boolean;
+  readonly failed: readonly { readonly url: string; readonly operator: string; readonly code?: string; readonly why?: string; readonly height?: number; readonly status?: number }[];
+  /** False when the supplied arrival record was not usable and the full read ran instead. */
+  readonly fromArrival: boolean;
 }
 
 export interface XmrRecoveryWitnessProgress {

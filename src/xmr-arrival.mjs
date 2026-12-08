@@ -704,7 +704,7 @@ function recoveryObservation(tx, hit, node, { height, blockHash, confirmations, 
 // never does. A short, long or non-integer list is unreadable, not "unspent". Status 1 is a confirmed spend,
 // status 2 is a spend still in the pool.
 async function readSpentStatus(node, tracked, fetchImpl, timeoutMs, options = {}) {
-  if (!tracked.provided || tracked.byImage.size === 0) return { spends: [], complete: true, failed: [] };
+  if (!tracked.provided || tracked.byImage.size === 0) return { spends: [], statuses: [], complete: true, failed: [] };
   const images = [...tracked.byImage.values()].map((record) => record.keyImage);
   try {
     const body = await call(node, "/is_key_image_spent", { key_images: images }, fetchImpl, timeoutMs,
@@ -716,16 +716,18 @@ async function readSpentStatus(node, tracked, fetchImpl, timeoutMs, options = {}
       throw new SdkError("xmr-no-nodes", { node: node.url, why: "spent-status" });
     }
     const spends = [];
+    const answers = [];
     statuses.forEach((status, index) => {
-      if (status !== 1 && status !== 2) return;
       const record = tracked.byImage.get(images[index]);
+      answers.push({ keyImage: images[index], status });
+      if (status !== 1 && status !== 2) return;
       spends.push({ keyImage: images[index], outputKey: record ? record.outputKey : null,
         txid: null, height: null, blockHash: null, pool: status === 2, source: "spent-status" });
     });
-    return { spends, complete: true, failed: [] };
+    return { spends, statuses: answers, complete: true, failed: [] };
   } catch (error) {
     if (options.signal && options.signal.aborted) throw error;
-    return { spends: [], complete: false, failed: [{ ...failureOf(error, node), why: "spent-status" }] };
+    return { spends: [], statuses: [], complete: false, failed: [{ ...failureOf(error, node), why: "spent-status" }] };
   }
 }
 
@@ -831,6 +833,43 @@ function addSpends(target, records) {
     const previous = target.get(spend.keyImage);
     if (!previous || (previous.pool && !spend.pool)) target.set(spend.keyImage, spend);
   }
+}
+
+// THE LIVE ANSWER WINS OVER A BLOCK OR A KEPT RECORD. A status of 0 beside a spend already found (in this walk or
+// in the caller's checkpoint) is not "unspent": the block may have been replaced between the two reads. Drop the
+// stale spend and make the whole withdrawal unknown. A live 2 is a pool spend even when the block walk found a
+// confirmed one; a live 1 keeps the block's provenance when it has one.
+function applySpentStatus(spendMap, statuses, node, tracked = null) {
+  const conflicts = [];
+  for (const answer of statuses) {
+    const previous = spendMap.get(answer.keyImage);
+    const outputKey = previous && previous.outputKey ? previous.outputKey
+      : (tracked && tracked.byImage.get(answer.keyImage) ? tracked.byImage.get(answer.keyImage).outputKey : null);
+    if (answer.status === 0) {
+      if (previous) {
+        spendMap.delete(answer.keyImage);
+        // A KEPT TRUSTED SPEND IS REPLACED BY THE LIVE ANSWER: a read with nothing kept would answer the same.
+        // A block-derived spend in this walk (or a legacy checkpoint) is different: its block may have moved, so
+        // the withdrawal is unknown rather than silently unspent.
+        if (previous.source !== "spent-status" && previous.pool !== true) conflicts.push(answer.keyImage);
+      }
+      continue;
+    }
+    if (answer.status === 1) {
+      if (!previous || previous.pool) {
+        spendMap.set(answer.keyImage, { ...(previous || {}), keyImage: answer.keyImage,
+          outputKey, txid: previous ? previous.txid : null,
+          height: previous ? previous.height : null, blockHash: previous ? previous.blockHash : null,
+          pool: false, source: "spent-status" });
+      }
+      continue;
+    }
+    // STATUS 2 IS A POOL SPEND EVEN IF THE BLOCK WALK SAW THE SAME KEY IMAGE MINED. The live answer describes the
+    // chain now; a pending withdrawal must not be reported as completed.
+    spendMap.set(answer.keyImage, { keyImage: answer.keyImage, outputKey,
+      txid: null, height: null, blockHash: null, pool: true, source: "spent-status" });
+  }
+  return conflicts;
 }
 
 function availableAtomicOf(transfers, tracked, spends, minConfirmations = 1) {
@@ -1122,6 +1161,146 @@ export async function readWithdrawalState(request = {}) {
 }
 
 /**
+ * THE CHECK BEFORE A WITHDRAWAL, FROM THE ARRIVAL RECORD. A returning client has the arrival read's verified
+ * transfers and outputs; it does not need to walk the swap window again to ask whether those outputs were spent.
+ * This read asks the selected trusted node for the exact arrival transactions and their key images, and no block
+ * range. A record that is missing, incomplete, for another address/network or otherwise not trustworthy falls back
+ * to the ordinary full read when the caller supplied its range.
+ *
+ * The live spent answer is authoritative per key image (#558): 1 is a confirmed spend, 2 is pending and 0 beside a
+ * spend the record already carried is unknown, never unspent.
+ */
+export async function readWithdrawalCheck(request = {}) {
+  if (!request || typeof request !== "object") throw new SdkError("bad-input", { field: "request" });
+  const node = normalizeNodes([request.node])[0];
+  if (!request.node) throw new SdkError("bad-input", { field: "node" });
+  const fetchImpl = typeof request.fetch === "function" ? request.fetch : globalThis.fetch;
+  if (typeof fetchImpl !== "function") throw new SdkError("bad-input", { field: "fetch" });
+  const timeoutMs = Number.isFinite(Number(request.timeoutMs)) && Number(request.timeoutMs) > 0
+    ? Number(request.timeoutMs) : 20000;
+  const signal = request.signal && typeof request.signal.addEventListener === "function" ? request.signal : null;
+  const tracked = normalizeKeyImages(request.keyImages);
+  if (!tracked.provided || tracked.byImage.size === 0) {
+    throw new SdkError("bad-input", { field: "keyImages", why: "empty" });
+  }
+  const arrivalOuter = request.arrival && typeof request.arrival === "object" ? request.arrival : null;
+  const record = arrivalOuter && arrivalOuter.checkpoint && typeof arrivalOuter.checkpoint === "object"
+    ? arrivalOuter.checkpoint : arrivalOuter;
+  const recordComplete = arrivalOuter && Object.prototype.hasOwnProperty.call(arrivalOuter, "complete")
+    ? arrivalOuter.complete === true : true;
+  let usable = null;
+  if (record && recordComplete) {
+    const identity = {
+      network: record.network, address: record.address, fromHeight: record.fromHeight,
+      toHeight: record.toHeight ?? null, keyImages: record.keyImages ?? [],
+    };
+    try { usable = validCheckpoint(record, identity, { allowViewOnlyCheckpoint: true }); }
+    catch { usable = null; }
+    if (usable && request.address !== undefined && String(request.address) !== String(usable.address)) usable = null;
+    if (usable && request.network !== undefined && String(request.network) !== String(usable.network)) usable = null;
+  }
+  const fallback = () => {
+    if (!Number.isSafeInteger(Number(request.fromHeight)) || !request.address) {
+      return { transfers: [], tip: null, fromHeight: request.fromHeight ?? null, toHeight: request.toHeight ?? null,
+        ...UNKNOWN_TOTALS, through: null, complete: false, checkpoint: null, blocked: false,
+        failed: [{ url: node.url, operator: node.operator, code: "stale", why: "arrival-record" }], fromArrival: false };
+    }
+    return readRecovery({
+      node: request.node, address: request.address, viewSecret: request.viewSecret, spendPub: request.spendPub,
+      network: request.network, fromHeight: request.fromHeight, toHeight: request.toHeight,
+      minConfirmations: request.minConfirmations, keyImages: request.keyImages, spentStatus: request.spentStatus,
+      checkpoint: request.checkpoint, fetch: fetchImpl, timeoutMs, signal,
+    });
+  };
+  if (!usable) return { ...(await fallback()), fromArrival: false };
+
+  const transfers = Array.isArray(usable.transfers) ? usable.transfers : [];
+  const txids = [...new Set(transfers.map((transfer) => String(transfer.txid || "").toLowerCase()))];
+  if (!txids.length || txids.length > 3 || txids.some((txid) => !hash64(txid))) return { ...(await fallback()), fromArrival: false };
+  for (const transfer of transfers) {
+    for (const output of transfer.outputs || []) {
+      if (!tracked.byOutput.has(String(output.key || "").toLowerCase())) return { ...(await fallback()), fromArrival: false };
+    }
+  }
+  let answers;
+  try { answers = await readArrivalTransactions(node, txids, fetchImpl, timeoutMs, { signal }); }
+  catch (error) {
+    return { transfers: [], tip: null, fromHeight: usable.fromHeight, toHeight: usable.toHeight,
+      ...UNKNOWN_TOTALS, through: null, complete: false, checkpoint: null, blocked: false,
+      failed: [failureOf(error, node)], fromArrival: true };
+  }
+  if (!answers.complete) {
+    return { transfers: [], tip: null, fromHeight: usable.fromHeight, toHeight: usable.toHeight,
+      ...UNKNOWN_TOTALS, through: null, complete: false, checkpoint: null, blocked: false,
+      failed: answers.failed, fromArrival: true };
+  }
+  let status;
+  try { status = await readSpentStatus(node, tracked, fetchImpl, timeoutMs, { signal }); }
+  catch (error) { return { transfers: [], tip: null, fromHeight: usable.fromHeight, toHeight: usable.toHeight,
+    ...UNKNOWN_TOTALS, through: null, complete: false, checkpoint: null, blocked: false,
+    failed: [failureOf(error, node)], fromArrival: true }; }
+  if (!status.complete) {
+    return { transfers: [], tip: null, fromHeight: usable.fromHeight, toHeight: usable.toHeight,
+      ...UNKNOWN_TOTALS, through: null, complete: false, checkpoint: null, blocked: false,
+      failed: status.failed, fromArrival: true };
+  }
+  const spends = status.statuses.filter((answer) => answer.status === 1 || answer.status === 2).map((answer) => ({
+    keyImage: answer.keyImage, outputKey: tracked.byImage.get(answer.keyImage)?.outputKey ?? null,
+    txid: null, height: null, blockHash: null, pool: answer.status === 2, source: "spent-status",
+  }));
+  const refreshed = [];
+  let complete = true;
+  const failures = [];
+  for (const transfer of transfers) {
+    const answer = answers.byTxid.get(String(transfer.txid || "").toLowerCase());
+    if (!answer) { complete = false; failures.push({ url: node.url, operator: node.operator, code: "stale", why: "transaction-missing" }); continue; }
+    const next = { ...transfer, height: answer.pool ? null : answer.height, blockHash: null, pool: answer.pool,
+      confirmations: answer.pool ? 0 : answer.confirmations, confirmed: !answer.pool && answer.confirmations >= 1 };
+    if (!answer.pool) refreshTransferState([next], { tipHeight: Math.max(0, answer.height + answer.confirmations - 1),
+      nowSec: request.nowSec ?? Math.floor(Date.now() / 1000) });
+    else next.locked = false;
+    refreshed.push(next);
+  }
+  const totals = complete ? recoveryTotals(refreshed, tracked, spends) : { ...UNKNOWN_TOTALS };
+  const outgoing = { transfers: refreshed, tip: null, fromHeight: usable.fromHeight, toHeight: usable.toHeight,
+    ...totals, through: null, complete, checkpoint: null, blocked: false, failed: failures, fromArrival: true,
+    availableAtomic: complete ? availableAtomicOf(refreshed, tracked, spends, Number(request.minConfirmations) || 1) : null,
+    availableSource: { url: node.url, operator: node.operator } };
+  return outgoing;
+}
+
+async function readArrivalTransactions(node, txids, fetchImpl, timeoutMs, options = {}) {
+  const body = await call(node, "/get_transactions", { txs_hashes: txids, decode_as_json: true },
+    fetchImpl, timeoutMs, options);
+  if (!body || body.status !== "OK") throw new SdkError("xmr-no-nodes", { node: node.url, why: "rpc-status" });
+  if (body.untrusted === true) throw new SdkError("xmr-no-nodes", { node: node.url, why: "untrusted" });
+  const wrappers = Array.isArray(body.txs) ? body.txs : null;
+  if (!wrappers) throw new SdkError("xmr-no-nodes", { node: node.url, why: "partial-answer" });
+  const byTxid = new Map();
+  for (const wrapper of wrappers) {
+    const txid = normalizedHash(wrapper && wrapper.tx_hash);
+    if (!hash64(txid) || !txids.includes(txid) || byTxid.has(txid)) {
+      throw new SdkError("xmr-no-nodes", { node: node.url, why: "partial-answer" });
+    }
+    const rawHeight = wrapper.block_height;
+    const height = rawHeight === null || rawHeight === undefined || rawHeight === "" ? null : Number(rawHeight);
+    const pool = wrapper.in_pool === true || height === null || height === 0;
+    if (!pool && (!Number.isSafeInteger(height) || height < 0)) {
+      throw new SdkError("xmr-no-nodes", { node: node.url, why: "partial-answer" });
+    }
+    const confirmations = pool ? 0 : Number(wrapper.confirmations);
+    if (!pool && (!Number.isSafeInteger(confirmations) || confirmations < 1)) {
+      throw new SdkError("xmr-no-nodes", { node: node.url, why: "partial-answer" });
+    }
+    byTxid.set(txid, { txid, height: pool ? null : height, confirmations, pool });
+  }
+  if (byTxid.size !== txids.length) {
+    return { complete: false, byTxid, failed: [{ url: node.url, operator: node.operator, code: "stale",
+      why: "transaction-missing" }] };
+  }
+  return { complete: true, byTxid, failed: [] };
+}
+/**
  * THE FIRST BLOCK PAST `t1`, FROM THE TRUSTED NODE. Monero blocks carry a timestamp, not the order's clock; the
  * margin covers the blocks whose timestamp is behind the wall clock when they are mined. The client passes the
  * returned height as `toHeight`, so the read stops at the swap window instead of walking to the head. A `t1` beyond
@@ -1277,10 +1456,15 @@ export async function readRecovery(request) {
     }
     if (spentStatus && tracked.provided && tracked.byImage.size) {
       const status = await readSpentStatus(node, tracked, fetchImpl, timeoutMs, { signal });
-      if (status.spends.length) {
-        const merged = new Map(spends.map((spend) => [spend.keyImage, spend]));
-        addSpends(merged, status.spends);
-        spends = [...merged.values()];
+      if (status.complete) {
+        const spendMap = new Map(spends.map((spend) => [spend.keyImage, spend]));
+        const conflicts = applySpentStatus(spendMap, status.statuses, node, tracked);
+        spends = [...spendMap.values()];
+        if (conflicts.length) {
+          const failure = { url: node.url, operator: node.operator, code: "stale", why: "spent-status-unspent" };
+          failures = [...failures, failure];
+          if (!poolFailure) poolFailure = failure;
+        }
       }
       if (!status.complete) {
         failures = [...failures, status.failed[0]];
@@ -1457,7 +1641,14 @@ export async function readRecovery(request) {
     }
     if (spentStatus && tracked.provided && tracked.byImage.size) {
       const status = await readSpentStatus(node, tracked, fetchImpl, timeoutMs, { signal });
-      addSpends(spendMap, status.spends);
+      if (status.complete) {
+        const conflicts = applySpentStatus(spendMap, status.statuses, node, tracked);
+        if (conflicts.length) {
+          const failure = { url: node.url, operator: node.operator, code: "stale", why: "spent-status-unspent" };
+          failures = [...failures, failure];
+          if (!poolFailure) poolFailure = failure;
+        }
+      }
       if (!status.complete) {
         failures = [...failures, status.failed[0]];
         if (!poolFailure) poolFailure = status.failed[0];

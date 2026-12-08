@@ -1002,6 +1002,7 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
     verifyArrivalFromRead: (request) => xmrArrival.verifyArrivalFromRead(withDefaultFetch(request)),
     verifyRecovery: (request) => xmrArrival.verifyRecovery(withDefaultFetch(request)),
     readRecovery: (request) => xmrArrival.readRecovery(withDefaultFetch(request)),
+    readWithdrawalCheck: (request) => xmrArrival.readWithdrawalCheck(withDefaultFetch(request)),
     readRecoveryWitness: (request) => xmrArrival.readRecoveryWitness(withDefaultFetch(request)),
     recoveryEndHeight: (request) => xmrArrival.recoveryEndHeight(withDefaultFetch(request)),
     /**

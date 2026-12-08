@@ -229,6 +229,7 @@ check(coldDaemon.calls.filter((c) => c.method === "get_block").map((c) => c.heig
   const poolSpend = "ef".repeat(32);
   const poolRead = await readRecovery(request(daemon({
     poolHashes: [poolSpend],
+    spentStatuses: { [UNSPENT_IMAGE]: 2 },
     poolTxs: { [poolSpend]: { version: 2, unlock_time: 0, extra: [], vin: [{ key: { k_image: UNSPENT_IMAGE } }], vout: [], rct_signatures: { type: 6, ecdhInfo: [], outPk: [] } } },
   }).fetch, null, {
     keyImages: [{ keyImage: SPENT_IMAGE, outputKey: FUNDING_6_KEY }, { keyImage: UNSPENT_IMAGE, outputKey: FUNDING_9_KEY }],

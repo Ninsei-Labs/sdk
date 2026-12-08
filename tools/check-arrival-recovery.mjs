@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ed25519, keccak256 } from "../src/primitives.mjs";
 import { ED25519_TORSION_SUBGROUP } from "@noble/curves/ed25519.js";
-import { readRecovery, verifyArrival, verifyRecovery } from "../src/xmr-arrival.mjs";
+import { readRecovery, readWithdrawalCheck, verifyArrival, verifyRecovery } from "../src/xmr-arrival.mjs";
 import { actionDecision } from "../src/action-decision.mjs";
 import { createSweep } from "../src/sweep.mjs";
 import { keyImageFromSpendKey } from "../engine/monero/keyImage.js";
@@ -81,7 +81,7 @@ const T4 = "d".repeat(64);
 const T5 = "e".repeat(64);
 const T6 = "f".repeat(64);
 
-function rpc({ blockTxids = [], blocks = {}, poolHashes = [], poolFails = false, txs = {}, poolTxs = {}, failAt = null, network = "stagenet", txConfirmations = 16 } = {}) {
+function rpc({ blockTxids = [], blocks = {}, poolHashes = [], poolFails = false, txs = {}, poolTxs = {}, failAt = null, network = "stagenet", txConfirmations = 16, spent = {} } = {}) {
   const blockHashes = new Set([...blockTxids, ...Object.values(blocks).flat()]);
   return async (url, init) => {
     const body = JSON.parse(init.body);
@@ -105,7 +105,7 @@ function rpc({ blockTxids = [], blocks = {}, poolHashes = [], poolFails = false,
     }
     if (url.endsWith("/is_key_image_spent")) {
       const images = body.key_images || [];
-      return { ok: true, json: async () => ({ status: "OK", spent_status: images.map(() => 0) }) };
+      return { ok: true, json: async () => ({ status: "OK", spent_status: images.map((image) => spent[image] ?? 0) }) };
     }
     const hashes = body.txs_hashes || [];
     const inPool = !hashes.some((hash) => blockHashes.has(hash));
@@ -462,7 +462,8 @@ console.log("=== 1c) A SPENT FUNDING OUTPUT IS EXCLUDED FROM THE AVAILABLE REMAI
   const outputKey = funded.vout[0].target.tagged_key.key;
   const spendImage = "ab".repeat(32);
   const verdict = await verifyRecovery({
-    ...request(rpc({ blockTxids: [T1], txs: { [T1]: { ...funded, vin: [{ key: { k_image: spendImage } }] } } })),
+    ...request(rpc({ blockTxids: [T1], txs: { [T1]: { ...funded, vin: [{ key: { k_image: spendImage } }] } },
+      spent: { [spendImage]: 1 } })),
     keyImages: [{ keyImage: spendImage, outputKey }],
   });
   if (verdict.complete === true && verdict.spends.length === 1 && verdict.spends[0].keyImage === spendImage
@@ -473,6 +474,34 @@ console.log("=== 1c) A SPENT FUNDING OUTPUT IS EXCLUDED FROM THE AVAILABLE REMAI
   } else bad("spend/available recovery: " + JSON.stringify({ spends: verdict.spends, availableAtomic: verdict.availableAtomic }));
 }
 
+console.log("=== 1c2) A LIVE STATUS 0 OVERRIDES A BLOCK SPEND ===");
+{
+  const funded = fixture(ATOMIC_SHORT);
+  const outputKey = funded.vout[0].target.tagged_key.key;
+  const spendImage = "ab".repeat(32);
+  const verdict = await verifyRecovery({
+    ...request(rpc({ blockTxids: [T1], txs: { [T1]: { ...funded, vin: [{ key: { k_image: spendImage } }] } } })),
+    keyImages: [{ keyImage: spendImage, outputKey }],
+  });
+  okIf(verdict.complete === false && verdict.withdrawalState === "unknown" && verdict.spends.length === 0
+    && verdict.spentAtomic === null && verdict.unspentAtomic === null
+    && verdict.failed.some((failure) => failure.why === "spent-status-unspent"),
+    "a live unspent answer drops a block spend and makes the read unknown");
+}
+console.log("=== 1c3) A LIVE STATUS 2 IS PENDING, NOT WITHDRAWN ===");
+{
+  const funded = fixture(ATOMIC_SHORT);
+  const outputKey = funded.vout[0].target.tagged_key.key;
+  const spendImage = "ab".repeat(32);
+  const verdict = await verifyRecovery({
+    ...request(rpc({ blockTxids: [T1], txs: { [T1]: { ...funded, vin: [{ key: { k_image: spendImage } }] } },
+      spent: { [spendImage]: 2 } })),
+    keyImages: [{ keyImage: spendImage, outputKey }],
+  });
+  okIf(verdict.complete === true && verdict.withdrawalState === "pending"
+    && verdict.spends.length === 1 && verdict.spends[0].pool === true,
+    "a live pool answer turns a block spend into pending");
+}
 console.log("=== 1d) A CLOSED WINDOW USES THE PRIMARY TIP FOR CONFIRMATIONS AND SKIPS THE WITNESS POOL ===");
 {
   const txs = { [T1]: fixture(ATOMIC_QUOTE) };
@@ -1276,6 +1305,48 @@ console.log("=== 9) A ONE- OR TWO-BLOCK TOP DIFFERENCE IS PROPAGATION, NOT A FAI
   if (stable) ok("five polls around a fixed transfer keep both operators and raise confirmations with the tops");
 }
 
+console.log("=== 10) THE PRE-WITHDRAWAL CHECK STAYS ON THE ARRIVAL RECORD ===");
+{
+  const keys = { privateSpendKey: le32(SPEND), privateViewKey: le32(VIEW), address: ADDRESS };
+  const source = rpc({ blockTxids: [T1], txs: { [T1]: fixture(ATOMIC_QUOTE) } });
+  const discovery = await verifyRecovery(request(source, undefined, { toHeight: 105 }));
+  const transfer = discovery.transfers && discovery.transfers[0];
+  const images = transfer ? await createSweep().keyImages({ keys, arrival: transfer }) : [];
+  const arrived = await readRecovery({ ...request(source), toHeight: 105, keyImages: images, spentStatus: false });
+  const status = (values) => async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (url.endsWith("/get_transactions")) {
+      const hashes = body.txs_hashes || [];
+      return { ok: true, json: async () => ({ status: "OK", txs: hashes.map((txid) => ({ tx_hash: txid, block_height: 105,
+        confirmations: 10, in_pool: false })) }) };
+    }
+    if (url.endsWith("/is_key_image_spent")) {
+      return { ok: true, json: async () => ({ status: "OK", spent_status: values }) };
+    }
+    throw new Error("block request in the no-walk check: " + url);
+  };
+  const check = (values) => readWithdrawalCheck({ node: { url: "https://a.example", operator: "A" },
+    arrival: { complete: true, checkpoint: arrived.checkpoint }, keyImages: images, address: ADDRESS,
+    network: "stagenet", minConfirmations: 10, fetch: status(values) });
+  const unspent = await check([0]);
+  okIf(unspent.complete === true && unspent.withdrawalState === "unspent" && unspent.transfers.length === 1
+    && unspent.transfers[0].confirmations === 10 && unspent.receivedAtomic === ATOMIC_QUOTE.toString(),
+    "the arrival record answers unspent with no block request: " + JSON.stringify(unspent.failed));
+  const withdrawn = await check([1]);
+  okIf(withdrawn.complete === true && withdrawn.withdrawalState === "withdrawn"
+    && withdrawn.spentAtomic === ATOMIC_QUOTE.toString(), "a live 1 answers withdrawn from the arrival record");
+  const pending = await check([2]);
+  okIf(pending.complete === true && pending.withdrawalState === "pending"
+    && pending.transfers[0].pool === false, "a live 2 answers pending from the arrival record");
+  const shortStatus = await check([0, 1]);
+  okIf(shortStatus.complete === false && shortStatus.withdrawalState === "unknown",
+    "a short spent-status list is unknown");
+  const fallback = await readWithdrawalCheck({ ...request(source), node: { url: "https://a.example", operator: "A" },
+    arrival: { complete: false, checkpoint: arrived.checkpoint }, keyImages: images, fromHeight: 100, toHeight: 105,
+    address: ADDRESS, network: "stagenet", fetch: source });
+  okIf(fallback.fromArrival === false && fallback.complete === true && fallback.transfers.length === 1,
+    "an incomplete arrival record falls back to the full read");
+}
 return { note: "recovery reads every transfer without the quoted amount", problems: fails, notes: fails.length ? [] : ["short, over, split and pool transfers are returned"] };
 };
 
