@@ -1052,6 +1052,21 @@ console.log("=== 9) A ONE- OR TWO-BLOCK TOP DIFFERENCE IS PROPAGATION, NOT A FAI
   okIf(ahead.complete === true && ahead.failed.length === 0 && ahead.transfers.length === 1
     && ahead.transfers[0].confirmations === 16,
     "a witness two blocks above the primary counts and keeps the primary's confirmations");
+  {
+    const rows = Object.fromEntries((ahead.transfers[0].agreedBy || []).map((row) => [row.operator, row.confirmations]));
+    const answers = Object.fromEntries((ahead.operatorReads || []).map((row) => [row.operator, row.confirmations]));
+    okIf(rows.A === 16 && rows.B === 18 && answers.A === 16 && answers.B === 18,
+      "an ahead witness reports its own confirmations in both per-operator lists: " + JSON.stringify({ rows, answers }));
+  }
+  {
+    const reversed = await verifyRecovery(request(heightsFetch(payment, { "a.example": 121, "b.example": 123 }), [
+      { url: "https://b.example", operator: "B" }, { url: "https://a.example", operator: "A" },
+    ]));
+    const rows = Object.fromEntries((reversed.transfers[0]?.agreedBy || []).map((row) => [row.operator, row.confirmations]));
+    okIf(reversed.complete === true && reversed.transfers[0]?.confirmations === 16
+      && rows.A === 16 && rows.B === 18,
+      "the per-operator counts do not depend on which node is configured first");
+  }
 
   const aheadOne = await verifyRecovery(request(heightsFetch(payment, { "a.example": 121, "b.example": 122 })));
   okIf(aheadOne.complete === true && aheadOne.failed.length === 0 && aheadOne.transfers.length === 1,
@@ -1061,6 +1076,12 @@ console.log("=== 9) A ONE- OR TWO-BLOCK TOP DIFFERENCE IS PROPAGATION, NOT A FAI
   okIf(behind.complete === true && behind.failed.length === 0 && behind.transfers.length === 1
     && behind.transfers[0].confirmations === 14,
     "a witness two blocks below the primary counts with its own lower confirmation count");
+  {
+    const rows = Object.fromEntries((behind.transfers[0].agreedBy || []).map((row) => [row.operator, row.confirmations]));
+    const answers = Object.fromEntries((behind.operatorReads || []).map((row) => [row.operator, row.confirmations]));
+    okIf(rows.A === 16 && rows.B === 14 && answers.A === 16 && answers.B === 14,
+      "a behind witness reports its own lower confirmations in both per-operator lists: " + JSON.stringify({ rows, answers }));
+  }
 
   const behindOne = await verifyRecovery(request(heightsFetch(payment, { "a.example": 121, "b.example": 120 })));
   okIf(behindOne.complete === true && behindOne.failed.length === 0 && behindOne.transfers.length === 1
@@ -1124,6 +1145,119 @@ console.log("=== 9) A ONE- OR TWO-BLOCK TOP DIFFERENCE IS PROPAGATION, NOT A FAI
   okIf(moved.complete === true && moved.failed.length === 0 && moved.transfers.length === 1
     && witnessInfoCalls === 2,
     "a witness that moves one block during the read still counts");
+
+  // #554: THE PRIMARY'S TOP CAN MOVE DURING THE READ. A payment the chain covers stays arrived at the later
+  // top; a movement beyond the tolerance or an empty range still leaves the answer unknown.
+  const movingPrimary = (base, afterHeight) => {
+    let calls = 0;
+    return async (url, init) => {
+      const body = JSON.parse(init.body);
+      if (body.method === "get_info" && new URL(url).hostname === "a.example") {
+        calls += 1;
+        const height = calls >= 3 ? afterHeight : 121;
+        return { ok: true, json: async () => ({ result: { height, synchronized: true, nettype: "stagenet" } }) };
+      }
+      return base(url, init);
+    };
+  };
+  const movedPrimary = await verifyArrival({
+    ...request(movingPrimary(payment, 122), undefined, { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE, minConfirmations: 16 }),
+  });
+  const movedPrimaryRow = (movedPrimary.agreedBy || []).find((row) => row.operator === "A");
+  okIf(movedPrimary.state === "arrived" && movedPrimary.confirmations === 16 && movedPrimary.seen === true
+    && movedPrimaryRow && movedPrimaryRow.confirmations === 17,
+    "a primary that moves one block during the read keeps the covered sale arrived at the later top: "
+      + JSON.stringify({ state: movedPrimary.state, confirmations: movedPrimary.confirmations, seen: movedPrimary.seen,
+        row: movedPrimaryRow, failed: movedPrimary.failed }));
+
+  const movedPrimaryNoPayment = await verifyArrival({
+    ...request(movingPrimary(noPayment, 122), undefined, { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE }),
+  });
+  okIf(movedPrimaryNoPayment.absent === false && movedPrimaryNoPayment.state === "unknown",
+    "an empty read whose primary moves one block is unknown, never absent");
+
+  const movedPrimaryTooFar = await verifyArrival({
+    ...request(movingPrimary(payment, 124), undefined, { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE, minConfirmations: 16 }),
+  });
+  okIf(movedPrimaryTooFar.state !== "arrived",
+    "a primary that moves three blocks during the read does not produce an arrived sale");
+
+  let witnessCalls = 0;
+  const movingWitness = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (body.method === "get_info" && new URL(url).hostname === "b.example") {
+      witnessCalls += 1;
+      const height = witnessCalls >= 2 ? 122 : 121;
+      return { ok: true, json: async () => ({ result: { height, synchronized: true, nettype: "stagenet" } }) };
+    }
+    return payment(url, init);
+  };
+  const movedWitnessArrival = await verifyArrival({
+    ...request(movingWitness, undefined, { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE, minConfirmations: 16 }),
+  });
+  const movedWitnessRow = (movedWitnessArrival.agreedBy || []).find((row) => row.operator === "B");
+  const movedWitnessAnswers = Object.fromEntries((movedWitnessArrival.operatorAnswers || []).map((row) => [row.operator, row.confirmations]));
+  okIf(movedWitnessArrival.state === "arrived" && movedWitnessArrival.confirmations === 16
+    && movedWitnessRow && movedWitnessRow.confirmations === 17
+    && movedWitnessAnswers.A === 16 && movedWitnessAnswers.B === 17,
+    "a witness that moves one block contributes its own confirmation count and the lower combined count");
+
+  let primaryBoth = 0;
+  let witnessBoth = 0;
+  const movingBoth = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (body.method === "get_info") {
+      const host = new URL(url).hostname;
+      const height = host === "a.example"
+        ? ((primaryBoth += 1) >= 3 ? 122 : 121)
+        : ((witnessBoth += 1) >= 2 ? 122 : 121);
+      return { ok: true, json: async () => ({ result: { height, synchronized: true, nettype: "stagenet" } }) };
+    }
+    return payment(url, init);
+  };
+  const movedBoth = await verifyArrival({
+    ...request(movingBoth, undefined, { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE, minConfirmations: 16 }),
+  });
+  okIf(movedBoth.state === "arrived" && movedBoth.confirmations === 17,
+    "both operators moving one block keep the covered sale arrived with the later common count");
+
+  // THE TWO NEW GUARDS MUST REDDEN WHEN REMOVED. The first restores the old height-moved refusal; the second
+  // gives the witness the primary's top instead of its own.
+  {
+    const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+    const original = readFileSync(join(root, "src", "xmr-arrival.mjs"), "utf8").replace(/\r\n/g, "\n");
+    const dir = mkdtempSync(join(tmpdir(), "sdk-arrival-top-teeth-"));
+    try {
+      const rewrite = (source) => source.replace(/from\s+"(\.[^"]+)"/g,
+        (whole, rel) => `from "${pathToFileURL(join(root, "src", rel)).href}"`);
+      const movedMutant = original.replace(
+        "if (moved <= TOP_TOLERANCE && coveredStable) observedTip = Number(after.height);",
+        "if (false) observedTip = Number(after.height);");
+      if (movedMutant === original) bad("the primary-movement anchor was not found");
+      const first = join(dir, "arrival-height-moved.mjs");
+      writeFileSync(first, rewrite(movedMutant), "utf8");
+      const mutant = await import(pathToFileURL(first).href + "?v=teeth");
+      const broken = await mutant.verifyArrival({
+        ...request(movingPrimary(payment, 122), undefined, { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE, minConfirmations: 16 }),
+      });
+      okIf(broken.state !== "arrived", "the old height-moved refusal reddens on the primary-movement case");
+
+      const ownMutant = original.replace(
+        "const observedTip = top;",
+        "const observedTip = tipHeightRaw === null ? top : tipHeightRaw;");
+      if (ownMutant === original) bad("the per-operator confirmation anchor was not found");
+      const second = join(dir, "arrival-row-top.mjs");
+      writeFileSync(second, rewrite(ownMutant), "utf8");
+      const oldRow = await import(pathToFileURL(second).href + "?v=teeth");
+      const oldAhead = await oldRow.verifyRecovery(request(heightsFetch(payment, { "a.example": 121, "b.example": 123 })));
+      const oldRowB = (oldAhead.transfers[0]?.agreedBy || []).find((row) => row.operator === "B");
+      okIf(oldRowB && oldRowB.confirmations === 16,
+        "the old primary-top row assignment reddens on the ahead-witness case");
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  }
+
 
   const polls = [[121, 121], [121, 122], [122, 122], [123, 122], [123, 123]];
   const expected = [16, 16, 17, 17, 18];

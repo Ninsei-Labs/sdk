@@ -1323,6 +1323,7 @@ export async function readRecovery(request) {
     let through = null;
     let blocksVerified = 0;
     let previousHash = null;
+    let observedTip = Number(info.height);
     if (startRecord) {
       transfers = startRecord.transfers.slice();
       spends = startRecord.spends.slice();
@@ -1425,13 +1426,29 @@ export async function readRecovery(request) {
     }
     // THE HEIGHT IS READ AFTER THE POOL. A block mined between the block walk and the pool answer can contain a
     // payment that was in the pool at the first answer. The old code called that payment absent because it compared
-    // the pool with the pre-pool height. Any advance after the pool makes the read unknown; it never becomes absent.
+    // the pool with the pre-pool height. A movement within the two-block tolerance keeps a payment that the chain
+    // already covers, and its confirmations are refreshed at the later top; with no mined payment the answer stays
+    // unknown, because the new block could carry one.
     if (!windowClosed && poolFailure === null) {
       try {
         const after = await getInfo(node, fetchImpl, timeoutMs, { signal });
         if (after.height > info.height) {
-          poolFailure = { url: node.url, operator: node.operator, code: "stale", why: "height-moved", height: after.height };
-          failures = [poolFailure];
+          const moved = Number(after.height) - Number(info.height);
+          const covered = transfers.filter((transfer) => transfer.pool !== true && Number.isSafeInteger(transfer.height));
+          let coveredStable = covered.length > 0;
+          // A LATER TOP CAN ALSO BE A REORGANISATION. Re-read each covered payment block before accepting the
+          // movement; a changed hash keeps the read unknown even when the new height is within tolerance.
+          for (const transfer of covered) {
+            try {
+              const anchor = await getBlock(node, transfer.height, fetchImpl, timeoutMs, { signal });
+              if (normalizedHash(anchor.hash) !== normalizedHash(transfer.blockHash)) { coveredStable = false; break; }
+            } catch { coveredStable = false; break; }
+          }
+          if (moved <= TOP_TOLERANCE && coveredStable) observedTip = Number(after.height);
+          else {
+            poolFailure = { url: node.url, operator: node.operator, code: "stale", why: "height-moved", height: after.height };
+            failures = [poolFailure];
+          }
         }
       } catch (error) {
         poolFailure = { ...failureOf(error, node), why: "height-read" };
@@ -1447,7 +1464,7 @@ export async function readRecovery(request) {
       }
     }
     spends = [...spendMap.values()];
-    refreshTransferState(transfers, { tipHeight: tipTop, nowSec: request.nowSec ?? Math.floor(Date.now() / 1000) });
+    refreshTransferState(transfers, { tipHeight: Math.max(0, observedTip - 1), nowSec: request.nowSec ?? Math.floor(Date.now() / 1000) });
     const totals = poolFailure
       ? { receivedAtomic: null, spentAtomic: null, unspentAtomic: null, withdrawalState: "unknown" }
       : recoveryTotals(transfers, tracked, spends);
@@ -1465,7 +1482,7 @@ export async function readRecovery(request) {
         checkpoint: through ? checkpointRecord({ ...identity, through, transfers: confirmedTransfers, spends: confirmedSpends }) : null,
         blocked: false, failed: failures };
     }
-    return { transfers, tip: info.height, fromHeight, toHeight, minConfirmations, complete: true, through,
+    return { transfers, tip: observedTip, fromHeight, toHeight, minConfirmations, complete: true, through,
       target, spends, ...totals, pointRefusals,
       availableAtomic: availableAtomicOf(transfers, tracked, spends, minConfirmations),
       availableSource: { url: node.url, operator: node.operator },
@@ -1648,7 +1665,9 @@ export async function readRecoveryWitness(request) {
       failed: [{ url: node.url, operator: node.operator, code: "stale", why: "witness-behind", height: top, wanted: wantedTop }] };
   }
   const targetTop = wantedTop === null ? top : Math.min(wantedTop, top);
-  const observedTip = tipHeightRaw === null ? top : tipHeightRaw;
+  // EACH OPERATOR'S CONFIRMATIONS COME FROM ITS OWN CHAIN. The common target only bounds which blocks are read;
+  // it must not lend the primary's top to a witness one or two blocks ahead or behind.
+  const observedTip = top;
   if (targetTop < fromHeight) {
     return { transfers: [], tip: info.height, fromHeight, toHeight, ...UNKNOWN_TOTALS, through: null, complete: true, checkpoint: null, blocked: false, failed: [] };
   }
@@ -1792,11 +1811,14 @@ export async function readRecoveryWitness(request) {
     }
     spends = [...spendMap.values()];
     refreshTransferState(transfers, { tipHeight: observedTip, nowSec: request.nowSec ?? Math.floor(Date.now() / 1000) });
-    return { transfers, tip: info.height, fromHeight, toHeight, complete: !servedAhead, through, spends, roots, rootMissing, pointRefusals,
+    // A slice that serves past the common target is ordinary propagation when this witness's own top is within
+    // the same two-block tolerance. Beyond it the witness is still ahead and the read stays incomplete.
+    const benignAhead = servedAhead && Number(top) - Number(targetTop) <= TOP_TOLERANCE;
+    return { transfers, tip: info.height, fromHeight, toHeight, complete: !servedAhead || benignAhead, through, spends, roots, rootMissing, pointRefusals,
       ...recoveryTotals(transfers, tracked, spends),
       availableAtomic: availableAtomicOf(transfers, tracked, spends, minConfirmations),
       checkpoint: through ? checkpointRecord({ ...identity, through, transfers, spends, kind: "witness" }) : null,
-      blocked: false, failed: servedAhead ? [{ url: node.url, operator: node.operator, code: "stale", why: "witness-ahead", height: targetTop }] : [] };
+      blocked: false, failed: servedAhead && !benignAhead ? [{ url: node.url, operator: node.operator, code: "stale", why: "witness-ahead", height: targetTop }] : [] };
   };
   for (;;) {
     try {
