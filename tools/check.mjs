@@ -2744,7 +2744,7 @@ const backupConfirmationCheck = () => runScriptCheck("check-backup-confirmation.
 const keyViewCheck = () => runScriptCheck("check-key-view.mjs", "key view", 600_000);
 const orderReadCheck = () => runScriptCheck("check-order-read.mjs", "order read");
 const keyImageCheck = () => runScriptCheck("check-key-image.mjs", "key image");
-const keyImageTeethCheck = () => runScriptCheck("check-key-image-teeth.mjs", "key image teeth");
+const keyImageMutationsCheck = () => runScriptCheck("check-key-image-teeth.mjs", "key image mutations");
 const recoveryReadCheck = () => runScriptCheck("check-recovery-read.mjs", "recovery read");
 const recoverySubkeyCheck = () => runScriptCheck("check-recovery-subkey.mjs", "recovery subkeys");
 const deliveryReceiptCheck = () => runScriptCheck("check-delivery-receipt.mjs", "delivery receipt");
@@ -2864,7 +2864,7 @@ const CHECKS = {
   "recovery-subkey": recoverySubkeyCheck,
   "delivery-receipt": deliveryReceiptCheck,
   "settlement-logs": () => runScriptCheck("check-settlement-logs.mjs", "settlement logs"),
-  "settlement-logs-teeth": () => runScriptCheck("check-settlement-logs-teeth.mjs", "settlement logs teeth"),
+  "settlement-logs-mutations": () => runScriptCheck("check-settlement-logs-teeth.mjs", "settlement logs mutations"),
   "monero-keys": moneroKeysCheck,
   "action-state": actionStateCheck,
   "vendor-bundles": vendorBundlesCheck,
@@ -2875,7 +2875,7 @@ const CHECKS = {
   "key-view": keyViewCheck,
   "order-read": orderReadCheck,
   "key-image": keyImageCheck,
-  "key-image-teeth": keyImageTeethCheck,
+  "key-image-mutations": keyImageMutationsCheck,
   "pending-teeth": pendingTeethCheck,
   "status-teeth": statusTeethCheck,
   "relay-view": relayViewCheck,
