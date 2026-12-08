@@ -1,5 +1,6 @@
 ## Unreleased
 
+- The exported `moneroWallet` reuses the library wallet opened before `sweep.restore`; `sweep.sign` refuses with `sweep-scan-incomplete` / `wallet-reopened` when an adapter replaces the scanned wallet. A factory that returns a new wallet on every call no longer hides an unscanned signer.
 - The pre-withdrawal check treats an untrusted spent-status answer as `unknown`, never `withdrawn`, and every failure branch keeps the declared verdict shape (`availableAtomic: null`, an empty `spends` array).
 - A pre-withdrawal check (`swaps.readWithdrawalCheck`) answers from the arrival record's exact outputs and the selected node's live transaction and key-image answers, without a block walk. An unusable record falls back to the full recovery read when the caller supplies its range.
 - A live spent-status answer wins over a block or a kept record: status 0 beside a block-derived spend makes the withdrawal unknown, status 2 is pending, and a kept trusted spend is dropped when the live answer says unspent.
