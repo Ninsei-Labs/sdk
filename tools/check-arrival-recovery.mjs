@@ -1142,6 +1142,7 @@ console.log("=== 9) A ONE- OR TWO-BLOCK TOP DIFFERENCE IS PROPAGATION, NOT A FAI
       "B first": [{ url: "https://b.example", operator: "B" }, { url: "https://a.example", operator: "A" }],
     };
     const topCases = [
+      { name: "tops 1000 and 1000", heights: { "a.example": 1001, "b.example": 1001 }, rows: { A: 6, B: 6 }, combined: 6 },
       { name: "tops 1000 and 1001", heights: { "a.example": 1001, "b.example": 1002 }, rows: { A: 6, B: 7 }, combined: 6 },
       { name: "tops 1000 and 999", heights: { "a.example": 1001, "b.example": 1000 }, rows: { A: 6, B: 5 }, combined: 5 },
     ];
