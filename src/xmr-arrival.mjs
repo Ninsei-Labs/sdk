@@ -1282,7 +1282,7 @@ export async function readWithdrawalCheck(request = {}) {
   }
   const totals = complete ? recoveryTotals(refreshed, scopedTracked, spends) : { ...UNKNOWN_TOTALS };
   const outgoing = { transfers: refreshed, tip: null, fromHeight: usable.fromHeight, toHeight: usable.toHeight,
-    ...totals, through: null, complete, checkpoint: null, blocked: false, failed: failures, fromArrival: true,
+    ...totals, through: null, complete, checkpoint: null, spends, blocked: false, failed: failures, fromArrival: true,
     availableAtomic: complete ? availableAtomicOf(refreshed, scopedTracked, spends, Number(request.minConfirmations) || 1) : null,
     availableSource: { url: node.url, operator: node.operator } };
   return outgoing;
