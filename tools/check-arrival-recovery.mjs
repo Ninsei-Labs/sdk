@@ -82,11 +82,11 @@ const T4 = "d".repeat(64);
 const T5 = "e".repeat(64);
 const T6 = "f".repeat(64);
 
-function rpc({ blockTxids = [], blocks = {}, poolHashes = [], poolFails = false, txs = {}, poolTxs = {}, failAt = null, network = "stagenet", txConfirmations = 16, blockHeight = 105, spent = {} } = {}) {
+function rpc({ blockTxids = [], blocks = {}, poolHashes = [], poolFails = false, txs = {}, poolTxs = {}, failAt = null, network = "stagenet", txConfirmations = 16, blockHeight = 105, infoHeight = 121, spent = {} } = {}) {
   const blockHashes = new Set([...blockTxids, ...Object.values(blocks).flat()]);
   return async (url, init) => {
     const body = JSON.parse(init.body);
-    if (body.method === "get_info") return { ok: true, json: async () => ({ result: { height: 121, synchronized: true, nettype: network } }) };
+    if (body.method === "get_info") return { ok: true, json: async () => ({ result: { height: infoHeight, synchronized: true, nettype: network } }) };
     if (body.method === "get_block") {
       const height = Number(body.params.height);
       if (height === failAt) return { ok: false, status: 503 };
@@ -1669,6 +1669,178 @@ console.log("=== 12) A REPLACED BLOCK CANNOT LEAVE A SPENT WITHDRAWAL ===");
   okIf(two.complete === true && two.withdrawalState === "partly-withdrawn"
     && two.spentAtomic === amount.toString() && two.unspentAtomic === amount.toString()
     && two.spends.length === 1, "one of two outputs spent, the other status 0, answers partly-withdrawn");
+}
+console.log("=== 13) PRE-WITHDRAWAL CHECK ACCEPTANCE ===");
+{
+  const keys = { privateSpendKey: le32(SPEND), privateViewKey: le32(VIEW), address: ADDRESS };
+  const amountA = 3n;
+  const amountB = 7n;
+  const txA = fixture(amountA, 0, R);
+  const txB = fixture(amountB, 0, R + 1n);
+  const source = rpc({ blocks: { 995: [T1], 996: [T2] }, txs: { [T1]: txA, [T2]: txB }, infoHeight: 1001 });
+  const discovery = await readRecovery({ ...request(source), fromHeight: 995, toHeight: 996 });
+  const outputs = discovery.transfers.flatMap((transfer) => transfer.outputs);
+  const images = await createSweep().keyImages({ keys, arrival: { outputs } });
+  const arrived = await readRecovery({ ...request(source), fromHeight: 995, toHeight: 996,
+    keyImages: images, spentStatus: false });
+  const arrival = { complete: true, checkpoint: arrived.checkpoint };
+  const laterTx = fixture(5n, 0, R + 2n);
+  const fullSource = rpc({ blocks: { 995: [T1], 996: [T2], 997: [T3] },
+    txs: { [T1]: txA, [T2]: txB, [T3]: laterTx }, infoHeight: 1002 });
+  const allDiscovery = await readRecovery({ ...request(fullSource), fromHeight: 995, toHeight: 997 });
+  const allOutputs = allDiscovery.transfers.flatMap((transfer) => transfer.outputs);
+  const allImages = await createSweep().keyImages({ keys, arrival: { outputs: allOutputs } });
+  const threeArrived = await readRecovery({ ...request(fullSource), fromHeight: 995, toHeight: 997,
+    keyImages: allImages, spentStatus: false });
+  const threeArrival = { complete: true, checkpoint: threeArrived.checkpoint };
+  const node = { url: "https://a.example", operator: "Ninsei" };
+  okIf(discovery.complete === true && outputs.length === 2 && arrived.complete === true,
+    "the two-output arrival record is available for the pre-withdrawal check");
+
+  const check = async ({ statuses = [0, 0], txMode = "ok", spentMode = "ok", confirmations = {},
+    heights = {}, pool = new Set(), keyImages = images, arrivalRecord = arrival } = {}) => {
+    const requests = [];
+    const fetch = async (url, init) => {
+      const body = JSON.parse(init.body);
+      requests.push({ path: new URL(url).pathname, keyImages: body.key_images || null });
+      if (url.endsWith("/get_transactions")) {
+        if (txMode === "fail") return { ok: false, status: 503 };
+        if (txMode === "status") return { ok: true, json: async () => ({ status: "Failed" }) };
+        if (txMode === "untrusted") return { ok: true, json: async () => ({ status: "OK", untrusted: true, txs: [] }) };
+        const hashes = body.txs_hashes || [];
+        let rows = hashes.map((txid) => {
+          const inPool = pool.has(txid);
+          return { tx_hash: txid, block_height: inPool ? null : (heights[txid] ?? (txid === T1 ? 995 : 996)),
+            confirmations: inPool ? 0 : (confirmations[txid] ?? 10), in_pool: inPool };
+        });
+        if (txMode === "missing") rows = rows.slice(0, -1);
+        if (txMode === "other") rows = rows.map((row, index) => index === 0 ? { ...row, tx_hash: "ee".repeat(32) } : row);
+        return { ok: true, json: async () => ({ status: "OK", txs: rows }) };
+      }
+      if (url.endsWith("/is_key_image_spent")) {
+        if (spentMode === "fail") return { ok: false, status: 503 };
+        if (spentMode === "status") return { ok: true, json: async () => ({ status: "BUSY" }) };
+        if (spentMode === "untrusted") return { ok: true, json: async () => ({ status: "OK", untrusted: true, spent_status: statuses }) };
+        let values = statuses;
+        if (spentMode === "short") values = values.slice(0, -1);
+        if (spentMode === "long") values = [...values, 0];
+        if (spentMode === "value") values = [3, ...values.slice(1)];
+        return { ok: true, json: async () => ({ status: "OK", spent_status: values }) };
+      }
+      throw new Error("block request in the pre-withdrawal check: " + url);
+    };
+    const verdict = await readWithdrawalCheck({ node, arrival: arrivalRecord, keyImages,
+      address: ADDRESS, network: "stagenet", minConfirmations: 10, fetch });
+    return { verdict, requests };
+  };
+  const hasBlock = (requests) => requests.some((request) => request.path.endsWith("/get_block")
+    || request.path.endsWith("/json_rpc"));
+  const shape = (verdict) => verdict.fromArrival === true && verdict.through === null
+    && ["complete", "failed", "transfers", "spends", "withdrawalState", "spentAtomic", "unspentAtomic", "availableAtomic"]
+      .every((field) => Object.prototype.hasOwnProperty.call(verdict, field))
+    && Array.isArray(verdict.failed) && Array.isArray(verdict.spends)
+    && verdict.transfers.every((transfer) => ["confirmations", "pool", "locked", "unlock"]
+      .every((field) => Object.prototype.hasOwnProperty.call(transfer, field))
+      && Array.isArray(transfer.outputs)
+      && transfer.outputs.every((output) => typeof output.key === "string" && typeof output.derivation === "string"
+        && typeof output.amountAtomic === "string" && typeof output.amountVerified === "boolean"));
+
+  const openWindow = await check();
+  const closedWindow = await check();
+  const three = await check({ statuses: [0, 0, 0], keyImages: allImages, arrivalRecord: threeArrival,
+    heights: { [T3]: 997 } });
+  okIf(openWindow.verdict.complete === true && closedWindow.verdict.complete === true
+    && three.verdict.complete === true && three.verdict.receivedAtomic === "15"
+    && !hasBlock(openWindow.requests) && !hasBlock(closedWindow.requests) && !hasBlock(three.requests)
+    && openWindow.requests.length <= 6 && closedWindow.requests.length <= 6 && three.requests.length <= 6
+    && openWindow.verdict.receivedAtomic === "10" && openWindow.verdict.spentAtomic === "0"
+    && openWindow.verdict.unspentAtomic === "10" && openWindow.verdict.availableAtomic === "10",
+    "a check at an open and a closed window, with two and with three transactions, reads no blocks and sends at most six requests");
+  const partly = await check({ statuses: [1, 0] });
+  okIf(partly.verdict.complete === true && partly.verdict.withdrawalState === "partly-withdrawn"
+    && partly.verdict.spentAtomic === "3" && partly.verdict.unspentAtomic === "7"
+    && partly.verdict.availableAtomic === "7" && shape(partly.verdict),
+    "the 3 spent in a block gives partly-withdrawn 3/7/7");
+  const before = await check({ statuses: [1, 0] });
+  const after = await check({ statuses: [1, 0] });
+  okIf(before.verdict.withdrawalState === "partly-withdrawn" && after.verdict.withdrawalState === "partly-withdrawn",
+    "a spend on either side of the window end has the same pre-withdrawal answer");
+  const poolSpend = await check({ statuses: [2, 0] });
+  okIf(poolSpend.verdict.withdrawalState === "pending" && poolSpend.verdict.spentAtomic === "3"
+    && poolSpend.verdict.unspentAtomic === "7" && poolSpend.verdict.availableAtomic === "7",
+    "a pool spend gives pending 3/7/7");
+  const allSpent = await check({ statuses: [1, 1] });
+  okIf(allSpent.verdict.withdrawalState === "withdrawn" && allSpent.verdict.spentAtomic === "10"
+    && allSpent.verdict.unspentAtomic === "0" && allSpent.verdict.availableAtomic === "0",
+    "both outputs spent gives withdrawn 10/0/0");
+  const later = await check();
+  okIf(later.verdict.receivedAtomic === "10" && !later.verdict.transfers.some((transfer) => transfer.txid === T3),
+    "a payment that arrived after the arrival read is not part of this check");
+  const firstCheck = await check();
+  const secondCheck = await check({ statuses: [2, 0] });
+  okIf(firstCheck.verdict.withdrawalState === "unspent" && secondCheck.verdict.withdrawalState === "pending",
+    "the same kept record answers pending after another client's pool spend");
+
+  const full = await readRecovery({ ...request(fullSource), fromHeight: 995, toHeight: 997,
+    keyImages: allImages, spentStatus: false, minConfirmations: 10 });
+  const fallbackRecords = [
+    ["nothing kept", null],
+    ["an empty record", { complete: true, checkpoint: null }],
+    ["an incomplete record", { complete: false, checkpoint: arrived.checkpoint }],
+    ["another swap's record", { complete: true, checkpoint: { ...arrived.checkpoint, address: MAINNET_ADDRESS } }],
+  ];
+  for (const [name, record] of fallbackRecords) {
+    const fallback = await readWithdrawalCheck({ ...request(fullSource), node, arrival: record,
+      keyImages: allImages, address: ADDRESS, network: "stagenet", fromHeight: 995, toHeight: 997,
+      spentStatus: false, minConfirmations: 10 });
+    okIf(fallback.fromArrival === false && fallback.complete === full.complete
+      && fallback.receivedAtomic === full.receivedAtomic && fallback.spentAtomic === full.spentAtomic
+      && fallback.unspentAtomic === full.unspentAtomic && fallback.availableAtomic === full.availableAtomic
+      && fallback.withdrawalState === full.withdrawalState,
+      `${name} falls back to the full read over the same range`);
+  }
+
+  const nine = await check({ confirmations: { [T2]: 9 } });
+  const ten = await check({ confirmations: { [T2]: 10 } });
+  const gone = await check({ txMode: "missing" });
+  const backPool = await check({ pool: new Set([T2]) });
+  const remined = await check({ heights: { [T2]: 200 }, confirmations: { [T2]: 9 } });
+  okIf(nine.verdict.availableAtomic === "3" && ten.verdict.availableAtomic === "10"
+    && gone.verdict.complete === false && gone.verdict.withdrawalState === "unknown"
+    && backPool.verdict.availableAtomic === "3"
+    && backPool.verdict.transfers.some((transfer) => transfer.txid === T2 && transfer.pool === true)
+    && remined.verdict.availableAtomic === "3",
+    "the chain now decides availability: 9 confirms 3, 10 confirms 10, gone unknown, pool and remined 3");
+
+  for (const [name, options] of [
+    ["transaction failure", { txMode: "fail" }],
+    ["transaction status", { txMode: "status" }],
+    ["untrusted transaction", { txMode: "untrusted" }],
+    ["a transaction left out", { txMode: "missing" }],
+    ["another transaction", { txMode: "other" }],
+    ["spent failure", { spentMode: "fail" }],
+    ["spent busy", { spentMode: "status" }],
+    ["untrusted spent", { spentMode: "untrusted" }],
+    ["a short spent list", { spentMode: "short" }],
+    ["a long spent list", { spentMode: "long" }],
+    ["a status outside 0..2", { spentMode: "value" }],
+  ]) {
+    const broken = await check(options);
+    okIf(broken.verdict.complete === false && broken.verdict.withdrawalState === "unknown"
+      && broken.verdict.availableAtomic === null && broken.verdict.spends.length === 0,
+      `${name} makes the whole check unknown`);
+  }
+
+  const spend = await check({ statuses: [1, 0] });
+  const spendRow = spend.verdict.spends[0];
+  okIf(shape(spend.verdict) && spendRow && spendRow.source === "spent-status"
+    && spendRow.txid === null && spendRow.height === null && spendRow.blockHash === null
+    && typeof spendRow.keyImage === "string" && typeof spendRow.outputKey === "string",
+    "the answer keeps the declared shape and a trusted spend names only its key image");
+  const onlyNode = spend.requests.filter((request) => request.path.endsWith("/is_key_image_spent"));
+  okIf(onlyNode.length === 1 && onlyNode[0].keyImages.length === 2
+    && !hasBlock(spend.requests),
+    "the selected node receives the two key images once and no block request is sent");
 }
 return { note: "recovery reads every transfer without the quoted amount", problems: fails, notes: fails.length ? [] : ["short, over, split and pool transfers are returned"] };
 };
