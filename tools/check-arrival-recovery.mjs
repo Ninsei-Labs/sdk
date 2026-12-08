@@ -1554,21 +1554,24 @@ console.log("=== 12) A REPLACED BLOCK CANNOT LEAVE A SPENT WITHDRAWAL ===");
       return base(url, init);
     };
   };
-  const read = (sourceImpl, checkpoint = undefined, toHeight = 7) => readRecovery({
+  const read = (sourceImpl, checkpoint = undefined, toHeight = 7, spentStatus = true) => readRecovery({
     node, address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB, fromHeight: 6, toHeight,
-    keyImages: images, checkpoint, fetch: sourceImpl,
+    keyImages: images, checkpoint, spentStatus, fetch: sourceImpl,
   });
   const goneAtPool = store();
   const gonePool = await read(source({ replaceAt: "pool" }), goneAtPool);
   okIf(gonePool.complete === false && gonePool.withdrawalState === "unknown"
     && gonePool.spends.every((spend) => spend.keyImage !== image)
-    && gonePool.checkpoint && gonePool.checkpoint.spends.every((spend) => spend.keyImage !== image),
-    "a block replaced at the pool request leaves the withdrawal unknown and the checkpoint clean");
+    && gonePool.checkpoint && gonePool.checkpoint.spends.every((spend) => spend.keyImage !== image)
+    && goneAtPool.record && goneAtPool.record.spends.every((spend) => spend.keyImage !== image),
+    "a block replaced at the pool request leaves the withdrawal unknown and both checkpoints clean");
   const goneAtStatus = store();
   const goneStatus = await read(source({ replaceAt: "status" }), goneAtStatus);
   okIf(goneStatus.complete === false && goneStatus.withdrawalState === "unknown"
-    && goneStatus.spends.every((spend) => spend.keyImage !== image),
-    "a block replaced at the spent-status request leaves the withdrawal unknown");
+    && goneStatus.spends.every((spend) => spend.keyImage !== image)
+    && goneStatus.checkpoint && goneStatus.checkpoint.spends.every((spend) => spend.keyImage !== image)
+    && goneAtStatus.record && goneAtStatus.record.spends.every((spend) => spend.keyImage !== image),
+    "a block replaced at the spent-status request leaves the withdrawal unknown and both checkpoints clean");
   const after = await read(source({ replaceAt: "pool" }), goneAtPool);
   okIf(after.complete === true && after.withdrawalState === "unspent"
     && after.spentAtomic === "0" && after.unspentAtomic === amount.toString(),
@@ -1594,6 +1597,15 @@ console.log("=== 12) A REPLACED BLOCK CANNOT LEAVE A SPENT WITHDRAWAL ===");
   okIf(confirmed.complete === true && confirmed.withdrawalState === "withdrawn"
     && confirmed.spentAtomic === amount.toString() && confirmed.unspentAtomic === "0",
     "an unreplaced block still answers withdrawn");
+  let statusRequests = 0;
+  const offSource = source({ status: 1 });
+  const off = await read(async (url, init) => {
+    if (url.endsWith("/is_key_image_spent")) statusRequests += 1;
+    return offSource(url, init);
+  }, undefined, 7, false);
+  okIf(off.complete === true && off.withdrawalState === "withdrawn"
+    && off.spentAtomic === amount.toString() && statusRequests === 0,
+    "a block-derived read with spent status off sends no key image and still answers withdrawn");
   const short = await read(source({ short: true }));
   okIf(short.complete === false && short.withdrawalState === "unknown",
     "a short status list is a failed read");
