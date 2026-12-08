@@ -710,6 +710,9 @@ async function readSpentStatus(node, tracked, fetchImpl, timeoutMs, options = {}
     const body = await call(node, "/is_key_image_spent", { key_images: images }, fetchImpl, timeoutMs,
       { ...options, contentType: "application/json" });
     if (!body || body.status !== "OK") throw new SdkError("xmr-no-nodes", { node: node.url, why: "rpc-status" });
+    // THE UNTRUSTED MARKER VOIDS THE WHOLE ANSWER. A status list from an untrusted source is not evidence that
+    // an output is unspent or spent; the check must report unknown, never `withdrawn` or `unspent`.
+    if (body.untrusted === true) throw new SdkError("xmr-no-nodes", { node: node.url, why: "untrusted" });
     const statuses = body && Array.isArray(body.spent_status) ? body.spent_status : null;
     if (!statuses || statuses.length !== images.length
         || !statuses.every((value) => Number.isInteger(value) && value >= 0 && value <= 2)) {
@@ -1200,10 +1203,16 @@ export async function readWithdrawalCheck(request = {}) {
     if (usable && request.address !== undefined && String(request.address) !== String(usable.address)) usable = null;
     if (usable && request.network !== undefined && String(request.network) !== String(usable.network)) usable = null;
   }
+  const unknownAnswer = (failed, fromArrival) => ({
+    transfers: [], tip: null, fromHeight: usable.fromHeight, toHeight: usable.toHeight,
+    ...UNKNOWN_TOTALS, through: null, complete: false, checkpoint: null, blocked: false,
+    availableAtomic: null, spends: [], failed, fromArrival,
+  });
   const fallback = () => {
     if (!Number.isSafeInteger(Number(request.fromHeight)) || !request.address) {
       return { transfers: [], tip: null, fromHeight: request.fromHeight ?? null, toHeight: request.toHeight ?? null,
         ...UNKNOWN_TOTALS, through: null, complete: false, checkpoint: null, blocked: false,
+        availableAtomic: null, spends: [],
         failed: [{ url: node.url, operator: node.operator, code: "stale", why: "arrival-record" }], fromArrival: false };
     }
     return readRecovery({
@@ -1239,24 +1248,16 @@ export async function readWithdrawalCheck(request = {}) {
   let answers;
   try { answers = await readArrivalTransactions(node, txids, fetchImpl, timeoutMs, { signal }); }
   catch (error) {
-    return { transfers: [], tip: null, fromHeight: usable.fromHeight, toHeight: usable.toHeight,
-      ...UNKNOWN_TOTALS, through: null, complete: false, checkpoint: null, blocked: false,
-      failed: [failureOf(error, node)], fromArrival: true };
+    return unknownAnswer([failureOf(error, node)], true);
   }
   if (!answers.complete) {
-    return { transfers: [], tip: null, fromHeight: usable.fromHeight, toHeight: usable.toHeight,
-      ...UNKNOWN_TOTALS, through: null, complete: false, checkpoint: null, blocked: false,
-      failed: answers.failed, fromArrival: true };
+    return unknownAnswer(answers.failed, true);
   }
   let status;
   try { status = await readSpentStatus(node, scopedTracked, fetchImpl, timeoutMs, { signal }); }
-  catch (error) { return { transfers: [], tip: null, fromHeight: usable.fromHeight, toHeight: usable.toHeight,
-    ...UNKNOWN_TOTALS, through: null, complete: false, checkpoint: null, blocked: false,
-    failed: [failureOf(error, node)], fromArrival: true }; }
+  catch (error) { return unknownAnswer([failureOf(error, node)], true); }
   if (!status.complete) {
-    return { transfers: [], tip: null, fromHeight: usable.fromHeight, toHeight: usable.toHeight,
-      ...UNKNOWN_TOTALS, through: null, complete: false, checkpoint: null, blocked: false,
-      failed: status.failed, fromArrival: true };
+    return unknownAnswer(status.failed, true);
   }
   const spends = status.statuses.filter((answer) => answer.status === 1 || answer.status === 2).map((answer) => ({
     keyImage: answer.keyImage, outputKey: scopedTracked.byImage.get(answer.keyImage)?.outputKey ?? null,

@@ -1338,7 +1338,7 @@ console.log("=== 10) THE PRE-WITHDRAWAL CHECK STAYS ON THE ARRIVAL RECORD ===");
   const images = transfer ? await createSweep().keyImages({ keys, arrival: transfer }) : [];
   const arrived = await readRecovery({ ...request(source), toHeight: 105, keyImages: images, spentStatus: false });
   let seenImages = [];
-  const status = (values, confirmations = 10) => async (url, init) => {
+  const status = (values, confirmations = 10, extra = {}) => async (url, init) => {
     const body = JSON.parse(init.body);
     if (url.endsWith("/get_transactions")) {
       const hashes = body.txs_hashes || [];
@@ -1347,7 +1347,7 @@ console.log("=== 10) THE PRE-WITHDRAWAL CHECK STAYS ON THE ARRIVAL RECORD ===");
     }
     if (url.endsWith("/is_key_image_spent")) {
       seenImages = body.key_images || [];
-      return { ok: true, json: async () => ({ status: "OK", spent_status: values }) };
+      return { ok: true, json: async () => ({ status: "OK", ...extra, spent_status: values }) };
     }
     throw new Error("block request in the no-walk check: " + url);
   };
@@ -1402,9 +1402,21 @@ console.log("=== 10) THE PRE-WITHDRAWAL CHECK STAYS ON THE ARRIVAL RECORD ===");
   const pending = await check([2]);
   okIf(pending.complete === true && pending.withdrawalState === "pending"
     && pending.transfers[0].pool === false, "a live 2 answers pending from the arrival record");
-  const shortStatus = await check([0, 1]);
-  okIf(shortStatus.complete === false && shortStatus.withdrawalState === "unknown",
-    "a short spent-status list is unknown");
+  const untrustedRead = await readWithdrawalCheck({ node: { url: "https://a.example", operator: "A" },
+    arrival: { complete: true, checkpoint: arrived.checkpoint }, keyImages: images, address: ADDRESS,
+    network: "stagenet", minConfirmations: 10, fetch: status([1], 10, { untrusted: true }) });
+  okIf(untrustedRead.complete === false && untrustedRead.withdrawalState === "unknown"
+    && untrustedRead.availableAtomic === null && Array.isArray(untrustedRead.spends) && untrustedRead.spends.length === 0,
+    "an untrusted spent-status answer is unknown, not withdrawn");
+  const longStatus = await check([0, 1]);
+  okIf(longStatus.complete === false && longStatus.withdrawalState === "unknown",
+    "a long spent-status list is unknown");
+  okIf(missingRead.availableAtomic === null && Array.isArray(missingRead.spends) && missingRead.spends.length === 0,
+    "a failed no-walk answer keeps availableAtomic:null and an empty spends array");
+  const noRange = await readWithdrawalCheck({ node: { url: "https://a.example", operator: "A" },
+    keyImages: images, address: ADDRESS, network: "stagenet", minConfirmations: 10, fetch: status([0]) });
+  okIf(noRange.availableAtomic === null && Array.isArray(noRange.spends) && noRange.spends.length === 0,
+    "the no-range fallback keeps the same verdict shape");
   const fallback = await readWithdrawalCheck({ ...request(source), node: { url: "https://a.example", operator: "A" },
     arrival: { complete: false, checkpoint: arrived.checkpoint }, keyImages: images, fromHeight: 100, toHeight: 105,
     address: ADDRESS, network: "stagenet", fetch: source });
