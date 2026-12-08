@@ -1,5 +1,6 @@
 ## Unreleased
 
+- The reconcile check replays raw answers recorded from real monerod nodes for the present, unknown, spent and pool cases; the fixture README names each node, request and date.
 - A resumed escrow history replays the caller range, so a log answer that lagged the saved checkpoint by any distance cannot lose a claim or refund.
 - The exported `moneroWallet` reuses the library wallet opened before `sweep.restore`; `sweep.sign` refuses with `sweep-scan-incomplete` / `wallet-reopened` when an adapter replaces the scanned wallet. A factory that returns a new wallet on every call no longer hides an unscanned signer.
 - The pre-withdrawal check treats an untrusted spent-status answer as `unknown`, never `withdrawn`, and every failure branch keeps the declared verdict shape (`availableAtomic: null`, an empty `spends` array).
