@@ -2,6 +2,7 @@
 // RECONCILE AFTER A LOST SESSION TOKEN. The node is asked two direct questions: does this signed hash exist,
 // and has each verified input moved? No block range is walked; a partial, malformed or substituted answer is
 // unknown and never authorises a resend.
+import { readFileSync } from "node:fs";
 import { createSweep } from "../src/sweep.mjs";
 
 const TARGET = "a1".repeat(32);
@@ -9,19 +10,49 @@ const INPUT = "cd".repeat(32);
 const OUTPUT_KEY = "ef".repeat(32);
 const H = (height) => (height < 0 ? "00" : height.toString(16).padStart(2, "0")).repeat(32);
 
+// THE RECORDED ANSWERS. Each file is an untouched response captured from a running monerod; the README next to
+// them names the node, the network, the request and the date. The pool answers come from a live mainnet pool
+// because the stagenet pools answered empty while the recordings were taken.
+const RECORDED_BLOCK_TXID = "fe8e3c3a10d65933fb50bb7fd3e1e67dbaba67b8e44ccf1244f9f320e0b6a933";
+const RECORDED_BLOCK_HEIGHT = 2227758;
+const RECORDED_BLOCK_HASH = "dac78b230a8b8d706f06f6a6fbc33764c80b5a6ead7d118b4d9c56554ec39568";
+const RECORDED_BLOCK_IMAGE = "eb7337c52cd9afbb629e0c3727087ea139b556611e82d791ca9c57e492b90fe9";
+const RECORDED_POOL_TXID = "1dad4034717215aa1fbbace7d7d0b8f72f9d894a207137c5102c04eb95de7610";
+const RECORDED_POOL_IMAGE = "b30beaa080ceadb6382ac38b98f9f43e3ddf4b5969e8b0f7c9b81349e605500b";
+const UNKNOWN_TXID = "ff".repeat(32);
+const UNSPENT_IMAGE = "aa".repeat(32);
+const recordings = new Map();
+const recorded = (name) => {
+  if (!recordings.has(name)) {
+    recordings.set(name, JSON.parse(readFileSync(new URL(`./fixtures/monerod-reconcile/${name}.json`, import.meta.url), "utf8")));
+  }
+  return recordings.get(name);
+};
+const recordedResponse = (name) => ({ ok: true, status: 200, json: async () => recorded(name) });
+
 function daemon(mode = "absent") {
   const calls = [];
   let hashCalls = 0;
+  const isRecorded = mode.startsWith("recorded-");
   const fetch = async (url, init) => {
     const path = new URL(url).pathname;
     calls.push([path, init && init.headers ? init.headers["Content-Type"] : null]);
     const body = JSON.parse(init.body);
     if (path.endsWith("/json_rpc")) {
+      if (isRecorded && mode === "recorded-present-block") return recordedResponse("header-2227758");
       if (mode === "header-fail") return { ok: false, status: 503 };
       const height = Number(body.params.height);
       return { ok: true, json: async () => ({ result: { block_header: { height, hash: H(height) }, status: "OK" } }) };
     }
     if (path.endsWith("/get_transactions")) {
+      if (isRecorded) {
+        hashCalls += 1;
+        const requested = String(body.txs_hashes[0]).toLowerCase();
+        if (mode === "recorded-present-block" && requested === RECORDED_BLOCK_TXID) return recordedResponse("present-block");
+        if (mode === "recorded-present-pool" && requested === RECORDED_POOL_TXID) return recordedResponse("present-pool");
+        if (mode.startsWith("recorded-unknown-") && requested === UNKNOWN_TXID) return recordedResponse("unknown");
+        return { ok: false, status: 404 };
+      }
       hashCalls += 1;
       if (mode === "tx-fail") return { ok: false, status: 503 };
       if (mode === "tx-status") return { ok: true, json: async () => ({ status: "Failed", txs: [], txs_as_json: [] }) };
@@ -69,6 +100,12 @@ function daemon(mode = "absent") {
       return { ok: true, json: async () => ({ status: "OK", txs: [], txs_as_json: [], missed_tx: [body.txs_hashes[0]] }) };
     }
     if (path.endsWith("/is_key_image_spent")) {
+      if (isRecorded) {
+        if (mode === "recorded-unknown-unspent") return recordedResponse("unspent");
+        if (mode === "recorded-unknown-spent-block") return recordedResponse("spent-block");
+        if (mode === "recorded-unknown-spent-pool") return recordedResponse("spent-pool");
+        return { ok: false, status: 404 };
+      }
       if (mode === "spent-fail") return { ok: false, status: 503 };
       if (mode === "spent-status") return { ok: true, json: async () => ({ status: "Failed", spent_status: [0] }) };
       if (mode === "spent-partial") return { ok: true, json: async () => ({ status: "OK", spent_status: [] }) };
@@ -173,6 +210,37 @@ const check = (condition, message) => { checks += 1; if (condition) console.log(
   const result = await call("pool-spent");
   check(result.outcome === "inputs-spent" && result.resend === false && result.pool === true,
     "a pool spend is named as a pool input and never resends");
+}
+{
+  // THE RECORDED ANSWERS. The README in tools/fixtures/monerod-reconcile records the node, network, request and
+  // date for every file. These cases use the captured bytes unchanged, so the found, unknown, spent and pool
+  // shapes are the ones a real monerod sends.
+  console.log("  recorded answers: present/unspent/spent-block from stagenet https://stagenet.xmr.kernal.eu:38089; pool from mainnet https://xmr-node.cakewallet.com:18081");
+  const presentBlock = await call("recorded-present-block", { txid: RECORDED_BLOCK_TXID });
+  check(presentBlock.outcome === "present" && presentBlock.resend === false && presentBlock.complete === true
+    && presentBlock.height === RECORDED_BLOCK_HEIGHT && presentBlock.blockHash === RECORDED_BLOCK_HASH,
+    "a recorded block answer gives present with its height and block hash");
+  const presentPool = await call("recorded-present-pool", { txid: RECORDED_POOL_TXID });
+  check(presentPool.outcome === "present" && presentPool.resend === false && presentPool.pool === true
+    && presentPool.height === null && presentPool.blockHash === null,
+    "a recorded pool answer gives present with no height");
+  const unspent = await call("recorded-unknown-unspent", {
+    txid: UNKNOWN_TXID, keyImages: [{ keyImage: UNSPENT_IMAGE, outputKey: OUTPUT_KEY }],
+  });
+  check(unspent.outcome === "absent" && unspent.resend === true && unspent.complete === true,
+    "a recorded missed_tx answer with an unspent input permits the same bytes");
+  const spentBlock = await call("recorded-unknown-spent-block", {
+    txid: UNKNOWN_TXID, keyImages: [{ keyImage: RECORDED_BLOCK_IMAGE, outputKey: OUTPUT_KEY }],
+  });
+  check(spentBlock.outcome === "inputs-spent" && spentBlock.resend === false && spentBlock.pool === false
+    && spentBlock.complete === true,
+    "a recorded spent-block answer never resends");
+  const spentPool = await call("recorded-unknown-spent-pool", {
+    txid: UNKNOWN_TXID, keyImages: [{ keyImage: RECORDED_POOL_IMAGE, outputKey: OUTPUT_KEY }],
+  });
+  check(spentPool.outcome === "inputs-spent" && spentPool.resend === false && spentPool.pool === true
+    && spentPool.complete === true,
+    "a recorded spent-pool answer never resends and names the pool");
 }
 {
   const result = await call("tx-fail");
