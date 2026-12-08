@@ -75,13 +75,19 @@ jobs:
   # deliberately one block: its baseline is computed over the complete registry, so splitting the registry would
   # change the meaning of the gate.
   checks:
-    name: SDK checks (${{ matrix.block }})
+    name: ${{ matrix.label }}
     needs: preflight
     strategy:
       fail-fast: true
       max-parallel: 3
       matrix:
-        block: [coverage, teeth-core, teeth-claim]
+        include:
+          - block: coverage
+            label: SDK coverage
+          - block: teeth-core
+            label: SDK core
+          - block: teeth-claim
+            label: SDK claim
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
