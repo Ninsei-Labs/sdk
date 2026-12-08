@@ -1693,6 +1693,9 @@ console.log("=== 13) PRE-WITHDRAWAL CHECK ACCEPTANCE ===");
   const threeArrived = await readRecovery({ ...request(fullSource), fromHeight: 995, toHeight: 997,
     keyImages: allImages, spentStatus: false });
   const threeArrival = { complete: true, checkpoint: threeArrived.checkpoint };
+  const openArrived = await readRecovery({ ...request(source), fromHeight: 995,
+    keyImages: images, spentStatus: false });
+  const openArrival = { complete: true, checkpoint: openArrived.checkpoint };
   const node = { url: "https://a.example", operator: "Ninsei" };
   okIf(discovery.complete === true && outputs.length === 2 && arrived.complete === true,
     "the two-output arrival record is available for the pre-withdrawal check");
@@ -1745,44 +1748,56 @@ console.log("=== 13) PRE-WITHDRAWAL CHECK ACCEPTANCE ===");
       && transfer.outputs.every((output) => typeof output.key === "string" && typeof output.derivation === "string"
         && typeof output.amountAtomic === "string" && typeof output.amountVerified === "boolean"));
 
-  const openWindow = await check();
-  const closedWindow = await check();
-  const three = await check({ statuses: [0, 0, 0], keyImages: allImages, arrivalRecord: threeArrival,
+  const openWindow = await check({ arrivalRecord: openArrival });
+  const closedWindow = await check({ statuses: [0, 0, 0], keyImages: allImages, arrivalRecord: threeArrival,
     heights: { [T3]: 997 } });
   okIf(openWindow.verdict.complete === true && closedWindow.verdict.complete === true
-    && three.verdict.complete === true && three.verdict.receivedAtomic === "15"
-    && !hasBlock(openWindow.requests) && !hasBlock(closedWindow.requests) && !hasBlock(three.requests)
-    && openWindow.requests.length <= 6 && closedWindow.requests.length <= 6 && three.requests.length <= 6
+    && closedWindow.verdict.receivedAtomic === "15"
+    && !hasBlock(openWindow.requests) && !hasBlock(closedWindow.requests)
+    && openWindow.requests.length <= 6 && closedWindow.requests.length <= 6
     && openWindow.verdict.receivedAtomic === "10" && openWindow.verdict.spentAtomic === "0"
-    && openWindow.verdict.unspentAtomic === "10" && openWindow.verdict.availableAtomic === "10",
-    "a check at an open and a closed window, with two and with three transactions, reads no blocks and sends at most six requests");
+    && openWindow.verdict.unspentAtomic === "10" && openWindow.verdict.availableAtomic === "10"
+    && shape(openWindow.verdict) && shape(closedWindow.verdict),
+    "an open two-transaction record and a closed three-transaction record both read no blocks and send at most six requests");
   const partly = await check({ statuses: [1, 0] });
   okIf(partly.verdict.complete === true && partly.verdict.withdrawalState === "partly-withdrawn"
     && partly.verdict.spentAtomic === "3" && partly.verdict.unspentAtomic === "7"
     && partly.verdict.availableAtomic === "7" && shape(partly.verdict),
     "the 3 spent in a block gives partly-withdrawn 3/7/7");
-  const before = await check({ statuses: [1, 0] });
-  const after = await check({ statuses: [1, 0] });
-  okIf(before.verdict.withdrawalState === "partly-withdrawn" && after.verdict.withdrawalState === "partly-withdrawn",
-    "a spend on either side of the window end has the same pre-withdrawal answer");
+  const before = await check({ statuses: [1, 0], arrivalRecord: openArrival });
+  const after = await check({ statuses: [1, 0], arrivalRecord: arrival });
+  okIf(before.verdict.withdrawalState === "partly-withdrawn" && after.verdict.withdrawalState === "partly-withdrawn"
+    && shape(before.verdict) && shape(after.verdict),
+    "a block spend answers partly-withdrawn for an open and a closed arrival record");
   const poolSpend = await check({ statuses: [2, 0] });
   okIf(poolSpend.verdict.withdrawalState === "pending" && poolSpend.verdict.spentAtomic === "3"
-    && poolSpend.verdict.unspentAtomic === "7" && poolSpend.verdict.availableAtomic === "7",
+    && poolSpend.verdict.unspentAtomic === "7" && poolSpend.verdict.availableAtomic === "7"
+    && shape(poolSpend.verdict),
     "a pool spend gives pending 3/7/7");
   const allSpent = await check({ statuses: [1, 1] });
   okIf(allSpent.verdict.withdrawalState === "withdrawn" && allSpent.verdict.spentAtomic === "10"
-    && allSpent.verdict.unspentAtomic === "0" && allSpent.verdict.availableAtomic === "0",
+    && allSpent.verdict.unspentAtomic === "0" && allSpent.verdict.availableAtomic === "0"
+    && shape(allSpent.verdict),
     "both outputs spent gives withdrawn 10/0/0");
   const later = await check();
-  okIf(later.verdict.receivedAtomic === "10" && !later.verdict.transfers.some((transfer) => transfer.txid === T3),
+  okIf(later.verdict.receivedAtomic === "10" && shape(later.verdict)
+    && !later.verdict.transfers.some((transfer) => transfer.txid === T3),
     "a payment that arrived after the arrival read is not part of this check");
   const firstCheck = await check();
   const secondCheck = await check({ statuses: [2, 0] });
-  okIf(firstCheck.verdict.withdrawalState === "unspent" && secondCheck.verdict.withdrawalState === "pending",
+  okIf(firstCheck.verdict.withdrawalState === "unspent" && secondCheck.verdict.withdrawalState === "pending"
+    && shape(firstCheck.verdict) && shape(secondCheck.verdict),
     "the same kept record answers pending after another client's pool spend");
 
   const full = await readRecovery({ ...request(fullSource), fromHeight: 995, toHeight: 997,
     keyImages: allImages, spentStatus: false, minConfirmations: 10 });
+  const transfersView = (verdict) => JSON.stringify(verdict.transfers.map((transfer) => ({
+    txid: transfer.txid, height: transfer.height, blockHash: transfer.blockHash,
+    confirmations: transfer.confirmations, pool: transfer.pool, locked: transfer.locked,
+    unlock: transfer.unlock,
+    outputs: (transfer.outputs || []).map((output) => ({ key: output.key, index: output.index,
+      amountAtomic: output.amountAtomic, amountVerified: output.amountVerified })),
+  })));
   const fallbackRecords = [
     ["nothing kept", null],
     ["an empty record", { complete: true, checkpoint: null }],
@@ -1796,8 +1811,9 @@ console.log("=== 13) PRE-WITHDRAWAL CHECK ACCEPTANCE ===");
     okIf(fallback.fromArrival === false && fallback.complete === full.complete
       && fallback.receivedAtomic === full.receivedAtomic && fallback.spentAtomic === full.spentAtomic
       && fallback.unspentAtomic === full.unspentAtomic && fallback.availableAtomic === full.availableAtomic
-      && fallback.withdrawalState === full.withdrawalState,
-      `${name} falls back to the full read over the same range`);
+      && fallback.withdrawalState === full.withdrawalState
+      && transfersView(fallback) === transfersView(full),
+      `${name} falls back to the full read over the same range and transfers`);
   }
 
   const nine = await check({ confirmations: { [T2]: 9 } });
@@ -1805,12 +1821,19 @@ console.log("=== 13) PRE-WITHDRAWAL CHECK ACCEPTANCE ===");
   const gone = await check({ txMode: "missing" });
   const backPool = await check({ pool: new Set([T2]) });
   const remined = await check({ heights: { [T2]: 200 }, confirmations: { [T2]: 9 } });
-  okIf(nine.verdict.availableAtomic === "3" && ten.verdict.availableAtomic === "10"
+  const reminedRow = remined.verdict.transfers.find((transfer) => transfer.txid === T2);
+  okIf(nine.verdict.spentAtomic === "0" && nine.verdict.unspentAtomic === "10"
+    && nine.verdict.availableAtomic === "3"
+    && ten.verdict.spentAtomic === "0" && ten.verdict.unspentAtomic === "10"
+    && ten.verdict.availableAtomic === "10"
     && gone.verdict.complete === false && gone.verdict.withdrawalState === "unknown"
+    && backPool.verdict.spentAtomic === "0" && backPool.verdict.unspentAtomic === "10"
     && backPool.verdict.availableAtomic === "3"
     && backPool.verdict.transfers.some((transfer) => transfer.txid === T2 && transfer.pool === true)
-    && remined.verdict.availableAtomic === "3",
-    "the chain now decides availability: 9 confirms 3, 10 confirms 10, gone unknown, pool and remined 3");
+    && remined.verdict.spentAtomic === "0" && remined.verdict.unspentAtomic === "10"
+    && remined.verdict.availableAtomic === "3" && reminedRow && reminedRow.height === 200
+    && reminedRow.confirmations === 9,
+    "the chain now decides availability: 9 confirms 0/10/3, 10 confirms 0/10/10, gone unknown, pool 0/10/3, remined 0/10/3 at height 200");
 
   for (const [name, options] of [
     ["transaction failure", { txMode: "fail" }],
@@ -1838,9 +1861,15 @@ console.log("=== 13) PRE-WITHDRAWAL CHECK ACCEPTANCE ===");
     && typeof spendRow.keyImage === "string" && typeof spendRow.outputKey === "string",
     "the answer keeps the declared shape and a trusted spend names only its key image");
   const onlyNode = spend.requests.filter((request) => request.path.endsWith("/is_key_image_spent"));
+  const downSpent = await check({ spentMode: "fail" });
   okIf(onlyNode.length === 1 && onlyNode[0].keyImages.length === 2
-    && !hasBlock(spend.requests),
-    "the selected node receives the two key images once and no block request is sent");
+    && !hasBlock(spend.requests)
+    && downSpent.verdict.complete === false
+    && downSpent.requests.every((request) => request.path.endsWith("/is_key_image_spent")
+      || request.path.endsWith("/get_transactions")),
+    "the selected node receives the two key images once, and a non-answering node receives no second-node request");
+  // The check takes exactly one node: the caller's selected trusted node. The site's "only other nodes" choice is a
+  // client selection rule, not a second list inside this API; the request log above proves no other node is called.
 }
 return { note: "recovery reads every transfer without the quoted amount", problems: fails, notes: fails.length ? [] : ["short, over, split and pool transfers are returned"] };
 };
