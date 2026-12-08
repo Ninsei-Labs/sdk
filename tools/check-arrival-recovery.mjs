@@ -54,14 +54,14 @@ function factor(label, scalarLE) {
   buf.set(name, 0); buf.set(scalarLE, name.length);
   return keccak256(buf);
 }
-function fixture(amount) {
-  const txPublicKey = G.multiply(R).toHex();
+function fixture(amount, index = 0, r = R) {
+  const txPublicKey = G.multiply(r).toHex();
   const derivation = keyDerivation(txPublicKey, VIEW);
   const scalarLE = scalarToBytesLE(hashToScalar(derivation, varint(0)));
   const amountCipher = xorBytes(le8(amount), factor("amount", scalarLE));
   const mask = hashToScalar(new TextEncoder().encode("commitment_mask"), scalarLE);
   const outPk = amountMaskCommitment(amount, mask);
-  const key = derivedOutputKey(derivation, 0, SPEND_PUB);
+  const key = derivedOutputKey(derivation, index, SPEND_PUB);
   return {
     version: 2,
     unlock_time: 0,
@@ -1422,6 +1422,10 @@ console.log("=== 10) THE PRE-WITHDRAWAL CHECK STAYS ON THE ARRIVAL RECORD ===");
     address: ADDRESS, network: "stagenet", fetch: source });
   okIf(fallback.fromArrival === false && fallback.complete === true && fallback.transfers.length === 1,
     "an incomplete arrival record falls back to the full read");
+  const noRecord = await readWithdrawalCheck({ ...request(source), node: { url: "https://a.example", operator: "A" },
+    arrival: null, keyImages: images, fromHeight: 100, toHeight: 105, address: ADDRESS, network: "stagenet", fetch: source });
+  okIf(noRecord.fromArrival === false && noRecord.complete === true && noRecord.transfers.length === 1,
+    "a missing arrival record falls back to the full read");
   // A trusted spend saved by one visit is replaced by the live 0 on the next: the resumed answer is unspent, not
   // withdrawn, and matches a read with nothing kept.
   const trustedSource = rpc({ blockTxids: [T1], txs: { [T1]: fixture(ATOMIC_QUOTE) },
@@ -1453,6 +1457,66 @@ console.log("=== 10) THE PRE-WITHDRAWAL CHECK STAYS ON THE ARRIVAL RECORD ===");
     } finally {
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
+  }
+}
+console.log("=== 11) MULTI-TRANSACTION PRE-WITHDRAWAL CHECK ===");
+{
+  const keys = { privateSpendKey: le32(SPEND), privateViewKey: le32(VIEW), address: ADDRESS };
+  const t1 = fixture(3n, 0, R);
+  const t2 = fixture(7n, 0, R + 1n);
+  const source = rpc({ blocks: { 105: [T1], 106: [T2] }, txs: { [T1]: t1, [T2]: t2 } });
+  const discovery = await readRecovery({ ...request(source), toHeight: 106 });
+  const outputs = discovery.transfers.flatMap((transfer) => transfer.outputs);
+  const images = await createSweep().keyImages({ keys, arrival: { outputs } });
+  const arrived = await readRecovery({ ...request(source), toHeight: 106, keyImages: images, spentStatus: false });
+  const check = (spentStatuses, { mode = "normal", confirmations = 10 } = {}) => {
+    let requests = 0;
+    const fetch = async (url, init) => {
+      requests += 1;
+      const body = JSON.parse(init.body);
+      if (url.endsWith("/get_transactions")) {
+        if (mode === "untrusted") return { ok: true, json: async () => ({ status: "OK", untrusted: true }) };
+        if (mode === "busy") return { ok: true, json: async () => ({ status: "BUSY" }) };
+        const hashes = body.txs_hashes || [];
+        const rows = hashes.map((txid) => ({ tx_hash: txid,
+          block_height: mode === "remined" && txid === T2 ? 200 : (txid === T1 ? 105 : 106),
+          confirmations: mode === "remined" && txid === T2 ? 9 : confirmations,
+          in_pool: mode === "pool" && txid === T2 }));
+        return { ok: true, json: async () => ({ status: "OK", txs: mode === "missing" ? rows.slice(0, -1) : rows }) };
+      }
+      if (url.endsWith("/is_key_image_spent")) {
+        return { ok: true, json: async () => ({ status: "OK", spent_status: spentStatuses }) };
+      }
+      throw new Error("unexpected request " + url);
+    };
+    return readWithdrawalCheck({ node: { url: "https://a.example", operator: "A" },
+      arrival: { complete: true, checkpoint: arrived.checkpoint }, keyImages: images, address: ADDRESS,
+      network: "stagenet", minConfirmations: 10, fetch }).then((result) => ({ ...result, requests }));
+  };
+  const base = await check([0, 0]);
+  okIf(base.complete === true && base.withdrawalState === "unspent" && base.receivedAtomic === "10"
+    && base.availableAtomic === "10" && base.transfers.length === 2 && base.requests <= 6 && base.spends.length === 0,
+    "two arrival transactions answer together with no block walk and at most six requests: " + JSON.stringify(base.failed));
+  const partly = await check([1, 0]);
+  okIf(partly.complete === true && partly.withdrawalState === "partly-withdrawn"
+    && partly.spentAtomic === "3" && partly.unspentAtomic === "7" && partly.spends.length === 1,
+    "one of two outputs spent answers partly-withdrawn");
+  const pool = await check([0, 0], { mode: "pool" });
+  okIf(pool.complete === true && pool.withdrawalState === "unspent" && pool.availableAtomic === "3",
+    "a transfer back in the pool is not offered as available");
+  const remined = await check([0, 0], { mode: "remined" });
+  okIf(remined.complete === true && remined.availableAtomic === "3" && remined.unspentAtomic === "10",
+    "a transfer mined again at nine confirmations is not available at ten");
+  for (const [name, result] of [
+    ["missing", await check([0, 0], { mode: "missing" })],
+    ["untrusted", await check([0, 0], { mode: "untrusted" })],
+    ["busy", await check([0, 0], { mode: "busy" })],
+    ["short", await check([1])],
+    ["long", await check([1, 0, 0])],
+    ["value", await check([1, 3])],
+  ]) {
+    okIf(result.complete === false && result.withdrawalState === "unknown",
+      `${name} transaction/status answer is unknown`);
   }
 }
 return { note: "recovery reads every transfer without the quoted amount", problems: fails, notes: fails.length ? [] : ["short, over, split and pool transfers are returned"] };
