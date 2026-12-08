@@ -412,7 +412,8 @@ const createdLog = ({ removed = false, blockNumber = 100, salt = "0x" + "ab".rep
   let resumedFrom = null;
   const resumed = await orderHistory({
     escrows: [ESCROW], fromBlock: 0, toBlock: 20, checkpoint: first.checkpoint, previous: first.escrows,
-    evmLogs: async (request) => { resumedFrom = request.fromBlock; return [claim]; }, evmBlock: block,
+    evmLogs: async (request) => { resumedFrom = request.fromBlock;
+      return Number(request.fromBlock) <= Number(claim.blockNumber) ? [claim] : []; }, evmBlock: block,
   });
   const full = await orderHistory({
     escrows: [ESCROW], fromBlock: 0, toBlock: 20, evmLogs: async () => [...firstLogs, claim], evmBlock: block,
@@ -436,7 +437,8 @@ const createdLog = ({ removed = false, blockNumber = 100, salt = "0x" + "ab".rep
     let resumedFrom = null;
     const resumed = await orderHistory({
       escrows: [ESCROW], fromBlock: 0, toBlock: 50, checkpoint: first.checkpoint, previous: first.escrows,
-      evmLogs: async (request) => { resumedFrom = request.fromBlock; return [claim]; }, evmBlock: block,
+      evmLogs: async (request) => { resumedFrom = request.fromBlock;
+        return Number(request.fromBlock) <= Number(claim.blockNumber) ? [claim] : []; }, evmBlock: block,
     });
     const full = await orderHistory({
       escrows: [ESCROW], fromBlock: 0, toBlock: 50, evmLogs: async () => [...firstLogs, claim], evmBlock: block,
