@@ -56,12 +56,13 @@ read with a moved top stays unknown, never absent.
 
 ## Check before a withdrawal
 
-`swaps.readWithdrawalCheck` answers the pre-withdrawal question from the arrival read's record instead of walking the
-Monero window again. The caller passes the arrival verdict (or its checkpoint) and the key images derived from the
-verified outputs. The check asks the selected trusted node for the exact arrival transactions and the live
-`is_key_image_spent` status; it sends no block or block-range request. It reports the same `transfers`, totals and
-`withdrawalState` fields as the recovery read, and `through: null` because no block range was read. An unusable
-record falls back to the full recovery read when `fromHeight` and the address are supplied.
+`swaps.readWithdrawalCheck` answers the pre-withdrawal question from the arrival read's verdict instead of walking the
+Monero window again. The caller passes the arrival verdict that found XMR arrived and the key images derived from the
+verified outputs. A checkpoint, a partial read, a one-node verdict or an unrelated read is not that answer and is treated
+as nothing kept. The check cuts a later answer at the signed amount, so a payment mined after the arrival answer is not
+counted. The check asks the selected trusted node for the exact arrival transactions and the live `is_key_image_spent` status; it sends no block or block-range request. It reports the same `transfers`, totals
+and `withdrawalState` fields as the recovery read, and `through: null` because no block range was read. An unusable
+verdict falls back to the full recovery read when `fromHeight` and the address are supplied.
 
 The live spent answer is authoritative: status 1 is a confirmed spend, status 2 is pending, and status 0 beside a
 block-derived spend makes the withdrawal unknown rather than unspent. A trusted spend kept from an earlier

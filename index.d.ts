@@ -1124,9 +1124,8 @@ export interface XmrRecoveryReadVerdict extends XmrRecoveryTotals {
 export interface XmrWithdrawalCheckRequest {
   /** The trusted node selected for this check; no other node receives key images. */
   readonly node: XmrNode | string;
-  /** The arrival verdict, its checkpoint, or the checkpoint wrapped with `complete`. */
-  readonly arrival?: XmrRecoveryReadVerdict | XmrRecoveryCheckpoint
-    | { readonly complete?: boolean; readonly checkpoint?: XmrRecoveryCheckpoint | null };
+  /** The arrival verdict that found XMR arrived. A checkpoint, a partial read or a one-node verdict is not that answer; a later read is cut at the signed amount. */
+  readonly arrival?: XmrArrivalVerdict | null;
   readonly keyImages: readonly (string | XmrRecoveryKeyImage)[];
   readonly address?: string;
   readonly network?: string;
