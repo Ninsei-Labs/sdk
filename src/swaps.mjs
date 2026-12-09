@@ -1746,17 +1746,15 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
               : (config && typeof config.nodesFor === "function" ? config.nodesFor(request.verify.network || request.network || xmrNetwork) : []),
             minConfirmations }
         : null;
-      // LESS TIME LEFT THAN THE CONFIRMATIONS TAKE - NAMED AND NOT STARTED.
+      // THE ARRIVAL COMES BEFORE THE TIME REFUSAL. A paid buy must not be told it is too late just because little
+      // time is left; the deadline check runs only when the read found no payment, after `verifyArrival`.
+      let watchReadyWindow = null;
+      let watchReadyBy = null;
       if (verifyRequest) {
         if (!readyWindowRaw) throw new SdkError("bad-input", { field: "readyWindow", why: "not-in-record" });
-        const readyWindow = readReadyWindow(readyWindowRaw, { side: "ask", field: "readyWindow" });
-        const readyBy = request.readyBySec !== undefined && request.readyBySec !== null ? Number(request.readyBySec)
+        watchReadyWindow = readReadyWindow(readyWindowRaw, { side: "ask", field: "readyWindow" });
+        watchReadyBy = request.readyBySec !== undefined && request.readyBySec !== null ? Number(request.readyBySec)
           : (request.deadline && request.deadline.readyBy !== undefined ? Number(request.deadline.readyBy) : null);
-        if (readyBy) xmrArrival.assertTimeForConfirmations({
-          readyBySec: readyBy, nowSec: Math.floor(Date.now() / 1000), minConfirmations,
-          blockTimeSec: limitOf("xmrBlockTimeSec", 120),
-          minLeadSec: readyLateSec(readyWindow),
-        });
       }
       // THE WATCH IS A CLIENT-SIDE CHECK AND NOTHING ELSE. It needs the joint address, the joint view secret and
       // the spend public key. Without them there is nothing to wait on: a named refusal, not a request to the
@@ -1851,6 +1849,13 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
           const verdict = await xmrArrival.verifyArrival(withDefaultFetch({ ...verifyRequest, nowSec: Math.floor(Date.now() / 1000) }));
           last.verify = verdict;
           if (!verdict.seen) {
+            // NO PAYMENT AND NOT ENOUGH TIME FOR ITS CONFIRMATIONS: refuse by name. A paid buy returns above and
+            // never reaches this check.
+            if (watchReadyBy) xmrArrival.assertTimeForConfirmations({
+              readyBySec: watchReadyBy, nowSec: Math.floor(Date.now() / 1000), minConfirmations,
+              blockTimeSec: limitOf("xmrBlockTimeSec", 120),
+              minLeadSec: readyLateSec(watchReadyWindow),
+            });
             if (Date.now() - started >= timeoutMs) {
               throw new SdkError("xmr-timeout", { id, address: last.address, expectedXmr: last.expectedXmr,
                 state: verdict.state, confirmations: verdict.confirmations ?? 0, waitedMs: Date.now() - started, timeoutMs, pollMs });
