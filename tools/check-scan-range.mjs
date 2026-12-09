@@ -3,7 +3,12 @@
 //
 // scanRange used to catch every block error, log it, and return a smaller sum with no marker. A BUSY transaction
 // answer was worse: it looked like an empty block. The answer now names the missing heights.
-import { scanRange } from "../engine/monero/scan.js";
+import { ed25519, keccak256 } from "../src/primitives.mjs";
+import { addressFromKeys } from "../engine/monero/address.js";
+import {
+  amountMaskCommitment, bytesToHex, derivedOutputKey, hashToScalar, hexToBytes, keyDerivation,
+  scalarToBytesLE, varint, scanRange,
+} from "../engine/monero/scan.js";
 
 let pass = 0;
 const fails = [];
@@ -12,7 +17,7 @@ const bad = (m) => { fails.push(m); console.log("  FAIL  " + m); };
 const reply = (body) => ({ ok: true, json: async () => body });
 
 function rpc({ failAt = null, busy = false, partial = false, undecodedBlock = false, mismatchedTx = false, extraTx = false,
-  hashesAt100 = ["aa", "bb"], restricted = false, failRequestAt = null } = {}) {
+  hashesAt100 = ["aa", "bb"], restricted = false, failRequestAt = null, bodyFor = null } = {}) {
   let transactionRequests = 0;
   return async (url, init) => {
     const request = JSON.parse(init.body);
@@ -34,10 +39,46 @@ function rpc({ failAt = null, busy = false, partial = false, undecodedBlock = fa
       if (extraTx) { kept.push("cc"); bodies.push("cc"); }
       return reply({
         txs: kept.map((hash) => ({ tx_hash: hash, block_height: 100 })),
-        txs_as_json: bodies.map(() => JSON.stringify({ extra: [], vout: [] })),
+        txs_as_json: bodies.map((hash) => JSON.stringify(bodyFor ? bodyFor(hash) : { extra: [], vout: [] })),
       });
     }
     throw new Error("unexpected route " + url);
+  };
+}
+
+// ONE PAYMENT TO A WATCHED PRIMARY ADDRESS, IN A RINGCT SHAPE THE SCANNER VERIFIES.
+function paymentFixture(amountAtomic) {
+  const G = ed25519.Point.BASE;
+  const VIEW = 17n, SPEND = 19n, R = 23n;
+  const le8 = (value) => {
+    const out = new Uint8Array(8); let v = BigInt(value);
+    for (let i = 0; i < 8; i++) { out[i] = Number(v & 0xffn); v >>= 8n; }
+    return out;
+  };
+  const xor = (bytes, factor) => bytes.map((byte, i) => byte ^ (factor[i] || 0));
+  const factor = (label, scalarLE) => {
+    const name = new TextEncoder().encode(label);
+    const buf = new Uint8Array(name.length + scalarLE.length);
+    buf.set(name); buf.set(scalarLE, name.length);
+    return keccak256(buf);
+  };
+  const spendPub = G.multiply(SPEND).toHex();
+  const viewPub = G.multiply(VIEW).toHex();
+  const address = addressFromKeys({ network: "stagenet", spendPub, viewPub }, { keccak256 });
+  const txPublicKey = G.multiply(R).toHex();
+  const derivation = keyDerivation(txPublicKey, VIEW);
+  const scalarLE = scalarToBytesLE(hashToScalar(derivation, varint(0)));
+  const amountCipher = xor(Array.from(le8(amountAtomic)), factor("amount", scalarLE));
+  const mask = hashToScalar(new TextEncoder().encode("commitment_mask"), scalarLE);
+  const key = derivedOutputKey(derivation, 0, spendPub);
+  return {
+    address, viewSecret: VIEW, spendPub,
+    tx: {
+      version: 2, unlock_time: 0, extra: [1, ...hexToBytes(txPublicKey)],
+      vout: [{ amount: 0, target: { tagged_key: { key, view_tag: "00" } } }],
+      rct_signatures: { type: 6, ecdhInfo: [{ amount: bytesToHex(Uint8Array.from(amountCipher)) }],
+        outPk: [amountMaskCommitment(amountAtomic, mask)] },
+    },
   };
 }
 
@@ -124,6 +165,31 @@ console.log("=== 8) A RESTRICTED NODE READS A BLOCK IN 100-HASH BATCHES ===");
     } else {
       bad(`restricted ${n} -> ` + JSON.stringify({ complete: result.complete, missing: result.missingHeights }));
     }
+  }
+  const payment = paymentFixture(300_000_000_000n);
+  const paid = await scanRange({
+    daemonUrl: "https://node.example", fromHeight: 99, toHeight: 101,
+    watched: [{ address: payment.address, viewSecret: payment.viewSecret, spendPub: payment.spendPub }],
+    fetchImpl: rpc({
+      hashesAt100: many(250), restricted: true,
+      bodyFor: (hash) => hash === "00" ? payment.tx : { extra: [], vout: [] },
+    }),
+  });
+  const paidRow = paid.results[0];
+  if (paid.complete === true && paidRow && paidRow.receivedAtomic === 300_000_000_000n) {
+    ok("the payment inside a 250-transaction block is counted after batching");
+  } else {
+    bad("batched payment -> " + JSON.stringify({ complete: paid.complete, missing: paid.missingHeights,
+      received: paidRow && String(paidRow.receivedAtomic), outputs: paidRow && paidRow.outputs }));
+  }
+  const duplicate = await scanRange({
+    daemonUrl: "https://node.example", fromHeight: 99, toHeight: 101, watched: [],
+    fetchImpl: rpc({ hashesAt100: [...many(100), "00"], restricted: true }),
+  });
+  if (duplicate.complete === true && duplicate.missingHeights.length === 0) {
+    ok("a duplicate hash does not make a 100-unique request oversized");
+  } else {
+    bad("duplicate hash -> " + JSON.stringify({ complete: duplicate.complete, missing: duplicate.missingHeights }));
   }
   const refused = await runLarge(250, { failRequestAt: 2 });
   if (refused.complete === false && refused.missingHeights.includes(100)

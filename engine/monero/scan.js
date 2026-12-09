@@ -446,7 +446,7 @@ export async function fetchTransactions(daemonUrl, hashes, fetchImpl = globalThi
     ? AbortSignal.timeout(Math.max(1, Number(timeoutMs) || 8000)) : undefined;
   const res = await fetchImpl(`${baseUrl(daemonUrl)}/get_transactions`, {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ txs_hashes: hashes, decode_as_json: true }),
+    body: JSON.stringify({ txs_hashes: uniqueHashes, decode_as_json: true }),
     signal,
   });
   const j = await res.json();
