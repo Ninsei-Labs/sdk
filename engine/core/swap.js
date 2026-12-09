@@ -313,6 +313,17 @@ export function saveSwap(swap, store = null) {
   return persist(swap, store);
 }
 
+// SAVE ONLY A RECORD THAT IS STILL THERE. A reconcile reads the chain asynchronously; another tab can Forget the
+// swap while that read runs. Re-reading storage inside the same synchronous write is the storage-level check: a
+// forgotten record is not resurrected by an older object.
+export function saveSwapIfPresent(swap, store = null) {
+  const s = store ? store.loadState() : loadState();
+  if (!swap || !swap.id || !s.swaps[swap.id]) return false;
+  s.swaps[swap.id] = swap;
+  if (store) store.saveState(s); else saveState(s);
+  return true;
+}
+
 function persist(swap, store = null) {
   const s = store ? store.loadState() : loadState();
   s.swaps[swap.id] = swap;

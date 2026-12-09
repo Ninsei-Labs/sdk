@@ -17,7 +17,8 @@ const bad = (m) => { fails.push(m); console.log("  FAIL  " + m); };
 const reply = (body) => ({ ok: true, json: async () => body });
 
 function rpc({ failAt = null, busy = false, partial = false, undecodedBlock = false, mismatchedTx = false, extraTx = false,
-  hashesAt100 = ["aa", "bb"], restricted = false, failRequestAt = null, bodyFor = null } = {}) {
+  hashesAt100 = ["aa", "bb"], restricted = false, failRequestAt = null, bodyFor = null,
+  minerAt100 = null, conflictAcrossBlocks = false, wrongTxHeight = null } = {}) {
   let transactionRequests = 0;
   return async (url, init) => {
     const request = JSON.parse(init.body);
@@ -25,7 +26,14 @@ function rpc({ failAt = null, busy = false, partial = false, undecodedBlock = fa
       const height = Number(request.params && request.params.height);
       if (height === failAt) return { ok: false, json: async () => ({ error: { message: "block busy" } }) };
       if (height === 100 && undecodedBlock) return reply({ result: { status: "BUSY" } });
-      return reply({ result: { json: JSON.stringify({ tx_hashes: height === 100 ? hashesAt100 : [] }) } });
+      const body = { tx_hashes: conflictAcrossBlocks
+        ? (height === 100 || height === 101 ? ["aa"] : [])
+        : (height === 100 ? hashesAt100 : []) };
+      if (height === 100 && minerAt100) {
+        body.miner_tx = minerAt100.tx;
+        body.miner_tx_hash = minerAt100.hash;
+      }
+      return reply({ result: { json: JSON.stringify(body) } });
     }
     if (url.endsWith("/get_transactions")) {
       if (busy) return reply({ status: "BUSY", txs: [], txs_as_json: [] });
@@ -38,7 +46,7 @@ function rpc({ failAt = null, busy = false, partial = false, undecodedBlock = fa
       const bodies = mismatchedTx ? kept.slice(0, 1) : kept;
       if (extraTx) { kept.push("cc"); bodies.push("cc"); }
       return reply({
-        txs: kept.map((hash) => ({ tx_hash: hash, block_height: 100 })),
+        txs: kept.map((hash) => ({ tx_hash: hash, block_height: wrongTxHeight === null ? 100 : wrongTxHeight })),
         txs_as_json: bodies.map((hash) => JSON.stringify(bodyFor ? bodyFor(hash) : { extra: [], vout: [] })),
       });
     }
@@ -186,10 +194,11 @@ console.log("=== 8) A RESTRICTED NODE READS A BLOCK IN 100-HASH BATCHES ===");
     daemonUrl: "https://node.example", fromHeight: 99, toHeight: 101, watched: [],
     fetchImpl: rpc({ hashesAt100: [...many(100), "00"], restricted: true }),
   });
-  if (duplicate.complete === true && duplicate.missingHeights.length === 0) {
-    ok("a duplicate hash does not make a 100-unique request oversized");
+  if (duplicate.complete === false && duplicate.ambiguousHeights && duplicate.ambiguousHeights.includes(100)) {
+    ok("a duplicate hash is ambiguous, not a larger unique request");
   } else {
-    bad("duplicate hash -> " + JSON.stringify({ complete: duplicate.complete, missing: duplicate.missingHeights }));
+    bad("duplicate hash -> " + JSON.stringify({ complete: duplicate.complete, missing: duplicate.missingHeights,
+      ambiguous: duplicate.ambiguousHeights }));
   }
   const refused = await runLarge(250, { failRequestAt: 2 });
   if (refused.complete === false && refused.missingHeights.includes(100)
@@ -199,6 +208,69 @@ console.log("=== 8) A RESTRICTED NODE READS A BLOCK IN 100-HASH BATCHES ===");
     bad("refused batch -> " + JSON.stringify({ complete: refused.complete, missing: refused.missingHeights,
       reason: refused.incompleteReason }));
   }
+}
+
+console.log("=== 9) THE MINER TRANSACTION IS READ WHEN IT PAYS THE WATCHED ADDRESS ===");
+{
+  const payment = paymentFixture(123_000_000_000n);
+  const minerHash = "cc".repeat(32);
+  const miner = { ...payment.tx, tx_hash: minerHash };
+  const result = await scanRange({
+    daemonUrl: "https://node.example", fromHeight: 99, toHeight: 101,
+    watched: [{ address: payment.address, viewSecret: payment.viewSecret, spendPub: payment.spendPub }],
+    fetchImpl: rpc({ hashesAt100: [], minerAt100: { tx: miner, hash: minerHash } }),
+  });
+  const row = result.results[0];
+  if (result.complete === true && row && row.receivedAtomic === 123_000_000_000n
+    && row.txids.includes(minerHash)) {
+    ok("a miner payment is counted once");
+  } else {
+    bad("miner payment -> " + JSON.stringify({ complete: result.complete, received: row && String(row.receivedAtomic),
+      txids: row && row.txids }));
+  }
+}
+
+console.log("=== 10) A DUPLICATE TRANSACTION HASH IN A BLOCK IS AMBIGUOUS ===");
+{
+  const result = await run({ hashesAt100: ["aa", "aa"] });
+  if (result.complete === false && result.missingHeights.includes(100)
+    && result.ambiguousHeights && result.ambiguousHeights.includes(100)
+    && result.incompleteReason === "blocks-ambiguous") {
+    ok("a duplicate hash marks the block ambiguous");
+  } else bad("duplicate hash -> " + JSON.stringify({ complete: result.complete, missing: result.missingHeights,
+    ambiguous: result.ambiguousHeights, reason: result.incompleteReason }));
+}
+
+console.log("=== 11) A MINER TRANSACTION IN TX_HASHES IS AMBIGUOUS ===");
+{
+  const payment = paymentFixture(1n);
+  const minerHash = "dd".repeat(32);
+  const result = await scanRange({
+    daemonUrl: "https://node.example", fromHeight: 99, toHeight: 101, watched: [],
+    fetchImpl: rpc({ hashesAt100: [minerHash], minerAt100: { tx: { ...payment.tx, tx_hash: minerHash }, hash: minerHash } }),
+  });
+  if (result.complete === false && result.ambiguousHeights && result.ambiguousHeights.includes(100)) {
+    ok("a miner hash repeated in tx_hashes is ambiguous");
+  } else bad("miner duplicate -> " + JSON.stringify({ complete: result.complete,
+    ambiguous: result.ambiguousHeights }));
+}
+
+console.log("=== 12) A TRANSACTION UNDER ANOTHER BLOCK IS AMBIGUOUS ===");
+{
+  const result = await run({ wrongTxHeight: 101 });
+  if (result.complete === false && result.ambiguousHeights && result.ambiguousHeights.includes(100)) {
+    ok("a transaction with another block height is ambiguous");
+  } else bad("wrong height -> " + JSON.stringify({ complete: result.complete,
+    ambiguous: result.ambiguousHeights }));
+}
+
+console.log("=== 13) THE SAME TRANSACTION IN TWO BLOCKS IS AMBIGUOUS ===");
+{
+  const result = await run({ conflictAcrossBlocks: true });
+  if (result.complete === false && result.ambiguousHeights && result.ambiguousHeights.length >= 1) {
+    ok("one transaction in two blocks is ambiguous");
+  } else bad("two blocks -> " + JSON.stringify({ complete: result.complete,
+    ambiguous: result.ambiguousHeights }));
 }
 
 console.log("");

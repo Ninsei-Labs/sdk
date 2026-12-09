@@ -564,6 +564,16 @@ export async function scanRange({ daemonUrl, fromHeight, toHeight, watched, log 
   const heights = [];
   for (let h = from; h <= to; h++) heights.push(h);
   const missingHeights = [];
+  const ambiguousHeights = [];
+  // ONE TRANSACTION BELONGS TO ONE BLOCK. A node that returns the same hash in two blocks (or twice in one) is
+  // ambiguous, not a complete payment; track the height so the range says so instead of counting it twice.
+  const seenTransactions = new Map();
+  const ambiguousError = (message) => {
+    const error = new Error(message);
+    error.code = "block-ambiguous";
+    return error;
+  };
+  const hashOf = (value) => String(value || "").replace(/^0x/, "").toLowerCase();
 
   // Bounded parallelism: the node is a shared resource and blocks are independent.
   let cursor = 0;
@@ -572,9 +582,36 @@ export async function scanRange({ daemonUrl, fromHeight, toHeight, watched, log 
       const h = heights[cursor++];
       try {
         const block = await fetchBlock(daemonUrl, h, fetchImpl);
-        const hashes = block.json ? (typeof block.json === "string" ? JSON.parse(block.json) : block.json).tx_hashes || [] : [];
-        if (!hashes.length) continue;
-        const txs = await fetchTransactions(daemonUrl, hashes, fetchImpl);
+        const body = block.json ? (typeof block.json === "string" ? JSON.parse(block.json) : block.json) : {};
+        const hashes = Array.isArray(body.tx_hashes) ? body.tx_hashes.map(hashOf) : [];
+        // THE MINER TRANSACTION IS NOT IN `tx_hashes`. A coinbase can pay the watched address too, so read it from
+        // the decoded block when the node supplies the body; otherwise fetch it by the header's hash.
+        const minerBody = body.miner_tx && typeof body.miner_tx === "object" ? body.miner_tx : null;
+        const minerHash = hashOf(body.miner_tx_hash || (block.block_header && block.block_header.miner_tx_hash)
+          || (minerBody && minerBody.tx_hash));
+        if (body.miner_tx && !minerHash) throw ambiguousError("miner transaction without a hash");
+        if (minerHash && hashes.includes(minerHash)) throw ambiguousError("miner transaction in tx_hashes");
+        if (new Set(hashes).size !== hashes.length) throw ambiguousError("duplicate transaction hash in block");
+        const requested = minerBody || !minerHash ? hashes : [...hashes, minerHash];
+        const txs = [];
+        if (minerBody) {
+          if (seenTransactions.has(minerHash)) throw ambiguousError("transaction in two blocks");
+          seenTransactions.set(minerHash, h);
+          txs.push({ ...minerBody, tx_hash: minerHash, block_height: h });
+        }
+        if (requested.length) {
+          const fetched = await fetchTransactions(daemonUrl, requested, fetchImpl);
+          for (const tx of fetched) {
+            const hash = hashOf(tx.tx_hash);
+            if (!hash) throw ambiguousError("transaction without a hash");
+            if (tx.block_height !== null && tx.block_height !== undefined && Number(tx.block_height) !== h) {
+              throw ambiguousError("transaction under another block");
+            }
+            if (seenTransactions.has(hash)) throw ambiguousError("transaction in two blocks");
+            seenTransactions.set(hash, h);
+            txs.push(tx);
+          }
+        }
         for (const tx of txs) {
           for (const hit of matchBoundTransaction(tx, boundWatched, { height: h, tipHeight: tipHeight === null || tipHeight === undefined ? to : tipHeight, nowSec })) {
             const a = acc.get(hit.address);
@@ -603,21 +640,27 @@ export async function scanRange({ daemonUrl, fromHeight, toHeight, watched, log 
         }
       } catch (e) {
         // A BLOCK THAT COULD NOT BE READ IS NOT A BLOCK WITH NO MONEY. Keep its height so the caller can say the
-        // range is partial instead of treating a smaller sum as complete.
+        // range is partial instead of treating a smaller sum as complete. Duplicate or conflicting transactions are
+        // named separately: the range is ambiguous, not merely unreadable.
         missingHeights.push(h);
+        if (e && (e.code === "block-ambiguous" || /transactions-(duplicate|extra)/.test(String(e.message)))) {
+          ambiguousHeights.push(h);
+        }
         log({ event: "indexer_block_error", height: h, error: String(e.message).slice(0, 160) });
       }
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, heights.length)) }, worker));
   const missing = [...new Set(missingHeights)].sort((a, b) => a - b);
+  const ambiguous = [...new Set(ambiguousHeights)].sort((a, b) => a - b);
   return {
     fromHeight: from,
     toHeight: to,
     results: Array.from(acc.values()),
     complete: missing.length === 0,
     missingHeights: missing,
-    ...(missing.length ? { incompleteReason: "blocks-unreadable" } : {}),
+    ...(ambiguous.length ? { ambiguousHeights: ambiguous, incompleteReason: "blocks-ambiguous" } : {}),
+    ...(missing.length && !ambiguous.length ? { incompleteReason: "blocks-unreadable" } : {}),
   };
 }
 
