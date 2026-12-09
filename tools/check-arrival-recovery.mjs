@@ -550,6 +550,34 @@ console.log("=== 1d) A CLOSED WINDOW USES THE PRIMARY TIP FOR CONFIRMATIONS AND 
   } else bad("closed-window witness pool: " + JSON.stringify(verdict.transfers));
 }
 
+console.log("=== 1f) A CLOSED WINDOW DROPS A LATE WITNESS TRANSFER BUT STILL READS THE GRID ===");
+{
+  const txs = { [T1]: fixture(100_000_000_000n), [T2]: fixture(200_000_000_000n) };
+  const base = rpc({ blocks: { 105: [T1], 115: [T2] }, txs, infoHeight: 141 });
+  const witnessHeights = [];
+  const fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (new URL(url).hostname === "b.example" && body.method === "get_block") {
+      witnessHeights.push(Number(body.params.height));
+    }
+    return base(url, init);
+  };
+  const closed = { ...request(fetch), fromHeight: 101, toHeight: 112, expectedAtomic: ATOMIC_QUOTE, minConfirmations: 1 };
+  for (const amountRule of ["exact", "sale-105", "at-least"]) {
+    const verdict = await verifyArrival({ ...closed, amountRule });
+    const late = (verdict.transfers || []).some((transfer) => transfer.height === 115);
+    okIf(verdict.state === "short" && verdict.shortfallAtomic === "200000000000" && !late,
+      `${amountRule} ignores the transfer after the closed window`);
+  }
+  const keyImages = [{ keyImage: "ab".repeat(32), outputKey: fixture(100_000_000_000n).vout[0].target.tagged_key.key }];
+  const recovery = await verifyRecovery({ ...request(fetch), fromHeight: 101, toHeight: 112, keyImages });
+  okIf(recovery.receivedAtomic === "100000000000" && recovery.withdrawalState === "unspent"
+    && !(recovery.transfers || []).some((transfer) => transfer.height === 115),
+  "verifyRecovery counts only the transfer inside the closed window");
+  okIf(witnessHeights.includes(100) && witnessHeights.includes(119),
+    "the witness still reads every block of its grid window");
+}
+
 console.log("=== 2) A TRANSFER SEEN BY ONE OPERATOR IS NOT AN AGREED TRANSFER ===");
 {
   const verdict = await verifyRecovery(request(
@@ -850,7 +878,77 @@ console.log("=== 6a) THE SALE 105% BAND, INCLUDING ITS UPPER EDGE ===");
     "the buy at-least rule still accepts a payment above 105%");
 }
 
-console.log("=== 6b) MAINNET READY NEEDS THREE OPERATORS, NOT TWO ===");
+console.log("=== 6b) A FURTHER SALE PAYMENT MINED DURING THE PRIMARY POOL READ ===");
+{
+  const signed = 50_000_000_000n;
+  const further = 2_500_000_001n;
+  const escrow = { status: { isFunded: true, isClaimed: false, isRefunded: false }, ready: false,
+    readyBy: 2_000, t1: 4_000, block: { number: 1, hash: "0x" + "11".repeat(32), timestamp: 2_100 } };
+  const read = async (withFurther) => {
+    const blocks = { 101: [T1] };
+    const txs = { [T1]: fixture(signed) };
+    if (withFurther) {
+      blocks[120] = [T2];
+      txs[T2] = fixture(further);
+    }
+    const base = rpc({ blocks, txs, infoHeight: 120, txConfirmations: 10 });
+    let primaryPoolAsked = false;
+    const fetch = async (url, init) => {
+      const body = JSON.parse(init.body);
+      const host = new URL(url).hostname;
+      if (body.method === "get_info" && host === "a.example") {
+        return { ok: true, json: async () => ({ result: { height: primaryPoolAsked ? 121 : 120,
+          synchronized: true, nettype: "stagenet" } }) };
+      }
+      if (String(url).endsWith("/get_transaction_pool_hashes") && host === "a.example") primaryPoolAsked = true;
+      return base(url, init);
+    };
+    return verifyArrival({
+      ...request(fetch, undefined, { amountRule: "sale-105", expectedAtomic: signed, minConfirmations: 10 }),
+    });
+  };
+  const withFurther = await read(true);
+  const withFurtherDecision = actionDecision({ side: "sale", arrival: withFurther, deviceTimeSec: 2_100, escrow });
+  okIf(withFurther.state !== "arrived" && withFurther.seen === false
+    && (withFurther.transfers || []).some((transfer) => transfer.height === 120)
+    && withFurtherDecision.action !== "claim",
+  "a further sale payment mined during the primary pool read keeps the claim closed: "
+    + JSON.stringify({ state: withFurther.state, seen: withFurther.seen,
+      transfers: (withFurther.transfers || []).map((transfer) => ({ height: transfer.height, amount: transfer.amountAtomic, agreed: transfer.agreed })),
+      action: withFurtherDecision.action, reason: withFurtherDecision.reason }));
+
+  const empty = await read(false);
+  const emptyDecision = actionDecision({ side: "sale", arrival: empty, deviceTimeSec: 2_100, escrow });
+  okIf(empty.state === "arrived" && empty.seen === true
+    && emptyDecision.action === "claim" && emptyDecision.reason === "claim-proof",
+  "an empty block mined during the primary pool read leaves the sale claim as today: "
+    + JSON.stringify({ state: empty.state, seen: empty.seen, action: emptyDecision.action, reason: emptyDecision.reason }));
+
+  // THE POOL COPY IS REPLACED BY THE MINED COPY. A payment in the primary's pool and then in the new block must
+  // not appear twice; `recoveryTotals` would count its output twice.
+  {
+    const poolBase = rpc({ blocks: { 101: [T1], 120: [T2] },
+      txs: { [T1]: fixture(signed), [T2]: fixture(further) }, poolHashes: [T2], infoHeight: 120, txConfirmations: 9 });
+    let poolAsked = false;
+    const poolFetch = async (url, init) => {
+      const body = JSON.parse(init.body);
+      const host = new URL(url).hostname;
+      if (body.method === "get_info" && host === "a.example") {
+        return { ok: true, json: async () => ({ result: { height: poolAsked ? 121 : 120, synchronized: true, nettype: "stagenet" } }) };
+      }
+      if (String(url).endsWith("/get_transaction_pool_hashes") && host === "a.example") poolAsked = true;
+      return poolBase(url, init);
+    };
+    const primary = await readRecovery({ ...request(poolFetch), node: { url: "https://a.example", operator: "A" },
+      fromHeight: 100, minConfirmations: 1 });
+    const copies = (primary.transfers || []).filter((transfer) => transfer.txid === T2);
+    okIf(copies.length === 1 && copies[0].height === 120 && copies[0].pool === false,
+      "a pool payment mined into the new block is returned once, at its block: "
+        + JSON.stringify(copies.map((transfer) => ({ height: transfer.height, pool: transfer.pool }))));
+  }
+}
+
+console.log("=== 6c) MAINNET READY NEEDS THREE OPERATORS, NOT TWO ===");
 {
   const nodes4 = [
     { url: "https://a.example", operator: "A" }, { url: "https://b.example", operator: "B" },
@@ -873,6 +971,14 @@ console.log("=== 6b) MAINNET READY NEEDS THREE OPERATORS, NOT TWO ===");
   const recovery = await verifyRecovery(request(mixed, nodes4, { address: MAINNET_ADDRESS, network: "mainnet" }));
   okIf(recovery.state !== "ready",
     "a mainnet recovery read called two agreeing operators ready");
+
+  // #572: TWO EMPTY MAINNET OPERATORS ARE NOT AN ABSENCE. Mainnet needs three operators, so a caller must not get a
+  // refund from a read that only half the quorum answered.
+  const twoEmpty = await verifyArrival({
+    ...request(empty, nodes4.slice(0, 2), { address: MAINNET_ADDRESS, network: "mainnet", amountRule, expectedAtomic: ATOMIC_QUOTE }),
+  });
+  okIf(twoEmpty.absent === false,
+    "two empty mainnet operators claimed absence without the required three");
 
   // THE POSITIVE CONTROL: three of four operators is the mainnet quorum, and it must settle.
   const quorate = await verifyArrival({
@@ -1271,6 +1377,27 @@ console.log("=== 9) A ONE- OR TWO-BLOCK TOP DIFFERENCE IS PROPAGATION, NOT A FAI
   });
   okIf(movedPrimaryNoPayment.absent === false && movedPrimaryNoPayment.state === "unknown",
     "an empty read whose primary moves one block is unknown, never absent");
+
+  // #572: THE WITNESS POOL IS THE OTHER RACE. The block walk ends, the pool answer is empty, and a block is mined
+  // before the witness can report it. A second height read makes that read unknown; it must never become absence.
+  let witnessPoolInfo = 0;
+  const movingWitnessPool = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (body.method === "get_info" && new URL(url).hostname === "b.example") {
+      witnessPoolInfo += 1;
+      const height = witnessPoolInfo === 1 ? 121 : 122;
+      return { ok: true, json: async () => ({ result: { height, synchronized: true, nettype: "stagenet" } }) };
+    }
+    return noPayment(url, init);
+  };
+  const movedWitnessNoPayment = await verifyArrival({
+    ...request(movingWitnessPool, undefined, { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE }),
+  });
+  okIf(movedWitnessNoPayment.absent === false && movedWitnessNoPayment.state === "unknown"
+    && movedWitnessNoPayment.topMoved === true,
+  "an empty witness read whose pool is followed by a new block is unknown, never absent: "
+    + JSON.stringify({ state: movedWitnessNoPayment.state, absent: movedWitnessNoPayment.absent,
+      topMoved: movedWitnessNoPayment.topMoved, failed: movedWitnessNoPayment.failed }));
 
   const movedPrimaryTooFar = await verifyArrival({
     ...request(movingPrimary(payment, 124), undefined, { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE, minConfirmations: 16 }),

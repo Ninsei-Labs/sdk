@@ -2,6 +2,9 @@
 
 - `quotes.firmRelay` checks the provider allow-list before the relay request and refuses a Monero network outside the configured list, so a disallowed provider receives no sealed view material.
 - The SDK HTTP transport (relay, CoW and Kyber) refuses redirects (`redirect: "error"`), so a substituted endpoint cannot forward a signed claim or quote to another origin.
+- A witness whose pool answer is followed by a new block no longer lets `verifyArrival` report absence; the read is `unknown`, `topMoved` is set, and the refund helper receives no absence. The absence check also pins the mainnet operator quorum: two empty operators still cannot answer absence.
+- A further sale payment mined after the primary's old top is read and returned as an unagreed transfer, so the sale stays `unknown` and opens no unmarked claim. An empty new block leaves the sale's claim unchanged.
+- A closed recovery window drops a transfer or spend mined after `toHeight` even when a witness sees it. The witness still reads every block of its grid window, so the request shape does not reveal the exact window end.
 - `swaps.verifyRecovery`, `swaps.readRecovery` and `swaps.readWithdrawalCheck` apply the configured `xmrConfirmations` when the request omits a target; an explicit `minConfirmations` still wins, so a page cannot offer XMR that the wallet cannot spend yet.
 - `recoveryEndHeight` returns `toHeight: null` with `beyondTip: true` while the swap window is open, so a client reads to the head instead of treating the next block as a closed end. A tip whose timestamp lags the target no longer hides the closed end below it.
 - `scanRange` splits a block's `/get_transactions` read into batches of at most 100 hashes, so a restricted public node can finish a block of any size; a refused batch still leaves that block in `missingHeights`.
