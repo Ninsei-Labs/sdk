@@ -535,6 +535,14 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
     const value = config && config.limits ? config.limits[name] : null;
     return Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : fallback;
   };
+  // THE CLIENT'S CONFIRMATION TARGET FOR EVERY RECOVERY ENTRY. The pure reads default to one confirmation; the
+  // facade is the consumer surface, so an omitted target takes `xmrConfirmations` (the same rule as verifyArrival).
+  const withClientConfirmations = (request) => (
+    request && typeof request === "object"
+      && (request.minConfirmations === undefined || request.minConfirmations === null)
+      ? { ...request, minConfirmations: limitOf("xmrConfirmations", 10) }
+      : request
+  );
 
   // THE MONERO HEIGHT A SWAP STARTS AT. It is measured before the recovery data is handed over: a file without
   // it scans Monero from block zero, and a watch opened at an EVM block sees nothing. The node must name the same
@@ -992,16 +1000,10 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
     // want to run both itself. The watch uses exactly these, so there is one decision, not two.
     // THE FACADE APPLIES THE CLIENT'S CONFIRMATION TARGET. The pure arrival read defaults to one confirmation;
     // `swaps.verifyArrival` is the consumer entry and must use the same configured count as `watch` and refund.
-    verifyArrival: (request) => {
-      const next = request && typeof request === "object"
-        && (request.minConfirmations === undefined || request.minConfirmations === null)
-        ? { ...request, minConfirmations: limitOf("xmrConfirmations", 10) }
-        : request;
-      return xmrArrival.verifyArrival(withDefaultFetch(next));
-    },
+    verifyArrival: (request) => xmrArrival.verifyArrival(withDefaultFetch(withClientConfirmations(request))),
     verifyArrivalFromRead: (request) => xmrArrival.verifyArrivalFromRead(withDefaultFetch(request)),
-    verifyRecovery: (request) => xmrArrival.verifyRecovery(withDefaultFetch(request)),
-    readRecovery: (request) => xmrArrival.readRecovery(withDefaultFetch(request)),
+    verifyRecovery: (request) => xmrArrival.verifyRecovery(withDefaultFetch(withClientConfirmations(request))),
+    readRecovery: (request) => xmrArrival.readRecovery(withDefaultFetch(withClientConfirmations(request))),
     readWithdrawalCheck: (request) => xmrArrival.readWithdrawalCheck(withDefaultFetch(request)),
     readRecoveryWitness: (request) => xmrArrival.readRecoveryWitness(withDefaultFetch(request)),
     recoveryEndHeight: (request) => xmrArrival.recoveryEndHeight(withDefaultFetch(request)),
