@@ -550,7 +550,7 @@ console.log("=== 1d) A CLOSED WINDOW USES THE PRIMARY TIP FOR CONFIRMATIONS AND 
   } else bad("closed-window witness pool: " + JSON.stringify(verdict.transfers));
 }
 
-console.log("=== 1e) A CLOSED WINDOW DROPS A LATE WITNESS TRANSFER BUT STILL READS THE GRID ===");
+console.log("=== 1f) A CLOSED WINDOW DROPS A LATE WITNESS TRANSFER BUT STILL READS THE GRID ===");
 {
   const txs = { [T1]: fixture(100_000_000_000n), [T2]: fixture(200_000_000_000n) };
   const base = rpc({ blocks: { 105: [T1], 115: [T2] }, txs, infoHeight: 141 });
