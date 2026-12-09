@@ -491,9 +491,12 @@ export async function fetchTransactions(daemonUrl, hashes, fetchImpl = globalThi
 // THE KEY BINDING IS A PROPERTY OF THE WATCHED ENTRY, NOT OF THE TRANSACTION. `scanRange` binds every entry once
 // before its block loop and passes the result here; the public `matchTransaction` binds the entries it is given.
 // Re-binding inside the loop made every transaction repeat base58 decoding, keccak and an ed25519 multiplication.
-function matchBoundTransaction(tx, boundWatched, { height = null, tipHeight = null, nowSec = null } = {}) {
+function matchBoundTransaction(tx, boundWatched, { height = null, tipHeight = null, nowSec = null, seenOutputKeys = null } = {}) {
   const out = [];
   const transactionRefusals = [];
+  // The map is key -> txid: the same transaction in the pool and then in a block is one payment, not a reused key.
+  const seen = seenOutputKeys instanceof Map ? seenOutputKeys : new Map();
+  const txid = String(tx.tx_hash || "").replace(/^0x/i, "").toLowerCase();
   // BOTH KEY LISTS ARE PART OF THE TRANSACTION. A subaddress output carries its own key under tag 0x04; using only
   // `txPublicKeyFromExtra` drops exactly those outputs.
   const keys = txKeysFromExtra(tx.extra);
@@ -521,7 +524,26 @@ function matchBoundTransaction(tx, boundWatched, { height = null, tipHeight = nu
       outputs, ecdhAmounts, ecdhMasks, outPk, rctVersion: Number(rctVersion) || 1,
     });
     transactionRefusals.push(...r.refusals);
-    if (r.outputs.length) out.push({ address: w.address, index: w.index ?? null, outputs: r.outputs, derivation: r.derivation, viewKeyForm: r.viewKeyForm, refusals: r.refusals, unlockTime: Number(tx.unlock_time) || 0, unlock });
+    const kept = [];
+    const reused = [];
+    for (const output of r.outputs) {
+      const key = String(output.key || "").replace(/^0x/i, "").toLowerCase();
+      // ONE ONE-TIME KEY HAS ONE KEY IMAGE. A second output with the same key cannot be withdrawn beside the first;
+      // the wallet sees one spendable output, so the scanner counts one and names the reused key instead of money.
+      // The SAME txid is allowed: a pool copy replaced by its mined copy is the same payment.
+      const previously = seen.get(key);
+      if (previously !== undefined && previously !== txid) {
+        reused.push({ code: "xmr-output-reused", field: "output-key", reason: "seen", index: output.index, key });
+        continue;
+      }
+      seen.set(key, txid);
+      kept.push(output);
+    }
+    if (reused.length) {
+      r.refusals.push(...reused);
+      transactionRefusals.push(...reused);
+    }
+    if (kept.length) out.push({ address: w.address, index: w.index ?? null, outputs: kept, derivation: r.derivation, viewKeyForm: r.viewKeyForm, refusals: r.refusals, unlockTime: Number(tx.unlock_time) || 0, unlock });
   }
   out.refusals = transactionRefusals;
   return out;
@@ -568,6 +590,9 @@ export async function scanRange({ daemonUrl, fromHeight, toHeight, watched, log 
   // ONE TRANSACTION BELONGS TO ONE BLOCK. A node that returns the same hash in two blocks (or twice in one) is
   // ambiguous, not a complete payment; track the height so the range says so instead of counting it twice.
   const seenTransactions = new Map();
+  // ONE ONE-TIME KEY HAS ONE KEY IMAGE. The map spans the whole range, not one block: the same key in two
+  // transactions is one spendable output, and counting both would inflate the arrival.
+  const seenOutputKeys = new Map();
   const ambiguousError = (message) => {
     const error = new Error(message);
     error.code = "block-ambiguous";
@@ -613,7 +638,7 @@ export async function scanRange({ daemonUrl, fromHeight, toHeight, watched, log 
           }
         }
         for (const tx of txs) {
-          for (const hit of matchBoundTransaction(tx, boundWatched, { height: h, tipHeight: tipHeight === null || tipHeight === undefined ? to : tipHeight, nowSec })) {
+          for (const hit of matchBoundTransaction(tx, boundWatched, { height: h, tipHeight: tipHeight === null || tipHeight === undefined ? to : tipHeight, nowSec, seenOutputKeys })) {
             const a = acc.get(hit.address);
             if (!a) continue;
             if (hit.viewKeyForm) a.viewKeyForm = hit.viewKeyForm;   // what matched - this goes to the log

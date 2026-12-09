@@ -3,6 +3,10 @@
 //
 // scanRange used to catch every block error, log it, and return a smaller sum with no marker. A BUSY transaction
 // answer was worse: it looked like an empty block. The answer now names the missing heights.
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { ed25519, keccak256 } from "../src/primitives.mjs";
 import { addressFromKeys } from "../engine/monero/address.js";
 import {
@@ -10,6 +14,7 @@ import {
   scalarToBytesLE, varint, scanRange,
 } from "../engine/monero/scan.js";
 
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let pass = 0;
 const fails = [];
 const ok = (m) => { pass += 1; console.log("  ok    " + m); };
@@ -271,6 +276,54 @@ console.log("=== 13) THE SAME TRANSACTION IN TWO BLOCKS IS AMBIGUOUS ===");
     ok("one transaction in two blocks is ambiguous");
   } else bad("two blocks -> " + JSON.stringify({ complete: result.complete,
     ambiguous: result.ambiguousHeights }));
+}
+
+console.log("=== 14) ONE ONE-TIME KEY IN TWO TRANSACTIONS IS COUNTED ONCE ===");
+{
+  const payment = paymentFixture(7_000_000_000n);
+  const result = await scanRange({
+    daemonUrl: "https://node.example", fromHeight: 100, toHeight: 100,
+    watched: [{ address: payment.address, viewSecret: payment.viewSecret, spendPub: payment.spendPub }],
+    fetchImpl: rpc({ hashesAt100: ["aa", "bb"], bodyFor: () => payment.tx }),
+  });
+  const row = result.results[0];
+  if (result.complete === true && row && row.receivedAtomic === 7_000_000_000n && row.outputs === 1) {
+    ok("the reused one-time key is counted once");
+  } else {
+    bad("reused output key -> " + JSON.stringify({ complete: result.complete,
+      received: row && String(row.receivedAtomic), outputs: row && row.outputs }));
+  }
+}
+
+console.log("=== 15) BREAKING RUN: REMOVING THE REUSED-KEY FILTER COUNTS TWICE ===");
+{
+  const source = readFileSync(join(ROOT, "engine/monero/scan.js"), "utf8");
+  const anchor = "if (previously !== undefined && previously !== txid) {";
+  if (!source.includes(anchor)) throw new Error("the reused-key anchor is missing from the scanner");
+  const mutated = source
+    .replace(anchor, "if (false) {")
+    .replace('from "@noble/curves/ed25519.js"', 'from "' + import.meta.resolve("@noble/curves/ed25519.js") + '"')
+    .replace('from "@noble/hashes/sha3.js"', 'from "' + import.meta.resolve("@noble/hashes/sha3.js") + '"')
+    .replace('from "../atomic/ed25519-point.js"', 'from "' + pathToFileURL(join(ROOT, "engine/atomic/ed25519-point.js")).href + '"')
+    .replace('from "./unlock.js"', 'from "' + pathToFileURL(join(ROOT, "engine/monero/unlock.js")).href + '"')
+    .replace('from "./arrivalRead.js"', 'from "' + pathToFileURL(join(ROOT, "engine/monero/arrivalRead.js")).href + '"');
+  const dir = mkdtempSync(join(tmpdir(), "arrival-reused-key-"));
+  try {
+    const copy = join(dir, "scan.mjs");
+    writeFileSync(copy, mutated, "utf8");
+    const mod = await import(pathToFileURL(copy).href + "?run=" + Date.now());
+    const payment = paymentFixture(7_000_000_000n);
+    const mutatedResult = await mod.scanRange({
+      daemonUrl: "https://node.example", fromHeight: 100, toHeight: 100,
+      watched: [{ address: payment.address, viewSecret: payment.viewSecret, spendPub: payment.spendPub }],
+      fetchImpl: rpc({ hashesAt100: ["aa", "bb"], bodyFor: () => payment.tx }),
+    });
+    const row = mutatedResult.results[0];
+    if (row && row.receivedAtomic === 14_000_000_000n) ok("the mutated copy counts the reused key twice");
+    else bad("the mutated copy still counted once: " + JSON.stringify({ received: row && String(row.receivedAtomic) }));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 console.log("");

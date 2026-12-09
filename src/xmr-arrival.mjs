@@ -934,6 +934,7 @@ function availableAtomicOf(transfers, tracked, spends, minConfirmations = 1) {
 async function scanRecoveryBlocks(node, { watched, fromHeight, toHeight, nowSec, fetchImpl, timeoutMs }) {
   const transfers = [];
   const failures = [];
+  const seenOutputKeys = new Map();
   let complete = true;
   for (let height = fromHeight; height <= toHeight; height++) {
     let block;
@@ -946,7 +947,7 @@ async function scanRecoveryBlocks(node, { watched, fromHeight, toHeight, nowSec,
     if (block.minerTx) txs.unshift(block.minerTx);
     for (const tx of txs) {
       const hit = engine.xmrScan.matchTransaction(tx, [watched], {
-        height, tipHeight: Math.max(0, toHeight), nowSec,
+        height, tipHeight: Math.max(0, toHeight), nowSec, seenOutputKeys,
       });
       if (!hit.length) continue;
       const confirmations = confirmationsOf(tx, height, toHeight);
@@ -956,7 +957,7 @@ async function scanRecoveryBlocks(node, { watched, fromHeight, toHeight, nowSec,
   return { transfers, failures, complete };
 }
 
-async function scanRecoveryPoolState(node, { watched, tracked, tip, nowSec, fetchImpl, timeoutMs, txid = null }) {
+async function scanRecoveryPoolState(node, { watched, tracked, tip, nowSec, fetchImpl, timeoutMs, txid = null, seenOutputKeys = null }) {
   const refusals = [];
   const body = await call(node, "/get_transaction_pool_hashes", {}, fetchImpl, timeoutMs);
   // A BUSY NODE HAS NOT FINISHED ITS OWN VIEW. Its empty list is not evidence that the pool is empty; the same
@@ -978,7 +979,7 @@ async function scanRecoveryPoolState(node, { watched, tracked, tip, nowSec, fetc
       target = { txid, height: null, blockHash: null, pool: true };
     }
     spends.push(...spendsOfTx(tx, tracked, node, { height: null, blockHash: null, pool: true }));
-    const hit = engine.xmrScan.matchTransaction(tx, [watched], { height: null, tipHeight: Math.max(0, tip), nowSec });
+    const hit = engine.xmrScan.matchTransaction(tx, [watched], { height: null, tipHeight: Math.max(0, tip), nowSec, seenOutputKeys });
     if (!hit.length) {
       for (const refusal of pointRefusalsOf(hit)) {
         refusals.push({ ...pointFailure(node, refusal, null), txid: normalizedHash(tx.tx_hash) });
@@ -1633,6 +1634,10 @@ export async function readRecovery(request) {
   const run = async (startRecord) => {
     target = null;
     let transfers = [];
+    // ONE ONE-TIME KEY HAS ONE KEY IMAGE. Keep the set across every block and the pool of this read; a resumed
+    // checkpoint starts with the keys already counted so a re-read does not add them again.
+    const seenOutputKeys = new Map((startRecord && startRecord.transfers ? startRecord.transfers : [])
+      .flatMap((transfer) => (transfer.outputs || []).map((output) => [String(output.key || "").replace(/^0x/i, "").toLowerCase(), transfer.txid])));
     let spends = [];
     const spendMap = new Map();
     let through = null;
@@ -1695,7 +1700,7 @@ export async function readRecovery(request) {
           target = { txid: targetTxid, height, blockHash: normalizedHash(block.hash), pool: false };
         }
         addSpends(spendMap, spendsOfTx(tx, tracked, node, { height, blockHash: block.hash }));
-        const hit = engine.xmrScan.matchTransaction(tx, [watched], { height, tipHeight: tipTop, nowSec: request.nowSec, boundWatched });
+        const hit = engine.xmrScan.matchTransaction(tx, [watched], { height, tipHeight: tipTop, nowSec: request.nowSec, boundWatched, seenOutputKeys });
         // A REFUSED OUTPUT KEY IS NOT OURS; a refused derivation key is different. Only the latter can hide our
         // output, so it is carried to the cross-operator decision instead of stopping this node's whole range.
         if (!hit.length) {
@@ -1724,7 +1729,7 @@ export async function readRecovery(request) {
     if (!windowClosed) {
       try {
         const pool = await scanRecoveryPoolState(node, {
-          watched, tracked, tip: tipTop, nowSec: request.nowSec, fetchImpl, timeoutMs, txid: targetTxid,
+          watched, tracked, tip: tipTop, nowSec: request.nowSec, fetchImpl, timeoutMs, txid: targetTxid, seenOutputKeys,
         });
         if (target === null && pool.target) target = pool.target;
         const known = new Set(transfers.map((transfer) => transfer.txid));
@@ -1807,7 +1812,7 @@ export async function readRecovery(request) {
             target = { txid: targetTxid, height, blockHash: normalizedHash(block.hash), pool: false };
           }
           addSpends(spendMap, spendsOfTx(tx, tracked, node, { height, blockHash: block.hash }));
-          const hit = engine.xmrScan.matchTransaction(tx, [watched], { height, tipHeight, nowSec: request.nowSec, boundWatched });
+          const hit = engine.xmrScan.matchTransaction(tx, [watched], { height, tipHeight, nowSec: request.nowSec, boundWatched, seenOutputKeys });
           if (!hit.length) {
             for (const refusal of pointRefusalsOf(hit)) {
               pointRefusals.push({ ...pointFailure(node, refusal, height), txid });
@@ -2093,6 +2098,10 @@ export async function readRecoveryWitness(request) {
       || (height !== null && height !== undefined && Number(height) <= toHeight);
     let transfers = startRecord ? startRecord.transfers.filter((transfer) => transfer.height < windowStart
       && beforeEnd(transfer.height)) : [];
+    // THE SAME ONE-TIME KEY IS ONE OUTPUT. A resumed witness keeps the keys it already counted, so a re-read of a
+    // window cannot add a second copy of the same output.
+    const seenOutputKeys = new Map(transfers.flatMap((transfer) => (transfer.outputs || [])
+      .map((output) => [String(output.key || "").replace(/^0x/i, "").toLowerCase(), transfer.txid])));
     let spends = [];
     const spendMap = new Map();
     if (startRecord) {
@@ -2188,7 +2197,7 @@ export async function readRecoveryWitness(request) {
           // transfer or spend mined after the end belongs to the next window and must not enter this answer.
           if (toHeight !== null && height > toHeight) continue;
           addSpends(spendMap, spendsOfTx(tx, tracked, node, { height, blockHash: block.hash }));
-          const hit = engine.xmrScan.matchTransaction(tx, [watched], { height, tipHeight: observedTip, nowSec: request.nowSec, boundWatched });
+          const hit = engine.xmrScan.matchTransaction(tx, [watched], { height, tipHeight: observedTip, nowSec: request.nowSec, boundWatched, seenOutputKeys });
           if (!hit.length) {
             for (const refusal of pointRefusalsOf(hit)) {
               pointRefusals.push({ ...pointFailure(node, refusal, height), txid: normalizedHash(tx.tx_hash) });
