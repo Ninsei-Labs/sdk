@@ -2216,6 +2216,24 @@ export const declineCheck = async () => {
   if (liveState.terminal !== null || liveState.settled !== false) {
     problems.push(`a live swap was given a terminal state: ${JSON.stringify({ terminal: liveState.terminal, settled: liveState.settled })}`);
   }
+  if (liveState.source !== "record" || liveState.stale !== true) {
+    problems.push(`a stored live swap was not named as a stale record: ${JSON.stringify({ source: liveState.source, stale: liveState.stale })}`);
+  }
+  // A SIMULATOR RECORD ON A LIVE NETWORK MUST NAME ITS SOURCE. The record's chainMode, not the network's current
+  // setting, says whether its progress came from the simulator.
+  const simulated = engine.swap.createSwap({
+    side: "buy", chainMode: "mock", network: "local-anvil",
+    payToken: "eth", payAmount: 0.01, xmrAmount: 0.5, rate: 2_000, fee: 0.1,
+    makerId: "check-maker", makerName: "check-maker", receiveAddress: DECLINE_JOINT,
+  });
+  engine.swap.saveSwap(simulated);
+  const simulatedState = await swapsMod.toState(engine.swap.getSwap(simulated.id));
+  if (simulatedState.source !== "simulator" || simulatedState.stale !== false
+    || simulatedState.simulated.evm !== true) {
+    problems.push(`a simulator record was shown as live: ${JSON.stringify({
+      source: simulatedState.source, stale: simulatedState.stale, simulated: simulatedState.simulated,
+    })}`);
+  }
 
   // UNKNOWN IS NOT ZERO. A record without an amount must make the state say null, not claim that nothing arrived or
   // that the swap is worth zero; the interface can then show a dash instead of a false number.
