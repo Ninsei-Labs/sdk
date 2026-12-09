@@ -2447,7 +2447,8 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
         escrowError: {
           code: (escrowError && escrowError.code) || "claim-unknown",
           why: "escrow-unread",
-          detail: String((escrowError && escrowError.message) || escrowError || "").slice(0, 160) || null,
+          detail: String((escrowError && escrowError.params && escrowError.params.detail)
+            || (escrowError && escrowError.message) || escrowError || "").slice(0, 160) || null,
         },
       });
       // A WINDOW STOP AFTER SENDS IS NOT A BLIND STOP. The last sender's claim can land just after its slot; before

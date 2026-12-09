@@ -894,7 +894,8 @@ export const relayClaimCheck = async () => {
     } catch (error) { first = { error }; }
     check(first && first.state === "claim-unknown" && first.reason === "escrow-unread"
       && first.relayAnswer && first.relayAnswer.txid === "0x" + "f8".repeat(32)
-      && first.escrowError && first.escrowError.why === "escrow-unread" && posts === 1,
+      && first.escrowError && first.escrowError.why === "escrow-unread"
+      && first.escrowError.detail === "escrow status is unreadable" && posts === 1,
       "a status read throw inside the slot did not keep the relay answer: "
         + JSON.stringify({ first, posts }));
     const afterThrow = engine.swap.getSwap(record.id, store);
