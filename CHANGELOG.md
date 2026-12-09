@@ -1,5 +1,8 @@
 ## Unreleased
 
+- `swaps.watch` reads the arrival before refusing a buy for too little time. A paid buy near `readyBy` returns `arrived`; an unpaid address keeps `xmr-too-late`.
+- A buy paid in parts waits while a visible part is confirming or in the pool, instead of offering an early refund for the counted part.
+- The watch decline check pins a later `Declined` answer after an empty first answer and treats a failed escrow read as no decline.
 - A closed recovery window drops a transfer or spend mined after `toHeight` even when a witness sees it. The witness still reads every block of its grid window, so the request shape does not reveal the exact window end.
 - `swaps.verifyRecovery`, `swaps.readRecovery` and `swaps.readWithdrawalCheck` apply the configured `xmrConfirmations` when the request omits a target; an explicit `minConfirmations` still wins, so a page cannot offer XMR that the wallet cannot spend yet.
 - `recoveryEndHeight` returns `toHeight: null` with `beyondTip: true` while the swap window is open, so a client reads to the head instead of treating the next block as a closed end. A tip whose timestamp lags the target no longer hides the closed end below it.

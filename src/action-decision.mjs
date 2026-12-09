@@ -199,6 +199,18 @@ const splitSaleStillConfirming = (arrival, kind) => {
   catch { return false; }
 };
 
+// A BUY PAID IN PARTS IS NOT AN EMPTY ADDRESS. The confirmed part is below the signed amount while the rest is
+// still confirming, so the arrival is `short` by the counted figure; the visible `seenAtomic` already covers the
+// signed amount. The old buy branch offered a refund here, which would reverse a payout the maker is completing.
+const splitBuyStillConfirming = (arrival, kind) => {
+  if (kind !== "short" || !arrival || arrival.state !== "confirming") return false;
+  if (arrival.seenAtomic === null || arrival.seenAtomic === undefined) return false;
+  if (arrival.amountAtomic === null || arrival.amountAtomic === undefined
+    || arrival.shortfallAtomic === null || arrival.shortfallAtomic === undefined) return false;
+  try { return BigInt(arrival.seenAtomic) >= BigInt(arrival.amountAtomic) + BigInt(arrival.shortfallAtomic); }
+  catch { return false; }
+};
+
 const knownArrival = (kind) => ["arrived", "short", "locked", "absent"].includes(kind);
 
 export function actionDecision(request) {
@@ -256,6 +268,14 @@ export function actionDecision(request) {
     // Both operators see the full amount; its confirmations are still accruing. A refund would cut a swap that is
     // going fine, and a ready mark is not allowed until the arrival is complete.
     if (kind === "seen") return answer("later", "confirmations");
+
+    // A BUY PAID IN PARTS: the confirmed part is short only because the rest has not reached its confirmation
+    // count. The visible amount covers the signed amount, so this is a wait, not an empty address.
+    if (splitBuyStillConfirming(arrival, kind)) return answer("later", "confirmations");
+    if (kind === "pool" || kind === "confirming") {
+      const visible = paymentEvidence(arrival);
+      if (visible && visible.operators >= requiredOperators) return answer("later", "confirmations");
+    }
 
     // A short or locked payment is already a reason to offer the way out. The protective margin still closes it.
     if (kind === "short" || kind === "locked") {
