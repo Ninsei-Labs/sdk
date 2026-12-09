@@ -77,7 +77,6 @@ async function readRange(range, from, to) {
 async function rangeSearch(target, { mode, top, topHeader, header, range }) {
   if (!Number.isSafeInteger(top) || top < 0 || !topHeader) return null;
   if (mode === "start" && topHeader.timestamp <= target) return { height: top, block: topHeader };
-  if (mode === "end" && topHeader.timestamp < target) return { height: top, block: topHeader, beyondTip: true };
   if (typeof range !== "function" || typeof header !== "function") return null;
   const distance = Math.max(0, topHeader.timestamp - target);
   const estimate = Math.max(0, Math.min(top, top - Math.ceil(distance / AVERAGE_BLOCK_SECONDS)));
@@ -188,7 +187,7 @@ export async function heightAtOrAfter(target, { top, topHeader, header, range, h
     if (timestamp >= target) high = middle;
     else low = middle + 1;
   }
-  if (low === top) return { height: top, block: topHeader };
+  if (low === top) return { height: top, block: topHeader, beyondTip: topHeader.timestamp < target };
   if (typeof header === "function") {
     const entry = await readHeader(header, low);
     if (!entry) throw new Error("monero-header");

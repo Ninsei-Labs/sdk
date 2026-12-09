@@ -637,8 +637,22 @@ check(cancelledError && cancelledError.code === "xmr-no-nodes"
   check(found.toHeight === 50 && found.beyondTip === false && found.tip === 199,
     "the window end is the first block whose timestamp reaches t1");
   const beyond = await recoveryEndHeight({ node, t1: base + 1_000 * 120, marginSeconds: 0, fetch: headerFetch });
-  check(beyond.toHeight === 199 && beyond.beyondTip === true,
-    "a deadline past the tip returns the tip, not a fabricated height");
+  check(beyond.toHeight === null && beyond.beyondTip === true,
+    "an open window has no closed end, so the caller must read to the head");
+  const stampFetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (body.method === "get_info") return { ok: true, json: async () => ({ result: { height: 3003, synchronized: true, nettype: "stagenet" } }) };
+    if (body.method === "get_block_header_by_height") {
+      const height = Number(body.params.height);
+      return { ok: true, json: async () => ({ result: { block_header: {
+        height, timestamp: height === 3002 ? base + 2_990 * 120 : base + height * 120, hash: H(height),
+      } } }) };
+    }
+    return { ok: false, status: 404 };
+  };
+  const sibling = await recoveryEndHeight({ node, t1: base + 3_001 * 120, marginSeconds: 0, fetch: stampFetch });
+  check(sibling.toHeight === 3_001 && sibling.beyondTip === false,
+    `a tip whose timestamp is behind the target did not hide the closed end: ${sibling.toHeight}`);
   check(headerHeights.every((height) => height <= 199),
     `the block count was requested as a header: ${Math.max(...headerHeights)}`);
   let badT1 = null;
@@ -757,6 +771,24 @@ check(cancelledError && cancelledError.code === "xmr-no-nodes"
   }
   check(watched && watched.seen === true && watched.receivedXmr >= 0.1,
     "a buy watch with no amount rule did not accept an overpayment");
+}
+// AN OPEN WINDOW READ TO THE HEAD KEEPS A POOLED PAYMENT VISIBLE. `recoveryEndHeight` returns toHeight:null in this
+// state; a client that followed the old tip would have treated the next block as a closed window and missed the pool.
+{
+  const poolDaemon = daemon({ topHeight: 121, poolHashes: [LATE], poolTxs: { [LATE]: LATE_TX } });
+  const openFacade = createSwaps({
+    fetchImpl: poolDaemon.fetch,
+    logs: () => Promise.resolve([]),
+    config: { limits: { xmrConfirmations: 10 } },
+  });
+  const openRead = await openFacade.verifyArrival({
+    nodes: [{ url: "https://one.example", operator: "one" }, { url: "https://two.example", operator: "two" }],
+    address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB,
+    expectedAtomic: "50000000000000", amountRule: "at-least",
+    fromHeight: 100, toHeight: null, minConfirmations: 1, fetch: poolDaemon.fetch,
+  });
+  check(openRead.absent !== true,
+    "an open window read to the head did not call a pooled payment absent");
 }
 // A SECOND REORG IS A NAMED INCOMPLETE READ, NOT A NODE FAILURE. The first reorg replays; a reorg during that
 // replay must still tell the caller the chain moved, so a client can show its chain-disagreement branch.
