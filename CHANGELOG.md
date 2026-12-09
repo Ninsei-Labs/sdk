@@ -1,5 +1,7 @@
 ## Unreleased
 
+- `swaps.claimViaRelay` keeps the relay's txid and the failed escrow read in one `claim-unknown` result, and stores the reply as an unknown attempt, so a later read can reconcile the claim instead of sending the half again.
+- `swaps.list` and `swaps.get` name the state source: a live record is `source: "record"` and `stale: true`; a simulator record is `source: "simulator"`, so stored progress is not presented as a fresh chain fact.
 - `quotes.firmRelay` checks the provider allow-list before the relay request and refuses a Monero network outside the configured list, so a disallowed provider receives no sealed view material.
 - The SDK HTTP transport (relay, CoW and Kyber) refuses redirects (`redirect: "error"`), so a substituted endpoint cannot forward a signed claim or quote to another origin.
 - `firmRelay` refuses a bid quote whose claimer commitment or ed25519 point is not the half the caller's recovery key produces, so a seller cannot carry an unusable offer into `startSell`.

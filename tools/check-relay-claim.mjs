@@ -906,24 +906,27 @@ export const relayClaimCheck = async () => {
     readyBySec = order.readyBy;
     statusUnreadable = false;
     clockMs = (order.readyBy + 10) * 1000;
-    let firstError = null;
+    let first = null;
     let posts = 0;
     try {
-      await swaps.claimViaRelay({ id: record.id, claimSenders: [relaySender], slotMs: 15_000, pollMs: 1_000,
+      first = await swaps.claimViaRelay({ id: record.id, claimSenders: [relaySender], slotMs: 15_000, pollMs: 1_000,
         fetchImpl: async () => {
           posts += 1;
           statusUnreadable = true;
           return answer(relaySender, "0x" + "f8".repeat(32));
         } });
-    } catch (error) { firstError = error; }
-    check(firstError && firstError.code === "claim-unknown" && posts === 1,
-      "a status read throw inside the slot was not claim-unknown: "
-        + JSON.stringify({ code: firstError && firstError.code, posts }));
+    } catch (error) { first = { error }; }
+    check(first && first.state === "claim-unknown" && first.reason === "escrow-unread"
+      && first.relayAnswer && first.relayAnswer.txid === "0x" + "f8".repeat(32)
+      && first.escrowError && first.escrowError.why === "escrow-unread"
+      && first.escrowError.detail === "escrow status is unreadable" && posts === 1,
+      "a status read throw inside the slot did not keep the relay answer: "
+        + JSON.stringify({ first, posts }));
     const afterThrow = engine.swap.getSwap(record.id, store);
     const lastAttempt = afterThrow && Array.isArray(afterThrow.claimAttempts)
       ? afterThrow.claimAttempts[afterThrow.claimAttempts.length - 1] : null;
-    check(lastAttempt && lastAttempt.outcome === "sending",
-      "a thrown slot did not persist its sending entry: " + JSON.stringify(lastAttempt));
+    check(lastAttempt && lastAttempt.outcome === "unknown" && lastAttempt.txid === "0x" + "f8".repeat(32),
+      "a thrown slot did not persist its unknown attempt with the relay txid: " + JSON.stringify(lastAttempt));
     statusUnreadable = false;
     let recovered = null;
     try {
@@ -1321,8 +1324,9 @@ export const relayClaimCheck = async () => {
         statusUnreadable = true;
         return answer(relaySender, "0x" + "af".repeat(32));
       } }).catch((error) => error);
-    check(first && first.code === "claim-unknown" && first.params && first.params.why === "escrow-unread",
-      "a failed slot read was not claim-unknown: " + JSON.stringify(first));
+    check(first && first.state === "claim-unknown" && first.reason === "escrow-unread"
+      && first.relayAnswer && first.relayAnswer.txid === "0x" + "af".repeat(32),
+      "a failed slot read lost its relay answer: " + JSON.stringify(first));
     check(firstCalls === 1, "the failed slot did not post once");
     statusUnreadable = false;
     const resumed = engine.swap.getSwap(record.id, store);
