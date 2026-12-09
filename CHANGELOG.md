@@ -1,5 +1,7 @@
 ## Unreleased
 
+- A witness whose pool answer is followed by a new block no longer lets `verifyArrival` report absence; the read is `unknown`, `topMoved` is set, and the refund helper receives no absence. The absence check also pins the mainnet operator quorum: two empty operators still cannot answer absence.
+- A further sale payment mined after the primary's old top is read and returned as an unagreed transfer, so the sale stays `unknown` and opens no unmarked claim. An empty new block leaves the sale's claim unchanged.
 - `swaps.watch` reads the arrival before refusing a buy for too little time. A paid buy near `readyBy` returns `arrived`; an unpaid address keeps `xmr-too-late`.
 - A buy paid in parts waits while a visible part is confirming or in the pool, instead of offering an early refund for the counted part.
 - The watch decline check pins a later `Declined` answer after an empty first answer and treats a failed escrow read as no decline.

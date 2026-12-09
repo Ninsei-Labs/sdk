@@ -288,13 +288,15 @@ export const refundIfMissingCheck = async () => {
   // verdict.
   {
     const H = (height) => (height < 0 ? "00" : height.toString(16).padStart(2, "0")).repeat(32);
-    const daemon = ({ busy = false, moved = false } = {}) => {
-      let top = 6;
+    const daemon = ({ busy = false, moved = false, witnessMoved = false } = {}) => {
+      const tops = new Map([["one.example", 6], ["two.example", 6]]);
       return async (url, init) => {
         const body = JSON.parse(init.body);
-        const path = new URL(url).pathname;
+        const parsed = new URL(url);
+        const path = parsed.pathname;
+        const host = parsed.hostname;
         if (body.method === "get_info") {
-          return { ok: true, json: async () => ({ result: { height: top, synchronized: true, nettype: "stagenet" } }) };
+          return { ok: true, json: async () => ({ result: { height: tops.get(host), synchronized: true, nettype: "stagenet" } }) };
         }
         if (body.method === "get_block") {
           const height = Number(body.params.height);
@@ -303,7 +305,8 @@ export const refundIfMissingCheck = async () => {
         if (path.endsWith("/get_transaction_pool_hashes")) {
           // A BLOCK LANDS BETWEEN THE WALK AND THIS POOL ANSWER. The height changes only after the pool is
           // asked, so the initial tops stay equal and the case can only be closed by the post-pool re-read.
-          if (moved) top = 7;
+          if (moved) for (const name of tops.keys()) tops.set(name, 7);
+          if (witnessMoved) tops.set("two.example", 7);
           return { ok: true, json: async () => (busy ? { status: "BUSY" } : { tx_hashes: [] }) };
         }
         if (path.endsWith("/get_transactions")) return { ok: true, json: async () => ({ txs: [], txs_as_json: [] }) };
@@ -311,7 +314,8 @@ export const refundIfMissingCheck = async () => {
       };
     };
     for (const [name, options] of [["a busy pool", { busy: true }],
-      ["a height moved after the pool", { moved: true }]]) {
+      ["a height moved after the pool", { moved: true }],
+      ["a witness height moved after the pool", { witnessMoved: true }]]) {
       const fetch = daemon(options);
       let refunds = 0;
       const result = await createSwaps().refundIfXmrMissing({
@@ -328,6 +332,10 @@ export const refundIfMissingCheck = async () => {
         `${name} did not stay a pending arrival`);
       check(result.verdict && result.verdict.absent === false,
         `${name} did not stay not absent: ${JSON.stringify(result.verdict && { absent: result.verdict.absent, failed: result.verdict.failed })}`);
+      if (options.witnessMoved) {
+        check(result.verdict && result.verdict.topMoved === true,
+          `${name} did not name the witness top movement: ${JSON.stringify(result.verdict && { topMoved: result.verdict.topMoved })}`);
+      }
     }
   }
 
