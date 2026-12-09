@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ed25519, keccak256 } from "../src/primitives.mjs";
 import { ED25519_TORSION_SUBGROUP } from "@noble/curves/ed25519.js";
-import { readRecovery, readWithdrawalCheck, verifyArrival, verifyRecovery } from "../src/xmr-arrival.mjs";
+import { readRecovery, readWithdrawalCheck, verifyArrival, verifyArrivalLegacy, verifyRecovery } from "../src/xmr-arrival.mjs";
 import { actionDecision } from "../src/action-decision.mjs";
 import { createSweep } from "../src/sweep.mjs";
 import { keyImageFromSpendKey } from "../engine/monero/keyImage.js";
@@ -1520,6 +1520,9 @@ console.log("=== 9b) THE MINER TRANSACTION IS READ WHEN IT PAYS THE ADDRESS ==="
     && found.receivedAtomic === ATOMIC_QUOTE.toString(),
     "a miner payment is read and counted once: " + JSON.stringify({ complete: found.complete,
       txid: transfer && transfer.txid, received: found.receivedAtomic }));
+  const legacy = await verifyArrivalLegacy({ ...request(source), expectedAtomic: ATOMIC_QUOTE });
+  okIf(legacy.state === "arrived" && legacy.seen === true,
+    "the legacy arrival path finds a miner payment: " + JSON.stringify({ state: legacy.state, seen: legacy.seen }));
 }
 
 console.log("=== 10) THE PRE-WITHDRAWAL CHECK STAYS ON THE ARRIVAL RECORD ===");

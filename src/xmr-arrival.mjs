@@ -350,10 +350,13 @@ async function locate(node, { expectedAtomic, address, viewSecret, spendPub, fro
   if (!Number.isFinite(to) || to < from) throw new SdkError("bad-input", { field: "fromHeight", got: fromHeight });
   let best = null;
   for (let h = from; h <= to; h++) {
-    const { txHashes } = await getBlock(node, h, fetchImpl, timeoutMs);
-    if (!txHashes.length) continue;
+    const block = await getBlock(node, h, fetchImpl, timeoutMs);
+    // THE MINER TRANSACTION IS PART OF THE BLOCK. A coinbase can pay the watched address; skipping it made a
+    // no-txid lookup answer `no-tx` for money that is on the address.
+    if (!block.txHashes.length && !block.minerTx) continue;
     // EVERY BLOCK IS WALKED. The reported hint cannot hide a full payout in another block.
-    const txs = await getBlockTxs(node, txHashes, fetchImpl, timeoutMs);
+    const txs = await getBlockTxs(node, block.txHashes, fetchImpl, timeoutMs, { height: h });
+    if (block.minerTx) txs.unshift(block.minerTx);
     for (const tx of txs) {
       const hit = engine.xmrScan.matchTransaction(tx, [{ address, viewSecret, spendPub }], {
         height: h, tipHeight: Math.max(0, to), nowSec,
@@ -580,9 +583,15 @@ export async function verifyArrivalLegacy(request) {
     catch (error) { record.state = "down"; record.failure = failureOf(error, node); failed.push(record.failure); seen.push(record); continue; }
     record.blockHash = block.hash;
     // A SYNCED NODE WITHOUT THIS TRANSACTION IN THAT BLOCK IS A DISAGREEMENT (it may hold a different block hash).
-    if (!block.hash || !block.txHashes.includes(located.txid)) { record.state = "no-tx"; seen.push(record); continue; }
+    const inBlock = block.txHashes.includes(located.txid) || block.minerHash === located.txid;
+    if (!block.hash || !inBlock) { record.state = "no-tx"; seen.push(record); continue; }
     let body = null;
-    try { body = (await getBlockTxs(node, block.txHashes, fetchImpl, timeoutMs, { height: located.height })).find((t) => t.tx_hash === located.txid) || null; }
+    try {
+      body = block.minerHash === located.txid
+        ? (block.minerTx || null)
+        : (await getBlockTxs(node, block.txHashes, fetchImpl, timeoutMs, { height: located.height }))
+          .find((t) => t.tx_hash === located.txid) || null;
+    }
     catch (error) { record.state = "down"; record.failure = failureOf(error, node); failed.push(record.failure); seen.push(record); continue; }
     if (!body) { record.state = "no-tx"; seen.push(record); continue; }
     // THE LOCK IS JUDGED AT THE WITNESS'S TIP, NOT AT THE BLOCK THAT MINED THE TRANSFER. `located.height` stays for
@@ -1283,11 +1292,11 @@ export async function readWithdrawalCheck(request = {}) {
     // THE TIP IS READ BEFORE THE SPENT-STATUS CALL. The status is a point-in-time answer; a block mined while it
     // was asked can change what the outputs mean, so the same tip must still stand after it.
     let tipBefore;
-    try { tipBefore = Number((await getInfo(node, fetchImpl, timeoutMs)).height); }
+    try { tipBefore = Number((await getInfo(node, fetchImpl, timeoutMs, { signal })).height); }
     catch (error) { return unknownAnswer([failureOf(error, node)], true); }
     status = await readSpentStatus(node, scopedTracked, fetchImpl, timeoutMs, { signal });
     let tipAfter;
-    try { tipAfter = Number((await getInfo(node, fetchImpl, timeoutMs)).height); }
+    try { tipAfter = Number((await getInfo(node, fetchImpl, timeoutMs, { signal })).height); }
     catch (error) { return unknownAnswer([failureOf(error, node)], true); }
     if (!Number.isSafeInteger(tipBefore) || !Number.isSafeInteger(tipAfter) || tipBefore !== tipAfter) {
       return unknownAnswer([{ url: node.url, operator: node.operator, code: "stale", why: "tip-moved" }], true);

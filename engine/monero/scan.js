@@ -590,7 +590,6 @@ export async function scanRange({ daemonUrl, fromHeight, toHeight, watched, log 
         const minerHash = hashOf(body.miner_tx_hash || (block.block_header && block.block_header.miner_tx_hash)
           || (minerBody && minerBody.tx_hash));
         if (body.miner_tx && !minerHash) throw ambiguousError("miner transaction without a hash");
-        if (minerBody && !minerHash) throw ambiguousError("miner transaction without a hash");
         if (minerHash && hashes.includes(minerHash)) throw ambiguousError("miner transaction in tx_hashes");
         if (new Set(hashes).size !== hashes.length) throw ambiguousError("duplicate transaction hash in block");
         const requested = minerBody || !minerHash ? hashes : [...hashes, minerHash];
