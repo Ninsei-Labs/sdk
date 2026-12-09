@@ -187,6 +187,30 @@ export const relayClaimCheck = async () => {
   check(stored && stored.claimTip === claimTip && stored.escrow && stored.escrow.half,
     "the sale record does not carry the positive tip and the half");
 
+  // A FIRM ANSWER MAY NAME THE SIGNATURE `quoteSignature`. The same offer must resume without a manual copy;
+  // a changed signature is still refused.
+  {
+    const signatureOnly = { ...quote };
+    delete signatureOnly.signature;
+    signatureOnly.quoteSignature = quote.signature;
+    let resumed = null;
+    try {
+      resumed = await swaps.startSell({ offer: { ...offer, escrow, jointAddress: stored.escrow.moneroAddress,
+        quote: signatureOnly, orderQuote: quote }, recoveryKey: mnemonic, onRecoveryKey: accept });
+    } catch (error) { resumed = error; }
+    check(resumed && resumed.resumed === true && resumed.id === record.id,
+      "startSell refused a firm answer that names the signature quoteSignature: "
+        + JSON.stringify(resumed && (resumed.code || resumed.params || resumed.message)));
+    let changed = null;
+    try {
+      await swaps.startSell({ offer: { ...offer, escrow, jointAddress: stored.escrow.moneroAddress,
+        quote: { ...signatureOnly, signature: "0x" + "00".repeat(65) }, orderQuote: quote },
+      recoveryKey: mnemonic, onRecoveryKey: accept });
+    } catch (error) { changed = error; }
+    check(changed && changed.code === "quote-refused",
+      "startSell accepted a changed signature");
+  }
+
   // (0b) THE LIST IS STORED AT START AND USED WITHOUT REPEATING IT AT CLAIM.
   {
     const listed = await seed({ claimSenders: [secondSender, relaySender], omitClaimSender: true });

@@ -1917,6 +1917,9 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
       // THE OFFER IS SIGNED BY THE QUOTE KEY, NOT BY THE RELAY. `firmRelay` verified it before returning, but the
       // caller may have mutated the object since: recover the signer from the exact signed fields and compare it
       // with the key the offer names. The signed copy (orderQuote), when present, must agree field for field.
+      // THE FIRM ANSWER MAY NAME THE SIGNATURE `quoteSignature`. Normalise before the local recovery and the
+      // `orderQuote` comparison; a changed signature still fails below.
+      if (!quote.signature && quote.quoteSignature) quote.signature = quote.quoteSignature;
       const signedField = (value) => String(value === undefined || value === null ? "" : value).replace(/^0x/, "").toLowerCase();
       const recoveredKey = recoverQuoteKey({ crypto: primitives, quote });
       if (!recoveredKey || !sameValue(recoveredKey, quote.quoteKey)) {

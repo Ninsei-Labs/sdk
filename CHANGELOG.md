@@ -1,5 +1,7 @@
 ## Unreleased
 
+- `firmRelay` refuses a bid quote whose claimer commitment or ed25519 point is not the half the caller's recovery key produces, so a seller cannot carry an unusable offer into `startSell`.
+- A firm answer carries the node signature under both `signature` and `quoteSignature`; `startSell` accepts either and still refuses a changed signature.
 - A witness whose pool answer is followed by a new block no longer lets `verifyArrival` report absence; the read is `unknown`, `topMoved` is set, and the refund helper receives no absence. The absence check also pins the mainnet operator quorum: two empty operators still cannot answer absence.
 - A further sale payment mined after the primary's old top is read and returned as an unagreed transfer, so the sale stays `unknown` and opens no unmarked claim. An empty new block leaves the sale's claim unchanged.
 - A closed recovery window drops a transfer or spend mined after `toHeight` even when a witness sees it. The witness still reads every block of its grid window, so the request shape does not reveal the exact window end.
