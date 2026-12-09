@@ -11,18 +11,24 @@ const ok = (m) => { pass += 1; console.log("  ok    " + m); };
 const bad = (m) => { fails.push(m); console.log("  FAIL  " + m); };
 const reply = (body) => ({ ok: true, json: async () => body });
 
-function rpc({ failAt = null, busy = false, partial = false, undecodedBlock = false, mismatchedTx = false, extraTx = false } = {}) {
+function rpc({ failAt = null, busy = false, partial = false, undecodedBlock = false, mismatchedTx = false, extraTx = false,
+  hashesAt100 = ["aa", "bb"], restricted = false, failRequestAt = null } = {}) {
+  let transactionRequests = 0;
   return async (url, init) => {
     const request = JSON.parse(init.body);
     if (url.endsWith("/json_rpc")) {
       const height = Number(request.params && request.params.height);
       if (height === failAt) return { ok: false, json: async () => ({ error: { message: "block busy" } }) };
       if (height === 100 && undecodedBlock) return reply({ result: { status: "BUSY" } });
-      return reply({ result: { json: JSON.stringify({ tx_hashes: height === 100 ? ["aa", "bb"] : [] }) } });
+      return reply({ result: { json: JSON.stringify({ tx_hashes: height === 100 ? hashesAt100 : [] }) } });
     }
     if (url.endsWith("/get_transactions")) {
       if (busy) return reply({ status: "BUSY", txs: [], txs_as_json: [] });
       const hashes = request.txs_hashes || [];
+      transactionRequests += 1;
+      if ((restricted && hashes.length > 100) || transactionRequests === failRequestAt) {
+        return reply({ status: "Too many transactions requested in restricted mode", txs: [], txs_as_json: [] });
+      }
       const kept = partial ? hashes.slice(0, 1) : hashes;
       const bodies = mismatchedTx ? kept.slice(0, 1) : kept;
       if (extraTx) { kept.push("cc"); bodies.push("cc"); }
@@ -102,6 +108,31 @@ console.log("=== 7) A PARTIAL TRANSACTION ANSWER IS NAMED ===");
   const result = await run({ partial: true });
   if (result.complete === false && result.missingHeights.includes(100)) ok("a missing transaction marks its block missing");
   else bad("partial -> " + JSON.stringify({ complete: result.complete, missing: result.missingHeights }));
+}
+
+console.log("=== 8) A RESTRICTED NODE READS A BLOCK IN 100-HASH BATCHES ===");
+{
+  const many = (n) => Array.from({ length: n }, (_, i) => String(i).padStart(2, "0"));
+  const runLarge = (n, extra = {}) => scanRange({
+    daemonUrl: "https://node.example", fromHeight: 99, toHeight: 101, watched: [],
+    fetchImpl: rpc({ hashesAt100: many(n), restricted: true, ...extra }),
+  });
+  for (const n of [100, 101, 250]) {
+    const result = await runLarge(n);
+    if (result.complete === true && result.missingHeights.length === 0) {
+      ok(`a restricted node read all ${n} transactions in allowed batches`);
+    } else {
+      bad(`restricted ${n} -> ` + JSON.stringify({ complete: result.complete, missing: result.missingHeights }));
+    }
+  }
+  const refused = await runLarge(250, { failRequestAt: 2 });
+  if (refused.complete === false && refused.missingHeights.includes(100)
+    && refused.incompleteReason === "blocks-unreadable") {
+    ok("one refused batch marks the block missing, not a partial complete range");
+  } else {
+    bad("refused batch -> " + JSON.stringify({ complete: refused.complete, missing: refused.missingHeights,
+      reason: refused.incompleteReason }));
+  }
 }
 
 console.log("");
