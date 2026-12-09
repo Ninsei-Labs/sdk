@@ -670,6 +670,70 @@ check(cancelledError && cancelledError.code === "xmr-no-nodes"
   });
   check(nullTarget.state !== "arrived" && nullTarget.needConfirmations === 10,
     `a null confirmation target used ${nullTarget.needConfirmations}, not the configured count`);
+  // THE RECOVERY READS TAKE THE SAME TARGET. Without a request value they must use the client's count in the
+  // figures, not the pure read's one-confirmation default.
+  const recoveryRequest = (topHeight, block = 6) => ({
+    nodes: [{ url: "https://one.example", operator: "one" }, { url: "https://two.example", operator: "two" }],
+    address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB, fromHeight: block, toHeight: block,
+    keyImages: [{ keyImage: UNSPENT_IMAGE, outputKey: block === 6 ? FUNDING_6_KEY : FUNDING_9_KEY }],
+    fetch: daemon({ topHeight }).fetch,
+  });
+  const atNine = await facade.verifyRecovery(recoveryRequest(18, 9));
+  check(atNine.minConfirmations === 10 && atNine.receivedAtomic === "200000000000"
+    && atNine.availableAtomic === "0",
+    `swaps.verifyRecovery counted ${atNine.availableAtomic} available at 9 confirmations with target ${atNine.minConfirmations}`);
+  const atTen = await facade.verifyRecovery(recoveryRequest(19, 9));
+  check(atTen.minConfirmations === 10 && atTen.receivedAtomic === "200000000000"
+    && atTen.availableAtomic === "200000000000",
+    `swaps.verifyRecovery did not release the payment at 10 confirmations: ${atTen.availableAtomic}`);
+  const readAtNine = await facade.readRecovery({ ...recoveryRequest(15), nodes: undefined, node: { url: "https://one.example", operator: "one" } });
+  check(readAtNine.minConfirmations === 10 && readAtNine.receivedAtomic === "100000000000"
+    && readAtNine.availableAtomic === "0",
+    `swaps.readRecovery counted ${readAtNine.availableAtomic} available at 9 confirmations with target ${readAtNine.minConfirmations}`);
+  const readAtTen = await facade.readRecovery({ ...recoveryRequest(16), nodes: undefined, node: { url: "https://one.example", operator: "one" } });
+  check(readAtTen.minConfirmations === 10 && readAtTen.receivedAtomic === "100000000000"
+    && readAtTen.availableAtomic === "100000000000",
+    `swaps.readRecovery did not release the payment at 10 confirmations: ${readAtTen.availableAtomic}`);
+  // THE PRE-WITHDRAWAL CHECK IS THE SAME CONSUMER ENTRY: its available figure must use the configured count too.
+  const withdrawalCheckpoint = memoryCheckpoint();
+  const withdrawalArrival = await facade.readRecovery({
+    ...recoveryRequest(18, 9), nodes: undefined, node: { url: "https://one.example", operator: "one" },
+    checkpoint: withdrawalCheckpoint,
+  });
+  const withdrawalFetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (url.endsWith("/get_transactions")) {
+      const hashes = body.txs_hashes || [];
+      return { ok: true, json: async () => ({ status: "OK", txs: hashes.map((txid) => ({
+        tx_hash: txid, block_height: 9, confirmations: 3, in_pool: false,
+      })) }) };
+    }
+    if (url.endsWith("/is_key_image_spent")) {
+      return { ok: true, json: async () => ({ status: "OK", spent_status: (body.key_images || []).map(() => 0) }) };
+    }
+    throw new Error("unexpected withdrawal request: " + url);
+  };
+  const withdrawalBase = {
+    node: { url: "https://one.example", operator: "one" },
+    address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB, fromHeight: 9, toHeight: 9,
+    keyImages: [{ keyImage: UNSPENT_IMAGE, outputKey: FUNDING_9_KEY }],
+    arrival: withdrawalArrival, fetch: withdrawalFetch,
+  };
+  const noTargetWithdrawal = await facade.readWithdrawalCheck(withdrawalBase);
+  check(noTargetWithdrawal.fromArrival === true && noTargetWithdrawal.availableAtomic === "0",
+    `swaps.readWithdrawalCheck counted ${noTargetWithdrawal.availableAtomic} available at 3 live confirmations with the configured target`);
+  const explicitWithdrawal = await facade.readWithdrawalCheck({ ...withdrawalBase, minConfirmations: 3 });
+  check(explicitWithdrawal.availableAtomic === "200000000000",
+    `an explicit target did not win in swaps.readWithdrawalCheck: ${explicitWithdrawal.availableAtomic}`);
+  const explicitThree = await facade.readRecovery({
+    ...recoveryRequest(9), nodes: undefined, node: { url: "https://one.example", operator: "one" },
+    minConfirmations: 3,
+  });
+  check(explicitThree.minConfirmations === 3 && explicitThree.availableAtomic === "100000000000",
+    `an explicit target did not win over the configured count: ${explicitThree.minConfirmations}`);
+  const explicitVerify = await facade.verifyRecovery({ ...recoveryRequest(9), minConfirmations: 3 });
+  check(explicitVerify.minConfirmations === 3 && explicitVerify.availableAtomic === "100000000000",
+    `an explicit target did not win over the configured count in verifyRecovery: ${explicitVerify.minConfirmations}`);
   let watched = null;
   try {
     watched = await facade.watch({

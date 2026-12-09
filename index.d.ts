@@ -988,6 +988,7 @@ export interface XmrRecoveryRequest {
   readonly fromHeight: number;
   /** The first block past the order's `t1` (inclusive); omitted reads to the head. */
   readonly toHeight?: number | null;
+  /** Omitted: the facade uses `config.limits.xmrConfirmations` (10 by default); an explicit value wins. */
   readonly minConfirmations?: number;
   readonly nowSec?: number;
   readonly idleTimeoutMs?: number;
@@ -1074,6 +1075,7 @@ export interface XmrRecoveryReadRequest {
   readonly fromHeight: number;
   /** The first block past the order's `t1` (inclusive); omitted reads to the head. */
   readonly toHeight?: number | null;
+  /** Omitted: the facade uses `config.limits.xmrConfirmations` (10 by default); an explicit value wins. */
   readonly minConfirmations?: number;
   readonly network?: string;
   readonly nowSec?: number;
@@ -1133,6 +1135,7 @@ export interface XmrWithdrawalCheckRequest {
   readonly spendPub?: string;
   readonly fromHeight?: number;
   readonly toHeight?: number | null;
+  /** Omitted: the facade uses `config.limits.xmrConfirmations` (10 by default); an explicit value wins. */
   readonly minConfirmations?: number;
   readonly nowSec?: number;
   readonly timeoutMs?: number;
