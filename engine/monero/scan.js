@@ -491,12 +491,9 @@ export async function fetchTransactions(daemonUrl, hashes, fetchImpl = globalThi
 // THE KEY BINDING IS A PROPERTY OF THE WATCHED ENTRY, NOT OF THE TRANSACTION. `scanRange` binds every entry once
 // before its block loop and passes the result here; the public `matchTransaction` binds the entries it is given.
 // Re-binding inside the loop made every transaction repeat base58 decoding, keccak and an ed25519 multiplication.
-function matchBoundTransaction(tx, boundWatched, { height = null, tipHeight = null, nowSec = null, seenOutputKeys = null } = {}) {
+function matchBoundTransaction(tx, boundWatched, { height = null, tipHeight = null, nowSec = null } = {}) {
   const out = [];
   const transactionRefusals = [];
-  // The map is key -> txid: the same transaction in the pool and then in a block is one payment, not a reused key.
-  const seen = seenOutputKeys instanceof Map ? seenOutputKeys : new Map();
-  const txid = String(tx.tx_hash || "").replace(/^0x/i, "").toLowerCase();
   // BOTH KEY LISTS ARE PART OF THE TRANSACTION. A subaddress output carries its own key under tag 0x04; using only
   // `txPublicKeyFromExtra` drops exactly those outputs.
   const keys = txKeysFromExtra(tx.extra);
@@ -524,26 +521,7 @@ function matchBoundTransaction(tx, boundWatched, { height = null, tipHeight = nu
       outputs, ecdhAmounts, ecdhMasks, outPk, rctVersion: Number(rctVersion) || 1,
     });
     transactionRefusals.push(...r.refusals);
-    const kept = [];
-    const reused = [];
-    for (const output of r.outputs) {
-      const key = String(output.key || "").replace(/^0x/i, "").toLowerCase();
-      // ONE ONE-TIME KEY HAS ONE KEY IMAGE. A second output with the same key cannot be withdrawn beside the first;
-      // the wallet sees one spendable output, so the scanner counts one and names the reused key instead of money.
-      // The SAME txid is allowed: a pool copy replaced by its mined copy is the same payment.
-      const previously = seen.get(key);
-      if (previously !== undefined && previously !== txid) {
-        reused.push({ code: "xmr-output-reused", field: "output-key", reason: "seen", index: output.index, key });
-        continue;
-      }
-      seen.set(key, txid);
-      kept.push(output);
-    }
-    if (reused.length) {
-      r.refusals.push(...reused);
-      transactionRefusals.push(...reused);
-    }
-    if (kept.length) out.push({ address: w.address, index: w.index ?? null, outputs: kept, derivation: r.derivation, viewKeyForm: r.viewKeyForm, refusals: r.refusals, unlockTime: Number(tx.unlock_time) || 0, unlock });
+    if (r.outputs.length) out.push({ address: w.address, index: w.index ?? null, outputs: r.outputs, derivation: r.derivation, viewKeyForm: r.viewKeyForm, refusals: r.refusals, unlockTime: Number(tx.unlock_time) || 0, unlock });
   }
   out.refusals = transactionRefusals;
   return out;
@@ -580,6 +558,9 @@ export async function scanRange({ daemonUrl, fromHeight, toHeight, watched, log 
   if (!(from >= 0) || !(to >= from)) throw new Error("bad height range: " + fromHeight + ".." + toHeight);
   const acc = new Map();
   for (const w of watched) acc.set(w.address, { address: w.address, receivedAtomic: 0n, lockedAtomic: 0n, lockedUntil: null, lockedTxids: [], txids: [], bestHeight: null, outputs: 0, viewKeyForm: null });
+  // MATCHES ARE COLLECTED FIRST, THEN AGGREGATED. A key reused in two blocks must remove both outputs, and parallel
+  // workers cannot decide which occurrence came first.
+  const matches = [];
   // BIND ONCE PER WATCHED ADDRESS. The binding does not depend on the transaction, and an invalid entry is skipped
   // here exactly as the public matcher skips it.
   const boundWatched = bindWatched(watched);
@@ -590,9 +571,6 @@ export async function scanRange({ daemonUrl, fromHeight, toHeight, watched, log 
   // ONE TRANSACTION BELONGS TO ONE BLOCK. A node that returns the same hash in two blocks (or twice in one) is
   // ambiguous, not a complete payment; track the height so the range says so instead of counting it twice.
   const seenTransactions = new Map();
-  // ONE ONE-TIME KEY HAS ONE KEY IMAGE. The map spans the whole range, not one block: the same key in two
-  // transactions is one spendable output, and counting both would inflate the arrival.
-  const seenOutputKeys = new Map();
   const ambiguousError = (message) => {
     const error = new Error(message);
     error.code = "block-ambiguous";
@@ -638,28 +616,17 @@ export async function scanRange({ daemonUrl, fromHeight, toHeight, watched, log 
           }
         }
         for (const tx of txs) {
-          for (const hit of matchBoundTransaction(tx, boundWatched, { height: h, tipHeight: tipHeight === null || tipHeight === undefined ? to : tipHeight, nowSec, seenOutputKeys })) {
-            const a = acc.get(hit.address);
-            if (!a) continue;
-            if (hit.viewKeyForm) a.viewKeyForm = hit.viewKeyForm;   // what matched - this goes to the log
+          for (const hit of matchBoundTransaction(tx, boundWatched, { height: h, tipHeight: tipHeight === null || tipHeight === undefined ? to : tipHeight, nowSec })) {
+            if (!acc.has(hit.address)) continue;
             const lockedHere = !!(hit.unlock && hit.unlock.locked);
             const hash = String(tx.tx_hash || "").replace(/^0x/, "");
             for (const o of hit.outputs) {
-              // AN UNVERIFIED AMOUNT IS NOT MONEY. A node can alter ecdhInfo.amount; until the Pedersen
-              // commitment confirms it, the figure is not added to any sum.
-              const amount = o.amountVerified ? (o.amountAtomic || 0n) : 0n;
-              // A LOCKED OUTPUT IS NOT AN ARRIVAL. Its transfer shows in txids (money is on the address) but the
-              // sum does NOT go into receivedAtomic: else 'ready' would allow claiming ETH against locked XMR.
-              if (lockedHere) {
-                a.lockedAtomic += amount;
-                if (hash && !a.lockedTxids.includes(hash)) a.lockedTxids.push(hash);
-                if (laterBoundary(hit.unlock) > laterBoundary(a.lockedUntil)) a.lockedUntil = hit.unlock;
-              } else {
-                a.receivedAtomic += amount;
-                a.outputs += 1;
-              }
-              if (hash && !a.txids.includes(hash)) a.txids.push(hash);
-              if (a.bestHeight === null || h > a.bestHeight) a.bestHeight = h;
+              matches.push({
+                address: hit.address, key: String(o.key || "").replace(/^0x/i, "").toLowerCase(),
+                // AN UNVERIFIED AMOUNT IS NOT MONEY. Until the Pedersen commitment confirms it, the figure is zero.
+                amountAtomic: o.amountVerified ? (o.amountAtomic || 0n) : 0n,
+                locked: lockedHere, hash, height: h, unlock: hit.unlock || null, viewKeyForm: hit.viewKeyForm || null,
+              });
             }
           }
         }
@@ -676,6 +643,26 @@ export async function scanRange({ daemonUrl, fromHeight, toHeight, watched, log 
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, heights.length)) }, worker));
+  const keyCounts = new Map();
+  for (const match of matches) keyCounts.set(match.key, (keyCounts.get(match.key) || 0) + 1);
+  const duplicateOutputKeys = [...keyCounts].filter(([, count]) => count > 1).map(([key]) => key).sort();
+  const duplicated = new Set(duplicateOutputKeys);
+  for (const match of matches) {
+    if (duplicated.has(match.key)) continue;
+    const a = acc.get(match.address);
+    if (!a) continue;
+    if (match.viewKeyForm) a.viewKeyForm = match.viewKeyForm;
+    if (match.locked) {
+      a.lockedAtomic += match.amountAtomic;
+      if (match.hash && !a.lockedTxids.includes(match.hash)) a.lockedTxids.push(match.hash);
+      if (laterBoundary(match.unlock) > laterBoundary(a.lockedUntil)) a.lockedUntil = match.unlock;
+    } else {
+      a.receivedAtomic += match.amountAtomic;
+      a.outputs += 1;
+    }
+    if (match.hash && !a.txids.includes(match.hash)) a.txids.push(match.hash);
+    if (a.bestHeight === null || match.height > a.bestHeight) a.bestHeight = match.height;
+  }
   const missing = [...new Set(missingHeights)].sort((a, b) => a - b);
   const ambiguous = [...new Set(ambiguousHeights)].sort((a, b) => a - b);
   return {
@@ -684,6 +671,7 @@ export async function scanRange({ daemonUrl, fromHeight, toHeight, watched, log 
     results: Array.from(acc.values()),
     complete: missing.length === 0,
     missingHeights: missing,
+    ...(duplicateOutputKeys.length ? { duplicateOutputKeys } : {}),
     ...(ambiguous.length ? { ambiguousHeights: ambiguous, incompleteReason: "blocks-ambiguous" } : {}),
     ...(missing.length && !ambiguous.length ? { incompleteReason: "blocks-unreadable" } : {}),
   };

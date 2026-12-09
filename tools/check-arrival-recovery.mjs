@@ -599,11 +599,13 @@ console.log("=== 1e) ONE ONE-TIME KEY IN TWO TRANSACTIONS IS COUNTED ONCE ===");
     { fromHeight: 100, toHeight: 100 },
   ));
   const total = (verdict.transfers || []).reduce((sum, transfer) => sum + BigInt(transfer.amountAtomic || 0), 0n);
-  if (verdict.complete === true && (verdict.transfers || []).length === 1 && total === ATOMIC_SHORT) {
-    ok("a reused one-time key is not a second transfer");
+  if (verdict.complete === true && (verdict.transfers || []).length === 0 && total === 0n
+    && (verdict.duplicateOutputKeys || []).length === 1) {
+    ok("a reused one-time key is excluded, not counted");
   } else {
     bad("reused one-time key -> " + JSON.stringify({ complete: verdict.complete,
-      transfers: (verdict.transfers || []).length, total: String(total) }));
+      transfers: (verdict.transfers || []).length, total: String(total),
+      duplicateOutputKeys: verdict.duplicateOutputKeys }));
   }
 }
 

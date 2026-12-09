@@ -287,21 +287,23 @@ console.log("=== 14) ONE ONE-TIME KEY IN TWO TRANSACTIONS IS COUNTED ONCE ===");
     fetchImpl: rpc({ hashesAt100: ["aa", "bb"], bodyFor: () => payment.tx }),
   });
   const row = result.results[0];
-  if (result.complete === true && row && row.receivedAtomic === 7_000_000_000n && row.outputs === 1) {
-    ok("the reused one-time key is counted once");
+  if (result.complete === true && row && row.receivedAtomic === 0n && row.outputs === 0
+    && (result.duplicateOutputKeys || []).length === 1) {
+    ok("the reused one-time key is excluded, not counted");
   } else {
     bad("reused output key -> " + JSON.stringify({ complete: result.complete,
-      received: row && String(row.receivedAtomic), outputs: row && row.outputs }));
+      received: row && String(row.receivedAtomic), outputs: row && row.outputs,
+      duplicateOutputKeys: result.duplicateOutputKeys }));
   }
 }
 
 console.log("=== 15) BREAKING RUN: REMOVING THE REUSED-KEY FILTER COUNTS TWICE ===");
 {
   const source = readFileSync(join(ROOT, "engine/monero/scan.js"), "utf8");
-  const anchor = "if (previously !== undefined && previously !== txid) {";
+  const anchor = "if (duplicated.has(match.key)) continue;";
   if (!source.includes(anchor)) throw new Error("the reused-key anchor is missing from the scanner");
   const mutated = source
-    .replace(anchor, "if (false) {")
+    .replace(anchor, "if (false) continue;")
     .replace('from "@noble/curves/ed25519.js"', 'from "' + import.meta.resolve("@noble/curves/ed25519.js") + '"')
     .replace('from "@noble/hashes/sha3.js"', 'from "' + import.meta.resolve("@noble/hashes/sha3.js") + '"')
     .replace('from "../atomic/ed25519-point.js"', 'from "' + pathToFileURL(join(ROOT, "engine/atomic/ed25519-point.js")).href + '"')
