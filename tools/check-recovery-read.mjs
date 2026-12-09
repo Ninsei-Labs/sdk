@@ -774,6 +774,34 @@ check(cancelledError && cancelledError.code === "xmr-no-nodes"
   }
   check(watched && watched.seen === true && watched.receivedXmr >= 0.1,
     "a buy watch with no amount rule did not accept an overpayment");
+  // A PAID BUY IS READ BEFORE THE CONFIRMATION DEADLINE. With 100 s left the old preflight threw `xmr-too-late`
+  // without asking the nodes; the payment is already there. An unpaid address at the same point still refuses.
+  {
+    const near = Math.floor(Date.now() / 1000) + 100;
+    const watchBase = {
+      id: "watch-near-deadline",
+      escrow: "0x" + "12".repeat(20),
+      readyWindow: { readyMinSeconds: 2400, readyMaxSeconds: 3000, side: "ask" },
+      readyBySec: near,
+      verify: {
+        nodes: [{ url: "https://one.example", operator: "one" }, { url: "https://two.example", operator: "two" }],
+        address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB,
+        expectedAtomic: "50000000000", fromHeight: 5,
+      },
+      minConfirmations: 1, pollMs: 1, timeoutMs: 100,
+    };
+    const paidNear = await facade.watch(watchBase);
+    check(paidNear && paidNear.seen === true,
+      "a paid buy near the confirmation deadline was refused instead of read");
+    let unpaid = null;
+    try {
+      await facade.watch({ ...watchBase, id: "watch-near-deadline-unpaid",
+        verify: { ...watchBase.verify, fromHeight: 11 } });
+    } catch (error) { unpaid = error; }
+    check(unpaid && unpaid.code === "xmr-too-late",
+      "an unpaid buy near the confirmation deadline did not keep xmr-too-late: "
+        + JSON.stringify(unpaid && (unpaid.code || unpaid.message)));
+  }
 }
 // AN OPEN WINDOW READ TO THE HEAD KEEPS A POOLED PAYMENT VISIBLE. `recoveryEndHeight` returns toHeight:null in this
 // state; a client that followed the old tip would have treated the next block as a closed window and missed the pool.
