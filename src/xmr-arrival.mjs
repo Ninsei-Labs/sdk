@@ -1641,12 +1641,13 @@ export async function readRecovery(request) {
     const totals = poolFailure
       ? { receivedAtomic: null, spentAtomic: null, unspentAtomic: null, withdrawalState: "unknown" }
       : recoveryTotals(transfers, tracked, spends);
-    return { transfers, tip: info.height, fromHeight, toHeight, minConfirmations, target,
+    const result = { transfers, tip: info.height, fromHeight, toHeight, minConfirmations, target,
       complete: poolFailure === null, through: null, spends, ...totals, checkpoint: null, blocked: false,
       ...(poolFailure
         ? { failed: failures }
         : { availableAtomic: availableAtomicOf(transfers, tracked, spends, minConfirmations),
           availableSource: { url: node.url, operator: node.operator }, failed: [] }) };
+    return finalizeRecoveryResult(result, tracked, minConfirmations);
   }
   const keyImages = [...tracked.byImage.values()].sort((a, b) => a.keyImage.localeCompare(b.keyImage))
     .map((entry) => ({ keyImage: entry.keyImage, outputKey: entry.outputKey }));

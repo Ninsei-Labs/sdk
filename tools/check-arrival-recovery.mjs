@@ -590,7 +590,7 @@ console.log("=== 1f) A CLOSED WINDOW DROPS A LATE WITNESS TRANSFER BUT STILL REA
     "the witness still reads every block of its grid window");
 }
 
-console.log("=== 1e) ONE ONE-TIME KEY IN TWO TRANSACTIONS IS COUNTED ONCE ===");
+console.log("=== 1g) ONE ONE-TIME KEY IN TWO TRANSACTIONS IS EXCLUDED ===");
 {
   const same = fixture(ATOMIC_SHORT, 0, R);
   const verdict = await readRecovery(request(
@@ -918,9 +918,9 @@ console.log("=== 6b) A FURTHER SALE PAYMENT MINED DURING THE PRIMARY POOL READ =
   const read = async (withFurther) => {
     const blocks = { 101: [T1] };
     const txs = { [T1]: fixture(signed, 0, R) };
-        if (withFurther) {
-          blocks[120] = [T2];
-          txs[T2] = fixture(further, 0, R + 1n);
+    if (withFurther) {
+      blocks[120] = [T2];
+      txs[T2] = fixture(further, 0, R + 1n);
     }
     const base = rpc({ blocks, txs, infoHeight: 120, txConfirmations: 10 });
     let primaryPoolAsked = false;
