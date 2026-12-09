@@ -11,7 +11,11 @@
 // exception: the exact closed end can sit below a tip whose timestamp is earlier, and the search returns that end
 // instead of the tip. That is the exact height, not a lower approximation.
 const AVERAGE_BLOCK_SECONDS = 120;
-const RANGE_HALF_SPAN = 2 * 24 * 60 * 60 / AVERAGE_BLOCK_SECONDS; // two days at the average interval
+// A RESTRICTED MONEROD REFUSES A HEADER RANGE WIDER THAN 1,000 BLOCKS. The window is therefore bounded by the
+// restricted node's limit, not by two days of average blocks: a 2,881-header request was refused and sent every
+// recent search back to the old per-header walk.
+const RESTRICTED_RANGE_LIMIT = 1000;
+const RANGE_HALF_SPAN = RESTRICTED_RANGE_LIMIT / 2;
 
 export function secondsOf(value) {
   // A MISSING BLOCK TIME IS NOT 1970. `Number(null)` is 0, so a reader that answered null used to place an order

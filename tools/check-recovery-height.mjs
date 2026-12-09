@@ -66,6 +66,34 @@ export const recoveryHeightCheck = async () => {
   notes.push(`recent end: ${rangeCalls} range`);
 }
 
+// A RESTRICTED NODE REFUSES A RANGE WIDER THAN 1,000 BLOCKS. The search must stay under that limit instead of
+// asking for two days and falling back to the old per-header walk.
+{
+  let rangeCalls = 0;
+  let tipCalls = 0;
+  let headerCalls = 0;
+  const restrictedRange = async (from, to) => {
+    rangeCalls += 1;
+    if (to - from > 1_000) throw new Error("Too many block headers requested");
+    return oneRange(from, to);
+  };
+  const result = await heightAtOrBefore(BASE + 2_900 * 120, {
+    tip: async () => { tipCalls += 1; return tip(); },
+    header: async (height) => { headerCalls += 1; return header(height); },
+    range: restrictedRange,
+  });
+  check(result.height === 2_900 && tipCalls + headerCalls + rangeCalls <= 5,
+    `the restricted start search made ${tipCalls + headerCalls + rangeCalls} round trips and returned ${result.height}`);
+  const endHeaderCalls = { count: 0 };
+  const endResult = await heightAtOrAfter(BASE + 2_800 * 120, {
+    top: TOP, topHeader: header(TOP),
+    header: async (height) => { endHeaderCalls.count += 1; return header(height); },
+    range: restrictedRange,
+  });
+  check(endResult.height === 2_800 && endHeaderCalls.count + rangeCalls <= 5,
+    `the restricted end search made ${endHeaderCalls.count + rangeCalls} round trips and returned ${endResult.height}`);
+}
+
 // THE PUBLIC END READER TAKES THE SAME RANGE PATH. It asks the trusted node for the top header, then one range;
 // the fake daemon counts both so a future binary search cannot silently return here.
 {
@@ -79,6 +107,7 @@ export const recoveryHeightCheck = async () => {
     if (body.method === "get_block_headers_range") {
       const from = Number(body.params.start_height);
       const to = Number(body.params.end_height);
+      if (to - from > 1_000) return { ok: false, status: 200, json: async () => ({ error: { code: -19, message: "Too many block headers requested." } }) };
       return respond({ headers: await oneRange(from, to) });
     }
     return { ok: false, status: 404, json: async () => ({}) };
