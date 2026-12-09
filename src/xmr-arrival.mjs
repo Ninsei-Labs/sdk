@@ -299,7 +299,10 @@ const pointRefusalsOf = (hit) => (Array.isArray(hit && hit.refusals) ? hit.refus
 // A MALFORMED DERIVATION KEY IS NOT THE SAME AS A MALFORMED OUTPUT KEY. The derivation inputs decide which outputs
 // the scanner is able to derive; a bad `txPublicKey`/`additionalPublicKey` can hide our output. An output key that
 // cannot be our prime-order key is simply not ours, so it must not hold the whole range unknown.
-const DERIVATION_FIELDS = new Set(["txPublicKey", "txPublicKeys", "additionalPublicKey", "additionalPublicKeys"]);
+const DERIVATION_FIELDS = new Set(["txPublicKey", "txPublicKeys", "additionalPublicKey", "additionalPublicKeys",
+  // A MALFORMED EXTRA HIDES EVERY OUTPUT IN THE TRANSACTION. Treat it like a refused derivation key: a lone node
+  // that cannot parse what the wallet rejects must not turn a payment into a complete empty read.
+  "extra", "nonce"]);
 const isDerivationRefusal = (refusal) => DERIVATION_FIELDS.has(String((refusal && refusal.field) || ""));
 const pointFailure = (node, refusal, height = null) => ({
   url: node.url, operator: node.operator,

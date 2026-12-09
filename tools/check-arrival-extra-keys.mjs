@@ -164,6 +164,17 @@ console.log("=== 5c) A WRONG VIEW TAG EXCLUDES AN OTHERWISE CORRECT OUTPUT ===")
   else bad("wrong view tag: " + JSON.stringify({ hit: hit.length, refusals: hit.refusals }));
 }
 
+console.log("=== 5d) AN OLD TRANSACTION WITHOUT A VIEW TAG STILL COUNTS ===");
+{
+  const f = fixture();
+  const old = structuredClone(f.tx);
+  delete old.vout[1].target.tagged_key.view_tag;
+  const hit = matchTransaction(old, [{ address: f.address, viewSecret: VIEW, spendPub: f.spendPub }], { height: 100 });
+  if (hit.length === 1 && hit[0].outputs.length === 1 && hit[0].outputs[0].index === 1) {
+    ok("a missing view tag is allowed for an old transaction");
+  } else bad("old transaction without a view tag -> " + JSON.stringify({ hit: hit.length }));
+}
+
 console.log("=== 6) A MALFORMED EXTRA KEY DOES NOT HIDE THE REAL OUTPUT ===");
 {
   const f = fixture();
