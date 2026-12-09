@@ -749,7 +749,9 @@ check(cancelledError && cancelledError.code === "xmr-no-nodes"
     node: { url: "https://one.example", operator: "one" },
     address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB, fromHeight: 9, toHeight: 9,
     keyImages: [{ keyImage: UNSPENT_IMAGE, outputKey: FUNDING_9_KEY }],
-    arrival: withdrawalArrival, fetch: withdrawalFetch,
+    arrival: { ...withdrawalArrival, state: "arrived", seen: true, signedAtomic: "100000000000",
+      transfers: withdrawalArrival.transfers.map((transfer) => ({ ...transfer, agreed: true })) },
+    fetch: withdrawalFetch,
   };
   const noTargetWithdrawal = await facade.readWithdrawalCheck(withdrawalBase);
   check(noTargetWithdrawal.fromArrival === true && noTargetWithdrawal.availableAtomic === "0",

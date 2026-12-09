@@ -30,6 +30,13 @@ const VIEW_PUB = G.multiply(VIEW).toHex();
 const ADDRESS = addressFromKeys({ network: "stagenet", kind: "primary", spendPub: SPEND_PUB, viewPub: VIEW_PUB }, { keccak256 });
 const MAINNET_ADDRESS = addressFromKeys({ network: "mainnet", kind: "primary", spendPub: SPEND_PUB, viewPub: VIEW_PUB }, { keccak256 });
 const le32 = (value) => BigInt(value).toString(16).padStart(64, "0").match(/../g).reverse().join("");
+// The check takes the arrival verdict that found the payment, not an arbitrary checkpoint. Keep the helper close to
+// the fixtures so the tests exercise the same shape a client stores.
+const arrivalRecordOf = (read, signed) => ({
+  state: "arrived", seen: true, signedAtomic: signed.toString(),
+  transfers: (read.transfers || []).map((transfer) => ({ ...transfer, agreed: true })),
+  address: ADDRESS, network: "stagenet", fromHeight: read.fromHeight, toHeight: read.toHeight ?? null,
+});
 
 let pass = 0;
 const fails = [];
@@ -1549,7 +1556,7 @@ console.log("=== 10) THE PRE-WITHDRAWAL CHECK STAYS ON THE ARRIVAL RECORD ===");
     throw new Error("block request in the no-walk check: " + url);
   };
   const check = (values) => readWithdrawalCheck({ node: { url: "https://a.example", operator: "A" },
-    arrival: { complete: true, checkpoint: arrived.checkpoint }, keyImages: images, address: ADDRESS,
+    arrival: arrivalRecordOf(arrived, ATOMIC_QUOTE), keyImages: images, address: ADDRESS,
     network: "stagenet", minConfirmations: 10, fetch: status(values) });
   const unspent = await check([0]);
   okIf(unspent.complete === true && unspent.withdrawalState === "unspent" && unspent.transfers.length === 1
@@ -1557,12 +1564,12 @@ console.log("=== 10) THE PRE-WITHDRAWAL CHECK STAYS ON THE ARRIVAL RECORD ===");
     "the arrival record answers unspent with no block request: " + JSON.stringify(unspent.failed));
   const extra = { keyImage: "de".repeat(32), outputKey: "be".repeat(32) };
   const extraRead = await readWithdrawalCheck({ node: { url: "https://a.example", operator: "A" },
-    arrival: { complete: true, checkpoint: arrived.checkpoint }, keyImages: [...images, extra], address: ADDRESS,
+    arrival: arrivalRecordOf(arrived, ATOMIC_QUOTE), keyImages: [...images, extra], address: ADDRESS,
     network: "stagenet", minConfirmations: 10, fetch: status([0]) });
   okIf(extraRead.complete === true && seenImages.length === 1 && seenImages[0] === images[0].keyImage,
     "an extra caller key image is not sent to the node: " + JSON.stringify(seenImages));
   const low = await readWithdrawalCheck({ node: { url: "https://a.example", operator: "A" },
-    arrival: { complete: true, checkpoint: arrived.checkpoint }, keyImages: images, address: ADDRESS,
+    arrival: arrivalRecordOf(arrived, ATOMIC_QUOTE), keyImages: images, address: ADDRESS,
     network: "stagenet", minConfirmations: 10, fetch: status([0], 9) });
   okIf(low.complete === true && low.withdrawalState === "unspent" && low.availableAtomic === "0"
     && low.unspentAtomic === ATOMIC_QUOTE.toString(),
@@ -1579,7 +1586,7 @@ console.log("=== 10) THE PRE-WITHDRAWAL CHECK STAYS ON THE ARRIVAL RECORD ===");
     throw new Error("unexpected request " + url);
   };
   const ambiguousRead = await readWithdrawalCheck({ node: { url: "https://a.example", operator: "A" },
-    arrival: { complete: true, checkpoint: arrived.checkpoint }, keyImages: images, address: ADDRESS,
+    arrival: arrivalRecordOf(arrived, ATOMIC_QUOTE), keyImages: images, address: ADDRESS,
     network: "stagenet", minConfirmations: 10, fetch: ambiguous });
   okIf(ambiguousRead.complete === false && ambiguousRead.withdrawalState === "unknown",
     "a zero-height transaction without an explicit pool marker is unknown");
@@ -1591,7 +1598,7 @@ console.log("=== 10) THE PRE-WITHDRAWAL CHECK STAYS ON THE ARRIVAL RECORD ===");
     throw new Error("unexpected request " + url);
   };
   const missingRead = await readWithdrawalCheck({ node: { url: "https://a.example", operator: "A" },
-    arrival: { complete: true, checkpoint: arrived.checkpoint }, keyImages: images, address: ADDRESS,
+    arrival: arrivalRecordOf(arrived, ATOMIC_QUOTE), keyImages: images, address: ADDRESS,
     network: "stagenet", minConfirmations: 10, fetch: missing });
   okIf(missingRead.complete === false && missingRead.withdrawalState === "unknown",
     "a missing arrival transaction is unknown");
@@ -1617,14 +1624,14 @@ console.log("=== 10) THE PRE-WITHDRAWAL CHECK STAYS ON THE ARRIVAL RECORD ===");
     throw new Error("unexpected request " + url);
   };
   const movingRead = await readWithdrawalCheck({ node: { url: "https://a.example", operator: "A" },
-    arrival: { complete: true, checkpoint: arrived.checkpoint }, keyImages: images, address: ADDRESS,
+    arrival: arrivalRecordOf(arrived, ATOMIC_QUOTE), keyImages: images, address: ADDRESS,
     network: "stagenet", minConfirmations: 10, fetch: moving });
   okIf(movingRead.complete === false && movingRead.withdrawalState === "unknown"
     && movingRead.availableAtomic === null && infoCalls === 2
     && movingRead.failed.some((failure) => failure.why === "tip-moved"),
     "a tip that moves during spent status is unknown, not unspent: " + JSON.stringify(movingRead.failed));
   const untrustedRead = await readWithdrawalCheck({ node: { url: "https://a.example", operator: "A" },
-    arrival: { complete: true, checkpoint: arrived.checkpoint }, keyImages: images, address: ADDRESS,
+    arrival: arrivalRecordOf(arrived, ATOMIC_QUOTE), keyImages: images, address: ADDRESS,
     network: "stagenet", minConfirmations: 10, fetch: status([1], 10, { untrusted: true }) });
   okIf(untrustedRead.complete === false && untrustedRead.withdrawalState === "unknown"
     && untrustedRead.availableAtomic === null && Array.isArray(untrustedRead.spends) && untrustedRead.spends.length === 0,
@@ -1639,7 +1646,7 @@ console.log("=== 10) THE PRE-WITHDRAWAL CHECK STAYS ON THE ARRIVAL RECORD ===");
   okIf(noRange.availableAtomic === null && Array.isArray(noRange.spends) && noRange.spends.length === 0,
     "the no-range fallback keeps the same verdict shape");
   const fallback = await readWithdrawalCheck({ ...request(source), node: { url: "https://a.example", operator: "A" },
-    arrival: { complete: false, checkpoint: arrived.checkpoint }, keyImages: images, fromHeight: 100, toHeight: 105,
+    arrival: { ...arrivalRecordOf(arrived, ATOMIC_QUOTE), state: "unknown", seen: false }, keyImages: images, fromHeight: 100, toHeight: 105,
     address: ADDRESS, network: "stagenet", fetch: source });
   okIf(fallback.fromArrival === false && fallback.complete === true && fallback.transfers.length === 1,
     "an incomplete arrival record falls back to the full read");
@@ -1671,7 +1678,7 @@ console.log("=== 10) THE PRE-WITHDRAWAL CHECK STAYS ON THE ARRIVAL RECORD ===");
       const file = join(dir, "arrival-withdrawal-height.mjs");
       writeFileSync(file, rewrite(mutant), "utf8");
       const broken = await (await import(pathToFileURL(file).href + "?v=teeth")).readWithdrawalCheck({
-        node: { url: "https://a.example", operator: "A" }, arrival: { complete: true, checkpoint: arrived.checkpoint },
+        node: { url: "https://a.example", operator: "A" }, arrival: arrivalRecordOf(arrived, ATOMIC_QUOTE),
         keyImages: images, address: ADDRESS, network: "stagenet", minConfirmations: 10, fetch: ambiguous,
       });
       okIf(broken.withdrawalState !== "unknown", "removing the zero-height guard reddens the ambiguous transaction case");
@@ -1712,7 +1719,7 @@ console.log("=== 11) MULTI-TRANSACTION PRE-WITHDRAWAL CHECK ===");
       throw new Error("unexpected request " + url);
     };
     return readWithdrawalCheck({ node: { url: "https://a.example", operator: "A" },
-      arrival: { complete: true, checkpoint: arrived.checkpoint }, keyImages: images, address: ADDRESS,
+      arrival: arrivalRecordOf(arrived, 10n), keyImages: images, address: ADDRESS,
       network: "stagenet", minConfirmations: 10, fetch }).then((result) => ({ ...result, requests }));
   };
   const base = await check([0, 0]);
@@ -1862,7 +1869,7 @@ console.log("=== 13) PRE-WITHDRAWAL CHECK ACCEPTANCE ===");
   const images = await createSweep().keyImages({ keys, arrival: { outputs } });
   const arrived = await readRecovery({ ...request(source), fromHeight: 995, toHeight: 996,
     keyImages: images, spentStatus: false });
-  const arrival = { complete: true, checkpoint: arrived.checkpoint };
+  const arrival = arrivalRecordOf(arrived, 10n);
   const laterTx = fixture(5n, 0, R + 2n);
   const fullSource = rpc({ blocks: { 995: [T1], 996: [T2], 997: [T3] },
     txs: { [T1]: txA, [T2]: txB, [T3]: laterTx }, infoHeight: 1002 });
@@ -1871,10 +1878,10 @@ console.log("=== 13) PRE-WITHDRAWAL CHECK ACCEPTANCE ===");
   const allImages = await createSweep().keyImages({ keys, arrival: { outputs: allOutputs } });
   const threeArrived = await readRecovery({ ...request(fullSource), fromHeight: 995, toHeight: 997,
     keyImages: allImages, spentStatus: false });
-  const threeArrival = { complete: true, checkpoint: threeArrived.checkpoint };
+  const threeArrival = arrivalRecordOf(threeArrived, 10n);
   const openArrived = await readRecovery({ ...request(source), fromHeight: 995,
     keyImages: images, spentStatus: false });
-  const openArrival = { complete: true, checkpoint: openArrived.checkpoint };
+  const openArrival = arrivalRecordOf(openArrived, 10n);
   const node = { url: "https://a.example", operator: "Ninsei" };
   okIf(discovery.complete === true && outputs.length === 2 && arrived.complete === true,
     "the two-output arrival record is available for the pre-withdrawal check");
@@ -1929,10 +1936,10 @@ console.log("=== 13) PRE-WITHDRAWAL CHECK ACCEPTANCE ===");
         && typeof output.amountAtomic === "string" && typeof output.amountVerified === "boolean"));
 
   const openWindow = await check({ arrivalRecord: openArrival });
-  const closedWindow = await check({ statuses: [0, 0, 0], keyImages: allImages, arrivalRecord: threeArrival,
+  const closedWindow = await check({ statuses: [0, 0], keyImages: allImages, arrivalRecord: threeArrival,
     heights: { [T3]: 997 } });
   okIf(openWindow.verdict.complete === true && closedWindow.verdict.complete === true
-    && closedWindow.verdict.receivedAtomic === "15"
+    && closedWindow.verdict.receivedAtomic === "10"
     && !hasBlock(openWindow.requests) && !hasBlock(closedWindow.requests)
     && openWindow.requests.length <= 8 && closedWindow.requests.length <= 8
     && openWindow.verdict.receivedAtomic === "10" && openWindow.verdict.spentAtomic === "0"
@@ -1959,7 +1966,7 @@ console.log("=== 13) PRE-WITHDRAWAL CHECK ACCEPTANCE ===");
     && allSpent.verdict.unspentAtomic === "0" && allSpent.verdict.availableAtomic === "0"
     && shape(allSpent.verdict),
     "both outputs spent gives withdrawn 10/0/0");
-  const later = await check();
+  const later = await check({ arrivalRecord: { ...threeArrival, state: "over", seen: false }, keyImages: allImages });
   okIf(later.verdict.receivedAtomic === "10" && shape(later.verdict)
     && !later.verdict.transfers.some((transfer) => transfer.txid === T3),
     "a payment that arrived after the arrival read is not part of this check");
@@ -1980,9 +1987,9 @@ console.log("=== 13) PRE-WITHDRAWAL CHECK ACCEPTANCE ===");
   })));
   const fallbackRecords = [
     ["nothing kept", null],
-    ["an empty record", { complete: true, checkpoint: null }],
-    ["an incomplete record", { complete: false, checkpoint: arrived.checkpoint }],
-    ["another swap's record", { complete: true, checkpoint: { ...arrived.checkpoint, address: MAINNET_ADDRESS } }],
+    ["an empty record", { state: "unknown", seen: false }],
+    ["an incomplete record", { ...arrival, state: "unknown", seen: false }],
+    ["another swap's record", { ...arrival, address: MAINNET_ADDRESS }],
   ];
   for (const [name, record] of fallbackRecords) {
     const fallback = await readWithdrawalCheck({ ...request(fullSource), node, arrival: record,
@@ -1995,6 +2002,17 @@ console.log("=== 13) PRE-WITHDRAWAL CHECK ACCEPTANCE ===");
       && transfersView(fallback) === transfersView(full),
       `${name} falls back to the full read over the same range and transfers`);
   }
+  // AN OUTPUT ONLY ONE OPERATOR REPORTED IS NOT ON THE FAST PATH. The 7 is unagreed here; counting it would make the
+  // check answer 10 from the arrival verdict instead of reading the chain, which sees the real 15.
+  const unagreedRecord = { ...arrival, transfers: arrival.transfers.map((transfer, index) => ({
+    ...transfer, agreed: index === 0,
+  })) };
+  const unagreedCheck = await readWithdrawalCheck({ ...request(fullSource), node, arrival: unagreedRecord,
+    keyImages: allImages, address: ADDRESS, network: "stagenet", fromHeight: 995, toHeight: 997,
+    spentStatus: false, minConfirmations: 10 });
+  okIf(unagreedCheck.fromArrival === false && unagreedCheck.receivedAtomic === full.receivedAtomic,
+    `an unagreed arrival output fell through to the full read: ${JSON.stringify({ fromArrival: unagreedCheck.fromArrival,
+      received: unagreedCheck.receivedAtomic })}`);
 
   const nine = await check({ confirmations: { [T2]: 9 } });
   const ten = await check({ confirmations: { [T2]: 10 } });
