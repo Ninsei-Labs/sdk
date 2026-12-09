@@ -1913,11 +1913,17 @@ export async function readRecoveryWitness(request) {
   const run = async (startRecord) => {
     const fromWindow = startRecord ? witnessSliceIndex(startRecord.through.height) : firstWindow;
     const windowStart = witnessSliceStart(fromWindow);
-    let transfers = startRecord ? startRecord.transfers.filter((transfer) => transfer.height < windowStart) : [];
+    // A RECORD FROM BEFORE THIS FIX MAY HOLD A LATE TRANSFER. A resumed closed window must drop it too, not only
+    // the transactions read after the fix.
+    const beforeEnd = (height) => toHeight === null
+      || (height !== null && height !== undefined && Number(height) <= toHeight);
+    let transfers = startRecord ? startRecord.transfers.filter((transfer) => transfer.height < windowStart
+      && beforeEnd(transfer.height)) : [];
     let spends = [];
     const spendMap = new Map();
     if (startRecord) {
-      spends = startRecord.spends.filter((spend) => spend.height === null || spend.height < windowStart);
+      spends = startRecord.spends.filter((spend) => (spend.height === null || spend.height < windowStart)
+        && beforeEnd(spend.height));
       addSpends(spendMap, spends);
     }
     let through = null;
@@ -2003,6 +2009,9 @@ export async function readRecoveryWitness(request) {
         }
         if (priorThrough && height === priorThrough.height && normalizedHash(block.hash) !== priorThrough.hash) throw new Error("reorg");
         for (const tx of txs) {
+          // A CLOSED WINDOW ENDS AT toHeight. The witness still walks its whole grid window for privacy, but a
+          // transfer or spend mined after the end belongs to the next window and must not enter this answer.
+          if (toHeight !== null && height > toHeight) continue;
           addSpends(spendMap, spendsOfTx(tx, tracked, node, { height, blockHash: block.hash }));
           const hit = engine.xmrScan.matchTransaction(tx, [watched], { height, tipHeight: observedTip, nowSec: request.nowSec, boundWatched });
           if (!hit.length) {
