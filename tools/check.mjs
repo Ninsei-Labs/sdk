@@ -2215,11 +2215,12 @@ export const declineCheck = async () => {
     const failedRecord = declineRecord(engine, { escrow: DECLINE_ESCROW });
     const failedFacade = declineFacade(swapsMod, { logs: () => Promise.reject(new Error("logs unavailable")) });
     let failed = null;
+    let failedOutcome = null;
     try {
-      await failedFacade.swaps.watch({ id: failedRecord.id, escrow: DECLINE_ESCROW, verify: verifyStub, pollMs: 1, timeoutMs: 10,
+      failedOutcome = await failedFacade.swaps.watch({ id: failedRecord.id, escrow: DECLINE_ESCROW, verify: verifyStub, pollMs: 1, timeoutMs: 10,
         readyWindow: { readyMinSeconds: 2400, readyMaxSeconds: 3000, side: "ask" } });
     } catch (error) { failed = error; }
-    if (failed && failed.code === decline.DECLINED_CODE) {
+    if ((failed && failed.code === decline.DECLINED_CODE) || (failedOutcome && failedOutcome.declined === true)) {
       problems.push("a failed escrow read became a decline");
     }
   }

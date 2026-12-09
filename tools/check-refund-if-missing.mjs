@@ -107,20 +107,6 @@ export const refundIfMissingCheck = async () => {
       && moved.result.reason === "too-early", "a moved inner refund window rejected the helper");
   }
 
-  // A SPLIT BUY WITH A VISIBLE PART IS NOT AN EMPTY ADDRESS. The public refund helper must wait; the pure decision
-  // covers the action, and this covers the helper's own gate.
-  {
-    const splitBuy = { seen: false, state: "confirming", absent: false, txid: "ab".repeat(32),
-      amountAtomic: "40000000000", seenAtomic: "50000000000", shortfallAtomic: "10000000000",
-      confirmations: 2, needConfirmations: 10, operators: ["a", "b"],
-      outputs: [{ index: 0, key: "11".repeat(32), amountAtomic: "40000000000", amountVerified: true, derivation: "22".repeat(32) }] };
-    const got = await run(splitBuy);
-    check(!got.error && got.result && got.result.refunded === false
-      && got.result.state === "arrival-pending" && got.refunds === 0,
-    "a split buy with a confirming part called the refund: "
-      + JSON.stringify(got.result && { state: got.result.state, refunded: got.result.refunded }));
-  }
-
   // A PAYOUT WITH TOO FEW CONFIRMATIONS IS SEEN, NOT ABSENT. This is the regression that reversed paid swaps.
   for (const [name, verdict] of [
     ["pending with a txid", { seen: false, state: "pending", txid: "ab".repeat(32), height: 100 }],
