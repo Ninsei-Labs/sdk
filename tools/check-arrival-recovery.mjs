@@ -153,7 +153,7 @@ console.log("=== 0) THE START HEIGHT IS REQUIRED, NOT SILENTLY GENESIS ===");
 
 console.log("=== 1) SHORT, OVER AND QUOTE AMOUNTS ARE ALL RETURNED ===");
 {
-  const txs = { [T1]: fixture(ATOMIC_SHORT, 0, R), [T2]: fixture(ATOMIC_QUOTE, 0, R + 1n), [T3]: fixture(ATOMIC_OVER, 0, R + 2n) };
+  const txs = { [T1]: fixture(ATOMIC_SHORT), [T2]: fixture(ATOMIC_QUOTE), [T3]: fixture(ATOMIC_OVER) };
   const verdict = await verifyRecovery(request(rpc({ blockTxids: [T1, T2, T3], txs })));
   const amounts = (verdict.transfers || []).map((transfer) => transfer.amountAtomic).sort();
   if (verdict.state === "ready" && verdict.complete === true && amounts.length === 3
@@ -171,7 +171,7 @@ console.log("=== 1b) A SPLIT PAYMENT IS TWO TRANSFERS, NOT ONE REFUSAL ===");
 {
   const first = 100_000_000_000n;
   const second = 200_000_000_000n;
-  const txs = { [T5]: fixture(first, 0, R), [T6]: fixture(second, 0, R + 1n) };
+  const txs = { [T5]: fixture(first), [T6]: fixture(second) };
   const verdict = await verifyRecovery(request(rpc({ blockTxids: [T5, T6], txs })));
   const amounts = (verdict.transfers || []).map((transfer) => transfer.amountAtomic).sort();
   const sum = (verdict.transfers || []).reduce((total, transfer) => total + BigInt(transfer.amountAtomic), 0n);
@@ -184,7 +184,7 @@ console.log("=== 1e) A SPLIT SALE LISTS EVERY TRANSFER AND BOTH TOTALS ===");
 {
   const first = 40_000_000_000n;
   const second = 10_000_000_000n;
-  const txs = { [T5]: fixture(first, 0, R), [T6]: fixture(second, 0, R + 1n) };
+  const txs = { [T5]: fixture(first), [T6]: fixture(second) };
   const exact = { amountRule: "exact", expectedAtomic: 50_000_000_000n, minConfirmations: 10 };
 
   const confirming = await verifyArrival({
@@ -209,7 +209,7 @@ console.log("=== 1e) A SPLIT SALE LISTS EVERY TRANSFER AND BOTH TOTALS ===");
     "the split sale reaches the decision as waiting for confirmations");
 
   const pool = await verifyArrival({
-    ...request(rpc({ blockTxids: [T5], poolHashes: [T6], txs: { [T5]: fixture(first, 0, R) }, poolTxs: { [T6]: fixture(second, 0, R + 1n) } }), undefined, exact),
+    ...request(rpc({ blockTxids: [T5], poolHashes: [T6], txs: { [T5]: fixture(first) }, poolTxs: { [T6]: fixture(second) } }), undefined, exact),
   });
   const poolList = pool.transfers || [];
   okIf(poolList.length === 2 && poolList.some((transfer) => transfer.txid === T6 && transfer.pool === true)
@@ -232,7 +232,7 @@ console.log("=== 1e) A SPLIT SALE LISTS EVERY TRANSFER AND BOTH TOTALS ===");
     && early.amountComparison === "exact",
     "a split sale before either transfer reaches the confirmation count still sees the full amount");
 
-  const basePool = rpc({ blocks: { 114: [T5] }, poolHashes: [], txs: { [T5]: fixture(first, 0, R), [T6]: fixture(second, 0, R + 1n) } });
+  const basePool = rpc({ blocks: { 114: [T5] }, poolHashes: [], txs: { [T5]: fixture(first), [T6]: fixture(second) } });
   const primaryPoolOnly = async (url, init) => {
     if (new URL(url).hostname === "a.example" && url.endsWith("/get_transaction_pool_hashes")) {
       return { ok: true, json: async () => ({ tx_hashes: [T6] }) };
@@ -647,7 +647,7 @@ console.log("=== 5) BREAKING RUN: AN AMOUNT FILTER DROPS THE SHORT TRANSFER ==="
 
 console.log("=== 6) THE AMOUNT RULES OVER THE SAME READ ===");
 {
-  const split = { [T5]: fixture(100_000_000_000n, 0, R), [T6]: fixture(200_000_000_000n, 0, R + 1n) };
+  const split = { [T5]: fixture(100_000_000_000n), [T6]: fixture(200_000_000_000n) };
   const buy = await verifyArrival({
     ...request(rpc({ blockTxids: [T5, T6], txs: split }), undefined, { amountRule: "at-least", expectedAtomic: ATOMIC_QUOTE }),
   });
@@ -657,7 +657,7 @@ console.log("=== 6) THE AMOUNT RULES OVER THE SAME READ ===");
   // payment: the answer keeps the 0.30 txid, amount and confirmations, and its comparison stays exact.
   const arrivedWithPool = await verifyArrival({
     ...request(rpc({ blockTxids: [T2], poolHashes: [T4],
-      txs: { [T2]: fixture(ATOMIC_QUOTE, 0, R), [T4]: fixture(50_000_000_000n, 0, R + 1n) } }), undefined,
+      txs: { [T2]: fixture(ATOMIC_QUOTE), [T4]: fixture(50_000_000_000n) } }), undefined,
     { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE }),
   });
   okIf(arrivedWithPool.state === "arrived" && arrivedWithPool.amountComparison === "exact"
@@ -825,7 +825,7 @@ console.log("=== 6a) THE SALE 105% BAND, INCLUDING ITS UPPER EDGE ===");
     readyBy: 2_000, t1: 4_000, block: { number: 1, hash: "0x" + "11".repeat(32), timestamp: 2_001 } };
   const read = async (amounts, expected = signed, rule = "sale-105") => {
     const txids = [T1, T2, T3, T4].slice(0, amounts.length);
-    const txs = Object.fromEntries(txids.map((txid, index) => [txid, fixture(amounts[index], 0, R + BigInt(index))]));
+    const txs = Object.fromEntries(txids.map((txid, index) => [txid, fixture(amounts[index])]));
     return verifyArrival({
       ...request(rpc({ blockTxids: txids, txs }), undefined,
         { amountRule: rule, expectedAtomic: expected, minConfirmations: 1 }),
@@ -863,7 +863,7 @@ console.log("=== 6a) THE SALE 105% BAND, INCLUDING ITS UPPER EDGE ===");
   // A SALE IN THE BAND WHOSE SECOND PART IS STILL CONFIRMING WAITS, EXACTLY LIKE THE OLD EXACT RULE.
   const splitConfirming = await verifyArrival({
     ...request(rpc({ blockTxids: [T5], blocks: { 119: [T6] },
-      txs: { [T5]: fixture(40_000_000_000n, 0, R), [T6]: fixture(11_000_000_000n, 0, R + 1n) } }), undefined,
+      txs: { [T5]: fixture(40_000_000_000n), [T6]: fixture(11_000_000_000n) } }), undefined,
     { amountRule: "sale-105", expectedAtomic: signed, minConfirmations: 10 }),
   });
   const splitDecision = decide(splitConfirming);
@@ -898,10 +898,10 @@ console.log("=== 6b) A FURTHER SALE PAYMENT MINED DURING THE PRIMARY POOL READ =
     readyBy: 2_000, t1: 4_000, block: { number: 1, hash: "0x" + "11".repeat(32), timestamp: 2_100 } };
   const read = async (withFurther) => {
     const blocks = { 101: [T1] };
-    const txs = { [T1]: fixture(signed, 0, R) };
-        if (withFurther) {
-          blocks[120] = [T2];
-          txs[T2] = fixture(further, 0, R + 1n);
+    const txs = { [T1]: fixture(signed) };
+    if (withFurther) {
+      blocks[120] = [T2];
+      txs[T2] = fixture(further);
     }
     const base = rpc({ blocks, txs, infoHeight: 120, txConfirmations: 10 });
     let primaryPoolAsked = false;
@@ -940,7 +940,7 @@ console.log("=== 6b) A FURTHER SALE PAYMENT MINED DURING THE PRIMARY POOL READ =
   // not appear twice; `recoveryTotals` would count its output twice.
   {
     const poolBase = rpc({ blocks: { 101: [T1], 120: [T2] },
-      txs: { [T1]: fixture(signed, 0, R), [T2]: fixture(further, 0, R + 1n) }, poolHashes: [T2], infoHeight: 120, txConfirmations: 9 });
+      txs: { [T1]: fixture(signed), [T2]: fixture(further) }, poolHashes: [T2], infoHeight: 120, txConfirmations: 9 });
     let poolAsked = false;
     const poolFetch = async (url, init) => {
       const body = JSON.parse(init.body);
