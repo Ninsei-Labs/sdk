@@ -1289,6 +1289,9 @@ export interface XmrRecoveryVerdict extends XmrRecoveryTotals {
   /** True only when every synchronized checked node reported the same `get_info` height. Absence requires it:
    * a witness one or two blocks from the primary is a valid payment operator but has not read the primary's last block. */
   readonly topsEqual?: boolean;
+  /** True when a witness's tip advanced after its pool answer, so the read may have missed a payment. Absence must
+   * stay closed; a payment already agreed at its depth may still settle. */
+  readonly topMoved?: boolean;
   readonly completedOperators?: readonly string[];
   /** Named point refusals. An output-key refusal does not block the range; an uncorroborated derivation refusal does. */
   readonly pointRefusals?: readonly { readonly url: string; readonly operator: string; readonly code: string;
@@ -1405,6 +1408,9 @@ export interface XmrArrivalVerdict {
   readonly absent?: boolean;
   /** The operators whose complete read found no matching transaction. */
   readonly completedOperators?: readonly string[];
+  /** True when a witness's tip advanced after its pool answer, so the read may have missed a payment. Absence must
+   * stay closed; a payment already agreed at its depth may still settle. */
+  readonly topMoved?: boolean;
   readonly txid: string | null;
   /** A block height; null when the matching transfer is still in a node's pool. */
   readonly height?: number | null;
