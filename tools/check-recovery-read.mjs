@@ -672,22 +672,28 @@ check(cancelledError && cancelledError.code === "xmr-no-nodes"
     `a null confirmation target used ${nullTarget.needConfirmations}, not the configured count`);
   // THE RECOVERY READS TAKE THE SAME TARGET. Without a request value they must use the client's count in the
   // figures, not the pure read's one-confirmation default.
-  const recoveryRequest = (topHeight) => ({
+  const recoveryRequest = (topHeight, block = 6) => ({
     nodes: [{ url: "https://one.example", operator: "one" }, { url: "https://two.example", operator: "two" }],
-    address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB, fromHeight: 5, toHeight: 6,
-    keyImages: [{ keyImage: UNSPENT_IMAGE, outputKey: FUNDING_6_KEY }],
+    address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB, fromHeight: block, toHeight: block,
+    keyImages: [{ keyImage: UNSPENT_IMAGE, outputKey: block === 6 ? FUNDING_6_KEY : FUNDING_9_KEY }],
     fetch: daemon({ topHeight }).fetch,
   });
-  const atNine = await facade.verifyRecovery(recoveryRequest(15));
-  check(atNine.minConfirmations === 10 && atNine.availableAtomic === "0",
+  const atNine = await facade.verifyRecovery(recoveryRequest(18, 9));
+  check(atNine.minConfirmations === 10 && atNine.receivedAtomic === "200000000000"
+    && atNine.availableAtomic === "0",
     `swaps.verifyRecovery counted ${atNine.availableAtomic} available at 9 confirmations with target ${atNine.minConfirmations}`);
-  const atTen = await facade.verifyRecovery(recoveryRequest(16));
-  check(atTen.minConfirmations === 10 && atTen.availableAtomic === "100000000000",
+  const atTen = await facade.verifyRecovery(recoveryRequest(19, 9));
+  check(atTen.minConfirmations === 10 && atTen.receivedAtomic === "200000000000"
+    && atTen.availableAtomic === "200000000000",
     `swaps.verifyRecovery did not release the payment at 10 confirmations: ${atTen.availableAtomic}`);
   const readAtNine = await facade.readRecovery({ ...recoveryRequest(15), nodes: undefined, node: { url: "https://one.example", operator: "one" } });
   check(readAtNine.minConfirmations === 10 && readAtNine.receivedAtomic === "100000000000"
     && readAtNine.availableAtomic === "0",
     `swaps.readRecovery counted ${readAtNine.availableAtomic} available at 9 confirmations with target ${readAtNine.minConfirmations}`);
+  const readAtTen = await facade.readRecovery({ ...recoveryRequest(16), nodes: undefined, node: { url: "https://one.example", operator: "one" } });
+  check(readAtTen.minConfirmations === 10 && readAtTen.receivedAtomic === "100000000000"
+    && readAtTen.availableAtomic === "100000000000",
+    `swaps.readRecovery did not release the payment at 10 confirmations: ${readAtTen.availableAtomic}`);
   const explicitThree = await facade.readRecovery({
     ...recoveryRequest(9), nodes: undefined, node: { url: "https://one.example", operator: "one" },
     minConfirmations: 3,
