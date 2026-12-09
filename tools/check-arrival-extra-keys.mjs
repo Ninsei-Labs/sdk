@@ -10,7 +10,7 @@
 import { ed25519, keccak256 } from "../src/primitives.mjs";
 import { addressFromKeys } from "../engine/monero/address.js";
 import {
-  amountMaskCommitment, bytesToHex, derivedOutputKey, hashToScalar, hexToBytes, keyDerivation,
+  amountMaskCommitment, bytesToHex, derivedOutputKey, hashToScalar, hexToBytes, keyDerivation, viewTagOf,
   matchTransaction, scalarToBytesLE, txKeysFromExtra, varint, scanRange,
 } from "../engine/monero/scan.js";
 
@@ -64,7 +64,7 @@ function fixture({ additional = true, view = VIEW } = {}) {
       extra,
       vout: [
         { amount: 0, target: { tagged_key: { key: otherKey, view_tag: "00" } } },
-        { amount: 0, target: { tagged_key: { key: ownKey, view_tag: "00" } } },
+        { amount: 0, target: { tagged_key: { key: ownKey, view_tag: viewTagOf(derivation, 1) } } },
       ],
       rct_signatures: {
         type: 6,
@@ -124,13 +124,39 @@ console.log("=== 4) THE ADDITIONAL KEY IS BOUND TO ITS OUTPUT INDEX ===");
   else bad("the wrong-index key produced " + hit.length + " hit(s)");
 }
 
-console.log("=== 5) PADDING BEFORE THE KEY IS SKIPPED ===");
+console.log("=== 5) PADDING BEFORE A KEY IS NOT A WALLET-READABLE EXTRA ===");
 {
   const f = fixture();
+  // MONERO'S PADDING MUST BE TRAILING. `tx_extra_padding` reads zero bytes until the end; a key after it makes the
+  // wallet refuse the whole extra, so the scanner must not keep the key parsed before the refusal.
   const padded = { ...f.tx, extra: [0x00, 0x00, ...f.tx.extra] };
   const keys = txKeysFromExtra(padded.extra);
-  if (keys.txPublicKeys[0] === f.primary) ok("zero padding does not consume the next tag");
-  else bad("padding parse: " + JSON.stringify(keys));
+  const hit = matchTransaction(padded, [{ address: f.address, viewSecret: VIEW, spendPub: f.spendPub }], { height: 100 });
+  if (keys.invalid && keys.invalid.code === "xmr-extra-invalid" && keys.invalid.reason === "padding-before-data"
+    && hit.length === 0) ok("a key after padding is refused, not counted");
+  else bad("padding parse: " + JSON.stringify({ keys, hit: hit.length }));
+}
+
+console.log("=== 5b) A NONCE LONGER THAN 255 BYTES IS REFUSED ===");
+{
+  const f = fixture();
+  const longNonce = { ...f.tx, extra: [0x02, ...varint(256), ...new Uint8Array(256), ...f.tx.extra] };
+  const keys = txKeysFromExtra(longNonce.extra);
+  const hit = matchTransaction(longNonce, [{ address: f.address, viewSecret: VIEW, spendPub: f.spendPub }], { height: 100 });
+  if (keys.invalid && keys.invalid.code === "xmr-extra-invalid" && keys.invalid.reason === "too-long"
+    && hit.length === 0) ok("a long nonce does not leave a partial key list");
+  else bad("long nonce parse: " + JSON.stringify({ keys, hit: hit.length }));
+}
+
+console.log("=== 5c) A WRONG VIEW TAG EXCLUDES AN OTHERWISE CORRECT OUTPUT ===");
+{
+  const f = fixture();
+  const wrong = structuredClone(f.tx);
+  wrong.vout[1].target.tagged_key.view_tag = wrong.vout[1].target.tagged_key.view_tag === "ff" ? "00" : "ff";
+  const hit = matchTransaction(wrong, [{ address: f.address, viewSecret: VIEW, spendPub: f.spendPub }], { height: 100 });
+  const refused = Array.isArray(hit.refusals) && hit.refusals.some((r) => r.code === "xmr-view-tag" && r.index === 1);
+  if (hit.length === 0 && refused) ok("the output is excluded and the refusal is named");
+  else bad("wrong view tag: " + JSON.stringify({ hit: hit.length, refusals: hit.refusals }));
 }
 
 console.log("=== 6) A MALFORMED EXTRA KEY DOES NOT HIDE THE REAL OUTPUT ===");

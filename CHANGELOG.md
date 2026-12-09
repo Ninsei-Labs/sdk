@@ -1,5 +1,7 @@
 ## Unreleased
 
+- The Monero scanner refuses a transaction extra that the wallet cannot parse: padding before another field, a nonce longer than 255 bytes, or an unknown tag leaves no partial key list.
+- An arrival output whose `view_tag` does not match its derivation is excluded, so the SDK does not count XMR the withdrawal wallet cannot see.
 - The pre-withdrawal check counts only the agreed outputs of the arrival verdict that found XMR arrived and stops at the signed amount; a checkpoint, a partial read or a one-node verdict falls back to the full read.
 - The recent height search asks for a header range with a span of at most 1,000 blocks, because a restricted node refuses a wider request and the old per-header walk took over.
 - `scanRange` reads the block's miner transaction as well as `tx_hashes`, and reports duplicate hashes, a transaction under another block, or a miner transaction repeated in `tx_hashes` as `ambiguousHeights` with `incompleteReason: "blocks-ambiguous"`.
