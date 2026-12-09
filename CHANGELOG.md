@@ -1,5 +1,7 @@
 ## Unreleased
 
+- `scanRange` reads the block's miner transaction as well as `tx_hashes`, and reports duplicate hashes, a transaction under another block, or a miner transaction repeated in `tx_hashes` as `ambiguousHeights` with `incompleteReason: "blocks-ambiguous"`.
+- The pre-withdrawal check reads the tip before and after the spent-status call; a moving tip is `unknown`, never `unspent`. `reconcileFunding` refuses to write over a Forget made in another tab.
 - `swaps.claimViaRelay` keeps the relay's txid and the failed escrow read in one `claim-unknown` result, and stores the reply as an unknown attempt, so a later read can reconcile the claim instead of sending the half again.
 - `swaps.list` and `swaps.get` name the state source: a live record is `source: "record"` and `stale: true`; a simulator record is `source: "simulator"`, so stored progress is not presented as a fresh chain fact.
 - `quotes.firmRelay` checks the provider allow-list before the relay request and refuses a Monero network outside the configured list, so a disallowed provider receives no sealed view material.
