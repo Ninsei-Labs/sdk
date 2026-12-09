@@ -50,6 +50,20 @@ const cases = [
     to: "", wants: "order-2 XB did not get its subgroup refusal",
   },
   {
+    check: "dleq-vectors", source: "engine/atomic/dleq2.js", name: "the secp256k1 knowledge proof is removed",
+    from: 'if (!verifyKnowledge(curves.A, XA, proof.pokA, context, "A")) return { ok: false, reason: "proof: the secp256k1 knowledge proof did not verify" };',
+    to: "", wants: "a proof without pokA was accepted",
+  },
+  {
+    check: "dleq-vectors", source: "engine/atomic/dleq2.js", name: "the ed25519 knowledge proof is removed",
+    from: 'if (!verifyKnowledge(curves.B, XB, proof.pokB, context, "B")) return { ok: false, reason: "proof: the ed25519 knowledge proof did not verify" };',
+    to: "", wants: "a proof without pokB was accepted",
+  },
+  {
+    check: "dleq-vectors", source: "engine/atomic/dleq2.js", name: "the pure-multiple knowledge guard is disabled",
+    from: "if (requireKnowledge) {", to: "if (false) {", wants: "the knowledge proofs accepted a pure-multiple proof",
+  },
+  {
     check: "uniswapx-refusal", source: "src/legs/uniswapx.mjs", name: "the status read accepts the first returned order",
     from: "const matches = orders.filter((o) => o && String(o.orderHash || \"\").toLowerCase() === String(orderHash).toLowerCase());",
     to: "const matches = orders;", wants: "another order hash",
