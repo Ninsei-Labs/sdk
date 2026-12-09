@@ -132,6 +132,17 @@ console.log("=== 5) A PROOF FROM THE OTHER CONTEXT IS REFUSED ===");
   const refusal = (run) => {
     try { run(); return null; } catch (error) { return error; }
   };
+  // THE POSITIVE CONTROL. Without it a verifier that refused every proof would keep the cross-context checks green.
+  const bidSide = sideFor(saleContext);
+  const askSide = sideFor(askContext);
+  const sameBid = refusal(() => acceptCounterparty({ context: saleContext, side: "bid",
+    counterparty: counterpartyOf(bidSide) }));
+  check(!sameBid, "a v4 sale proof is accepted by its own context"
+    + (sameBid ? ": " + JSON.stringify({ code: sameBid.code, params: sameBid.params }) : ""));
+  const sameAsk = refusal(() => acceptCounterparty({ context: askContext, side: "ask",
+    counterparty: counterpartyOf(askSide) }));
+  check(!sameAsk, "a v3 ask proof is accepted by its own context"
+    + (sameAsk ? ": " + JSON.stringify({ code: sameAsk.code, params: sameAsk.params }) : ""));
   // A BID PROOF MADE FOR THE V3 ASK CONTEXT MUST NOT PASS THE V4 SALE CHECK.
   const bidV3 = refusal(() => acceptCounterparty({ context: saleContext, side: "bid",
     counterparty: counterpartyOf(sideFor(askContext)) }));
