@@ -203,12 +203,13 @@ function relayFetch({ tamperProof = false, cashierAddress = cashier, validUntil 
   };
 }
 
-function makeQuotes({ providerWord = provider, factoryWord = factory, factoryPin = factory, cashierPin = cashier, registryPin = null, denylist = null, now = null, chunkOptions = null, blockTimestamp = null, recipientRefuses = false } = {}) {
+function makeQuotes({ providerWord = provider, factoryWord = factory, factoryPin = factory, cashierPin = cashier, registryPin = null, denylist = null, now = null, chunkOptions = null, blockTimestamp = null, recipientRefuses = false, providerAllowed = null, xmrNetworks = null } = {}) {
   const clock = now || (() => nowSec * 1000);
   return createQuotes({
     denylist,
     chunkOptions,
-    config: { settlement: { chain: { escrow: { ...(factoryPin ? { address: factoryPin } : {}), ...(cashierPin ? { cashier: cashierPin } : {}), ...(registryPin ? { registry: registryPin } : {}) } } } },
+    providerAllowed,
+    config: { ...(xmrNetworks ? { xmrNetworks } : {}), settlement: { chain: { escrow: { ...(factoryPin ? { address: factoryPin } : {}), ...(cashierPin ? { cashier: cashierPin } : {}), ...(registryPin ? { registry: registryPin } : {}) } } } },
     now: clock,
     evmCall: chainReads({ providerWord, factoryWord, recipientRefuses }),
     // THE DECLARED BLOCK SHAPE CARRIES THE CHAIN CLOCK. The adapter's injected `now` and the block timestamp are
@@ -293,6 +294,37 @@ try {
     && result.startRequest.orderQuote === result.orderQuote && result.startRequest.recoverySalt === order.salt) {
     ok("the relay answer exposes a start request");
   } else bad("start request: " + JSON.stringify(result.startRequest));
+  // THE PROVIDER POLICY MUST STOP THE REQUEST, NOT ONLY THE ANSWER. A disallowed maker must not receive the sealed
+  // view material, so the relay is never called.
+  {
+    let requests = 0;
+    const blockedWire = relayFetch();
+    const counting = async (url, init) => { requests += 1; return blockedWire.fetchImpl(url, init); };
+    let denied = null;
+    try { await call(makeQuotes({ providerAllowed: () => false }), { fetchImpl: counting }); }
+    catch (error) { denied = error; }
+    if (denied && denied.code === "quote-provider-not-allowed" && requests === 0) {
+      ok("a disallowed provider is refused before the relay request");
+    } else bad("a disallowed provider reached the relay or was not refused: " +
+      JSON.stringify({ code: denied && denied.code, requests }));
+  }
+  // AN UNKNOWN NETWORK IS NOT A FEATURE-DRIVEN CHOICE. Even a signed feature cannot make the client build a joint
+  // address for a network its configuration does not know.
+  {
+    const unknown = nodeFeatures({ firmWindows: [{ ...window("ask"), xmrNetwork: "regtest" }] });
+    let refused = null;
+    let relayed = 0;
+    const noRelay = async () => { relayed += 1; throw new Error("a relay request was not expected"); };
+    try {
+      await call(makeQuotes({ xmrNetworks: ["stagenet", "mainnet"] }),
+        { features: unknown, xmrNetwork: "regtest", fetchImpl: noRelay });
+    } catch (error) { refused = error; }
+    if (refused && refused.code === "bad-input" && refused.params
+      && refused.params.field === "xmrNetwork" && refused.params.why === "unknown" && relayed === 0) {
+      ok("an XMR network outside the configured set is refused before the relay request");
+    } else bad("an unknown XMR network reached the relay or was not refused: " +
+      JSON.stringify({ code: refused && refused.code, params: refused && refused.params, relayed }));
+  }
   // TWO NETWORKS FOR ONE MARKET: the request's own network selects the window, not the first entry.
   const twoNetworkFeatures = nodeFeatures({ firmWindows: [window("ask"), { ...window("ask"), xmrNetwork: "mainnet" }] });
   const twoNetworkWire = relayFetch();
