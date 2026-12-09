@@ -82,8 +82,10 @@ const T4 = "d".repeat(64);
 const T5 = "e".repeat(64);
 const T6 = "f".repeat(64);
 
-function rpc({ blockTxids = [], blocks = {}, poolHashes = [], poolFails = false, txs = {}, poolTxs = {}, failAt = null, network = "stagenet", txConfirmations = 16, blockHeight = 105, infoHeight = 121, spent = {} } = {}) {
+function rpc({ blockTxids = [], blocks = {}, poolHashes = [], poolFails = false, txs = {}, poolTxs = {}, failAt = null, network = "stagenet", txConfirmations = 16, blockHeight = 105, infoHeight = 121, spent = {}, miner = {} } = {}) {
   const blockHashes = new Set([...blockTxids, ...Object.values(blocks).flat()]);
+  const blockHeights = new Map(blockTxids.map((hash) => [hash, blockHeight]));
+  for (const [height, hashes] of Object.entries(blocks)) for (const hash of hashes) blockHeights.set(hash, Number(height));
   return async (url, init) => {
     const body = JSON.parse(init.body);
     if (body.method === "get_info") return { ok: true, json: async () => ({ result: { height: infoHeight, synchronized: true, nettype: network } }) };
@@ -96,6 +98,7 @@ function rpc({ blockTxids = [], blocks = {}, poolHashes = [], poolFails = false,
         const hex = Math.max(0, value).toString(16).padStart(2, "0");
         return hex.repeat(32).slice(0, 64);
       };
+      const minerTx = miner[height] || null;
       return { ok: true, json: async () => ({ result: {
         block_header: {
           height, hash: blockHash(height),
@@ -103,6 +106,8 @@ function rpc({ blockTxids = [], blocks = {}, poolHashes = [], poolFails = false,
           num_txes: hashes.length,
         },
         tx_hashes: hashes,
+        ...(minerTx ? { json: JSON.stringify({ tx_hashes: hashes, miner_tx: minerTx.tx,
+          miner_tx_hash: minerTx.hash }) } : {}),
       } }) };
     }
     if (url.endsWith("/get_transaction_pool_hashes")) {
@@ -117,7 +122,7 @@ function rpc({ blockTxids = [], blocks = {}, poolHashes = [], poolFails = false,
     const inPool = !hashes.some((hash) => blockHashes.has(hash));
     const source = inPool ? (Object.keys(poolTxs).length ? poolTxs : txs) : txs;
     return { ok: true, json: async () => ({
-      txs: hashes.map((hash) => ({ tx_hash: hash, block_height: inPool ? null : blockHeight,
+      txs: hashes.map((hash) => ({ tx_hash: hash, block_height: inPool ? null : (blockHeights.get(hash) ?? blockHeight),
         confirmations: inPool ? 0 : txConfirmations })),
       txs_as_json: hashes.map((hash) => JSON.stringify(source[hash] || { extra: [], vout: [] })),
     }) };
@@ -1499,6 +1504,24 @@ console.log("=== 9) A ONE- OR TWO-BLOCK TOP DIFFERENCE IS PROPAGATION, NOT A FAI
   if (stable) ok("five polls around a fixed transfer keep both operators and raise confirmations with the tops");
 }
 
+console.log("=== 9b) THE MINER TRANSACTION IS READ WHEN IT PAYS THE ADDRESS ===");
+{
+  const minerHash = "9".repeat(64);
+  const minerTx = { ...fixture(ATOMIC_QUOTE), tx_hash: minerHash };
+  const source = rpc({ blocks: { 105: [] }, miner: { 105: { tx: minerTx, hash: minerHash } } });
+  const discovery = await readRecovery(request(source, undefined, { fromHeight: 105, toHeight: 105, spentStatus: false }));
+  const keys = { privateSpendKey: le32(SPEND), privateViewKey: le32(VIEW), address: ADDRESS };
+  const images = discovery.transfers && discovery.transfers[0]
+    ? await createSweep().keyImages({ keys, arrival: discovery.transfers[0] }) : [];
+  const found = await readRecovery(request(source, undefined, { fromHeight: 105, toHeight: 105,
+    spentStatus: false, keyImages: images }));
+  const transfer = found.transfers && found.transfers[0];
+  okIf(found.complete === true && transfer && transfer.txid === minerHash
+    && found.receivedAtomic === ATOMIC_QUOTE.toString(),
+    "a miner payment is read and counted once: " + JSON.stringify({ complete: found.complete,
+      txid: transfer && transfer.txid, received: found.receivedAtomic }));
+}
+
 console.log("=== 10) THE PRE-WITHDRAWAL CHECK STAYS ON THE ARRIVAL RECORD ===");
 {
   const keys = { privateSpendKey: le32(SPEND), privateViewKey: le32(VIEW), address: ADDRESS };
@@ -1510,6 +1533,7 @@ console.log("=== 10) THE PRE-WITHDRAWAL CHECK STAYS ON THE ARRIVAL RECORD ===");
   let seenImages = [];
   const status = (values, confirmations = 10, extra = {}) => async (url, init) => {
     const body = JSON.parse(init.body);
+    if (url.endsWith("/json_rpc")) return { ok: true, json: async () => ({ result: { height: 106, synchronized: true } }) };
     if (url.endsWith("/get_transactions")) {
       const hashes = body.txs_hashes || [];
       return { ok: true, json: async () => ({ status: "OK", txs: hashes.map((txid) => ({ tx_hash: txid, block_height: 105,
@@ -1542,6 +1566,7 @@ console.log("=== 10) THE PRE-WITHDRAWAL CHECK STAYS ON THE ARRIVAL RECORD ===");
     "a nine-confirmation output is unspent but not available at ten");
   const ambiguous = async (url, init) => {
     const body = JSON.parse(init.body);
+    if (url.endsWith("/json_rpc")) return { ok: true, json: async () => ({ result: { height: 106, synchronized: true } }) };
     if (url.endsWith("/get_transactions")) {
       const hashes = body.txs_hashes || [];
       return { ok: true, json: async () => ({ status: "OK", txs: hashes.map((txid) => ({ tx_hash: txid,
@@ -1557,6 +1582,7 @@ console.log("=== 10) THE PRE-WITHDRAWAL CHECK STAYS ON THE ARRIVAL RECORD ===");
     "a zero-height transaction without an explicit pool marker is unknown");
   const missing = async (url, init) => {
     const body = JSON.parse(init.body);
+    if (url.endsWith("/json_rpc")) return { ok: true, json: async () => ({ result: { height: 106, synchronized: true } }) };
     if (url.endsWith("/get_transactions")) return { ok: true, json: async () => ({ status: "OK", txs: [] }) };
     if (url.endsWith("/is_key_image_spent")) return { ok: true, json: async () => ({ status: "OK", spent_status: [0] }) };
     throw new Error("unexpected request " + url);
@@ -1572,6 +1598,28 @@ console.log("=== 10) THE PRE-WITHDRAWAL CHECK STAYS ON THE ARRIVAL RECORD ===");
   const pending = await check([2]);
   okIf(pending.complete === true && pending.withdrawalState === "pending"
     && pending.transfers[0].pool === false, "a live 2 answers pending from the arrival record");
+  let infoCalls = 0;
+  const moving = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (url.endsWith("/json_rpc")) {
+      infoCalls += 1;
+      return { ok: true, json: async () => ({ result: { height: infoCalls === 1 ? 106 : 107, synchronized: true } }) };
+    }
+    if (url.endsWith("/get_transactions")) {
+      const hashes = body.txs_hashes || [];
+      return { ok: true, json: async () => ({ status: "OK", txs: hashes.map((txid) => ({ tx_hash: txid,
+        block_height: 105, confirmations: 10, in_pool: false })) }) };
+    }
+    if (url.endsWith("/is_key_image_spent")) return { ok: true, json: async () => ({ status: "OK", spent_status: [0] }) };
+    throw new Error("unexpected request " + url);
+  };
+  const movingRead = await readWithdrawalCheck({ node: { url: "https://a.example", operator: "A" },
+    arrival: { complete: true, checkpoint: arrived.checkpoint }, keyImages: images, address: ADDRESS,
+    network: "stagenet", minConfirmations: 10, fetch: moving });
+  okIf(movingRead.complete === false && movingRead.withdrawalState === "unknown"
+    && movingRead.availableAtomic === null && infoCalls === 2
+    && movingRead.failed.some((failure) => failure.why === "tip-moved"),
+    "a tip that moves during spent status is unknown, not unspent: " + JSON.stringify(movingRead.failed));
   const untrustedRead = await readWithdrawalCheck({ node: { url: "https://a.example", operator: "A" },
     arrival: { complete: true, checkpoint: arrived.checkpoint }, keyImages: images, address: ADDRESS,
     network: "stagenet", minConfirmations: 10, fetch: status([1], 10, { untrusted: true }) });
@@ -1644,6 +1692,7 @@ console.log("=== 11) MULTI-TRANSACTION PRE-WITHDRAWAL CHECK ===");
     const fetch = async (url, init) => {
       requests += 1;
       const body = JSON.parse(init.body);
+      if (url.endsWith("/json_rpc")) return { ok: true, json: async () => ({ result: { height: 107, synchronized: true } }) };
       if (url.endsWith("/get_transactions")) {
         if (mode === "untrusted") return { ok: true, json: async () => ({ status: "OK", untrusted: true }) };
         if (mode === "busy") return { ok: true, json: async () => ({ status: "BUSY" }) };
@@ -1665,8 +1714,8 @@ console.log("=== 11) MULTI-TRANSACTION PRE-WITHDRAWAL CHECK ===");
   };
   const base = await check([0, 0]);
   okIf(base.complete === true && base.withdrawalState === "unspent" && base.receivedAtomic === "10"
-    && base.availableAtomic === "10" && base.transfers.length === 2 && base.requests <= 6 && base.spends.length === 0,
-    "two arrival transactions answer together with no block walk and at most six requests: " + JSON.stringify(base.failed));
+    && base.availableAtomic === "10" && base.transfers.length === 2 && base.requests <= 8 && base.spends.length === 0,
+    "two arrival transactions answer together with no block walk and at most eight requests: " + JSON.stringify(base.failed));
   const partly = await check([1, 0]);
   okIf(partly.complete === true && partly.withdrawalState === "partly-withdrawn"
     && partly.spentAtomic === "3" && partly.unspentAtomic === "7" && partly.spends.length === 1,
@@ -1832,7 +1881,8 @@ console.log("=== 13) PRE-WITHDRAWAL CHECK ACCEPTANCE ===");
     const requests = [];
     const fetch = async (url, init) => {
       const body = JSON.parse(init.body);
-      requests.push({ path: new URL(url).pathname, keyImages: body.key_images || null });
+      requests.push({ path: new URL(url).pathname, method: body.method || null, keyImages: body.key_images || null });
+      if (url.endsWith("/json_rpc")) return { ok: true, json: async () => ({ result: { height: 1003, synchronized: true } }) };
       if (url.endsWith("/get_transactions")) {
         if (txMode === "fail") return { ok: false, status: 503 };
         if (txMode === "status") return { ok: true, json: async () => ({ status: "Failed" }) };
@@ -1864,7 +1914,7 @@ console.log("=== 13) PRE-WITHDRAWAL CHECK ACCEPTANCE ===");
     return { verdict, requests };
   };
   const hasBlock = (requests) => requests.some((request) => request.path.endsWith("/get_block")
-    || request.path.endsWith("/json_rpc"));
+    || (request.path.endsWith("/json_rpc") && request.method === "get_block"));
   const shape = (verdict) => verdict.fromArrival === true && verdict.through === null
     && ["complete", "failed", "transfers", "spends", "withdrawalState", "spentAtomic", "unspentAtomic", "availableAtomic"]
       .every((field) => Object.prototype.hasOwnProperty.call(verdict, field))
@@ -1881,11 +1931,11 @@ console.log("=== 13) PRE-WITHDRAWAL CHECK ACCEPTANCE ===");
   okIf(openWindow.verdict.complete === true && closedWindow.verdict.complete === true
     && closedWindow.verdict.receivedAtomic === "15"
     && !hasBlock(openWindow.requests) && !hasBlock(closedWindow.requests)
-    && openWindow.requests.length <= 6 && closedWindow.requests.length <= 6
+    && openWindow.requests.length <= 8 && closedWindow.requests.length <= 8
     && openWindow.verdict.receivedAtomic === "10" && openWindow.verdict.spentAtomic === "0"
     && openWindow.verdict.unspentAtomic === "10" && openWindow.verdict.availableAtomic === "10"
     && shape(openWindow.verdict) && shape(closedWindow.verdict),
-    "an open two-transaction record and a closed three-transaction record both read no blocks and send at most six requests");
+    "an open two-transaction record and a closed three-transaction record both read no blocks and send at most eight requests");
   const partly = await check({ statuses: [1, 0] });
   okIf(partly.verdict.complete === true && partly.verdict.withdrawalState === "partly-withdrawn"
     && partly.verdict.spentAtomic === "3" && partly.verdict.unspentAtomic === "7"
@@ -1993,7 +2043,8 @@ console.log("=== 13) PRE-WITHDRAWAL CHECK ACCEPTANCE ===");
     && !hasBlock(spend.requests)
     && downSpent.verdict.complete === false
     && downSpent.requests.every((request) => request.path.endsWith("/is_key_image_spent")
-      || request.path.endsWith("/get_transactions")),
+      || request.path.endsWith("/get_transactions")
+      || (request.path.endsWith("/json_rpc") && request.method === "get_info")),
     "the selected node receives the two key images once, and a non-answering node receives no second-node request");
   // The check takes exactly one node: the caller's selected trusted node. The site's "only other nodes" choice is a
   // client selection rule, not a second list inside this API; the request log above proves no other node is called.

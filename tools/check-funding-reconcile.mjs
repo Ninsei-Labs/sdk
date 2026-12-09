@@ -41,7 +41,7 @@ function fixture({ status = statusAnswer(false), logs = [], receipt = null, nonc
   engine.swap.saveSwap(swap, store);
   const api = createSwaps({ store, mode: "live",
     call: async () => status,
-    logs: async () => logs,
+    logs: typeof logs === "function" ? logs : async () => logs,
   });
   return { api, store, swap, wallet: nonce === null ? null
     : { nonce: async (_block, account) => { if (account !== locker) throw new Error("wrong nonce account"); return nonce; } } };
@@ -108,6 +108,18 @@ await check("a record without a send attempt and without a hash is not-found", a
   const { api } = fixture({ escrowPatch: { sendAttempted: false, fundingPending: false } });
   const result = await api.reconcileFunding({ id: "funding-reconcile-1" });
   return result.state === "not-found" && result.reason === "no-transaction-hash";
+});
+
+await check("a newer Forget is not overwritten by an older reconcile", async () => {
+  const { api, store } = fixture({
+    status: statusAnswer(true),
+    logs: async () => { engine.swap.forgetSwap("funding-reconcile-1", store); return []; },
+  });
+  let error = null;
+  try { await api.reconcileFunding({ id: "funding-reconcile-1" }); }
+  catch (caught) { error = caught; }
+  return error && error.code === "bad-input" && error.params && error.params.why === "swap-forgotten"
+    && engine.swap.getSwap("funding-reconcile-1", store) === null;
 });
 
 console.log(failed ? `FAILED: ${failed} funding reconcile checks` : `PASSED: ${passed} funding reconcile checks`);

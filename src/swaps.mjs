@@ -753,8 +753,12 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
           funded: true, fundingPending: false, fundingReason: null,
           evmBirthBlock: blockNumber ?? escrowRecord.evmBirthBlock ?? escrowRecord.birthHeight ?? null };
         delete swap.fundingPending;
-        try { engine.swap.saveSwap(swap, store); }
+        let saved = false;
+        try { saved = engine.swap.saveSwapIfPresent(swap, store); }
         catch { throw new SdkError("storage-unavailable", { step: "save-escrow" }); }
+        // A FORGET IN ANOTHER TAB IS NEWER THAN THIS READ. Do not resurrect the record with the object this call
+        // loaded before that read; the caller sees a named refusal, not a swap that silently came back.
+        if (!saved) throw new SdkError("bad-input", { field: "id", why: "swap-forgotten" });
       }
     }
     return { id, state, escrow: resolvedAddress, fundTx: resolvedTx, blockNumber, evidence,

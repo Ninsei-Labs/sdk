@@ -521,6 +521,20 @@ check(badRead.complete === true && badDaemon.calls.some((c) => c.method === "get
   check(broken.complete === false && broken.withdrawalState === "unknown" && broken.receivedAtomic === null
     && broken.failed.some((failure) => failure.why === "spent-status"),
     "an unreadable spent answer was accepted as unspent");
+  const movingDaemon = daemon({ topHeight: 11 });
+  let movedStatus = false;
+  const movingFetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (url.endsWith("/is_key_image_spent") && !movedStatus) {
+      movedStatus = true;
+      movingDaemon.setTopHeight(12);
+    }
+    return movingDaemon.fetch(url, init);
+  };
+  const moved = await readRecovery(request(movingFetch, null, { keyImages }));
+  check(moved.complete === false && moved.withdrawalState === "unknown"
+    && moved.failed.some((failure) => failure.why === "height-moved"),
+    "a tip that moves during spent status was accepted as a complete read");
 }
 // AN UNVERIFIED OUTPUT IS NOT ZERO AND IS NOT SILENTLY LEFT OUT: the available remainder is unknown.
 {
@@ -719,6 +733,7 @@ check(cancelledError && cancelledError.code === "xmr-no-nodes"
   });
   const withdrawalFetch = async (url, init) => {
     const body = JSON.parse(init.body);
+    if (url.endsWith("/json_rpc")) return { ok: true, json: async () => ({ result: { height: 11, synchronized: true } }) };
     if (url.endsWith("/get_transactions")) {
       const hashes = body.txs_hashes || [];
       return { ok: true, json: async () => ({ status: "OK", txs: hashes.map((txid) => ({

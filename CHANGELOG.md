@@ -1,5 +1,7 @@
 ## Unreleased
 
+- `scanRange` reads the block's miner transaction as well as `tx_hashes`, and reports duplicate hashes, a transaction under another block, or a miner transaction repeated in `tx_hashes` as `ambiguousHeights` with `incompleteReason: "blocks-ambiguous"`.
+- The pre-withdrawal check reads the tip before and after the spent-status call; a moving tip is `unknown`, never `unspent`. `reconcileFunding` refuses to write over a Forget made in another tab.
 - `quotes.firmRelay` checks the provider allow-list before the relay request and refuses a Monero network outside the configured list, so a disallowed provider receives no sealed view material.
 - The SDK HTTP transport (relay, CoW and Kyber) refuses redirects (`redirect: "error"`), so a substituted endpoint cannot forward a signed claim or quote to another origin.
 - A witness whose pool answer is followed by a new block no longer lets `verifyArrival` report absence; the read is `unknown`, `topMoved` is set, and the refund helper receives no absence. The absence check also pins the mainnet operator quorum: two empty operators still cannot answer absence.

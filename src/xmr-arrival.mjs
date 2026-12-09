@@ -218,12 +218,26 @@ async function getBlock(node, height, fetchImpl, timeoutMs, options = {}) {
   const hash = (r.block_header && r.block_header.hash) || null;
   const parent = (r.block_header && r.block_header.prev_hash) || null;
   const numTxes = r.block_header && Number.isFinite(Number(r.block_header.num_txes)) ? Number(r.block_header.num_txes) : null;
+  const json = typeof r.json === "string" ? JSON.parse(r.json) : (r.json && typeof r.json === "object" ? r.json : null);
   let txHashes = Array.isArray(r.tx_hashes) ? r.tx_hashes : null;
-  if (!txHashes) {
-    const json = typeof r.json === "string" ? JSON.parse(r.json) : r.json;
-    txHashes = (json && json.tx_hashes) || [];
+  if (!txHashes) txHashes = (json && json.tx_hashes) || [];
+  txHashes = txHashes.map((txid) => String(txid).replace(/^0x/, "").toLowerCase());
+  // THE MINER TRANSACTION IS NOT IN `tx_hashes`. It can pay the watched address, so carry its decoded body (or its
+  // hash, when the node supplied only the header) with the block.
+  const minerBody = json && json.miner_tx && typeof json.miner_tx === "object" ? json.miner_tx : null;
+  const minerHash = normalizedHash((json && json.miner_tx_hash)
+    || (r.block_header && r.block_header.miner_tx_hash)
+    || (minerBody && minerBody.tx_hash));
+  if (minerBody && !minerHash) throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-ambiguous", height });
+  if (minerHash && txHashes.includes(minerHash)) {
+    throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-ambiguous", height });
   }
-  return { hash, parent, numTxes, txHashes };
+  if (new Set(txHashes).size !== txHashes.length) {
+    throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-ambiguous", height });
+  }
+  return { hash, parent, numTxes, txHashes,
+    minerHash: minerHash || null,
+    minerTx: minerBody ? { ...minerBody, tx_hash: minerHash, block_height: height } : null };
 }
 
 // ALL THE BLOCK'S TRANSACTIONS in bounded requests. Public monerod runs restricted and refuses more than 100
@@ -233,6 +247,7 @@ const RESTRICTED_TRANSACTIONS_COUNT = 100;
 async function getBlockTxs(node, hashes, fetchImpl, timeoutMs, options = {}) {
   if (!hashes.length) return [];
   const out = [];
+  const expectedHeight = options.height === undefined || options.height === null ? null : Number(options.height);
   for (let start = 0; start < hashes.length; start += RESTRICTED_TRANSACTIONS_COUNT) {
     const batch = hashes.slice(start, start + RESTRICTED_TRANSACTIONS_COUNT);
     const batchOffset = { batchStart: start, batchEnd: start + batch.length, total: hashes.length };
@@ -246,6 +261,7 @@ async function getBlockTxs(node, hashes, fetchImpl, timeoutMs, options = {}) {
       throw new SdkError("xmr-no-nodes", { node: node.url, why: "partial-transactions", want: batch.length, got: bodies.length, ...batchOffset });
     }
     const wanted = new Set(batch.map((hash) => String(hash).toLowerCase()));
+    const seen = new Set();
     const parsed = bodies.map((s, i) => {
       let body;
       try { body = typeof s === "string" ? JSON.parse(s) : s; }
@@ -254,6 +270,14 @@ async function getBlockTxs(node, hashes, fetchImpl, timeoutMs, options = {}) {
       body.tx_hash = String(w.tx_hash || body.tx_hash || "").replace(/^0x/, "").toLowerCase();
       body.block_height = w.block_height ?? null;
       body.confirmations = w.confirmations ?? null;
+      if (expectedHeight !== null && body.block_height !== null
+        && Number(body.block_height) !== expectedHeight) {
+        throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-ambiguous", height: expectedHeight });
+      }
+      if (seen.has(body.tx_hash)) {
+        throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-ambiguous", height: expectedHeight });
+      }
+      seen.add(body.tx_hash);
       return body;
     }).filter((body) => wanted.has(String(body.tx_hash || "").toLowerCase()));
     if (parsed.length !== batch.length) {
@@ -558,7 +582,7 @@ export async function verifyArrivalLegacy(request) {
     // A SYNCED NODE WITHOUT THIS TRANSACTION IN THAT BLOCK IS A DISAGREEMENT (it may hold a different block hash).
     if (!block.hash || !block.txHashes.includes(located.txid)) { record.state = "no-tx"; seen.push(record); continue; }
     let body = null;
-    try { body = (await getBlockTxs(node, block.txHashes, fetchImpl, timeoutMs)).find((t) => t.tx_hash === located.txid) || null; }
+    try { body = (await getBlockTxs(node, block.txHashes, fetchImpl, timeoutMs, { height: located.height })).find((t) => t.tx_hash === located.txid) || null; }
     catch (error) { record.state = "down"; record.failure = failureOf(error, node); failed.push(record.failure); seen.push(record); continue; }
     if (!body) { record.state = "no-tx"; seen.push(record); continue; }
     // THE LOCK IS JUDGED AT THE WITNESS'S TIP, NOT AT THE BLOCK THAT MINED THE TRANSFER. `located.height` stays for
@@ -906,10 +930,11 @@ async function scanRecoveryBlocks(node, { watched, fromHeight, toHeight, nowSec,
     let block;
     try { block = await getBlock(node, height, fetchImpl, timeoutMs); }
     catch (error) { failures.push({ ...failureOf(error, node), height }); complete = false; break; }
-    if (!block.txHashes.length) continue;
+    if (!block.txHashes.length && !block.minerTx) continue;
     let txs;
-    try { txs = await getBlockTxs(node, block.txHashes, fetchImpl, timeoutMs); }
+    try { txs = await getBlockTxs(node, block.txHashes, fetchImpl, timeoutMs, { height }); }
     catch (error) { failures.push({ ...failureOf(error, node), height }); complete = false; break; }
+    if (block.minerTx) txs.unshift(block.minerTx);
     for (const tx of txs) {
       const hit = engine.xmrScan.matchTransaction(tx, [watched], {
         height, tipHeight: Math.max(0, toHeight), nowSec,
@@ -1254,8 +1279,20 @@ export async function readWithdrawalCheck(request = {}) {
     return unknownAnswer(answers.failed, true);
   }
   let status;
-  try { status = await readSpentStatus(node, scopedTracked, fetchImpl, timeoutMs, { signal }); }
-  catch (error) { return unknownAnswer([failureOf(error, node)], true); }
+  try {
+    // THE TIP IS READ BEFORE THE SPENT-STATUS CALL. The status is a point-in-time answer; a block mined while it
+    // was asked can change what the outputs mean, so the same tip must still stand after it.
+    let tipBefore;
+    try { tipBefore = Number((await getInfo(node, fetchImpl, timeoutMs)).height); }
+    catch (error) { return unknownAnswer([failureOf(error, node)], true); }
+    status = await readSpentStatus(node, scopedTracked, fetchImpl, timeoutMs, { signal });
+    let tipAfter;
+    try { tipAfter = Number((await getInfo(node, fetchImpl, timeoutMs)).height); }
+    catch (error) { return unknownAnswer([failureOf(error, node)], true); }
+    if (!Number.isSafeInteger(tipBefore) || !Number.isSafeInteger(tipAfter) || tipBefore !== tipAfter) {
+      return unknownAnswer([{ url: node.url, operator: node.operator, code: "stale", why: "tip-moved" }], true);
+    }
+  } catch (error) { return unknownAnswer([failureOf(error, node)], true); }
   if (!status.complete) {
     return unknownAnswer(status.failed, true);
   }
@@ -1464,6 +1501,17 @@ export async function readRecovery(request) {
   }
   const tipTop = Math.max(0, info.height - 1);
   const top = toHeight === null ? tipTop : Math.min(tipTop, toHeight);
+  // THE SPENT ANSWER IS A POINT-IN-TIME FACT. Read the tip again after it: a block mined in between can make the
+  // status stale, and a stale status is unknown, never a complete unspent answer.
+  const rereadTipAfterStatus = async (expected) => {
+    let after;
+    try { after = await getInfo(node, fetchImpl, timeoutMs, { signal }); }
+    catch (error) { return { ...failureOf(error, node), why: "height-read" }; }
+    if (!Number.isSafeInteger(Number(after.height)) || Number(after.height) !== Number(expected)) {
+      return { url: node.url, operator: node.operator, code: "stale", why: "height-moved", height: after.height };
+    }
+    return null;
+  };
   if (top < fromHeight) {
     // A RANGE ABOVE THE TIP HAS NO BLOCKS, BUT THE POOL IS STILL READ. The old early return called an empty
     // block range complete without asking the pool, so a withdrawal already waiting there looked absent.
@@ -1497,6 +1545,11 @@ export async function readRecovery(request) {
       if (!status.complete) {
         failures = [...failures, status.failed[0]];
         if (!poolFailure) poolFailure = status.failed[0];
+      }
+      const afterStatus = await rereadTipAfterStatus(info.height);
+      if (afterStatus) {
+        failures = [...failures, afterStatus];
+        if (!poolFailure) poolFailure = afterStatus;
       }
     }
     const totals = poolFailure
@@ -1576,7 +1629,8 @@ export async function readRecovery(request) {
         if (block.numTxes !== null && block.txHashes.length !== block.numTxes) throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-incomplete", height });
         if (previousHash && (!block.parent || normalizedHash(block.parent) !== previousHash)) throw new Error("reorg");
         if (!block.txHashes.every((hash) => hash64(hash))) throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-incomplete", height });
-        if (block.txHashes.length) txs = await getBlockTxs(node, block.txHashes, fetchImpl, timeoutMs, { signal, onBytes: countBytes });
+        if (block.txHashes.length) txs = await getBlockTxs(node, block.txHashes, fetchImpl, timeoutMs, { signal, onBytes: countBytes, height });
+        if (block.minerTx) txs.unshift(block.minerTx);
       } catch (error) {
         if (String(error && error.message) === "reorg") throw error;
         if (signal && signal.aborted) throw error;
@@ -1682,7 +1736,8 @@ export async function readRecovery(request) {
           if (block.numTxes !== null && block.txHashes.length !== block.numTxes) throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-incomplete", height });
           if (previousHash && (!block.parent || normalizedHash(block.parent) !== previousHash)) throw new Error("reorg");
           if (!block.txHashes.every((hash) => hash64(hash))) throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-incomplete", height });
-          if (block.txHashes.length) txs = await getBlockTxs(node, block.txHashes, fetchImpl, timeoutMs, { signal, onBytes: countBytes });
+          if (block.txHashes.length) txs = await getBlockTxs(node, block.txHashes, fetchImpl, timeoutMs, { signal, onBytes: countBytes, height });
+          if (block.minerTx) txs.unshift(block.minerTx);
         } catch (error) {
           if (String(error && error.message) === "reorg") throw error;
           if (signal && signal.aborted) throw error;
@@ -1741,6 +1796,11 @@ export async function readRecovery(request) {
       if (!status.complete) {
         failures = [...failures, status.failed[0]];
         if (!poolFailure) poolFailure = status.failed[0];
+      }
+      const afterStatus = await rereadTipAfterStatus(observedTip);
+      if (afterStatus) {
+        failures = [...failures, afterStatus];
+        if (!poolFailure) poolFailure = afterStatus;
       }
     }
     spends = [...spendMap.values()];
@@ -2052,7 +2112,8 @@ export async function readRecoveryWitness(request) {
             }
           } else {
             block = await getBlock(node, height, fetchImpl, timeoutMs, { signal, onBytes: countBytes });
-            if (block.txHashes.length) txs = await getBlockTxs(node, block.txHashes, fetchImpl, timeoutMs, { signal, onBytes: countBytes });
+            if (block.txHashes.length) txs = await getBlockTxs(node, block.txHashes, fetchImpl, timeoutMs, { signal, onBytes: countBytes, height });
+            if (block.minerTx) txs.unshift(block.minerTx);
           }
           if (!hash64(block.hash)) throw new SdkError("xmr-no-nodes", { node: node.url, why: "no-block", height });
           if (block.numTxes !== null && block.txHashes.length !== block.numTxes) throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-incomplete", height });
