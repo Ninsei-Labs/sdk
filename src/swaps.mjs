@@ -998,13 +998,14 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
 
     // THE ARRIVAL VERDICT WITHOUT THE WATCH LOOP, and the deadline check as a separate call: an interface may
     // want to run both itself. The watch uses exactly these, so there is one decision, not two.
-    // THE FACADE APPLIES THE CLIENT'S CONFIRMATION TARGET. The pure arrival read defaults to one confirmation;
-    // `swaps.verifyArrival` is the consumer entry and must use the same configured count as `watch` and refund.
+    // THE FACADE APPLIES THE CLIENT'S CONFIRMATION TARGET TO EVERY RECOVERY ENTRY. The pure reads default to one
+    // confirmation; `verifyArrival`, the recovery reads and the pre-withdrawal check are consumer entries and must
+    // use the same configured count as `watch` and refund.
     verifyArrival: (request) => xmrArrival.verifyArrival(withDefaultFetch(withClientConfirmations(request))),
     verifyArrivalFromRead: (request) => xmrArrival.verifyArrivalFromRead(withDefaultFetch(request)),
     verifyRecovery: (request) => xmrArrival.verifyRecovery(withDefaultFetch(withClientConfirmations(request))),
     readRecovery: (request) => xmrArrival.readRecovery(withDefaultFetch(withClientConfirmations(request))),
-    readWithdrawalCheck: (request) => xmrArrival.readWithdrawalCheck(withDefaultFetch(request)),
+    readWithdrawalCheck: (request) => xmrArrival.readWithdrawalCheck(withDefaultFetch(withClientConfirmations(request))),
     readRecoveryWitness: (request) => xmrArrival.readRecoveryWitness(withDefaultFetch(request)),
     recoveryEndHeight: (request) => xmrArrival.recoveryEndHeight(withDefaultFetch(request)),
     /**
