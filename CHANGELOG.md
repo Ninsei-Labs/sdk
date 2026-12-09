@@ -2,8 +2,12 @@
 
 - `scanRange` reads the block's miner transaction as well as `tx_hashes`, and reports duplicate hashes, a transaction under another block, or a miner transaction repeated in `tx_hashes` as `ambiguousHeights` with `incompleteReason: "blocks-ambiguous"`.
 - The pre-withdrawal check reads the tip before and after the spent-status call; a moving tip is `unknown`, never `unspent`. `reconcileFunding` refuses to write over a Forget made in another tab.
+- `swaps.claimViaRelay` keeps the relay's txid and the failed escrow read in one `claim-unknown` result, and stores the reply as an unknown attempt, so a later read can reconcile the claim instead of sending the half again.
+- `swaps.list` and `swaps.get` name the state source: a live record is `source: "record"` and `stale: true`; a simulator record is `source: "simulator"`, so stored progress is not presented as a fresh chain fact.
 - `quotes.firmRelay` checks the provider allow-list before the relay request and refuses a Monero network outside the configured list, so a disallowed provider receives no sealed view material.
 - The SDK HTTP transport (relay, CoW and Kyber) refuses redirects (`redirect: "error"`), so a substituted endpoint cannot forward a signed claim or quote to another origin.
+- `firmRelay` refuses a bid quote whose claimer commitment or ed25519 point is not the half the caller's recovery key produces, so a seller cannot carry an unusable offer into `startSell`.
+- A firm answer carries the node signature under both `signature` and `quoteSignature`; `startSell` accepts either and still refuses a changed signature.
 - A witness whose pool answer is followed by a new block no longer lets `verifyArrival` report absence; the read is `unknown`, `topMoved` is set, and the refund helper receives no absence. The absence check also pins the mainnet operator quorum: two empty operators still cannot answer absence.
 - A further sale payment mined after the primary's old top is read and returned as an unagreed transfer, so the sale stays `unknown` and opens no unmarked claim. An empty new block leaves the sale's claim unchanged.
 - `swaps.watch` reads the arrival before refusing a buy for too little time. A paid buy near `readyBy` returns `arrived`; an unpaid address keeps `xmr-too-late`.

@@ -1705,7 +1705,30 @@ export interface RelayClaimWindow {
   readonly tried: readonly RelayClaimAttempt[];
 }
 
-export type RelayClaimResult = RelayClaimed | RelayClaimYourself | RelayClaimWindow;
+/** The half reached a sender, but the escrow could not be read. The relay answer is kept for a later reconcile. */
+export interface RelayClaimUnknown {
+  readonly state: "claim-unknown";
+  readonly reason: "escrow-unread";
+  readonly id: string;
+  readonly provider: string;
+  readonly escrow: string;
+  readonly relayUrl: string;
+  /** The txid the relay reported; not proof that this transaction is the one that landed. */
+  readonly txid: string | null;
+  /** The sender the relay named; diagnostic only, not the contract's proven `msg.sender`. */
+  readonly from: string | null;
+  readonly tipWei: null;
+  readonly promisedTipWei: string;
+  readonly t1: number | null;
+  readonly secondsLeft: number | null;
+  readonly tried: readonly RelayClaimAttempt[];
+  /** The validated relay body, or null when the POST itself did not return one. */
+  readonly relayAnswer: { readonly txid: string; readonly from: string; readonly tipWei: string } | null;
+  /** The escrow read that failed after the answer. */
+  readonly escrowError: { readonly code: string; readonly why: "escrow-unread"; readonly detail: string | null };
+}
+
+export type RelayClaimResult = RelayClaimed | RelayClaimYourself | RelayClaimWindow | RelayClaimUnknown;
 
 export interface SellWatchRequest {
   /** The escrow predicted by the relay adapter. */
@@ -1961,6 +1984,15 @@ export interface SwapState {
   readonly actions: { readonly markReady: boolean; readonly sweep: boolean; readonly refund: boolean };
   /** What in this state is simulated and what is real. */
   readonly simulated: { readonly evm: boolean; readonly xmr: boolean };
+  /**
+   * WHERE THIS STATE CAME FROM. `list` and `get` read the stored record, not the chain: a live record therefore
+   * reports `record` and is stale until the caller reads the chain. A record made in the simulator reports
+   * `simulator`, so simulated progress is never presented as a chain fact.
+   */
+  readonly source: "record" | "simulator";
+  /** `true` when the answer is a stored live record, not a fresh chain read. Simulator records are authoritative
+   * for their own sandbox and report `false`. */
+  readonly stale: boolean;
   /** The refusal reason, if any: a code and params, no text. */
   readonly error?: { readonly code: ErrorCode; readonly params?: Readonly<Record<string, unknown>> };
   /**

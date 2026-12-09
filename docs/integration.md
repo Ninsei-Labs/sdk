@@ -120,7 +120,9 @@ margin (plus a slot and time for the seller's own claim) it returns `state: "cla
 posts nothing. The window and `secondsLeft` use the chain's block timestamp, not the device clock; without a
 readable chain clock the result is `claim-window` / `unreadable` and no half leaves the client. An escrow read that
 fails before any send is also `claim-window` / `unreadable`; if an earlier attempt may already have sent the half,
-it is `claim-unknown` with `why: "escrow-unread"`, never `claim-yourself`. A relay answer such as `claim-not-ready`
+it is `claim-unknown` with `why: "escrow-unread"`, never `claim-yourself`. When the relay has already answered and
+the following escrow read fails, the result is `state: "claim-unknown"` with `relayAnswer` and `escrowError` - it
+is returned, not thrown, so the answer is not lost. A relay answer such as `claim-not-ready`
 or `claim-window-closed` stops the list instead of passing the half to the next sender. When the list is exhausted
 the result is `state: "claim-yourself"` with `t1` and `secondsLeft`; `sellClaim` remains the fallback. A refunded escrow
 is `state: "claim-window"` with `reason: "escrow-refunded"`, not a request to claim; recovery is the next step. It

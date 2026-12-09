@@ -15,7 +15,7 @@ import * as engine from "./engine.mjs";
 import * as recordModule from "./record.mjs";
 // The order: our own side is built by the engine's builder, the counterparty's side is verified and accepted, and
 // the joint address is assembled from the halves. There are no formulas of our own in the core - see order.mjs.
-import { acceptCounterparty, buildOwnSideFromHalvesKnown, contextOf, halfHex, jointAddress, norm, normalizeCounterpartyView, orderStepChunked } from "./order.mjs";
+import { acceptCounterparty, buildOwnSideFromHalvesKnown, claimerHalfMismatch, contextOf, halfHex, jointAddress, norm, normalizeCounterpartyView, orderStepChunked } from "./order.mjs";
 import { predictEscrow } from "./predictEscrow.mjs";
 // Locking the funds: sending goes through the already-finished step (`lock.send`), the wallet is an adapter from outside.
 import * as lock from "./lock.mjs";
@@ -139,6 +139,9 @@ export function toState(swap) {
   // The virtual machine is taken from the network registry. An unknown network has none, and "unknown" is more honest
   // than the network's name: it is visible in the state and does not turn into "probably EVM".
   const vm = chain ? (vmOfChain(chain) || "unknown") : "unknown";
+  // A STORED RECORD IS NOT A FRESH CHAIN READ. `chainMode` says how this record was made; a record made in the
+  // simulator must not present its derived progress as a live chain fact, even when its network is configured live.
+  const simulatedEvm = !!(d.simulated && d.simulated.evm) || swap.chainMode !== "live";
   return {
     id: swap.id,
     direction: swap.side === "sell" ? "sell" : "buy",
@@ -203,7 +206,11 @@ export function toState(swap) {
     actions: declined
       ? { markReady: false, sweep: false, refund: false }
       : { markReady: !!(d.can && d.can.ready), sweep: !!(d.can && d.can.sweep), refund: !!(d.can && d.can.refund) },
-    simulated: { evm: !!(d.simulated && d.simulated.evm), xmr: !!(d.simulated && d.simulated.xmr) },
+    simulated: { evm: simulatedEvm, xmr: !!(d.simulated && d.simulated.xmr) },
+    // WHERE THIS STATE CAME FROM. `list`/`get` read storage, never the chain: a live record is therefore a stale
+    // record. A simulator record names the simulator instead of pretending its progress is chain truth.
+    source: simulatedEvm ? "simulator" : "record",
+    stale: !simulatedEvm,
     terminal,
   };
 }
@@ -1926,6 +1933,9 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
       // THE OFFER IS SIGNED BY THE QUOTE KEY, NOT BY THE RELAY. `firmRelay` verified it before returning, but the
       // caller may have mutated the object since: recover the signer from the exact signed fields and compare it
       // with the key the offer names. The signed copy (orderQuote), when present, must agree field for field.
+      // THE FIRM ANSWER MAY NAME THE SIGNATURE `quoteSignature`. Normalise before the local recovery and the
+      // `orderQuote` comparison; a changed signature still fails below.
+      if (!quote.signature && quote.quoteSignature) quote.signature = quote.quoteSignature;
       const signedField = (value) => String(value === undefined || value === null ? "" : value).replace(/^0x/, "").toLowerCase();
       const recoveredKey = recoverQuoteKey({ crypto: primitives, quote });
       if (!recoveredKey || !sameValue(recoveredKey, quote.quoteKey)) {
@@ -2118,15 +2128,11 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
       // needs the same point and commitment, otherwise a later claim would reveal a half the escrow rejects.
       // THE COMMITMENT COMES FROM THE HALF, NOT FROM A SECOND PROOF. `buildOwnSideFromHalvesKnown` derives it with
       // the same builder the contract mirrors; the side carries no proof because the firm answer already did.
-      const ownCommit = own.commitHalf;
       // THE WHOLE COMMITMENT, NOT ITS LOW 160 BITS. `findSwaps` compares all 32 bytes, so a bid whose high 96 bits
       // differ would be invisible to a words-only search while `startSell` accepted it.
-      const fullHex = (v) => String(v || "").replace(/^0x/, "").toLowerCase();
-      if (!ownCommit || fullHex(ownCommit) !== fullHex(quote.commitHalfClaimer)) {
-        throw new SdkError("quote-refused", { step: "sell-record", why: "commitment" });
-      }
-      if (String(own.spendPoint).toLowerCase() !== String(quote.edPointClaimer || "").toLowerCase()) {
-        throw new SdkError("quote-refused", { step: "sell-record", why: "spend-point" });
+      const halfProblem = claimerHalfMismatch(quote, own);
+      if (halfProblem) {
+        throw new SdkError("quote-refused", { step: "sell-record", why: halfProblem });
       }
       if (offer.edViewPointClaimer && String(own.viewPoint).toLowerCase() !== String(offer.edViewPointClaimer).toLowerCase()) {
         throw new SdkError("quote-refused", { step: "sell-record", why: "view-point" });
@@ -2436,6 +2442,23 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
         txid: answer ? answer.txid : null, from: (answer && answer.from) || null,
         tipWei: null, promisedTipWei: tip.toString(), tried,
       });
+      // A RELAY ANSWER IS NOT LOST WHEN THE ESCROW CANNOT BE READ. The answer and the failed read travel together,
+      // so a later call can reconcile the txid instead of starting from nothing. `relayAnswer` is the validated
+      // relay body; `escrowError` is the read that failed.
+      const relayUnknown = (sender, answer, escrowError, currentTried) => ({
+        id, state: "claim-unknown", reason: "escrow-unread", provider: sender,
+        escrow, relayUrl,
+        txid: answer ? answer.txid : null, from: answer ? answer.from : null,
+        tipWei: null, promisedTipWei: tip.toString(),
+        t1, secondsLeft: secondsLeft(), tried: currentTried,
+        relayAnswer: answer ? { txid: answer.txid, from: answer.from, tipWei: answer.tipWei } : null,
+        escrowError: {
+          code: (escrowError && escrowError.code) || "claim-unknown",
+          why: "escrow-unread",
+          detail: String((escrowError && escrowError.params && escrowError.params.detail)
+            || (escrowError && escrowError.message) || escrowError || "").slice(0, 160) || null,
+        },
+      });
       // A WINDOW STOP AFTER SENDS IS NOT A BLIND STOP. The last sender's claim can land just after its slot; before
       // reporting a closing window, read the escrow once more and let a claimed/refunded/defunded state win.
       const windowStop = async (reason, currentTried) => {
@@ -2528,6 +2551,7 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
       const finishAttempt = (entry, outcome, extra = {}) => {
         try { persistAttempts(entry, outcome, extra); } catch { /* the chain answer is already known */ }
       };
+      let lastSuccessful = null;
       if (!refunded) for (const sender of senders) {
         const gate = await windowOf();
         if (!gate.ok) {
@@ -2546,6 +2570,7 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
             relayUrl, provider: sender, escrow, halfClaimer, expectedTipWei: tip,
             fetchImpl: request.fetchImpl || fetchImpl || null, timeoutMs,
           });
+          lastSuccessful = { sender, answer };
         } catch (error) {
           failure = error;
         }
@@ -2568,7 +2593,19 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
         }
         const slotEnd = slotStartedAt + slotMs;
         for (;;) {
-          const status = await readStatus();
+          let status;
+          try {
+            status = await readStatus();
+          } catch (escrowError) {
+            // THE POST ALREADY RETURNED A TXID. Keep that answer beside the failed read; the next call reads the
+            // escrow again and can reconcile the claim instead of sending the half a second time.
+            const ended = { sender, outcome: "unknown",
+              txid: answer ? answer.txid : null, code: "claim-unknown",
+              params: { why: "escrow-unread" } };
+            tried.push(ended);
+            finishAttempt(attempt, "unknown", { txid: ended.txid, code: ended.code, params: ended.params });
+            return relayUnknown(sender, answer, escrowError, tried);
+          }
           if (status && status.isClaimed) {
             finishAttempt(attempt, "claimed", { txid: answer ? answer.txid : null });
             try { engine.swap.saveSwap(swap, store); } catch { /* the chain already says claimed */ }
@@ -2592,7 +2629,13 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
 
       // THE LAST LOOK BEFORE THE FALLBACK. A claim can land after the last slot ended or while a later sender is
       // refusing; the seller must not be sent to `sellClaim` on an escrow that is already closed as claimed.
-      const finalStatus = await readStatus();
+      let finalStatus;
+      try {
+        finalStatus = await readStatus();
+      } catch (escrowError) {
+        if (lastSuccessful) return relayUnknown(lastSuccessful.sender, lastSuccessful.answer, escrowError, tried);
+        throw escrowError;
+      }
       if (finalStatus.isClaimed) {
         try { engine.swap.saveSwap(swap, store); } catch { /* the chain already says claimed */ }
         return claimedByEscrow(null, null, tried);
