@@ -143,7 +143,8 @@ const cases = [
   {
     check: "sell-start", source: "src/swaps.mjs",
     name: "the full-width commitment check is removed",
-    from: "if (!ownCommit || fullHex(ownCommit) !== fullHex(quote.commitHalfClaimer)) {", to: "if (false) {",
+    from: "const halfProblem = claimerHalfMismatch(quote, own);",
+    to: "const halfProblem = null;",
     wants: "low 160 bits",
   },
   {

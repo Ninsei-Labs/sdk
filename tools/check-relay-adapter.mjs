@@ -107,7 +107,7 @@ function signRelayRequest(request) {
     + Buffer.from(sig.slice(33, 65)).toString("hex")
     + (27 + sig[0]).toString(16);
 }
-function answerFor(payload, { tamperProof = false, cashierAddress = cashier, validUntil = null } = {}) {
+function answerFor(payload, { tamperProof = false, cashierAddress = cashier, validUntil = null, tamperClaimerHalf = false } = {}) {
   const orderTerm = payload.terms.order;
   const context = engine.orderContext.orderContextString(orderTerm,
     { side: payload.terms.side, xmrAmount: payload.terms.xmrAmount });
@@ -136,8 +136,8 @@ function answerFor(payload, { tamperProof = false, cashierAddress = cashier, val
     readyBy: orderTerm.readyBy,
     t1: orderTerm.t1,
     salt: orderTerm.salt,
-    commitHalfClaimer: ask ? nodeHalf.commitHalf : "0x" + "aa".repeat(32),
-    edPointClaimer: ask ? nodeHalf.edPoint : "0x" + "bb".repeat(32),
+    commitHalfClaimer: ask ? nodeHalf.commitHalf : (tamperClaimerHalf ? "0x" + "aa".repeat(32) : payload.clientHalf.commitHalf),
+    edPointClaimer: ask ? nodeHalf.edPoint : (tamperClaimerHalf ? "0x" + "bb".repeat(32) : payload.clientHalf.edPoint),
     chainId: orderTerm.chainId,
     feeBps: "0",
     fee: "0",
@@ -186,7 +186,7 @@ function answerFor(payload, { tamperProof = false, cashierAddress = cashier, val
   };
 }
 
-function relayFetch({ tamperProof = false, cashierAddress = cashier, validUntil = null } = {}) {
+function relayFetch({ tamperProof = false, cashierAddress = cashier, validUntil = null, tamperClaimerHalf = false } = {}) {
   const bodies = [];
   return {
     bodies,
@@ -198,7 +198,7 @@ function relayFetch({ tamperProof = false, cashierAddress = cashier, validUntil 
       bodies.push(body);
       const payload = JSON.parse(body.payload);
       payload._raw = body.payload;
-      return { ok: true, status: 200, json: async () => answerFor(payload, { tamperProof, cashierAddress, validUntil }) };
+      return { ok: true, status: 200, json: async () => answerFor(payload, { tamperProof, cashierAddress, validUntil, tamperClaimerHalf }) };
     },
   };
 }
@@ -294,6 +294,10 @@ try {
     && result.startRequest.orderQuote === result.orderQuote && result.startRequest.recoverySalt === order.salt) {
     ok("the relay answer exposes a start request");
   } else bad("start request: " + JSON.stringify(result.startRequest));
+  if (result.quote.signature && result.quote.signature === result.orderQuote.signature) {
+    ok("the firm answer carries the signature under both names");
+  } else bad("the firm answer did not normalise the signature: "
+    + JSON.stringify({ quote: result.quote.signature || null, orderQuote: result.orderQuote.signature || null }));
   // THE PROVIDER POLICY MUST STOP THE REQUEST, NOT ONLY THE ANSWER. A disallowed maker must not receive the sealed
   // view material, so the relay is never called.
   {
@@ -435,6 +439,19 @@ try {
   if (result.viewHalfClaimer === derived.makerViewHalf) ok("the bid uses the same derived maker view half");
   else bad("the bid maker view half is not derived");
 } catch (error) { bad("valid bid call failed: " + JSON.stringify(error && (error.code || error.message)) + " " + JSON.stringify(error && error.params)); }
+
+console.log("=== 2a2) A BID QUOTE MUST NAME THE HALF THE SELLER CAN CLAIM ===");
+{
+  let error = null;
+  try {
+    await call(makeQuotes(), { order: bidOrder, side: "bid", fetchImpl: relayFetch({ tamperClaimerHalf: true }).fetchImpl });
+  } catch (caught) { error = caught; }
+  if (error && error.code === "quote-refused" && error.params && error.params.step === "quote-claimer") {
+    ok("a bid quote with another claimer half is refused before the offer is returned");
+  } else {
+    bad("a bid quote with another claimer half was accepted: " + JSON.stringify({ code: error && error.code, params: error && error.params }));
+  }
+}
 
 console.log("=== 2b) A SELL QUOTE IS NOT BOUND BY THE BUY START MARGIN ===");
 try {

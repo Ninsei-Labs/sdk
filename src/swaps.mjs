@@ -15,7 +15,7 @@ import * as engine from "./engine.mjs";
 import * as recordModule from "./record.mjs";
 // The order: our own side is built by the engine's builder, the counterparty's side is verified and accepted, and
 // the joint address is assembled from the halves. There are no formulas of our own in the core - see order.mjs.
-import { acceptCounterparty, buildOwnSideFromHalvesKnown, contextOf, halfHex, jointAddress, norm, normalizeCounterpartyView, orderStepChunked } from "./order.mjs";
+import { acceptCounterparty, buildOwnSideFromHalvesKnown, claimerHalfMismatch, contextOf, halfHex, jointAddress, norm, normalizeCounterpartyView, orderStepChunked } from "./order.mjs";
 import { predictEscrow } from "./predictEscrow.mjs";
 // Locking the funds: sending goes through the already-finished step (`lock.send`), the wallet is an adapter from outside.
 import * as lock from "./lock.mjs";
@@ -1922,6 +1922,9 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
       // THE OFFER IS SIGNED BY THE QUOTE KEY, NOT BY THE RELAY. `firmRelay` verified it before returning, but the
       // caller may have mutated the object since: recover the signer from the exact signed fields and compare it
       // with the key the offer names. The signed copy (orderQuote), when present, must agree field for field.
+      // THE FIRM ANSWER MAY NAME THE SIGNATURE `quoteSignature`. Normalise before the local recovery and the
+      // `orderQuote` comparison; a changed signature still fails below.
+      if (!quote.signature && quote.quoteSignature) quote.signature = quote.quoteSignature;
       const signedField = (value) => String(value === undefined || value === null ? "" : value).replace(/^0x/, "").toLowerCase();
       const recoveredKey = recoverQuoteKey({ crypto: primitives, quote });
       if (!recoveredKey || !sameValue(recoveredKey, quote.quoteKey)) {
@@ -2114,15 +2117,11 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
       // needs the same point and commitment, otherwise a later claim would reveal a half the escrow rejects.
       // THE COMMITMENT COMES FROM THE HALF, NOT FROM A SECOND PROOF. `buildOwnSideFromHalvesKnown` derives it with
       // the same builder the contract mirrors; the side carries no proof because the firm answer already did.
-      const ownCommit = own.commitHalf;
       // THE WHOLE COMMITMENT, NOT ITS LOW 160 BITS. `findSwaps` compares all 32 bytes, so a bid whose high 96 bits
       // differ would be invisible to a words-only search while `startSell` accepted it.
-      const fullHex = (v) => String(v || "").replace(/^0x/, "").toLowerCase();
-      if (!ownCommit || fullHex(ownCommit) !== fullHex(quote.commitHalfClaimer)) {
-        throw new SdkError("quote-refused", { step: "sell-record", why: "commitment" });
-      }
-      if (String(own.spendPoint).toLowerCase() !== String(quote.edPointClaimer || "").toLowerCase()) {
-        throw new SdkError("quote-refused", { step: "sell-record", why: "spend-point" });
+      const halfProblem = claimerHalfMismatch(quote, own);
+      if (halfProblem) {
+        throw new SdkError("quote-refused", { step: "sell-record", why: halfProblem });
       }
       if (offer.edViewPointClaimer && String(own.viewPoint).toLowerCase() !== String(offer.edViewPointClaimer).toLowerCase()) {
         throw new SdkError("quote-refused", { step: "sell-record", why: "view-point" });
