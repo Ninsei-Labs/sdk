@@ -7,6 +7,10 @@
 // additional key. The same transaction without the tag is the negative control.
 //
 // Run: node tools/check-arrival-extra-keys.mjs
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { ed25519, keccak256 } from "../src/primitives.mjs";
 import { addressFromKeys } from "../engine/monero/address.js";
 import {
@@ -14,6 +18,7 @@ import {
   matchTransaction, scalarToBytesLE, txKeysFromExtra, varint, scanRange,
 } from "../engine/monero/scan.js";
 
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const G = ed25519.Point.BASE;
 const VIEW = 17n;
 const SPEND = 19n;
@@ -200,6 +205,34 @@ console.log("=== 7) THE OTHER BYTE-ORDER READING IS NOT A SECOND ADDRESS ===");
   const row = scanned.results[0] || {};
   if (row.receivedAtomic === 0n && (row.txids || []).length === 0) ok("the public scanRange applies the same address binding");
   else bad("scanRange counted the other byte-order reading: " + JSON.stringify({ received: String(row.receivedAtomic), txids: row.txids }));
+}
+
+console.log("=== 8) BREAKING RUN: REMOVING THE VIEW-TAG FILTER COUNTS A WRONG TAG ===");
+{
+  const source = readFileSync(join(ROOT, "engine/monero/scan.js"), "utf8");
+  const anchor = 'if (o.viewTag !== null && o.viewTag !== undefined && String(o.viewTag) !== viewTagOf(derivation, o.index)) {';
+  if (!source.includes(anchor)) throw new Error("the view-tag anchor is missing from the scanner");
+  const mutated = source
+    .replace(anchor, "if (false) {")
+    .replace('from "@noble/curves/ed25519.js"', 'from "' + import.meta.resolve("@noble/curves/ed25519.js") + '"')
+    .replace('from "@noble/hashes/sha3.js"', 'from "' + import.meta.resolve("@noble/hashes/sha3.js") + '"')
+    .replace('from "../atomic/ed25519-point.js"', 'from "' + pathToFileURL(join(ROOT, "engine/atomic/ed25519-point.js")).href + '"')
+    .replace('from "./unlock.js"', 'from "' + pathToFileURL(join(ROOT, "engine/monero/unlock.js")).href + '"')
+    .replace('from "./arrivalRead.js"', 'from "' + pathToFileURL(join(ROOT, "engine/monero/arrivalRead.js")).href + '"');
+  const dir = mkdtempSync(join(tmpdir(), "arrival-view-tag-"));
+  try {
+    const copy = join(dir, "scan.mjs");
+    writeFileSync(copy, mutated, "utf8");
+    const mod = await import(pathToFileURL(copy).href + "?run=" + Date.now());
+    const f = fixture();
+    const wrong = structuredClone(f.tx);
+    wrong.vout[1].target.tagged_key.view_tag = wrong.vout[1].target.tagged_key.view_tag === "ff" ? "00" : "ff";
+    const hit = mod.matchTransaction(wrong, [{ address: f.address, viewSecret: VIEW, spendPub: f.spendPub }], { height: 100 });
+    if (hit.length === 1 && hit[0].outputs.length === 1) ok("the mutated copy counts the wrong-tag output");
+    else bad("the mutated copy still excluded the wrong tag: " + JSON.stringify({ hit: hit.length }));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 console.log("");
