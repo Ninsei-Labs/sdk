@@ -28,7 +28,8 @@ import { lineCoverage, mergeRanges } from "./coverage-merge.mjs";
 // pinned as a literal AND recomputed with THIS implementation, while the module under test computes it with
 // @noble/hashes - two implementations agreeing is a cross-check, one agreeing with itself is not.
 import keccakPkg from "keccak256";
-import { secp256k1 } from "../src/primitives.mjs";
+import { secp256k1, ed25519, keccak256 } from "../src/primitives.mjs";
+import { addressFromKeys } from "../engine/monero/address.js";
 // THE RECOVERY KEY CHECK: one key, its backup file and the salt-based on-chain search.
 import { recoveryKeyCheck } from "./check-recovery-key.mjs";
 import { recoveryHeightCheck } from "./check-recovery-height.mjs";
@@ -2171,6 +2172,57 @@ export const declineCheck = async () => {
   // `verify.address` was supplied without the untyped `request.address`; this case fails on that code by name.
   if (!(chainOutcome && chainOutcome.address === DECLINE_JOINT && chainOutcome.escrow === DECLINE_ESCROW)) {
     problems.push(`the watch returned address ${JSON.stringify(chainOutcome && chainOutcome.address)} for escrow ${JSON.stringify(chainOutcome && chainOutcome.escrow)}, not the joint Monero address ${DECLINE_JOINT}`);
+  }
+
+  // (d3) THE FIRST LOG ANSWER IS EMPTY; A LATER ANSWER CARRIES THE EVENT. The watch polls the escrow, so one empty
+  // answer must not be remembered as "no decline" for the whole wait.
+  {
+    const watchView = 11n;
+    const watchSpend = 13n;
+    const watchSpendPub = ed25519.Point.BASE.multiply(watchSpend).toHex();
+    const watchAddress = addressFromKeys({ network: "stagenet", kind: "primary", spendPub: watchSpendPub,
+      viewPub: ed25519.Point.BASE.multiply(watchView).toHex() }, { keccak256 });
+    const emptyHash = (height) => (height < 0 ? "00" : height.toString(16).padStart(2, "0")).repeat(32);
+    const emptyFetch = async (url, init) => {
+      const body = JSON.parse(init.body);
+      if (body.method === "get_info") return { ok: true, json: async () => ({ result: { height: 3, synchronized: true, nettype: "stagenet" } }) };
+      if (body.method === "get_block") {
+        const height = Number(body.params.height);
+        return { ok: true, json: async () => ({ result: { block_header: {
+          height, hash: emptyHash(height), prev_hash: emptyHash(height - 1), num_txes: 0 } , tx_hashes: [] } }) };
+      }
+      if (String(url).endsWith("/get_transaction_pool_hashes")) return { ok: true, json: async () => ({ tx_hashes: [] }) };
+      return { ok: false, status: 404 };
+    };
+    const emptyVerify = { ...verifyStub, address: watchAddress, viewSecret: watchView, spendPub: watchSpendPub,
+      nodes: [{ url: "https://one.example", operator: "one" }], fromHeight: 1, fetch: emptyFetch };
+    const lateRecord = declineRecord(engine, { escrow: DECLINE_ESCROW });
+    let declineReads = 0;
+    const lateFacade = declineFacade(swapsMod, {
+      logs: () => { declineReads += 1; return Promise.resolve(declineReads >= 2
+        ? [logFrom(DECLINE_ESCROW, decline.DECLINED_TOPIC0)] : []); },
+    });
+    const lateOutcome = await watchOutcome("the watch on a later Declined answer",
+      () => lateFacade.swaps.watch({ id: lateRecord.id, escrow: DECLINE_ESCROW, verify: emptyVerify, pollMs: 1, timeoutMs: 50,
+        readyWindow: { readyMinSeconds: 2400, readyMaxSeconds: 3000, side: "ask" } }));
+    if (!(lateOutcome && lateOutcome.declined === true && lateOutcome.source === "event" && declineReads >= 2)) {
+      problems.push(`a later Declined answer was not read: ${JSON.stringify({ outcome: lateOutcome, declineReads })}`);
+    }
+  }
+
+  // (d4) A FAILED ESCROW READ IS NOT A DECLINE. The wait continues and the failure is carried in `chain.error`.
+  {
+    const failedRecord = declineRecord(engine, { escrow: DECLINE_ESCROW });
+    const failedFacade = declineFacade(swapsMod, { logs: () => Promise.reject(new Error("logs unavailable")) });
+    let failed = null;
+    let failedOutcome = null;
+    try {
+      failedOutcome = await failedFacade.swaps.watch({ id: failedRecord.id, escrow: DECLINE_ESCROW, verify: verifyStub, pollMs: 1, timeoutMs: 10,
+        readyWindow: { readyMinSeconds: 2400, readyMaxSeconds: 3000, side: "ask" } });
+    } catch (error) { failed = error; }
+    if ((failed && failed.code === decline.DECLINED_CODE) || (failedOutcome && failedOutcome.declined === true)) {
+      problems.push("a failed escrow read became a decline");
+    }
   }
 
   // (f) THE STATE, ONCE SEEN, IS WRITTEN INTO THE RECORD: every surface that reads the record reports the decline

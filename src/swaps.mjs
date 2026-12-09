@@ -15,7 +15,7 @@ import * as engine from "./engine.mjs";
 import * as recordModule from "./record.mjs";
 // The order: our own side is built by the engine's builder, the counterparty's side is verified and accepted, and
 // the joint address is assembled from the halves. There are no formulas of our own in the core - see order.mjs.
-import { acceptCounterparty, buildOwnSideFromHalvesKnown, contextOf, halfHex, jointAddress, norm, normalizeCounterpartyView, orderStepChunked } from "./order.mjs";
+import { acceptCounterparty, buildOwnSideFromHalvesKnown, claimerHalfMismatch, contextOf, halfHex, jointAddress, norm, normalizeCounterpartyView, orderStepChunked } from "./order.mjs";
 import { predictEscrow } from "./predictEscrow.mjs";
 // Locking the funds: sending goes through the already-finished step (`lock.send`), the wallet is an adapter from outside.
 import * as lock from "./lock.mjs";
@@ -1753,17 +1753,15 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
               : (config && typeof config.nodesFor === "function" ? config.nodesFor(request.verify.network || request.network || xmrNetwork) : []),
             minConfirmations }
         : null;
-      // LESS TIME LEFT THAN THE CONFIRMATIONS TAKE - NAMED AND NOT STARTED.
+      // THE ARRIVAL COMES BEFORE THE TIME REFUSAL. A paid buy must not be told it is too late just because little
+      // time is left; the deadline check runs only when the read found no payment, after `verifyArrival`.
+      let watchReadyWindow = null;
+      let watchReadyBy = null;
       if (verifyRequest) {
         if (!readyWindowRaw) throw new SdkError("bad-input", { field: "readyWindow", why: "not-in-record" });
-        const readyWindow = readReadyWindow(readyWindowRaw, { side: "ask", field: "readyWindow" });
-        const readyBy = request.readyBySec !== undefined && request.readyBySec !== null ? Number(request.readyBySec)
+        watchReadyWindow = readReadyWindow(readyWindowRaw, { side: "ask", field: "readyWindow" });
+        watchReadyBy = request.readyBySec !== undefined && request.readyBySec !== null ? Number(request.readyBySec)
           : (request.deadline && request.deadline.readyBy !== undefined ? Number(request.deadline.readyBy) : null);
-        if (readyBy) xmrArrival.assertTimeForConfirmations({
-          readyBySec: readyBy, nowSec: Math.floor(Date.now() / 1000), minConfirmations,
-          blockTimeSec: limitOf("xmrBlockTimeSec", 120),
-          minLeadSec: readyLateSec(readyWindow),
-        });
       }
       // THE WATCH IS A CLIENT-SIDE CHECK AND NOTHING ELSE. It needs the joint address, the joint view secret and
       // the spend public key. Without them there is nothing to wait on: a named refusal, not a request to the
@@ -1858,6 +1856,13 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
           const verdict = await xmrArrival.verifyArrival(withDefaultFetch({ ...verifyRequest, nowSec: Math.floor(Date.now() / 1000) }));
           last.verify = verdict;
           if (!verdict.seen) {
+            // NO PAYMENT AND NOT ENOUGH TIME FOR ITS CONFIRMATIONS: refuse by name. A paid buy returns above and
+            // never reaches this check.
+            if (watchReadyBy) xmrArrival.assertTimeForConfirmations({
+              readyBySec: watchReadyBy, nowSec: Math.floor(Date.now() / 1000), minConfirmations,
+              blockTimeSec: limitOf("xmrBlockTimeSec", 120),
+              minLeadSec: readyLateSec(watchReadyWindow),
+            });
             if (Date.now() - started >= timeoutMs) {
               throw new SdkError("xmr-timeout", { id, address: last.address, expectedXmr: last.expectedXmr,
                 state: verdict.state, confirmations: verdict.confirmations ?? 0, waitedMs: Date.now() - started, timeoutMs, pollMs });
@@ -1924,6 +1929,9 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
       // THE OFFER IS SIGNED BY THE QUOTE KEY, NOT BY THE RELAY. `firmRelay` verified it before returning, but the
       // caller may have mutated the object since: recover the signer from the exact signed fields and compare it
       // with the key the offer names. The signed copy (orderQuote), when present, must agree field for field.
+      // THE FIRM ANSWER MAY NAME THE SIGNATURE `quoteSignature`. Normalise before the local recovery and the
+      // `orderQuote` comparison; a changed signature still fails below.
+      if (!quote.signature && quote.quoteSignature) quote.signature = quote.quoteSignature;
       const signedField = (value) => String(value === undefined || value === null ? "" : value).replace(/^0x/, "").toLowerCase();
       const recoveredKey = recoverQuoteKey({ crypto: primitives, quote });
       if (!recoveredKey || !sameValue(recoveredKey, quote.quoteKey)) {
@@ -2116,15 +2124,11 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
       // needs the same point and commitment, otherwise a later claim would reveal a half the escrow rejects.
       // THE COMMITMENT COMES FROM THE HALF, NOT FROM A SECOND PROOF. `buildOwnSideFromHalvesKnown` derives it with
       // the same builder the contract mirrors; the side carries no proof because the firm answer already did.
-      const ownCommit = own.commitHalf;
       // THE WHOLE COMMITMENT, NOT ITS LOW 160 BITS. `findSwaps` compares all 32 bytes, so a bid whose high 96 bits
       // differ would be invisible to a words-only search while `startSell` accepted it.
-      const fullHex = (v) => String(v || "").replace(/^0x/, "").toLowerCase();
-      if (!ownCommit || fullHex(ownCommit) !== fullHex(quote.commitHalfClaimer)) {
-        throw new SdkError("quote-refused", { step: "sell-record", why: "commitment" });
-      }
-      if (String(own.spendPoint).toLowerCase() !== String(quote.edPointClaimer || "").toLowerCase()) {
-        throw new SdkError("quote-refused", { step: "sell-record", why: "spend-point" });
+      const halfProblem = claimerHalfMismatch(quote, own);
+      if (halfProblem) {
+        throw new SdkError("quote-refused", { step: "sell-record", why: halfProblem });
       }
       if (offer.edViewPointClaimer && String(own.viewPoint).toLowerCase() !== String(offer.edViewPointClaimer).toLowerCase()) {
         throw new SdkError("quote-refused", { step: "sell-record", why: "view-point" });
