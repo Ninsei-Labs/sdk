@@ -7,7 +7,9 @@
 // the window, or when the recorded timestamps are not monotonic in height.
 //
 // The safe side is part of the result: a start may be lower than the exact answer (more blocks are read), and an
-// end may be higher (more blocks are read). It must never be the other way round.
+// end may be higher (more blocks are read). It must never be the other way round. A lagging tip is the one apparent
+// exception: the exact closed end can sit below a tip whose timestamp is earlier, and the search returns that end
+// instead of the tip. That is the exact height, not a lower approximation.
 const AVERAGE_BLOCK_SECONDS = 120;
 const RANGE_HALF_SPAN = 2 * 24 * 60 * 60 / AVERAGE_BLOCK_SECONDS; // two days at the average interval
 
