@@ -550,6 +550,34 @@ console.log("=== 1d) A CLOSED WINDOW USES THE PRIMARY TIP FOR CONFIRMATIONS AND 
   } else bad("closed-window witness pool: " + JSON.stringify(verdict.transfers));
 }
 
+console.log("=== 1f) A CLOSED WINDOW DROPS A LATE WITNESS TRANSFER BUT STILL READS THE GRID ===");
+{
+  const txs = { [T1]: fixture(100_000_000_000n), [T2]: fixture(200_000_000_000n) };
+  const base = rpc({ blocks: { 105: [T1], 115: [T2] }, txs, infoHeight: 141 });
+  const witnessHeights = [];
+  const fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (new URL(url).hostname === "b.example" && body.method === "get_block") {
+      witnessHeights.push(Number(body.params.height));
+    }
+    return base(url, init);
+  };
+  const closed = { ...request(fetch), fromHeight: 101, toHeight: 112, expectedAtomic: ATOMIC_QUOTE, minConfirmations: 1 };
+  for (const amountRule of ["exact", "sale-105", "at-least"]) {
+    const verdict = await verifyArrival({ ...closed, amountRule });
+    const late = (verdict.transfers || []).some((transfer) => transfer.height === 115);
+    okIf(verdict.state === "short" && verdict.shortfallAtomic === "200000000000" && !late,
+      `${amountRule} ignores the transfer after the closed window`);
+  }
+  const keyImages = [{ keyImage: "ab".repeat(32), outputKey: fixture(100_000_000_000n).vout[0].target.tagged_key.key }];
+  const recovery = await verifyRecovery({ ...request(fetch), fromHeight: 101, toHeight: 112, keyImages });
+  okIf(recovery.receivedAtomic === "100000000000" && recovery.withdrawalState === "unspent"
+    && !(recovery.transfers || []).some((transfer) => transfer.height === 115),
+  "verifyRecovery counts only the transfer inside the closed window");
+  okIf(witnessHeights.includes(100) && witnessHeights.includes(119),
+    "the witness still reads every block of its grid window");
+}
+
 console.log("=== 2) A TRANSFER SEEN BY ONE OPERATOR IS NOT AN AGREED TRANSFER ===");
 {
   const verdict = await verifyRecovery(request(
