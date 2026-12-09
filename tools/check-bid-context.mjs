@@ -5,7 +5,11 @@
 // stays byte-identical on `ninsei-order-v3`. The checks are table-driven and need no live chain.
 //
 // Run: node tools/check-bid-context.mjs
+import { randomBytes } from "node:crypto";
 import { ORDER_CONTEXT_VERSION, ORDER_CONTEXT_VERSION_BID, orderContextString } from "../engine/atomic/orderContext.js";
+import { createOrderBuilder } from "../engine/atomic/order.js";
+import { ed25519, secp256k1, keccak256, sha3_512 } from "../src/primitives.mjs";
+import { acceptCounterparty } from "../src/order.mjs";
 import { checkOrderQuote } from "../src/relayQuote.mjs";
 import { createNinsei } from "../src/index.mjs";
 
@@ -112,6 +116,33 @@ throws(() => checkOrderQuote(quoteAt({ amount: "1000000000000000001", feeBase: "
   "an ask with a different ETH amount is refused");
 throws(() => checkOrderQuote(quoteAt({ amount: order.amount, feeBase: order.amount, xmrAmount: "1" }), askTerms, now),
   "an ask with less XMR than requested is refused");
+
+console.log("=== 5) A PROOF FROM THE OTHER CONTEXT IS REFUSED ===");
+{
+  const proofBuilder = createOrderBuilder({
+    ed25519, secp256k1, keccak256, sha3_512,
+    randomBytes: (n) => new Uint8Array(randomBytes(n)),
+  });
+  const askContext = orderContextString(order, { side: "ask" });
+  const saleContext = orderContextString(order, { side: "bid", xmrAmount: order.xmrAmount });
+  const sideFor = (context) => proofBuilder.newSide(context, true);
+  const counterpartyOf = (side) => ({ proof: side.proof, edPointClaimer: side.pub.ed,
+    viewHalfClaimer: side.viewHalf, viewPoint: side.viewPub,
+    commitHalfClaimer: proofBuilder.halfCommitment(side.half) });
+  const refusal = (run) => {
+    try { run(); return null; } catch (error) { return error; }
+  };
+  // A BID PROOF MADE FOR THE V3 ASK CONTEXT MUST NOT PASS THE V4 SALE CHECK.
+  const bidV3 = refusal(() => acceptCounterparty({ context: saleContext, side: "bid",
+    counterparty: counterpartyOf(sideFor(askContext)) }));
+  check(bidV3 && bidV3.code === "quote-refused" && bidV3.params && bidV3.params.step === "proof",
+    "a v3 bid proof is refused by the v4 sale check before funding");
+  // THE INVERSE: A V4 SALE PROOF MUST NOT PASS AN ASK CHECK.
+  const askV4 = refusal(() => acceptCounterparty({ context: askContext, side: "ask",
+    counterparty: counterpartyOf(sideFor(saleContext)) }));
+  check(askV4 && askV4.code === "quote-refused" && askV4.params && askV4.params.step === "proof",
+    "a v4 ask proof is refused before funding");
+}
 
 console.log("\n" + (fails.length ? "FAILED: " + fails.length : "PASSED: " + pass + " bid-context checks"));
 if (fails.length) process.exit(1);
