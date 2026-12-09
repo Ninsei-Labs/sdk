@@ -203,11 +203,12 @@ function relayFetch({ tamperProof = false, cashierAddress = cashier, validUntil 
   };
 }
 
-function makeQuotes({ providerWord = provider, factoryWord = factory, factoryPin = factory, cashierPin = cashier, registryPin = null, denylist = null, now = null, chunkOptions = null, blockTimestamp = null, recipientRefuses = false } = {}) {
+function makeQuotes({ providerWord = provider, factoryWord = factory, factoryPin = factory, cashierPin = cashier, registryPin = null, denylist = null, now = null, chunkOptions = null, blockTimestamp = null, recipientRefuses = false, providerAllowed = null } = {}) {
   const clock = now || (() => nowSec * 1000);
   return createQuotes({
     denylist,
     chunkOptions,
+    providerAllowed,
     config: { settlement: { chain: { escrow: { ...(factoryPin ? { address: factoryPin } : {}), ...(cashierPin ? { cashier: cashierPin } : {}), ...(registryPin ? { registry: registryPin } : {}) } } } },
     now: clock,
     evmCall: chainReads({ providerWord, factoryWord, recipientRefuses }),
@@ -293,6 +294,20 @@ try {
     && result.startRequest.orderQuote === result.orderQuote && result.startRequest.recoverySalt === order.salt) {
     ok("the relay answer exposes a start request");
   } else bad("start request: " + JSON.stringify(result.startRequest));
+  // THE PROVIDER POLICY MUST STOP THE REQUEST, NOT ONLY THE ANSWER. A disallowed maker must not receive the sealed
+  // view material, so the relay is never called.
+  {
+    let requests = 0;
+    const blockedWire = relayFetch();
+    const counting = async (url, init) => { requests += 1; return blockedWire.fetchImpl(url, init); };
+    let denied = null;
+    try { await call(makeQuotes({ providerAllowed: () => false }), { fetchImpl: counting }); }
+    catch (error) { denied = error; }
+    if (denied && denied.code === "quote-provider-not-allowed" && requests === 0) {
+      ok("a disallowed provider is refused before the relay request");
+    } else bad("a disallowed provider reached the relay or was not refused: " +
+      JSON.stringify({ code: denied && denied.code, requests }));
+  }
   // TWO NETWORKS FOR ONE MARKET: the request's own network selects the window, not the first entry.
   const twoNetworkFeatures = nodeFeatures({ firmWindows: [window("ask"), { ...window("ask"), xmrNetwork: "mainnet" }] });
   const twoNetworkWire = relayFetch();

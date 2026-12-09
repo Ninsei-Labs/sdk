@@ -23,7 +23,7 @@ export function createHttp({ apiBase, fetchImpl = null, timeoutMs = 20_000 }) {
       const abort = () => ctrl.abort();
       if (signal) signal.addEventListener("abort", abort, { once: true });
       try {
-                const init = { signal: ctrl.signal, method, headers: { accept: "application/json", ...(headers || {}) } };
+                const init = { signal: ctrl.signal, method, headers: { accept: "application/json", ...(headers || {}) }, redirect: "error" };
         if (body !== null && body !== undefined) init.body = body;
         const res = await impl(apiBase + path, init);
         if (!res || typeof res.ok !== "boolean") throw new SdkError("server-unavailable", { why: "bad-response" });
@@ -55,7 +55,7 @@ export function createHttp({ apiBase, fetchImpl = null, timeoutMs = 20_000 }) {
       const abort = () => ctrl.abort();
       if (signal) signal.addEventListener("abort", abort, { once: true });
       try {
-        const init = { signal: ctrl.signal, method, headers: { accept: "application/json", ...(headers || {}) } };
+        const init = { signal: ctrl.signal, method, headers: { accept: "application/json", ...(headers || {}) }, redirect: "error" };
         if (body !== null && body !== undefined) init.body = body;
         const res = await impl(apiBase + path, init);
         if (!res || typeof res.ok !== "boolean") throw new SdkError("server-unavailable", { why: "bad-response" });

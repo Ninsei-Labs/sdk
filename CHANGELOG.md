@@ -1,5 +1,7 @@
 ## Unreleased
 
+- `quotes.firmRelay` checks the provider allow-list before the relay request and refuses a Monero network outside the configured list, so a disallowed provider receives no sealed view material.
+- The relay HTTP transport refuses redirects (`redirect: "error"`), so a substituted relay cannot forward a signed claim or quote to another origin.
 - `swaps.verifyRecovery`, `swaps.readRecovery` and `swaps.readWithdrawalCheck` apply the configured `xmrConfirmations` when the request omits a target; an explicit `minConfirmations` still wins, so a page cannot offer XMR that the wallet cannot spend yet.
 - `recoveryEndHeight` returns `toHeight: null` with `beyondTip: true` while the swap window is open, so a client reads to the head instead of treating the next block as a closed end. A tip whose timestamp lags the target no longer hides the closed end below it.
 - `scanRange` splits a block's `/get_transactions` read into batches of at most 100 hashes, so a restricted public node can finish a block of any size; a refused batch still leaves that block in `missingHeights`.

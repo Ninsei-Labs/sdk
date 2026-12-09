@@ -201,6 +201,11 @@ export function createQuotes({ config, now = () => Date.now(), evmCall = null, e
       const registry = String(features.registry || "").toLowerCase();
       if (!/^0x[0-9a-f]{40}$/.test(maker) || maker === ZERO_ADDRESS) fail("bad-input", { field: "features.provider" });
       if (!/^0x[0-9a-f]{40}$/.test(registry) || registry === ZERO_ADDRESS) fail("bad-input", { field: "features.registry" });
+      // THE PROVIDER POLICY RUNS BEFORE ANY QUOTE MATERIAL LEAVES THE PROCESS. The old check sat after the firm
+      // request, so a disallowed provider received the sealed view material before the refusal.
+      if (providerAllowed && providerAllowed(maker) !== true) {
+        fail("quote-provider-not-allowed", { step: "policy", provider: maker });
+      }
       // THE REGISTRY IS A PROPERTY OF THE NETWORK, NOT OF THE FEATURES THAT ARRIVED WITH THE QUOTE. A relay that
       // names its own registry can authorise its own maker. The pinned value comes from the network config; a
       // network without a pinned registry keeps the old path until it is deployed.
@@ -259,6 +264,10 @@ export function createQuotes({ config, now = () => Date.now(), evmCall = null, e
         fail("bad-input", { field: "xmrNetwork", why: "ambiguous" });
       }
       const xmrNetwork = requestedNetwork !== null ? requestedNetwork : networks[0];
+      const knownNetworks = config && Array.isArray(config.xmrNetworks) ? config.xmrNetworks : null;
+      if (knownNetworks && !knownNetworks.includes(xmrNetwork)) {
+        fail("bad-input", { field: "xmrNetwork", why: "unknown" });
+      }
       let readyWindow;
       try {
         readyWindow = firmWindowFor({ features, side, market, xmrNetwork });
@@ -376,9 +385,6 @@ export function createQuotes({ config, now = () => Date.now(), evmCall = null, e
         escrow = await predictEscrow({ quote: result.orderQuote, lockerHalf, call: evmCall });
       } catch {
         fail("quote-escrow-unchecked", { step: "factory", why: "predict-failed", factory: quote.factory });
-      }
-      if (providerAllowed && providerAllowed(maker) !== true) {
-        fail("quote-provider-not-allowed", { step: "policy", provider: maker });
       }
       if (typeof evmCall !== "function") fail("quote-registry-unchecked", { step: "registry", why: "no-chain-read" });
       let mappedProvider = null;

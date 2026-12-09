@@ -329,6 +329,7 @@ export const relayClaimCheck = async () => {
     if (calls.length === 1) {
       const body = JSON.parse(calls[0].init && calls[0].init.body || "{}");
       check(calls[0].init && calls[0].init.method === "POST", "the claim was not a POST");
+      check(calls[0].init && calls[0].init.redirect === "error", "the claim transport did not refuse redirects");
       check(body.version === 1 && body.halfClaimer === stored.escrow.half && Object.keys(body).length === 2,
         "the claim body is not exactly {version:1, halfClaimer}");
       check(!JSON.stringify(claimed).toLowerCase().includes(String(stored.escrow.half).replace(/^0x/, "")),
