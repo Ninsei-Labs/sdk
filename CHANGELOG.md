@@ -1,6 +1,6 @@
 ## Unreleased
 
-- The pre-withdrawal check accepts only the arrival verdict that found XMR arrived; a checkpoint, a partial, one-node or later read is treated as nothing kept, and a payment mined after that answer is not counted.
+- The pre-withdrawal check counts only the agreed outputs of the arrival verdict that found XMR arrived and stops at the signed amount; a checkpoint, a partial read or a one-node verdict falls back to the full read.
 - `scanRange` reads the block's miner transaction as well as `tx_hashes`, and reports duplicate hashes, a transaction under another block, or a miner transaction repeated in `tx_hashes` as `ambiguousHeights` with `incompleteReason: "blocks-ambiguous"`.
 - The pre-withdrawal check reads the tip before and after the spent-status call; a moving tip is `unknown`, never `unspent`. `reconcileFunding` refuses to write over a Forget made in another tab.
 - `swaps.claimViaRelay` keeps the relay's txid and the failed escrow read in one `claim-unknown` result, and stores the reply as an unknown attempt, so a later read can reconcile the claim instead of sending the half again.
