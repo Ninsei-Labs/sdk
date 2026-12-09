@@ -835,9 +835,9 @@ export interface SwapsApi {
    */
   readRecoveryWitness(request: XmrRecoveryWitnessRequest): Promise<XmrRecoveryWitnessVerdict>;
   /**
-   * THE FIRST BLOCK PAST `t1`, read from the trusted primary node. Pass the returned height as `toHeight`; a `t1`
-   * beyond the node's tip returns the tip with `beyondTip: true`. The default two-hour margin covers block
-   * timestamps that lag the wall clock.
+   * THE FIRST BLOCK PAST `t1`, read from the trusted primary node. Pass the returned height as `toHeight` only when
+   * `beyondTip` is false; an open window returns `toHeight: null` with `beyondTip: true`, so the caller reads to the
+   * head. The default two-hour margin covers block timestamps that lag the wall clock.
    */
   recoveryEndHeight(request: XmrRecoveryEndHeightRequest): Promise<XmrRecoveryEndHeightResult>;
   /**
@@ -1057,8 +1057,8 @@ export interface XmrRecoveryEndHeightRequest {
 }
 
 export interface XmrRecoveryEndHeightResult {
-  /** The first block whose timestamp reaches `t1 + marginSeconds`, or the tip when there is none. */
-  readonly toHeight: number;
+  /** The first block whose timestamp reaches `t1 + marginSeconds`; null while the window is open. */
+  readonly toHeight: number | null;
   readonly tip: number;
   readonly t1: number;
   readonly marginSeconds: number;

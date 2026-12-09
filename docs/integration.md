@@ -222,7 +222,9 @@ unknown. `verifyArrival` now uses the one read with the exact rule; the old exac
 checkpoint, progress and cancellation signal as `readRecovery`; the checkpoint belongs to the primary read, and
 witnesses are read again from their grid windows. `verifyRecovery` names the network and the operator
 quorum; `at-least` may settle on that quorum when another node failed, while `exact` still needs the whole read and a
-one-node match is `unknown`. `recoveryEndHeight` turns the order's `t1` into the first block past it, for `toHeight`.
+one-node match is `unknown`. `recoveryEndHeight` turns the order's `t1` into the first block past it, for `toHeight`;
+an open window returns `toHeight: null` with `beyondTip: true`, so the caller reads to the head instead of treating the
+next block as the window's end.
 Before slice-only verification is enabled, `swaps.verifyArrivalShadow` runs that exact check and a
 `witness-v1` slice check side by side:
 

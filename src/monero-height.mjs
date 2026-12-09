@@ -7,7 +7,9 @@
 // the window, or when the recorded timestamps are not monotonic in height.
 //
 // The safe side is part of the result: a start may be lower than the exact answer (more blocks are read), and an
-// end may be higher (more blocks are read). It must never be the other way round.
+// end may be higher (more blocks are read). It must never be the other way round. A lagging tip is the one apparent
+// exception: the exact closed end can sit below a tip whose timestamp is earlier, and the search returns that end
+// instead of the tip. That is the exact height, not a lower approximation.
 const AVERAGE_BLOCK_SECONDS = 120;
 const RANGE_HALF_SPAN = 2 * 24 * 60 * 60 / AVERAGE_BLOCK_SECONDS; // two days at the average interval
 
@@ -77,7 +79,6 @@ async function readRange(range, from, to) {
 async function rangeSearch(target, { mode, top, topHeader, header, range }) {
   if (!Number.isSafeInteger(top) || top < 0 || !topHeader) return null;
   if (mode === "start" && topHeader.timestamp <= target) return { height: top, block: topHeader };
-  if (mode === "end" && topHeader.timestamp < target) return { height: top, block: topHeader, beyondTip: true };
   if (typeof range !== "function" || typeof header !== "function") return null;
   const distance = Math.max(0, topHeader.timestamp - target);
   const estimate = Math.max(0, Math.min(top, top - Math.ceil(distance / AVERAGE_BLOCK_SECONDS)));
@@ -188,7 +189,7 @@ export async function heightAtOrAfter(target, { top, topHeader, header, range, h
     if (timestamp >= target) high = middle;
     else low = middle + 1;
   }
-  if (low === top) return { height: top, block: topHeader };
+  if (low === top) return { height: top, block: topHeader, beyondTip: topHeader.timestamp < target };
   if (typeof header === "function") {
     const entry = await readHeader(header, low);
     if (!entry) throw new Error("monero-header");
