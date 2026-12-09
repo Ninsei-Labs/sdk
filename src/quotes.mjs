@@ -8,7 +8,7 @@ import { fail } from "./errors.mjs";
 import * as engine from "./engine.mjs";
 import { claimGasGiftWei } from "../engine/evm/claimGas.js";
 import { takerHalvesV2, recoverySaltOf } from "./recovery-key.mjs";
-import { acceptCounterpartyChunked, buildOwnSideFromHalvesChunked, jointAddress } from "./order.mjs";
+import { acceptCounterpartyChunked, buildOwnSideFromHalvesChunked, claimerHalfMismatch, jointAddress } from "./order.mjs";
 import { requestFirmQuote } from "./relayFirmClient.mjs";
 import { predictEscrow } from "./predictEscrow.mjs";
 import { firmRequest as buildFirmRequest, firmWindowFor } from "./firmRequest.mjs";
@@ -329,11 +329,7 @@ export function createQuotes({ config, now = () => Date.now(), evmCall = null, e
       const quote = result.quote;
       // ON A BID THE SELLER IS THE CLAIMER. The returned quote must name the half this recovery key actually
       // produces, before `firmRelay` hands the caller an offer; `startSell` cannot be the first check.
-      const bare = (value) => String(value === undefined || value === null ? "" : value)
-        .replace(/^0x/, "").toLowerCase();
-      if (side === "bid"
-        && (bare(quote.commitHalfClaimer) !== bare(clientHalf.commitHalf)
-          || bare(quote.edPointClaimer) !== bare(clientHalf.edPoint))) {
+      if (side === "bid" && claimerHalfMismatch(quote, own)) {
         fail("quote-refused", { step: "quote-claimer", why: "half" });
       }
       requireCurrentFactory(quote.factory, "quote.factory");
