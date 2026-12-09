@@ -9,6 +9,7 @@ import { buildOwnSideFromHalves, jointAddress } from "../src/order.mjs";
 import { primitives, keccak256, secp256k1 } from "../src/primitives.mjs";
 import { quoteDigest, signQuoteDigest } from "../src/quoteEip712Spec.mjs";
 import { createSwaps } from "../src/swaps.mjs";
+import { postRelayClaim } from "../src/relayClaim.mjs";
 import { createNinsei } from "../src/index.mjs";
 import * as engine from "../src/engine.mjs";
 import { createStore, memoryStorage } from "../engine/core/store.js";
@@ -353,11 +354,35 @@ export const relayClaimCheck = async () => {
     if (calls.length === 1) {
       const body = JSON.parse(calls[0].init && calls[0].init.body || "{}");
       check(calls[0].init && calls[0].init.method === "POST", "the claim was not a POST");
+      check(calls[0].init && calls[0].init.redirect === "error", "the claim transport did not refuse redirects");
       check(body.version === 1 && body.halfClaimer === stored.escrow.half && Object.keys(body).length === 2,
         "the claim body is not exactly {version:1, halfClaimer}");
       check(!JSON.stringify(claimed).toLowerCase().includes(String(stored.escrow.half).replace(/^0x/, "")),
         "the result echoed the half");
     }
+  }
+
+  // A REDIRECT IS NOT A CLAIM HOP. The transport must refuse it; a fetch double that would return a valid answer
+  // only when redirects are allowed proves the old path could have accepted it.
+  {
+    let calls = 0;
+    let refused = null;
+    try {
+      await postRelayClaim({
+        relayUrl: "https://relay.example", provider: relaySender, escrow,
+        halfClaimer: stored.escrow.half, expectedTipWei: claimTip,
+        fetchImpl: async (url, init) => {
+          calls += 1;
+          if (init.redirect !== "error") {
+            return { ok: true, status: 200, json: async () => ({ version: 1,
+              txid: "0x" + "ab".repeat(32), from: relaySender, provider: relaySender, escrow, tipWei: claimTip }) };
+          }
+          throw new TypeError("redirect refused");
+        },
+      });
+    } catch (error) { refused = error; }
+    check(refused && refused.code === "claim-unknown" && calls === 1,
+      "a redirect-capable claim transport was not refused: " + JSON.stringify({ code: refused && refused.code, calls }));
   }
 
   // (2) A REFUSAL MOVES TO THE NEXT SENDER AT ONCE.
