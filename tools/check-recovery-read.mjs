@@ -4,7 +4,7 @@
 // A fake daemon is the only way to interrupt at every boundary and to move a block hash. The live-node smoke lives
 // in the nightly job; this check is deterministic.
 import { ed25519, keccak256 } from "../src/primitives.mjs";
-import { readRecovery, readRecoveryWitness, recoveryEndHeight, verifyArrivalFromRead } from "../src/xmr-arrival.mjs";
+import { readRecovery, readRecoveryWitness, recoveryEndHeight, verifyArrival, verifyArrivalFromRead } from "../src/xmr-arrival.mjs";
 import { createSwaps } from "../src/swaps.mjs";
 import { addressFromKeys } from "../engine/monero/address.js";
 import {
@@ -637,8 +637,25 @@ check(cancelledError && cancelledError.code === "xmr-no-nodes"
   check(found.toHeight === 50 && found.beyondTip === false && found.tip === 199,
     "the window end is the first block whose timestamp reaches t1");
   const beyond = await recoveryEndHeight({ node, t1: base + 1_000 * 120, marginSeconds: 0, fetch: headerFetch });
-  check(beyond.toHeight === 199 && beyond.beyondTip === true,
-    "a deadline past the tip returns the tip, not a fabricated height");
+  check(beyond.toHeight === null && beyond.beyondTip === true,
+    "an open window has no closed end, so the caller must read to the head");
+  const stampFetchAt = (tip) => async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (body.method === "get_info") return { ok: true, json: async () => ({ result: { height: tip + 1, synchronized: true, nettype: "stagenet" } }) };
+    if (body.method === "get_block_header_by_height") {
+      const height = Number(body.params.height);
+      return { ok: true, json: async () => ({ result: { block_header: {
+        height, timestamp: height === tip ? base + 2_990 * 120 : base + height * 120, hash: H(height),
+      } } }) };
+    }
+    return { ok: false, status: 404 };
+  };
+  const sibling = await recoveryEndHeight({ node, t1: base + 3_001 * 120, marginSeconds: 0, fetch: stampFetchAt(3002) });
+  check(sibling.toHeight === 3_001 && sibling.beyondTip === false,
+    `a tip whose timestamp is behind the target did not hide the closed end: ${sibling.toHeight}`);
+  const siblingTen = await recoveryEndHeight({ node, t1: base + 3_001 * 120, marginSeconds: 0, fetch: stampFetchAt(3010) });
+  check(siblingTen.toHeight === 3_001 && siblingTen.beyondTip === false,
+    `a tip ten blocks above the closed end did not hide it: ${siblingTen.toHeight}`);
   check(headerHeights.every((height) => height <= 199),
     `the block count was requested as a header: ${Math.max(...headerHeights)}`);
   let badT1 = null;
@@ -757,6 +774,42 @@ check(cancelledError && cancelledError.code === "xmr-no-nodes"
   }
   check(watched && watched.seen === true && watched.receivedXmr >= 0.1,
     "a buy watch with no amount rule did not accept an overpayment");
+}
+// AN OPEN WINDOW READ TO THE HEAD KEEPS A POOLED PAYMENT VISIBLE. `recoveryEndHeight` returns toHeight:null in this
+// state; a client that followed the old tip would have treated the next block as a closed window and missed the pool.
+{
+  const poolDaemon = daemon({ topHeight: 120, poolHashes: [LATE], poolTxs: { [LATE]: LATE_TX } });
+  const endBase = 1_000_000;
+  const openFetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (body.method === "get_block_header_by_height") {
+      const height = Number(body.params.height);
+      return { ok: true, json: async () => ({ result: { block_header: {
+        height, timestamp: endBase + height * 120, hash: H(height),
+      } } }) };
+    }
+    return poolDaemon.fetch(url, init);
+  };
+  const node = { url: "https://one.example", operator: "one" };
+  const end = await recoveryEndHeight({ node, t1: endBase + 1_000 * 120, marginSeconds: 0, fetch: openFetch });
+  check(end.toHeight === null && end.beyondTip === true,
+    "the open window has no closed end before the next block is mined");
+  poolDaemon.setTopHeight(121);
+  const openFacade = createSwaps({
+    fetchImpl: poolDaemon.fetch,
+    logs: () => Promise.resolve([]),
+    config: { limits: { xmrConfirmations: 10 } },
+  });
+  const openRequest = {
+    nodes: [{ url: "https://one.example", operator: "one" }, { url: "https://two.example", operator: "two" }],
+    address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB,
+    expectedAtomic: "50000000000000", amountRule: "at-least",
+    fromHeight: 100, toHeight: end.toHeight, minConfirmations: 1, fetch: openFetch,
+  };
+  const openRead = await openFacade.verifyArrival(openRequest);
+  const rawRead = await verifyArrival(openRequest);
+  check(openRead.absent !== true && rawRead.absent !== true,
+    "after one empty block both arrival entries kept the pooled payment visible");
 }
 // A SECOND REORG IS A NAMED INCOMPLETE READ, NOT A NODE FAILURE. The first reorg replays; a reorg during that
 // replay must still tell the caller the chain moved, so a client can show its chain-disagreement branch.

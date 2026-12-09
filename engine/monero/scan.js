@@ -432,11 +432,21 @@ export async function fetchBlock(daemonUrl, height, fetchImpl = globalThis.fetch
 // silently returns empty, which looks like "no transactions".
 export async function fetchTransactions(daemonUrl, hashes, fetchImpl = globalThis.fetch, timeoutMs = 8000) {
   if (!hashes.length) return [];
+  // A RESTRICTED MONEROD REFUSES A REQUEST WITH MORE THAN 100 HASHES. Splitting here keeps the batch rule in one
+  // place: every caller gets the same complete set, and a refused batch still makes the whole read fail loudly.
+  const uniqueHashes = [...new Set(hashes.map((h) => String(h).replace(/^0x/, "").toLowerCase()))];
+  if (uniqueHashes.length > 100) {
+    const out = [];
+    for (let from = 0; from < uniqueHashes.length; from += 100) {
+      out.push(...await fetchTransactions(daemonUrl, uniqueHashes.slice(from, from + 100), fetchImpl, timeoutMs));
+    }
+    return out;
+  }
   const signal = typeof AbortSignal !== "undefined" && AbortSignal.timeout
     ? AbortSignal.timeout(Math.max(1, Number(timeoutMs) || 8000)) : undefined;
   const res = await fetchImpl(`${baseUrl(daemonUrl)}/get_transactions`, {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ txs_hashes: hashes, decode_as_json: true }),
+    body: JSON.stringify({ txs_hashes: uniqueHashes, decode_as_json: true }),
     signal,
   });
   const j = await res.json();

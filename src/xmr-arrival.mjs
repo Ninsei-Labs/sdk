@@ -1327,9 +1327,9 @@ async function readArrivalTransactions(node, txids, fetchImpl, timeoutMs, option
 }
 /**
  * THE FIRST BLOCK PAST `t1`, FROM THE TRUSTED NODE. Monero blocks carry a timestamp, not the order's clock; the
- * margin covers the blocks whose timestamp is behind the wall clock when they are mined. The client passes the
- * returned height as `toHeight`, so the read stops at the swap window instead of walking to the head. A `t1` beyond
- * the node's tip returns the tip: there is no later block to read yet.
+ * margin covers the blocks whose timestamp is behind the wall clock when they are mined. Pass `toHeight` only when
+ * `beyondTip` is false; an open window returns `toHeight: null` with `beyondTip: true`, so the read goes to the head
+ * and does not mistake the next block for the window's end. A `t1` beyond the node's tip has no closed end yet.
  */
 export async function recoveryEndHeight(request = {}) {
   if (!request || typeof request !== "object") throw new SdkError("bad-input", { field: "request" });
@@ -1381,7 +1381,10 @@ export async function recoveryEndHeight(request = {}) {
   // THE TOP HEADER IS READ ONCE. The range answer then replaces the old binary search when it covers the target;
   // the exact single-header search remains the fallback when the window is outside the estimate.
   const found = await heightAtOrAfter(target, { top: tip, topHeader: top, header, range, headerTimestamp: async (height) => (await header(height)).timestamp });
-  return { toHeight: found.height, tip, t1, marginSeconds, block: found.block, beyondTip: found.beyondTip === true };
+  // AN OPEN WINDOW HAS NO CLOSED END. Returning the tip with `beyondTip` made a client that followed the old
+  // documentation pass a height that became a closed window after the next block. `toHeight: null` tells the read
+  // to go to the head, and the flag still says why the window is open.
+  return { toHeight: found.beyondTip ? null : found.height, tip, t1, marginSeconds, block: found.block, beyondTip: found.beyondTip === true };
 }
 
 /**

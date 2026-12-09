@@ -2,6 +2,8 @@
 
 - A closed recovery window drops a transfer or spend mined after `toHeight` even when a witness sees it. The witness still reads every block of its grid window, so the request shape does not reveal the exact window end.
 - `swaps.verifyRecovery`, `swaps.readRecovery` and `swaps.readWithdrawalCheck` apply the configured `xmrConfirmations` when the request omits a target; an explicit `minConfirmations` still wins, so a page cannot offer XMR that the wallet cannot spend yet.
+- `recoveryEndHeight` returns `toHeight: null` with `beyondTip: true` while the swap window is open, so a client reads to the head instead of treating the next block as a closed end. A tip whose timestamp lags the target no longer hides the closed end below it.
+- `scanRange` splits a block's `/get_transactions` read into batches of at most 100 hashes, so a restricted public node can finish a block of any size; a refused batch still leaves that block in `missingHeights`.
 - The pre-withdrawal check acceptance covers each operator's own confirmation rows, no block walk at open and closed windows, two- and three-transaction arrivals, live spent status, every missing-answer shape, key-image scoping and the full-read fallback.
 - The arrival check pins each operator's own confirmations for one-block top differences, for both amount rules and both configured orders.
 - The reconcile check replays raw answers recorded from real monerod nodes for the present, unknown, spent and pool cases; the fixture README names each node, request and date.
