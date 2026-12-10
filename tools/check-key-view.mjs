@@ -19,6 +19,18 @@ import { encodeStatus } from "../engine/evm/escrow.js";
 import { takerHalvesV2 } from "../src/recovery-key.mjs";
 
 const XMR_TO = "59DnddZzVBCevVg9YB3zCs24DSRH4ByS2FMBafPpYxSEB6FMegQNEbtNzbLjrrEUPNAg9NhK5uMiiAZpAvENBS4D4mEPcRq";
+// THE FUNDING WAIT IS WALL-CLOCK, THE KEY-VIEW RULES ARE NOT. `waitReceipt` polls for 12 x 1500 ms; the
+// cases below deliberately return no receipt, so without a fast timer each one spends 18 seconds and the
+// full suite reaches its 600-second gate. Collapse only that poll interval here; the branch is still
+// exercised. The counter below makes a future change to the funding default fail this check instead of
+// silently bringing the slow path back.
+const realSetTimeout = globalThis.setTimeout;
+let collapsedReceiptWaits = 0;
+globalThis.setTimeout = (fn, ms, ...args) => {
+  if (ms !== 1500) return realSetTimeout(fn, ms, ...args);
+  collapsedReceiptWaits += 1;
+  return realSetTimeout(fn, 0, ...args);
+};
 const WORDS = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 const addr = (b) => "0x" + b.repeat(20);
 const NOW_MS = Date.now();
@@ -718,6 +730,10 @@ console.log("=== 3) A MISSING VIEW HALF IS REFUSED, NOT INVENTED ===");
   const { result, sent } = await startWith("missing");
   if (result && result.code === "quote-field-unbound" && sent === 0) ok("a missing half is named");
   else bad("missing half: " + JSON.stringify({ code: result && result.code, sent }));
+}
+
+if (collapsedReceiptWaits === 0) {
+  bad("the receipt poll was not observed: update the fast timer or the funding wait default");
 }
 
 console.log("");
