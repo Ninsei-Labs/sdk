@@ -1,5 +1,6 @@
 ## Unreleased
 
+- A lagging tip no longer hides an earlier block at or after the target in the same header range; the range returns that closed end instead of `beyondTip`.
 - `swaps.verifyArrivalFromRead` applies the configured `xmrConfirmations` default when the request omits a target; an explicit `minConfirmations` still wins.
 - A duplicate node URL in the arrival node list is refused instead of being counted as two operators, so one endpoint cannot satisfy the two-operator absence quorum and open a refund.
 - A closed-window recovery read re-reads the spent status at the later tip instead of returning `unknown`, because the new block can contain a spend; a tip that keeps moving remains unknown.
