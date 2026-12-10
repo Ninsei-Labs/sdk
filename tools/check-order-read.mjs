@@ -4,11 +4,10 @@
 import { createNinsei } from "../src/index.mjs";
 import { orderRead } from "../src/swap-flow.mjs";
 import { orderHistory, orderLookup, orderFunding } from "../src/order-read.mjs";
-import { findSwaps, recoverySearchStart, recoveryStartBlock, takerHalvesV2 } from "../src/recovery-key.mjs";
+import { ESCROW_EVENT_TOPICS, findSwaps, recoverySearchStart, recoveryStartBlock, takerHalvesV2 } from "../src/recovery-key.mjs";
 import { ESCROW_METHODS, ORDER_TERMS_TOPIC } from "../engine/evm/escrow.js";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { ORDER_CREATED_TOPIC } from "../engine/evm/factory.js";
-import { ESCROW_EVENT_TOPICS } from "../src/recovery-key.mjs";
 
 const WORDS = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 const CHAIN = 421614;

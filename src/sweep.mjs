@@ -8,7 +8,7 @@ import { SdkError } from "./errors.mjs";
 import { checkAddressOrThrow } from "./addressGuard.mjs";
 import { assertSameKeyImages, normalizeKeyImages, signedKeyImages } from "./sweep-inputs.mjs";
 import { actionMaterialOf } from "./sweep-action.mjs";
-import { acceptCounterparty, contextOf } from "./order.mjs";
+import { acceptCounterparty, contextOf, jointAddress } from "./order.mjs";
 import { primitives } from "./primitives.mjs";
 import * as engine from "./engine.mjs";
 import { restoreWallet } from "./sweep-restore.mjs";
@@ -18,7 +18,6 @@ import { readWithdrawalState } from "./xmr-arrival.mjs";
 import { reconcileVerdict } from "./sweep-reconcile.mjs";
 import { revealedHalfWord } from "./sweep-half.mjs";
 import { takerHalvesV2 } from "./recovery-key.mjs";
-import { jointAddress } from "./order.mjs";
 import { formatXmr } from "../engine/core/xmrAmount.js";
 import { keyImageFromOutput } from "../engine/monero/keyImage.js";
 

@@ -1,9 +1,10 @@
 // THE SDK'S STATIC lint GATE. The check suite owns domain invariants; this file owns the mistakes a parser does
 // not see: undefined names, dead code, unused bindings and accidental console output in the library.
 //
-// `engine` is the browser application around the SDK, not the library surface: it logs wallet state on purpose.
-// `tools` are tests and build scripts; their console output is the result the caller reads. The library in
-// `src` must not write to the console.
+// `engine` is the browser application shipped beside the library: it has DOM globals and logs on purpose, so the
+// first gate covers the library and the checks rather than silently applying Node globals to it. `tools` are
+// tests and build scripts; their console output is the result the caller reads. The library in `src` must not
+// write to the console.
 import js from "@eslint/js";
 
 const nodeGlobals = Object.fromEntries([
@@ -49,6 +50,10 @@ export default [
       "no-var": "error",
       "prefer-const": "error",
       "eqeqeq": ["error", "always", { null: "ignore" }],
+      "prefer-promise-reject-errors": "error",
+      "no-constant-binary-expression": "error",
+      "no-unreachable-loop": "error",
+      "no-duplicate-imports": "error",
     },
   },
   {
@@ -57,6 +62,13 @@ export default [
       // A LIBRARY WRITES TO ITS CALLER, NEVER TO THE CONSOLE. The browser app and the test tools have their own
       // output; the SDK source must keep the consumer's console clean.
       "no-console": "error",
+      // KEYS, SALTS AND NONCES ARE NOT RANDOM ENOUGH FROM Math.random. The cryptographic paths use the platform
+      // CSPRNG; this rule keeps a future edit from quietly changing that.
+      "no-restricted-properties": ["error", {
+        object: "Math",
+        property: "random",
+        message: "Use the platform CSPRNG for keys, salts and nonces.",
+      }],
     },
   },
 ];
