@@ -437,6 +437,39 @@ console.log("=== 1c2) ABSENCE NEEDS EVERY CONFIGURED OPERATOR, AND A WITNESS AHE
     "a primary behind its witness did not claim absence");
 }
 
+console.log("=== 1c3) ONE URL IS ONE OPERATOR, NOT A TWO-OPERATOR QUORUM ===");
+{
+  const duplicate = [
+    { url: "https://a.example", operator: "A" },
+    { url: "https://a.example", operator: "B" },
+  ];
+  let verdict = null;
+  let error = null;
+  try {
+    verdict = await verifyArrival({
+      ...request(rpc(), duplicate, { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE }),
+    });
+  } catch (caught) { error = caught; }
+  const refused = error && error.code === "bad-input" && error.params && error.params.why === "duplicate-url";
+  const oneOperator = verdict && verdict.absent === false
+    && Array.isArray(verdict.completedOperators) && verdict.completedOperators.length <= 1;
+  if (refused || oneOperator) {
+    ok("one URL under two labels is refused or counts as one operator, never as absence");
+  } else {
+    bad("duplicate URL quorum: " + JSON.stringify({
+      code: error && error.code, params: error && error.params,
+      absent: verdict && verdict.absent, operators: verdict && verdict.completedOperators,
+    }));
+  }
+
+  const distinct = await verifyArrival({
+    ...request(rpc(), [{ url: "https://a.example", operator: "A" }, { url: "https://b.example", operator: "B" }],
+      { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE }),
+  });
+  okIf(distinct.absent === true,
+    "two distinct empty operators still reach absence");
+}
+
 console.log("=== 1d) A DOWN PRIMARY IS NOT REPLACED BY A WITNESS ===");
 {
   const baseFetch = rpc({ blockTxids: [T2], txs: { [T2]: fixture(ATOMIC_QUOTE) } });
