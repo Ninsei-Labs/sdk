@@ -20,7 +20,7 @@ import {
   ED_ORDER,
   hashToScalar,
   hexToBytes,
-  keyDerivation,
+  keyDerivation, viewTagOf,
   scalarToBytesLE,
   varint,
 } from "../engine/monero/scan.js";
@@ -73,7 +73,7 @@ function fixture({ amount = AMOUNT, unlockTime = 0 } = {}) {
     version: 2,
     unlock_time: unlockTime,
     extra: [1, ...hexToBytes(txPublicKey)],
-    vout: [{ amount: 0, target: { tagged_key: { key, view_tag: "00" } } }],
+    vout: [{ amount: 0, target: { tagged_key: { key, view_tag: viewTagOf(derivation, 0) } } }],
     rct_signatures: {
       type: 6,
       ecdhInfo: [{ amount: bytesToHex(amountCipher) }],

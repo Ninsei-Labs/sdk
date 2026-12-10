@@ -16,7 +16,7 @@ import { decodeAddressKeys } from "../engine/monero/arrivalRead.js";
 import { primitives } from "../src/primitives.mjs";
 import { verifyArrival } from "../src/xmr-arrival.mjs";
 import {
-  amountMaskCommitment, bytesToHex, derivedOutputKey, hashToScalar, hexToBytes, keyDerivation,
+  amountMaskCommitment, bytesToHex, derivedOutputKey, hashToScalar, hexToBytes, keyDerivation, viewTagOf,
   scalarToBytesLE, varint,
 } from "../engine/monero/scan.js";
 
@@ -78,7 +78,7 @@ const arrivalTx = (viewSecret, spendPub) => {
     version: 2,
     unlock_time: 0,
     extra: [1, ...hexToBytes(txPublicKey)],
-    vout: [{ amount: 0, target: { tagged_key: { key, view_tag: "00" } } }],
+    vout: [{ amount: 0, target: { tagged_key: { key, view_tag: viewTagOf(derivation, 0) } } }],
     rct_signatures: { type: 6, ecdhInfo: [{ amount: bytesToHex(amountCipher) }], outPk: [outPk] },
   };
 };

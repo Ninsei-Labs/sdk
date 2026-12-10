@@ -16,7 +16,7 @@ import { createSweep } from "../src/sweep.mjs";
 import { keyImageFromSpendKey } from "../engine/monero/keyImage.js";
 import {
   amountMaskCommitment, bytesToHex, derivedOutputKey, ED_ORDER, hashToScalar, hexToBytes, keyDerivation,
-  scalarToBytesLE, varint,
+  scalarToBytesLE, varint, viewTagOf,
 } from "../engine/monero/scan.js";
 import { addressFromKeys } from "../engine/monero/address.js";
 
@@ -73,7 +73,7 @@ function fixture(amount, index = 0, r = R) {
     version: 2,
     unlock_time: 0,
     extra: [1, ...hexToBytes(txPublicKey)],
-    vout: [{ amount: 0, target: { tagged_key: { key, view_tag: "00" } } }],
+    vout: [{ amount: 0, target: { tagged_key: { key, view_tag: viewTagOf(derivation, index) } } }],
     rct_signatures: { type: 6, ecdhInfo: [{ amount: bytesToHex(amountCipher) }], outPk: [outPk] },
   };
 }
