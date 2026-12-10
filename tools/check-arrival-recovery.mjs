@@ -2020,7 +2020,10 @@ console.log("=== 13) PRE-WITHDRAWAL CHECK ACCEPTANCE ===");
         && typeof output.amountAtomic === "string" && typeof output.amountVerified === "boolean"));
 
   const openWindow = await check({ arrivalRecord: openArrival });
-  const closedWindow = await check({ statuses: [0, 0], keyImages: allImages, arrivalRecord: threeArrival,
+  // THE FIRST ARRIVED ANSWER, not the later read that saw the further payment. The later 5 is in the chain but not
+  // in this record; the check must still answer 10, as it did when #600 closed.
+  const firstThree = { ...threeArrival, transfers: threeArrival.transfers.filter((transfer) => transfer.txid !== T3) };
+  const closedWindow = await check({ statuses: [0, 0], keyImages: allImages, arrivalRecord: firstThree,
     heights: { [T3]: 997 } });
   okIf(openWindow.verdict.complete === true && closedWindow.verdict.complete === true
     && closedWindow.verdict.receivedAtomic === "10"
@@ -2029,7 +2032,7 @@ console.log("=== 13) PRE-WITHDRAWAL CHECK ACCEPTANCE ===");
     && openWindow.verdict.receivedAtomic === "10" && openWindow.verdict.spentAtomic === "0"
     && openWindow.verdict.unspentAtomic === "10" && openWindow.verdict.availableAtomic === "10"
     && shape(openWindow.verdict) && shape(closedWindow.verdict),
-    "an open two-transaction record and a closed three-transaction record both read no blocks and send at most eight requests");
+    "an open two-transaction record and a closed first-answer record both read no blocks and send at most eight requests");
   const partly = await check({ statuses: [1, 0] });
   okIf(partly.verdict.complete === true && partly.verdict.withdrawalState === "partly-withdrawn"
     && partly.verdict.spentAtomic === "3" && partly.verdict.unspentAtomic === "7"
@@ -2153,6 +2156,57 @@ console.log("=== 13) PRE-WITHDRAWAL CHECK ACCEPTANCE ===");
     "the selected node receives the two key images once, and a non-answering node receives no second-node request");
   // The check takes exactly one node: the caller's selected trusted node. The site's "only other nodes" choice is a
   // client selection rule, not a second list inside this API; the request log above proves no other node is called.
+}
+console.log("=== 14) EVERY OUTPUT ACCEPTED BY THE ARRIVAL ANSWER IS COUNTED ===");
+{
+  const keys = { privateSpendKey: le32(SPEND), privateViewKey: le32(VIEW), address: ADDRESS };
+  const amountA = ATOMIC_QUOTE;
+  const amountB = 10_000_000_000n; // 0.01 XMR, accepted after the output that reaches the signed 0.30
+  const txA = fixture(amountA, 0, R);
+  const txB = fixture(amountB, 0, R + 1n);
+  const source = rpc({ blocks: { 995: [T1], 996: [T2] }, txs: { [T1]: txA, [T2]: txB }, infoHeight: 1001 });
+  const discovery = await readRecovery({ ...request(source), fromHeight: 995, toHeight: 996 });
+  const outputs = discovery.transfers.flatMap((transfer) => transfer.outputs);
+  const images = await createSweep().keyImages({ keys, arrival: { outputs } });
+  const arrived = await readRecovery({ ...request(source), fromHeight: 995, toHeight: 996,
+    keyImages: images, spentStatus: false });
+  const check = async (amountRule, statuses) => {
+    const requests = [];
+    const fetch = async (url, init) => {
+      const body = JSON.parse(init.body);
+      requests.push({ path: new URL(url).pathname, method: body.method || null });
+      if (url.endsWith("/json_rpc")) {
+        return { ok: true, json: async () => ({ result: { height: 1003, synchronized: true } }) };
+      }
+      if (url.endsWith("/get_transactions")) {
+        const hashes = body.txs_hashes || [];
+        return { ok: true, json: async () => ({ status: "OK", txs: hashes.map((txid) => ({ tx_hash: txid,
+          block_height: txid === T1 ? 995 : 996, confirmations: 10, in_pool: false })) }) };
+      }
+      if (url.endsWith("/is_key_image_spent")) {
+        return { ok: true, json: async () => ({ status: "OK", spent_status: statuses }) };
+      }
+      throw new Error("block request in the accepted-output check: " + url);
+    };
+    const verdict = await readWithdrawalCheck({ node: { url: "https://a.example", operator: "A" },
+      arrival: { ...arrivalRecordOf(arrived, amountA), amountRule, amountComparison: "over" },
+      keyImages: images, address: ADDRESS, network: "stagenet", minConfirmations: 10, fetch });
+    return { verdict, requests };
+  };
+  const expected = (amountA + amountB).toString();
+  for (const amountRule of ["sale-105", "at-least"]) {
+    const before = await check(amountRule, [0, 0]);
+    const after = await check(amountRule, [1, 0]);
+    const hasBlock = before.requests.some((request) => request.path.endsWith("/get_block")
+      || (request.path.endsWith("/json_rpc") && request.method === "get_block"));
+    okIf(before.verdict.complete === true && before.verdict.receivedAtomic === expected
+      && before.verdict.availableAtomic === expected && before.verdict.unspentAtomic === expected
+      && after.verdict.complete === true && after.verdict.withdrawalState === "partly-withdrawn"
+      && after.verdict.receivedAtomic === expected && after.verdict.spentAtomic === amountA.toString()
+      && after.verdict.unspentAtomic === amountB.toString() && after.verdict.availableAtomic === amountB.toString()
+      && !hasBlock && before.requests.length <= 6 && after.requests.length <= 6,
+      `${amountRule}: the output after the signed amount is counted, available and partly withdrawn when spent`);
+  }
 }
 return { note: "recovery reads every transfer without the quoted amount", problems: fails, notes: fails.length ? [] : ["short, over, split and pool transfers are returned"] };
 };

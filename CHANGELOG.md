@@ -1,3 +1,7 @@
+## Unreleased — 2026-12-11
+
+- The pre-withdrawal check keeps every agreed output of the arrival answer that found XMR arrived, including an output accepted after the one that reached the signed amount; a later `over` answer is still cut at the signed amount.
+
 ## 0.66.0 — 2026-12-10
 
 - The instance `evmCall` option now documents its `block` argument, and `evmBlock` documents that it accepts a tag or a concrete height and returns the block's number, hash and timestamp. The order and action reads pin a height so their fields belong to one chain cut.
