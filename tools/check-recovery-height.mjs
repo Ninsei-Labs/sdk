@@ -144,9 +144,10 @@ export const recoveryHeightCheck = async () => {
   };
   const target = BASE + TOP * 120;
   let rangeCalls = 0;
+  let headerCalls = 0;
   const ranged = await heightAtOrAfter(target, {
     top: TOP, topHeader: lateSpike(TOP),
-    header: async (height) => lateSpike(height),
+    header: async (height) => { headerCalls += 1; return lateSpike(height); },
     range: async (from, to) => {
       rangeCalls += 1;
       const out = [];
@@ -156,7 +157,32 @@ export const recoveryHeightCheck = async () => {
   });
   check(ranged.height === 2_600 && ranged.beyondTip !== true,
     `a crossing below a lagging tip was not used: ${ranged.height}, beyondTip ${ranged.beyondTip}`);
-  check(rangeCalls <= 5, `the lagging-tip end made ${rangeCalls} range calls`);
+  check(headerCalls === 0 && rangeCalls <= 5,
+    `the lagging-tip end used ${headerCalls} headers and ${rangeCalls} range calls`);
+
+  // THE PUBLIC END READER TAKES THE SAME PATH. A wrapper regression would otherwise turn this history into an open
+  // window even though the range already holds a crossing.
+  const calls = [];
+  const fetch = async (url, init = {}) => {
+    const body = init.body ? JSON.parse(init.body) : {};
+    calls.push({ path: new URL(url).pathname, method: body.method || null });
+    const respond = (result) => ({ ok: true, status: 200, json: async () => ({ result }), clone: () => ({ arrayBuffer: async () => Buffer.from("{}") }) });
+    if (body.method === "get_info") return respond({ height: TOP + 1, synchronized: true, nettype: "stagenet" });
+    if (body.method === "get_block_header_by_height") return respond({ block_header: lateSpike(Number(body.params.height)) });
+    if (body.method === "get_block_headers_range") {
+      const from = Number(body.params.start_height);
+      const to = Number(body.params.end_height);
+      return respond({ headers: await Promise.all(Array.from({ length: to - from + 1 }, (_, index) => lateSpike(from + index))) });
+    }
+    return { ok: false, status: 404, json: async () => ({}) };
+  };
+  const publicEnd = await recoveryEndHeight({
+    node: { url: "https://height.example", operator: "height" },
+    t1: target, marginSeconds: 0, fetch,
+  });
+  check(publicEnd.toHeight === 2_600 && publicEnd.beyondTip === false && publicEnd.block && publicEnd.block.height === 2_600,
+    `the public end reader returned ${publicEnd.toHeight}, beyondTip ${publicEnd.beyondTip}`);
+  check(calls.length <= 5, `the public lagging-tip end made ${calls.length} requests`);
 }
 
 // A NON-MONOTONIC HISTORY STILL USES THE RANGE WITH THE SAFE SIDE. The high spike before the target makes the
