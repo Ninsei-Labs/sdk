@@ -1345,7 +1345,7 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
       // THE ORDER TERMS ARE CHECKED BEFORE THE RECORD. The context is assembled by the engine from the very fields the
       // firm quote's signature is bound to; incomplete terms - a refusal with a named field, not a substitution of empty
       // values: the DLEQ proof would then be bound to nothing.
-      const _orderContext = contextOf(request.order);
+      contextOf(request.order);
 
       // THE KEY RECORD AND THE SIDE. A key is made once and kept through the SDK's store; this path uses the
       // per-order salt, and no per-swap file is assembled here.

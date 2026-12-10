@@ -37,9 +37,8 @@ const arrivalRecordOf = (read, signed) => ({
   address: ADDRESS, network: "stagenet", fromHeight: read.fromHeight, toHeight: read.toHeight ?? null,
 });
 
-let _pass = 0;
 const fails = [];
-const ok = (message) => { _pass += 1; console.log("  ok    " + message); };
+const ok = (message) => { console.log("  ok    " + message); };
 const bad = (message) => { fails.push(message); console.log("  FAIL  " + message); };
 const okIf = (condition, message) => { if (condition) ok(message); else bad(message); };
 
