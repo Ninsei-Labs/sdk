@@ -325,7 +325,7 @@ const cases = [
 // TWO BALANCED CORE GROUPS. The split is by check, so a check's baseline is paid once per group and the two jobs
 // never mutate the same source file at the same time. Keep every check in exactly one group; the CI matrix runs both.
 const groups = {
-  "core-a": new Set([
+  "quote-wire": new Set([
     "relay-adapter",
     "dleq-vectors",
     "relay-http",
@@ -335,7 +335,7 @@ const groups = {
     "arrival-consensus",
     "recovery-key",
   ]),
-  "core-b": new Set([
+  "action-recovery": new Set([
     "action-state",
     "sell-start",
     "sell-watch",

@@ -111,10 +111,10 @@ jobs:
         include:
           - block: coverage
             label: SDK coverage
-          - block: core-a
-            label: SDK core A
-          - block: core-b
-            label: SDK core B
+          - block: quote-wire
+            label: SDK core: quote/wire
+          - block: action-recovery
+            label: SDK core: action/recovery
           - block: claim
             label: SDK claim
     runs-on: ubuntu-latest
@@ -148,51 +148,51 @@ jobs:
         run: pnpm run check:factory-selectors
 
       - name: Break the pack guard (both containers read, unknown shapes refused)
-        if: matrix.block == 'core-b'
+        if: matrix.block == 'action-recovery'
         run: pnpm run check:pack-mutations
 
       - name: Break the vendor-bundle guard (RED, then named)
-        if: matrix.block == 'core-b'
+        if: matrix.block == 'action-recovery'
         run: pnpm run check:vendor-bundles-mutations
 
       - name: Break the relay and wire guards (RED, then restored)
-        if: matrix.block == 'core-a'
-        run: pnpm run check:guard-mutations -- --group=core-a
+        if: matrix.block == 'quote-wire'
+        run: pnpm run check:guard-mutations -- --group=quote-wire
 
       - name: Break the action and recovery guards (RED, then restored)
-        if: matrix.block == 'core-b'
-        run: pnpm run check:guard-mutations -- --group=core-b
+        if: matrix.block == 'action-recovery'
+        run: pnpm run check:guard-mutations -- --group=action-recovery
 
       - name: Break the entry-types guard (RED, then restored)
-        if: matrix.block == 'core-b'
+        if: matrix.block == 'action-recovery'
         run: pnpm run check:types-mutations
 
       - name: Break the refusals guard (RED, then restored)
-        if: matrix.block == 'core-b'
+        if: matrix.block == 'action-recovery'
         run: pnpm run check:refusals-mutations
 
       # THE NATIVE AMOUNT AND THE SIGNED XMR ATOMIC. The native check runs in the coverage battery; this step
       # proves its rounding guards are load-bearing.
       - name: Break the native amount guard (RED, then restored)
-        if: matrix.block == 'core-b'
+        if: matrix.block == 'action-recovery'
         run: pnpm run check:native-amount-mutations
 
       - name: Break the decline guard (RED, then restored)
-        if: matrix.block == 'core-b'
+        if: matrix.block == 'action-recovery'
         run: pnpm run check:decline-mutations
 
       - name: Break the terminal-states guard (RED, then restored)
-        if: matrix.block == 'core-b'
+        if: matrix.block == 'action-recovery'
         run: pnpm run check:terminal-mutations
 
       - name: Break the action-decision guard (RED, then restored)
-        if: matrix.block == 'core-b'
+        if: matrix.block == 'action-recovery'
         run: pnpm run check:action-decision-mutations
 
       # DLEQ WIRE IS JS-ONLY. Keeping it out of the oracle job means a Go/Rust build failure cannot hide a parser
       # regression, and the check does not wait for the external binaries.
       - name: Fuzz the DLEQ wire shape
-        if: matrix.block == 'core-b'
+        if: matrix.block == 'action-recovery'
         run: pnpm run check:dleq-wire
 
       # THE CLAIM AND FUNDING CHECKS: the second money path. Keeping them beside the core checks would make one job wait
