@@ -19,6 +19,12 @@ import { encodeStatus } from "../engine/evm/escrow.js";
 import { takerHalvesV2 } from "../src/recovery-key.mjs";
 
 const XMR_TO = "59DnddZzVBCevVg9YB3zCs24DSRH4ByS2FMBafPpYxSEB6FMegQNEbtNzbLjrrEUPNAg9NhK5uMiiAZpAvENBS4D4mEPcRq";
+// THE FUNDING WAIT IS WALL-CLOCK, THE KEY-VIEW RULES ARE NOT. `waitReceipt` polls for 12 x 1500 ms; the
+// cases below deliberately return no receipt, so without a fast timer each one spends 18 seconds and the
+// full suite reaches its 600-second gate. Collapse only that poll interval here; the receipt-wait branch
+// itself is still exercised, and its production timing is covered by the funding checks.
+const realSetTimeout = globalThis.setTimeout;
+globalThis.setTimeout = (fn, ms, ...args) => realSetTimeout(fn, ms === 1500 ? 0 : ms, ...args);
 const WORDS = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 const addr = (b) => "0x" + b.repeat(20);
 const NOW_MS = Date.now();
