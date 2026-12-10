@@ -1,5 +1,6 @@
 ## Unreleased
 
+- The recent Monero height search uses the header range even when a recorded timestamp goes backwards; a start stays at or below and an end at or above the old search, within five round trips.
 - A one-time key reused in two transactions is excluded from the arrival, so the scanner cannot report the same output twice; `scanRange` names the reused key in `duplicateOutputKeys`.
 - The Monero scanner refuses a transaction extra that the wallet cannot parse: padding before another field, a nonce longer than 255 bytes, or an unknown tag leaves no partial key list.
 - An arrival output whose `view_tag` does not match its derivation is excluded, so the SDK does not count XMR the withdrawal wallet cannot see.

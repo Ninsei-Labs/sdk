@@ -556,7 +556,8 @@ export declare function findSwaps(request: {
    * cached start height; without this reader the search still works, but the cache cannot validate a block. */
   moneroHeader?: (height: number) => Promise<{ readonly height: number; readonly timestamp: number; readonly hash: string | null }>;
   /** A range of headers, one request: (fromHeight, toHeight) -> headers. A range request counts as one round trip;
-   * the SDK uses it only when the range covers the target and its timestamps are monotonic. */
+   * the SDK uses it when the range covers the target. A timestamp that goes backwards is handled by a conservative
+   * crossing, not by discarding the range. */
   moneroHeaderRange?: (fromHeight: number, toHeight: number) => Promise<readonly {
     readonly height: number; readonly timestamp: number; readonly hash: string | null;
   }[]>;

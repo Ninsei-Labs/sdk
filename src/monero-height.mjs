@@ -2,9 +2,11 @@
 //
 // The old search read one header per binary-search step from genesis. At a phone's round-trip time that is more
 // waiting than the block walk itself. This module first probes a narrow window around the height implied by the
-// average block interval; one `get_block_headers_range` answer is enough when the target is recent. The old
-// single-header search remains the exact fallback when no range reader is supplied, when the estimate is outside
-// the window, or when the recorded timestamps are not monotonic in height.
+// average block interval; one `get_block_headers_range` answer is enough when the target is recent. A recorded
+// timestamp can go backwards when miners' clocks differ, so the range is not discarded for that reason: the
+// search takes the last header before the first upward crossing for a start, and the first header after the last
+// downward crossing for an end. The old single-header search remains the exact fallback only when the window
+// cannot establish the safe side (or no range reader is supplied).
 //
 // The safe side is part of the result: a start may be lower than the exact answer (more blocks are read), and an
 // end may be higher (more blocks are read). It must never be the other way round. A lagging tip is the one apparent
@@ -36,13 +38,6 @@ function normalizedHeader(value, expectedHeight = null) {
   const hash = typeof value.hash === "string" && /^[0-9a-f]{64}$/i.test(value.hash.replace(/^0x/i, ""))
     ? value.hash.replace(/^0x/i, "").toLowerCase() : null;
   return { height, timestamp, hash };
-}
-
-function monotonic(headers) {
-  for (let i = 1; i < headers.length; i += 1) {
-    if (headers[i].timestamp < headers[i - 1].timestamp) return false;
-  }
-  return true;
 }
 
 async function readHeader(header, height) {
@@ -77,8 +72,10 @@ async function readRange(range, from, to) {
  * `mode: "start"` returns a height at or below the last block whose timestamp is at or before `target`.
  * `mode: "end"` returns a height at or above the first block whose timestamp is at or after `target`.
  *
- * The range path is used only when it can prove the result against the same monotonic assumption as the old search.
- * Otherwise it returns null and the caller uses the exact single-header search.
+ * A range is still usable when its timestamps go backwards. For a start, the height just before the first
+ * upward crossing is a safe lower bound; for an end, the height just after the last downward crossing is a safe
+ * upper bound. The old exact search decides only when the window has no crossing, so the range cannot establish
+ * either side.
  */
 async function rangeSearch(target, { mode, top, topHeader, header, range }) {
   if (!Number.isSafeInteger(top) || top < 0 || !topHeader) return null;
@@ -91,25 +88,29 @@ async function rangeSearch(target, { mode, top, topHeader, header, range }) {
   let headers;
   try { headers = await readRange(range, from, to); }
   catch { return null; }
-  if (!headers || !monotonic(headers)) return null;
+  if (!headers) return null;
   if (mode === "start") {
-    let found = null;
-    for (const entry of headers) {
-      if (entry.timestamp <= target) found = entry;
+    // The first header above the target is the earliest place the old monotonic boundary could be. The header
+    // before it is at or below the target, and no later header can make the start height rise above this one.
+    if (headers[0].timestamp > target) return null;
+    let crossing = -1;
+    for (let i = 0; i < headers.length; i += 1) {
+      if (headers[i].timestamp > target) { crossing = i; break; }
     }
-    // The target is before the whole window: the exact answer is below the window, so the old search must decide.
-    if (!found) return null;
-    // The target is after the whole window: the window does not prove the last block, so fall back.
-    if (headers[headers.length - 1].timestamp <= target) return null;
+    // The target is after the whole window: the exact answer may be above it, so the old search must decide.
+    if (crossing <= 0) return null;
+    const found = headers[crossing - 1];
     return { height: found.height, block: found };
   }
-  let found = null;
-  for (const entry of headers) {
-    if (entry.timestamp >= target) { found = entry; break; }
+  // The target is before the whole window: the exact answer may be below it, so the old search must decide.
+  if (headers[headers.length - 1].timestamp < target) return null;
+  let below = -1;
+  for (let i = 0; i < headers.length; i += 1) {
+    if (headers[i].timestamp < target) below = i;
   }
-  if (!found) return null;
-  // The target is before the whole window: the first candidate could be below the window, so fall back.
-  if (headers[0].timestamp >= target) return null;
+  // Every header is at or after the target: the first safe answer is the start of the window.
+  if (below < 0) return { height: headers[0].height, block: headers[0] };
+  const found = headers[below + 1];
   return { height: found.height, block: found };
 }
 
