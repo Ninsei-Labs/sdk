@@ -133,6 +133,32 @@ export const recoveryHeightCheck = async () => {
   check(result.height === TOP && result.beyondTip === true, "a target beyond the tip did not return the tip");
 }
 
+// A HIGH SPIKE BELOW A LAGGING TIP IS STILL A CLOSED END. The last header is below the target, but an earlier
+// header in the same range is at or after it; the range must not be discarded before that crossing is seen.
+{
+  const lateSpike = (height) => {
+    let timestamp = BASE + height * 120;
+    if (height === 2_600) timestamp = BASE + TOP * 120 + 1;
+    if (height === TOP) timestamp = BASE + TOP * 120 - 1;
+    return { height, timestamp, hash: HASH(height) };
+  };
+  const target = BASE + TOP * 120;
+  let rangeCalls = 0;
+  const ranged = await heightAtOrAfter(target, {
+    top: TOP, topHeader: lateSpike(TOP),
+    header: async (height) => lateSpike(height),
+    range: async (from, to) => {
+      rangeCalls += 1;
+      const out = [];
+      for (let height = from; height <= to; height += 1) out.push(lateSpike(height));
+      return out;
+    },
+  });
+  check(ranged.height === 2_600 && ranged.beyondTip !== true,
+    `a crossing below a lagging tip was not used: ${ranged.height}, beyondTip ${ranged.beyondTip}`);
+  check(rangeCalls <= 5, `the lagging-tip end made ${rangeCalls} range calls`);
+}
+
 // A NON-MONOTONIC HISTORY STILL USES THE RANGE WITH THE SAFE SIDE. The high spike before the target makes the
 // old binary search settle below the target; the low spike after it makes a naive "last header at or below" answer
 // unsafe. The first upward crossing keeps the start at or below the old answer.
