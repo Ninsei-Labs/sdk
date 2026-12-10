@@ -21,7 +21,10 @@ const OUT = join(ROOT, "THIRD_PARTY_NOTICES.md");
 const LICENSE_FILE = /^(?:licen[cs]e|copying|notice)(?:\..+)?$/i;
 
 function report() {
-  const raw = execSync("pnpm licenses list --prod --json", { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
+  const raw = execSync("pnpm licenses list --prod --json", {
+    encoding: "utf8", maxBuffer: 32 * 1024 * 1024,
+    env: { ...process.env, npm_config_manage_package_manager_versions: "false" },
+  });
   try { return JSON.parse(raw); } catch { throw new Error("pnpm licenses list did not return JSON"); }
 }
 

@@ -10,8 +10,8 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const result = spawnSync("docker", [
-  "run", "--rm", "-v", ROOT + ":/src", "-w", "/src", "node:24.23.0",
-  "sh", "-lc", "corepack enable >/dev/null 2>&1; pnpm install --frozen-lockfile && pnpm run build:sdk",
+  "run", "--rm", "-v", ROOT + ":/src", "-w", "/src", "node:24.24.0",
+  "sh", "-lc", "corepack enable >/dev/null 2>&1; pnpm install --frozen-lockfile --config.manage-package-manager-versions=false && pnpm run build:sdk",
 ], { stdio: "inherit" });
 if (result.error) {
   console.error("build:sdk:docker: " + result.error.message);

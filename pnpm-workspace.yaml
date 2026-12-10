@@ -8,6 +8,15 @@ packages:
 # version is usually caught and pulled before this window ends.
 minimumReleaseAge: 4320
 
+# The owner explicitly approved this one release before its three-day hold ended. Keep the exception on the exact
+# coordinate: a bare package name would exempt every future @scure/bip39 release.
+minimumReleaseAgeExclude:
+  - '@scure/bip39@2.5.0'
+
+# Install commands pass --config.manage-package-manager-versions=false. The pnpm version comes from
+# packageManager and the CI action; its own platform packages were published inside the release-age window and
+# are tooling, not SDK dependencies. The one release-age exception above remains @scure/bip39@2.5.0 only.
+
 # Flat node_modules, the way npm lays it out: bundlers and the checks expect it.
 nodeLinker: hoisted
 
