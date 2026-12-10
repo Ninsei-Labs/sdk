@@ -30,7 +30,7 @@ jobs:
           cache: pnpm
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile --config.manage-package-manager-versions=false
+        run: pnpm install --frozen-lockfile
 
       - name: Download and verify Monero 0.18.5.5
         run: |

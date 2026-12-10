@@ -69,7 +69,7 @@ jobs:
           cache: pnpm
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile --config.manage-package-manager-versions=false
+        run: pnpm install --frozen-lockfile
 
       # A SECRET-SHAPED TEST LITERAL MUST NOT COST THE LONG BATTERY. The other preflight checks are equally cheap.
       - name: Check secrets, version and deployment pins
@@ -133,7 +133,7 @@ jobs:
           cache: pnpm
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile --config.manage-package-manager-versions=false
+        run: pnpm install --frozen-lockfile
 
       # THE AGGREGATE BATTERY RUNS ONCE, IN THE COVERAGE BLOCK. It covers every registered check under V8
       # instrumentation; the named checks here are the ones the registry does not own.
@@ -345,7 +345,7 @@ jobs:
           "$RUNNER_TEMP/foundry/cast" --version
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile --config.manage-package-manager-versions=false
+        run: pnpm install --frozen-lockfile
 
       - name: Check the live testnet contract (read-only)
         env:
@@ -447,7 +447,7 @@ jobs:
           echo "$RUNNER_TEMP/foundry" >> "$GITHUB_PATH"
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile --config.manage-package-manager-versions=false
+        run: pnpm install --frozen-lockfile
 
       - name: Start the pinned archive fork (Alchemy, Tenderly fallback)
         env:
@@ -495,7 +495,7 @@ jobs:
         with:
           toolchain: 1.100.1
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile --config.manage-package-manager-versions=false
+        run: pnpm install --frozen-lockfile
       - name: Test the Go oracle reduction
         run: cd test/dleq-oracle/go && go test ./...
       - name: Build the Go oracle
@@ -534,7 +534,7 @@ jobs:
           node-version: '24.24.0'
           cache: pnpm
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile --config.manage-package-manager-versions=false
+        run: pnpm install --frozen-lockfile
       # THE CPU WORK, NOT THE PHONE'S NETWORK WAIT. The fixture is recorded and the daemon is a local fake, so the
       # report is comparable between the old and new SDK on the same host. The issue's 1.25x rule is checked by
       # running this same command on both revisions; this job keeps the harness alive in CI.

@@ -772,6 +772,42 @@ async function readSpentStatus(node, tracked, fetchImpl, timeoutMs, options = {}
 
 const UNKNOWN_TOTALS = { receivedAtomic: null, spentAtomic: null, unspentAtomic: null, withdrawalState: "unknown" };
 
+// ONE ONE-TIME KEY HAS ONE KEY IMAGE. When the same key appears in two transactions, neither output is a reliable
+// spendable arrival: remove every copy, not the first one to be read. The result keeps the reused keys so a caller can
+// name the refusal, and a transfer that loses all its outputs is dropped.
+function dedupeRecoveryOutputs(transfers) {
+  const counts = new Map();
+  for (const transfer of transfers || []) {
+    for (const output of transfer.outputs || []) {
+      const key = String(output.key || "").replace(/^0x/i, "").toLowerCase();
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+  }
+  const duplicateOutputKeys = [...counts].filter(([, count]) => count > 1).map(([key]) => key).sort();
+  if (!duplicateOutputKeys.length) return { transfers: transfers || [], duplicateOutputKeys };
+  const duplicated = new Set(duplicateOutputKeys);
+  const unique = [];
+  for (const transfer of transfers || []) {
+    const outputs = (transfer.outputs || []).filter((output) =>
+      !duplicated.has(String(output.key || "").replace(/^0x/i, "").toLowerCase()));
+    if (!outputs.length) continue;
+    const amount = outputs.every((output) => output.amountVerified === true && output.amountAtomic !== null
+      && output.amountAtomic !== undefined)
+      ? outputs.reduce((sum, output) => sum + BigInt(output.amountAtomic), 0n) : null;
+    unique.push({ ...transfer, outputs, amountAtomic: amount === null ? null : amount.toString(),
+      amountVerified: amount !== null });
+  }
+  return { transfers: unique, duplicateOutputKeys };
+}
+
+function finalizeRecoveryResult(result, tracked, minConfirmations) {
+  const { transfers, duplicateOutputKeys } = dedupeRecoveryOutputs(result.transfers || []);
+  if (!duplicateOutputKeys.length) return result;
+  const totals = result.complete ? recoveryTotals(transfers, tracked, result.spends || []) : UNKNOWN_TOTALS;
+  return { ...result, transfers, ...totals, duplicateOutputKeys,
+    ...(result.complete ? { availableAtomic: availableAtomicOf(transfers, tracked, result.spends || [], minConfirmations) } : {}) };
+}
+
 // THE WINDOW'S MONEY, IN ONE PLACE. A window whose received amount is known is "empty", "unspent", "withdrawn" or
 // "partly-withdrawn"; an output whose amount is unverified makes every total unknown, never a partial sum.
 function recoveryTotals(transfers, tracked, spends) {
@@ -1608,12 +1644,13 @@ export async function readRecovery(request) {
     const totals = poolFailure
       ? { receivedAtomic: null, spentAtomic: null, unspentAtomic: null, withdrawalState: "unknown" }
       : recoveryTotals(transfers, tracked, spends);
-    return { transfers, tip: info.height, fromHeight, toHeight, minConfirmations, target,
+    const result = { transfers, tip: info.height, fromHeight, toHeight, minConfirmations, target,
       complete: poolFailure === null, through: null, spends, ...totals, checkpoint: null, blocked: false,
       ...(poolFailure
         ? { failed: failures }
         : { availableAtomic: availableAtomicOf(transfers, tracked, spends, minConfirmations),
           availableSource: { url: node.url, operator: node.operator }, failed: [] }) };
+    return finalizeRecoveryResult(result, tracked, minConfirmations);
   }
   const keyImages = [...tracked.byImage.values()].sort((a, b) => a.keyImage.localeCompare(b.keyImage))
     .map((entry) => ({ keyImage: entry.keyImage, outputKey: entry.outputKey }));
@@ -1884,7 +1921,7 @@ export async function readRecovery(request) {
   };
   for (;;) {
     try {
-      return await run(prior);
+      return finalizeRecoveryResult(await run(prior), tracked, minConfirmations);
     } catch (error) {
       if (signal && signal.aborted) throw error;
       if (error && error.caller) throw error;
@@ -2225,7 +2262,7 @@ export async function readRecoveryWitness(request) {
   };
   for (;;) {
     try {
-      return await run(prior);
+      return finalizeRecoveryResult(await run(prior), tracked, minConfirmations);
     } catch (error) {
       if (signal && signal.aborted) throw error;
       if (error && error.caller) throw error;

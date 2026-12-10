@@ -111,7 +111,7 @@ jobs:
 
       - name: Install and verify
         run: |
-          pnpm install --frozen-lockfile --config.manage-package-manager-versions=false
+          pnpm install --frozen-lockfile
           pnpm run check
           # A release must not ship a licence or notice state that the pull request did not verify.
           pnpm run check:licenses

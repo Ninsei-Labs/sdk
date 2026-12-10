@@ -94,7 +94,6 @@ export function summary(report) {
 function readReport() {
   const stdout = execSync("pnpm licenses list --prod --json", {
     encoding: "utf8", maxBuffer: 32 * 1024 * 1024,
-    env: { ...process.env, npm_config_manage_package_manager_versions: "false" },
   });
   try { return JSON.parse(stdout); } catch { throw new Error("pnpm licenses list did not return JSON"); }
 }

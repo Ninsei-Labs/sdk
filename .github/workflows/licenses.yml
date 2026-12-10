@@ -43,7 +43,7 @@ jobs:
       # The checker reads package manifests, not built artifacts. Ignoring lifecycle scripts keeps an unfamiliar
       # dependency from running on the runner merely to answer a license question.
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts --config.manage-package-manager-versions=false
+        run: pnpm install --frozen-lockfile --ignore-scripts
 
       - name: Check production dependency licenses
         run: pnpm run check:licenses
