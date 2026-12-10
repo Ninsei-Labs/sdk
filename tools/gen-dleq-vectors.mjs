@@ -9,7 +9,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { keccak_256, sha3_512 } from "@noble/hashes/sha3.js";
+import { keccak_256 } from "@noble/hashes/sha3.js";
 import { createDleq2 } from "../engine/atomic/dleq2.js";
 import { primitives } from "../src/primitives.mjs";
 
@@ -17,7 +17,6 @@ const ROOT = join(fileURLToPath(new URL(".", import.meta.url)), "..");
 const OUT = join(ROOT, "tools", "fixtures", "dleq-vectors");
 
 const bigToHex = (v) => BigInt(v).toString(16).padStart(64, "0");
-const bytesToBig = (bytes) => { let v = 0n; for (const b of bytes) v = (v << 8n) | BigInt(b); return v; };
 const concat = (...parts) => {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
   let offset = 0;

@@ -1041,7 +1041,7 @@ export async function findSwaps({ mnemonic, chainId, factory = null, factories =
     targets = [{ factory, deploymentBlock: deploymentBlock === null || deploymentBlock === undefined ? null : Number(deploymentBlock) }];
   }
   const chain = numberField(chainId, "chainId");
-  let orders = [];
+  const orders = [];
   const seenLogs = new Set();
   // ONE BLOCK IS REPORTED ONCE, even when the two OrderCreated forms are read separately or when factories share
   // part of their range. A screen that adds span lengths must not count an overlap twice.

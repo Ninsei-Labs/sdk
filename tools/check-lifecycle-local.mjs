@@ -6,7 +6,7 @@
 // an unreadable store stops the start before a record is reported as created.
 import { createRecoveryKey, takerHalvesV2 } from "../src/recovery-key.mjs";
 import { buildOwnSideFromHalves, jointAddress } from "../src/order.mjs";
-import { primitives, keccak256, secp256k1 } from "../src/primitives.mjs";
+import { keccak256, secp256k1 } from "../src/primitives.mjs";
 import { quoteDigest, signQuoteDigest } from "../src/quoteEip712Spec.mjs";
 import { createSwaps } from "../src/swaps.mjs";
 import { memoryStorage, setStorage } from "../engine/core/store.js";

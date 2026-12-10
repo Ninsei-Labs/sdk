@@ -21,7 +21,6 @@ import {
 import { addressFromKeys } from "../engine/monero/address.js";
 
 const G = ed25519.Point.BASE;
-const BLOCK_HASH = "09".repeat(32);
 const VIEW = 11n;
 const SPEND = 13n;
 const R = 17n;
@@ -38,9 +37,8 @@ const arrivalRecordOf = (read, signed) => ({
   address: ADDRESS, network: "stagenet", fromHeight: read.fromHeight, toHeight: read.toHeight ?? null,
 });
 
-let pass = 0;
 const fails = [];
-const ok = (message) => { pass += 1; console.log("  ok    " + message); };
+const ok = (message) => { console.log("  ok    " + message); };
 const bad = (message) => { fails.push(message); console.log("  FAIL  " + message); };
 const okIf = (condition, message) => { if (condition) ok(message); else bad(message); };
 
@@ -1677,7 +1675,7 @@ console.log("=== 10) THE PRE-WITHDRAWAL CHECK STAYS ON THE ARRIVAL RECORD ===");
   okIf(ambiguousRead.complete === false && ambiguousRead.withdrawalState === "unknown",
     "a zero-height transaction without an explicit pool marker is unknown");
   const missing = async (url, init) => {
-    const body = JSON.parse(init.body);
+    JSON.parse(init.body);
     if (url.endsWith("/json_rpc")) return { ok: true, json: async () => ({ result: { height: 106, synchronized: true } }) };
     if (url.endsWith("/get_transactions")) return { ok: true, json: async () => ({ status: "OK", txs: [] }) };
     if (url.endsWith("/is_key_image_spent")) return { ok: true, json: async () => ({ status: "OK", spent_status: [0] }) };

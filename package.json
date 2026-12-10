@@ -12,6 +12,8 @@
   "main": "src/index.mjs",
   "scripts": {
     "check": "node tools/check.mjs",
+    "check:lint": "eslint src tools",
+    "lint": "eslint src tools",
     "build:sdk": "node tools/build-sdk.mjs",
     "build:sdk:docker": "node tools/build-sdk-docker.mjs",
     "check:syntax": "node tools/check.mjs --only=syntax",
@@ -217,7 +219,9 @@
   },
   "sideEffects": false,
   "devDependencies": {
+    "@eslint/js": "10.0.1",
     "esbuild": "0.28.2",
+    "eslint": "10.16.0",
     "keccak256": "1.0.6",
     "monero-ts": "0.11.23",
     "typescript": "7.0.2"

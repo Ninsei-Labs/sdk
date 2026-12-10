@@ -8,7 +8,7 @@ import { SdkError } from "./errors.mjs";
 import { checkAddressOrThrow } from "./addressGuard.mjs";
 import { assertSameKeyImages, normalizeKeyImages, signedKeyImages } from "./sweep-inputs.mjs";
 import { actionMaterialOf } from "./sweep-action.mjs";
-import { acceptCounterparty, contextOf } from "./order.mjs";
+import { acceptCounterparty, contextOf, jointAddress } from "./order.mjs";
 import { primitives } from "./primitives.mjs";
 import * as engine from "./engine.mjs";
 import { restoreWallet } from "./sweep-restore.mjs";
@@ -18,7 +18,6 @@ import { readWithdrawalState } from "./xmr-arrival.mjs";
 import { reconcileVerdict } from "./sweep-reconcile.mjs";
 import { revealedHalfWord } from "./sweep-half.mjs";
 import { takerHalvesV2 } from "./recovery-key.mjs";
-import { jointAddress } from "./order.mjs";
 import { formatXmr } from "../engine/core/xmrAmount.js";
 import { keyImageFromOutput } from "../engine/monero/keyImage.js";
 
@@ -328,7 +327,7 @@ export function createSweep({ call = null, fetchImpl = null } = {}) {
       // THE RESTORE HEIGHT COMES FROM THE FILE OR THE CHAIN. The SDK does not ask a service by address: a static
       // page and a widget must not tell their own host which deal they are recovering. A missing height is named in
       // `missing`; the caller can pass one from `findSwaps` or the person can type it.
-      let restoreHeight = Number(wallet.restoreHeight) || 0;
+      const restoreHeight = Number(wallet.restoreHeight) || 0;
       if (!(restoreHeight > 0)) missing.push("restore-height");
 
       // THE COUNTERPARTY'S REVEALED HALF - FROM THE CALLER FIRST, THEN THE CHAIN. A caller that already read the

@@ -207,8 +207,6 @@ const wordAddress = (v) => {
   return out;
 };
 const wordBool = (v) => wordUint(v ? 1 : 0, 8);
-// A bytes field in EIP-712 is encoded as the keccak256 of its bytes - empty bytes hash to keccak256("").
-const wordBytes = (v) => keccak256(hexToBytes(v === undefined || v === null ? "0x" : v));
 
 // -----------------------------------------------------------------------------------------------
 // THE ORDER: MISSING FIELDS, HASHES, DOMAIN, DIGEST, TYPED DATA, SIGN, RECOVER

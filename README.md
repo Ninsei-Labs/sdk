@@ -582,7 +582,8 @@ trigger where those exist; on another VM they simply do not appear, rather than 
 
 Open a pull request as a draft. The CI battery, license check, house-rules check and dependency scan stay skipped
 while the pull request is a draft, so an intermediate push does not spend runner minutes. Run the local checks
-while you work. Mark the pull request ready only when the branch is final; that starts the full battery. A push
+while you work; `pnpm run check:lint` is the static gate for `src` and `tools`, including `no-console` on the
+library. Mark the pull request ready only when the branch is final; that starts the full battery. A push
 after that runs it again, so keep the work in draft until the last commit.
 
 ## Rules

@@ -28,7 +28,7 @@ let failed = 0;
 const ok = (name) => { passed += 1; console.log("  ok    " + name); };
 const bad = (name) => { failed += 1; console.log("  FAIL  " + name); };
 
-function fixture({ status = statusAnswer(false), logs = [], receipt = null, nonce = null, escrowPatch = {} } = {}) {
+function fixture({ status = statusAnswer(false), logs = [], receipt: _receipt = null, nonce = null, escrowPatch = {} } = {}) {
   const store = createStore(memoryStorage());
   const swap = {
     id: "funding-reconcile-1",

@@ -3,7 +3,6 @@
 //
 // The guard builds the canonical bytes independently with node:crypto, signs them with a fresh Ed25519 key and then
 // asks the SDK verifier to accept them. Every mutation must be a named refusal, never a silently accepted slice.
-import assert from "node:assert/strict";
 import { createHash, createPublicKey, generateKeyPairSync, sign } from "node:crypto";
 import { verifyWitnessCheckpoint } from "../src/witness-slice.mjs";
 

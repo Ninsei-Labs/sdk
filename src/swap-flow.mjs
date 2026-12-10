@@ -483,12 +483,10 @@ export async function orderDeadlines(escrow, deps = {}) {
   // when the createOrder transaction did not go through (for example the wallet rejected it over the fee) while
   // the predicted address is already written into the swap and looks real. This is NOT a call error, and the
   // reason must be named, not "a short response".
-  for (const [raw, what] of [[raw1, "t1()"]]) {
-    if (String(raw || "").replace(/^0x/, "").length === 0) {
-      // NOT A CALL ERROR: the predicted address exists only on paper until the createOrder transaction is
-      // confirmed. The refusal names the reason instead of "a short response".
-      throw new SdkError("bad-input", { field: "escrow", why: "no-contract" });
-    }
+  if (String(raw1 || "").replace(/^0x/, "").length === 0) {
+    // NOT A CALL ERROR: the predicted address exists only on paper until the createOrder transaction is
+    // confirmed. The refusal names the reason instead of "a short response".
+    throw new SdkError("bad-input", { field: "escrow", why: "no-contract" });
   }
   return {
     t1: decodeUint64(raw1, "t1()"),

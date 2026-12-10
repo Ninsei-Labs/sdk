@@ -81,6 +81,7 @@ function daemon(mode = "absent") {
         const pool = mode === "pool";
         return { ok: true, json: async () => ({
           status: "OK",
+          // eslint-disable-next-line no-loss-of-precision -- this sentinel deliberately exceeds 2^53
           txs: [{ tx_hash: body.txs_hashes[0], block_height: pool ? 18446744073709551615 : 7,
             confirmations: pool ? 0 : 3, in_pool: pool }],
           txs_as_json: ["{}"],

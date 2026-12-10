@@ -980,31 +980,6 @@ function availableAtomicOf(transfers, tracked, spends, minConfirmations = 1) {
   return complete ? total.toString() : null;
 }
 
-async function scanRecoveryBlocks(node, { watched, fromHeight, toHeight, nowSec, fetchImpl, timeoutMs }) {
-  const transfers = [];
-  const failures = [];
-  let complete = true;
-  for (let height = fromHeight; height <= toHeight; height++) {
-    let block;
-    try { block = await getBlock(node, height, fetchImpl, timeoutMs); }
-    catch (error) { failures.push({ ...failureOf(error, node), height }); complete = false; break; }
-    if (!block.txHashes.length && !block.minerTx) continue;
-    let txs;
-    try { txs = await getBlockTxs(node, block.txHashes, fetchImpl, timeoutMs, { height }); }
-    catch (error) { failures.push({ ...failureOf(error, node), height }); complete = false; break; }
-    if (block.minerTx) txs.unshift(block.minerTx);
-    for (const tx of txs) {
-      const hit = engine.xmrScan.matchTransaction(tx, [watched], {
-        height, tipHeight: Math.max(0, toHeight), nowSec,
-      });
-      if (!hit.length) continue;
-      const confirmations = confirmationsOf(tx, height, toHeight);
-      transfers.push(recoveryObservation(tx, hit, node, { height, blockHash: block.hash, confirmations }));
-    }
-  }
-  return { transfers, failures, complete };
-}
-
 async function scanRecoveryPoolState(node, { watched, tracked, tip, nowSec, fetchImpl, timeoutMs, txid = null }) {
   const refusals = [];
   const body = await call(node, "/get_transaction_pool_hashes", {}, fetchImpl, timeoutMs);
@@ -1037,11 +1012,6 @@ async function scanRecoveryPoolState(node, { watched, tracked, tip, nowSec, fetc
     transfers.push(recoveryObservation(tx, hit, node, { height: null, blockHash: null, confirmations: 0, pool: true }));
   }
   return { transfers, spends, target, refusals };
-}
-
-async function scanRecoveryPool(node, { watched, tip, nowSec, fetchImpl, timeoutMs }) {
-  const state = await scanRecoveryPoolState(node, { watched, tracked: normalizeKeyImages(null), tip, nowSec, fetchImpl, timeoutMs });
-  return state.transfers;
 }
 
 // ---------------------------------------------------------------------------
@@ -2152,7 +2122,7 @@ export async function readRecoveryWitness(request) {
     // the transactions read after the fix.
     const beforeEnd = (height) => toHeight === null
       || (height !== null && height !== undefined && Number(height) <= toHeight);
-    let transfers = startRecord ? startRecord.transfers.filter((transfer) => transfer.height < windowStart
+    const transfers = startRecord ? startRecord.transfers.filter((transfer) => transfer.height < windowStart
       && beforeEnd(transfer.height)) : [];
     let spends = [];
     const spendMap = new Map();

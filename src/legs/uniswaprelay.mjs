@@ -53,7 +53,7 @@ import { keccak256 } from "../primitives.mjs";
 import {
   UNISWAPRELAY_PERMIT2, UNISWAPRELAY_NATIVE, UNISWAPRELAY_ORDER_FIELDS,
   uniswapRelayOrderMissingFields, uniswapRelayOrderHashHex, uniswapRelayOrderTypedData,
-  uniswapRelayRouterCalldata, uniswapRelayRouterDecode,
+  uniswapRelayRouterCalldata,
 } from "./uniswaprelay-spec.mjs";
 import * as engine from "../engine.mjs";
 

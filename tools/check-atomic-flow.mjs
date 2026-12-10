@@ -10,7 +10,6 @@
 import { runAtomicOrder } from "../src/swap-flow.mjs";
 import { SdkError } from "../src/errors.mjs";
 
-const ZERO = "0x" + "00".repeat(32);
 const LOCKER = "0x" + "11".repeat(20);
 const CLAIMER = "0x" + "22".repeat(20);
 

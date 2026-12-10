@@ -77,9 +77,7 @@ try {
 console.log("=== 4) THE CLAIM OPENS AT readyBy WITHOUT A MARK ===");
 try {
   const readyBy = 1_700_000_000;
-  let calls = 0;
   const reader = async ({ data }) => {
-    calls += 1;
     if (data === engine.evm.ESCROW_METHODS.status) return status(true, false, false, 5n);
     if (data === engine.evm.ESCROW_METHODS.ready) return word(0n);
     if (data === engine.evm.ESCROW_METHODS.readyBy) return word(BigInt(readyBy));
