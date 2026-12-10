@@ -1,5 +1,6 @@
 ## Unreleased
 
+- A one-time key reused in two transactions is excluded from the arrival, so the scanner cannot report the same output twice; `scanRange` names the reused key in `duplicateOutputKeys`.
 - The Monero scanner refuses a transaction extra that the wallet cannot parse: padding before another field, a nonce longer than 255 bytes, or an unknown tag leaves no partial key list.
 - An arrival output whose `view_tag` does not match its derivation is excluded, so the SDK does not count XMR the withdrawal wallet cannot see.
 - The pre-withdrawal check counts only the agreed outputs of the arrival verdict that found XMR arrived and stops at the signed amount; a checkpoint, a partial read or a one-node verdict falls back to the full read.

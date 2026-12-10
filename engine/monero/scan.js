@@ -606,6 +606,9 @@ export async function scanRange({ daemonUrl, fromHeight, toHeight, watched, log 
   if (!(from >= 0) || !(to >= from)) throw new Error("bad height range: " + fromHeight + ".." + toHeight);
   const acc = new Map();
   for (const w of watched) acc.set(w.address, { address: w.address, receivedAtomic: 0n, lockedAtomic: 0n, lockedUntil: null, lockedTxids: [], txids: [], bestHeight: null, outputs: 0, viewKeyForm: null });
+  // MATCHES ARE COLLECTED FIRST, THEN AGGREGATED. A key reused in two blocks must remove both outputs, and parallel
+  // workers cannot decide which occurrence came first.
+  const matches = [];
   // BIND ONCE PER WATCHED ADDRESS. The binding does not depend on the transaction, and an invalid entry is skipped
   // here exactly as the public matcher skips it.
   const boundWatched = bindWatched(watched);
@@ -662,27 +665,16 @@ export async function scanRange({ daemonUrl, fromHeight, toHeight, watched, log 
         }
         for (const tx of txs) {
           for (const hit of matchBoundTransaction(tx, boundWatched, { height: h, tipHeight: tipHeight === null || tipHeight === undefined ? to : tipHeight, nowSec })) {
-            const a = acc.get(hit.address);
-            if (!a) continue;
-            if (hit.viewKeyForm) a.viewKeyForm = hit.viewKeyForm;   // what matched - this goes to the log
+            if (!acc.has(hit.address)) continue;
             const lockedHere = !!(hit.unlock && hit.unlock.locked);
             const hash = String(tx.tx_hash || "").replace(/^0x/, "");
             for (const o of hit.outputs) {
-              // AN UNVERIFIED AMOUNT IS NOT MONEY. A node can alter ecdhInfo.amount; until the Pedersen
-              // commitment confirms it, the figure is not added to any sum.
-              const amount = o.amountVerified ? (o.amountAtomic || 0n) : 0n;
-              // A LOCKED OUTPUT IS NOT AN ARRIVAL. Its transfer shows in txids (money is on the address) but the
-              // sum does NOT go into receivedAtomic: else 'ready' would allow claiming ETH against locked XMR.
-              if (lockedHere) {
-                a.lockedAtomic += amount;
-                if (hash && !a.lockedTxids.includes(hash)) a.lockedTxids.push(hash);
-                if (laterBoundary(hit.unlock) > laterBoundary(a.lockedUntil)) a.lockedUntil = hit.unlock;
-              } else {
-                a.receivedAtomic += amount;
-                a.outputs += 1;
-              }
-              if (hash && !a.txids.includes(hash)) a.txids.push(hash);
-              if (a.bestHeight === null || h > a.bestHeight) a.bestHeight = h;
+              matches.push({
+                address: hit.address, key: String(o.key || "").replace(/^0x/i, "").toLowerCase(),
+                // AN UNVERIFIED AMOUNT IS NOT MONEY. Until the Pedersen commitment confirms it, the figure is zero.
+                amountAtomic: o.amountVerified ? (o.amountAtomic || 0n) : 0n,
+                locked: lockedHere, hash, height: h, unlock: hit.unlock || null, viewKeyForm: hit.viewKeyForm || null,
+              });
             }
           }
         }
@@ -699,6 +691,26 @@ export async function scanRange({ daemonUrl, fromHeight, toHeight, watched, log 
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, heights.length)) }, worker));
+  const keyCounts = new Map();
+  for (const match of matches) keyCounts.set(match.key, (keyCounts.get(match.key) || 0) + 1);
+  const duplicateOutputKeys = [...keyCounts].filter(([, count]) => count > 1).map(([key]) => key).sort();
+  const duplicated = new Set(duplicateOutputKeys);
+  for (const match of matches) {
+    if (duplicated.has(match.key)) continue;
+    const a = acc.get(match.address);
+    if (!a) continue;
+    if (match.viewKeyForm) a.viewKeyForm = match.viewKeyForm;
+    if (match.locked) {
+      a.lockedAtomic += match.amountAtomic;
+      if (match.hash && !a.lockedTxids.includes(match.hash)) a.lockedTxids.push(match.hash);
+      if (laterBoundary(match.unlock) > laterBoundary(a.lockedUntil)) a.lockedUntil = match.unlock;
+    } else {
+      a.receivedAtomic += match.amountAtomic;
+      a.outputs += 1;
+    }
+    if (match.hash && !a.txids.includes(match.hash)) a.txids.push(match.hash);
+    if (a.bestHeight === null || match.height > a.bestHeight) a.bestHeight = match.height;
+  }
   const missing = [...new Set(missingHeights)].sort((a, b) => a - b);
   const ambiguous = [...new Set(ambiguousHeights)].sort((a, b) => a - b);
   return {
@@ -707,6 +719,7 @@ export async function scanRange({ daemonUrl, fromHeight, toHeight, watched, log 
     results: Array.from(acc.values()),
     complete: missing.length === 0,
     missingHeights: missing,
+    ...(duplicateOutputKeys.length ? { duplicateOutputKeys } : {}),
     ...(ambiguous.length ? { ambiguousHeights: ambiguous, incompleteReason: "blocks-ambiguous" } : {}),
     ...(missing.length && !ambiguous.length ? { incompleteReason: "blocks-unreadable" } : {}),
   };

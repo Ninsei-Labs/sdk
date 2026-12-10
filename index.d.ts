@@ -1117,6 +1117,8 @@ export interface XmrRecoveryReadVerdict extends XmrRecoveryTotals {
   readonly availableSource?: { readonly url: string; readonly operator: string };
   readonly checkpoint: XmrRecoveryCheckpoint | null;
   readonly blocked: boolean;
+  /** One-time output keys seen in two transactions; every copy was excluded from the transfers and totals. */
+  readonly duplicateOutputKeys?: readonly string[];
   readonly failed: readonly { readonly url: string; readonly operator: string; readonly code?: string; readonly why?: string; readonly height?: number; readonly status?: number }[];
 }
 
@@ -1157,6 +1159,8 @@ export interface XmrWithdrawalCheckVerdict extends XmrRecoveryTotals {
   readonly availableSource?: { readonly url: string; readonly operator: string };
   readonly checkpoint: XmrRecoveryCheckpoint | null;
   readonly blocked: boolean;
+  /** One-time output keys seen in two transactions; every copy was excluded from the transfers and totals. */
+  readonly duplicateOutputKeys?: readonly string[];
   readonly failed: readonly { readonly url: string; readonly operator: string; readonly code?: string; readonly why?: string; readonly height?: number; readonly status?: number }[];
   /** False when the supplied arrival record was not usable and the full read ran instead. */
   readonly fromArrival: boolean;

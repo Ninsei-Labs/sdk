@@ -57,8 +57,8 @@ const factorOf = (label, scalarLE) => {
   buf.set(name); buf.set(scalarLE, name.length);
   return keccak256(buf);
 };
-const fixture = (amount) => {
-  const txPublicKey = G.multiply(R).toHex();
+const fixture = (amount, txR = R) => {
+  const txPublicKey = G.multiply(txR).toHex();
   const derivation = keyDerivation(txPublicKey, VIEW);
   const scalarLE = scalarToBytesLE(hashToScalar(derivation, varint(0)));
   const amountCipher = xor(Array.from(le8(amount)), factorOf("amount", scalarLE));
@@ -69,13 +69,15 @@ const fixture = (amount) => {
 };
 const H = (height) => (height < 0 ? "00" : height.toString(16).padStart(2, "0")).repeat(32);
 const TX = { 6: "a".repeat(64), 9: "b".repeat(64) };
-const TXS = { 6: { [TX[6]]: fixture(100_000_000_000n) }, 9: { [TX[9]]: fixture(200_000_000_000n) } };
+const TXS = { 6: { [TX[6]]: fixture(100_000_000_000n, 17n) }, 9: { [TX[9]]: fixture(200_000_000_000n, 19n) } };
 const daemon = ({ failAt: initialFailAt = null } = {}) => {
   let failAt = initialFailAt;
+  const stats = { getBlock: 0 };
   const fetch = async (url, init) => {
     const body = JSON.parse(init.body);
     if (body.method === "get_info") return { ok: true, json: async () => ({ result: { height: 11, synchronized: true, nettype: "stagenet" } }) };
     if (body.method === "get_block") {
+      stats.getBlock += 1;
       const height = Number(body.params.height);
       if (height === failAt) return { ok: false, status: 503 };
       return { ok: true, json: async () => ({ result: { block_header: { height, hash: H(height), prev_hash: H(height - 1), num_txes: TXS[height] ? 1 : 0 }, tx_hashes: TXS[height] ? Object.keys(TXS[height]) : [] } }) };
@@ -88,7 +90,7 @@ const daemon = ({ failAt: initialFailAt = null } = {}) => {
     }
     return { ok: false, status: 404 };
   };
-  return { fetch, setFailAt: (value) => { failAt = value; } };
+  return { fetch, stats, setFailAt: (value) => { failAt = value; }, reset: () => { stats.getBlock = 0; } };
 };
 const request = (fetch, checkpoint) => ({ node: { url: "https://one.example", operator: "one" },
   address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB, fromHeight: 5, fetch, checkpoint });
@@ -101,15 +103,18 @@ const first = await readRecovery(request(firstDaemon.fetch, checkpoint));
 if (first.complete !== false || first.transfers.length !== 1) throw new Error("the setup read did not interrupt");
 const savedCheckpoint = structuredClone(checkpoint.value);
 firstDaemon.setFailAt(null);
+firstDaemon.reset();
 const resumed = await readRecovery(request(firstDaemon.fetch, checkpoint));
+const baselineBlocks = firstDaemon.stats.getBlock;
 if (resumed.complete !== true || resumed.transfers.length !== 2) throw new Error("the original resume is broken");
 
 let mutant;
 try {
   mutant = await import(pathToFileURL(mutantPath).href + "?v=" + process.pid);
+  firstDaemon.reset();
   const mutantResume = await mutant.readRecovery(request(firstDaemon.fetch, memoryCheckpointFrom(savedCheckpoint)));
-  if (!(mutantResume.complete === true && mutantResume.transfers.length > resumed.transfers.length)) {
-    throw new Error("removing the +1 resume boundary did not change the answer: the check is not load-bearing");
+  if (!(mutantResume.complete === true && firstDaemon.stats.getBlock > baselineBlocks)) {
+    throw new Error("removing the +1 resume boundary did not change the blocks read: the check is not load-bearing");
   }
   // THE STRICT SPEND KEY COPY MUST REFUSE THE VIEW-ONLY REQUEST. Restoring the old facade check is the
   // regression this teeth case proves.
