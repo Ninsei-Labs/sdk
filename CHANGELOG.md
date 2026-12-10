@@ -2,7 +2,11 @@
 
 - A bid relay answer checks `nodeHalf` against the signed locker half before the predicted escrow or joint address is built; a mismatch is refused as `quote-refused/node-half`.
 - A chain order with `side: "claimer"` selects the v4 bid context even when the caller omits an explicit side; the regression pins that implicit path.
+- A lagging tip no longer hides an earlier block at or after the target in the same header range; the range returns that closed end instead of `beyondTip`.
+- `swaps.verifyArrivalFromRead` applies the configured `xmrConfirmations` default when the request omits a target; an explicit `minConfirmations` still wins.
 - A duplicate node URL in the arrival node list is refused instead of being counted as two operators, so one endpoint cannot satisfy the two-operator absence quorum and open a refund.
+- A closed-window recovery read re-reads the spent status at the later tip instead of returning `unknown`, because the new block can contain a spend; a tip that keeps moving remains unknown.
+- A stored arrival record counts a reused output key once, and a pool arrival is `pending`, not `unspent`.
 - The recent Monero height search uses the header range even when a recorded timestamp goes backwards; a start stays at or below and an end at or above the old search, within five round trips.
 - The toolchain is now Node.js 24.24.0 and pnpm 12.28.0; `engines`, CI, the Docker build and the support docs name the same Node line. Direct npm dependencies are exact pins: `@noble/curves` and `@noble/hashes` 2.5.0, `@scure/bip39` 2.5.0 and `keccak256` 1.0.6; the only release-age exception is `@scure/bip39@2.5.0`.
 - The test toolchains move to Go 1.27.5, Rust 1.100.1 and Foundry 1.10.1; the Monero nightly uses v0.18.5.5.

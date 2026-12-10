@@ -1013,7 +1013,7 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
     // confirmation; `verifyArrival`, the recovery reads and the pre-withdrawal check are consumer entries and must
     // use the same configured count as `watch` and refund.
     verifyArrival: (request) => xmrArrival.verifyArrival(withDefaultFetch(withClientConfirmations(request))),
-    verifyArrivalFromRead: (request) => xmrArrival.verifyArrivalFromRead(withDefaultFetch(request)),
+    verifyArrivalFromRead: (request) => xmrArrival.verifyArrivalFromRead(withDefaultFetch(withClientConfirmations(request))),
     verifyRecovery: (request) => xmrArrival.verifyRecovery(withDefaultFetch(withClientConfirmations(request))),
     readRecovery: (request) => xmrArrival.readRecovery(withDefaultFetch(withClientConfirmations(request))),
     readWithdrawalCheck: (request) => xmrArrival.readWithdrawalCheck(withDefaultFetch(withClientConfirmations(request))),

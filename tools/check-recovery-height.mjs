@@ -133,6 +133,58 @@ export const recoveryHeightCheck = async () => {
   check(result.height === TOP && result.beyondTip === true, "a target beyond the tip did not return the tip");
 }
 
+// A HIGH SPIKE BELOW A LAGGING TIP IS STILL A CLOSED END. The last header is below the target, but an earlier
+// header in the same range is at or after it; the range must not be discarded before that crossing is seen.
+{
+  const lateSpike = (height) => {
+    let timestamp = BASE + height * 120;
+    if (height === 2_600) timestamp = BASE + TOP * 120 + 1;
+    if (height === TOP) timestamp = BASE + TOP * 120 - 1;
+    return { height, timestamp, hash: HASH(height) };
+  };
+  const target = BASE + TOP * 120;
+  let rangeCalls = 0;
+  let headerCalls = 0;
+  const ranged = await heightAtOrAfter(target, {
+    top: TOP, topHeader: lateSpike(TOP),
+    header: async (height) => { headerCalls += 1; return lateSpike(height); },
+    range: async (from, to) => {
+      rangeCalls += 1;
+      const out = [];
+      for (let height = from; height <= to; height += 1) out.push(lateSpike(height));
+      return out;
+    },
+  });
+  check(ranged.height === 2_600 && ranged.beyondTip !== true,
+    `a crossing below a lagging tip was not used: ${ranged.height}, beyondTip ${ranged.beyondTip}`);
+  check(headerCalls === 0 && rangeCalls <= 5,
+    `the lagging-tip end used ${headerCalls} headers and ${rangeCalls} range calls`);
+
+  // THE PUBLIC END READER TAKES THE SAME PATH. A wrapper regression would otherwise turn this history into an open
+  // window even though the range already holds a crossing.
+  const calls = [];
+  const fetch = async (url, init = {}) => {
+    const body = init.body ? JSON.parse(init.body) : {};
+    calls.push({ path: new URL(url).pathname, method: body.method || null });
+    const respond = (result) => ({ ok: true, status: 200, json: async () => ({ result }), clone: () => ({ arrayBuffer: async () => Buffer.from("{}") }) });
+    if (body.method === "get_info") return respond({ height: TOP + 1, synchronized: true, nettype: "stagenet" });
+    if (body.method === "get_block_header_by_height") return respond({ block_header: lateSpike(Number(body.params.height)) });
+    if (body.method === "get_block_headers_range") {
+      const from = Number(body.params.start_height);
+      const to = Number(body.params.end_height);
+      return respond({ headers: await Promise.all(Array.from({ length: to - from + 1 }, (_, index) => lateSpike(from + index))) });
+    }
+    return { ok: false, status: 404, json: async () => ({}) };
+  };
+  const publicEnd = await recoveryEndHeight({
+    node: { url: "https://height.example", operator: "height" },
+    t1: target, marginSeconds: 0, fetch,
+  });
+  check(publicEnd.toHeight === 2_600 && publicEnd.beyondTip === false && publicEnd.block && publicEnd.block.height === 2_600,
+    `the public end reader returned ${publicEnd.toHeight}, beyondTip ${publicEnd.beyondTip}`);
+  check(calls.length <= 5, `the public lagging-tip end made ${calls.length} requests`);
+}
+
 // A NON-MONOTONIC HISTORY STILL USES THE RANGE WITH THE SAFE SIDE. The high spike before the target makes the
 // old binary search settle below the target; the low spike after it makes a naive "last header at or below" answer
 // unsafe. The first upward crossing keeps the start at or below the old answer.

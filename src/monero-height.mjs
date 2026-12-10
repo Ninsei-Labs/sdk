@@ -102,8 +102,15 @@ async function rangeSearch(target, { mode, top, topHeader, header, range }) {
     const found = headers[crossing - 1];
     return { height: found.height, block: found };
   }
-  // The target is before the whole window: the exact answer may be below it, so the old search must decide.
-  if (headers[headers.length - 1].timestamp < target) return null;
+  // THE LAST HEADER IS NOT THE WHOLE WINDOW. A lagging tip can be below the target while an earlier block in the
+  // same range is at or after it; discarding the range there returned `beyondTip` and widened the sale. Find the
+  // first crossing in the range before falling back to the exact search.
+  if (headers[headers.length - 1].timestamp < target) {
+    for (let i = 0; i < headers.length; i += 1) {
+      if (headers[i].timestamp >= target) return { height: headers[i].height, block: headers[i] };
+    }
+    return null;
+  }
   let below = -1;
   for (let i = 0; i < headers.length; i += 1) {
     if (headers[i].timestamp < target) below = i;
