@@ -7,7 +7,13 @@
 //
 // This module owns that reader. Callers supply the RPC list (the page has its own CORS-checked endpoints), the
 // fetch implementation and the limits; the module owns range splitting, provider fallthrough, the block-receipts
-// fallback for one refused block, and the rule that an incomplete read is an error, never [].
+// fallback for one refused block, progress reporting, and the rule that an incomplete read is an error, never [].
+//
+// THE LIMITS ARE SHAPE-DEPENDENT. Arbitrum's public nodes accept 10 million blocks for one address and one topic,
+// 100 thousand for one address and two topics (or several addresses), and 30 thousand without an address. The
+// reader chooses the span from the filter, learns a smaller limit named by the node, and asks those spans in
+// parallel. A fixed nine-million-block window was the old behaviour; it made every recovery read start with a
+// refused request, then split the refusal on one provider and one branch at a time.
 
 import { SdkError } from "./errors.mjs";
 
@@ -15,21 +21,45 @@ const ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
 const HEX_BLOCK_RE = /^0x[0-9a-f]+$/i;
 const TAG_RE = /^(?:earliest|latest)$/;
 
-/** The default block window for one log request. */
-export const SETTLEMENT_LOG_WINDOW = 9_000_000;
+/** The largest span allowed for one address and one topic. The other shapes use smaller limits below. */
+export const SETTLEMENT_LOG_WINDOW = 10_000_000;
 /** The default per-RPC timeout. */
 export const SETTLEMENT_LOG_TIMEOUT_MS = 8_000;
 
+const SHAPE_LIMITS = Object.freeze({
+  oneAddressOneTopic: 10_000_000,
+  oneAddressTwoTopics: 100_000,
+  severalAddresses: 100_000,
+  noAddress: 30_000,
+});
+const DEFAULT_CONCURRENCY = 6;
+const DEFAULT_RETRIES = 2;
+const DEFAULT_MIN_WINDOW = 1_000;
+
 const bad = (field) => new SdkError("bad-input", { field });
-const failed = (why) => new SdkError("recovery-failed", { stage: "logs", why });
+const failed = (why, providers = []) => new SdkError("recovery-failed", {
+  stage: "logs",
+  why,
+  ...(providers.length ? { providers } : {}),
+});
 
 // A range refusal is an internal signal only. It is deliberately not an `SdkError`: it never crosses the public
 // boundary, so it cannot become an unregistered error code. `readRange` turns it into a split or a named
 // `recovery-failed`.
 class RangeTooWide extends Error {
-  constructor() {
+  constructor(providers = [], limit = null) {
     super("range-too-wide");
     this.name = "RangeTooWide";
+    this.providers = providers;
+    this.limit = limit;
+  }
+}
+
+class ProviderFailure extends Error {
+  constructor(providers = []) {
+    super("providers");
+    this.name = "ProviderFailure";
+    this.providers = providers;
   }
 }
 
@@ -40,6 +70,67 @@ const blockTag = (value, fallback, field) => {
   if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return "0x" + value.toString(16);
   if (typeof value === "string" && (HEX_BLOCK_RE.test(value) || TAG_RE.test(value))) return value;
   throw bad(field);
+};
+
+const blockNumber = (value) => {
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return value;
+  if (isHexBlock(value)) {
+    const number = Number(BigInt(value));
+    return Number.isSafeInteger(number) ? number : null;
+  }
+  return null;
+};
+
+const topicCount = (topics) => topics.reduce((count, topic) => {
+  if (topic === null) return count;
+  return count + (Array.isArray(topic) ? topic.length : 1);
+}, 0);
+
+/**
+ * The public provider limit for this filter shape. A single address with one topic gets the 10M span; every
+ * other shape is bounded by the table in the issue. A caller may lower the span with `maxWindow`, never raise it.
+ */
+const shapeLimit = (filter) => {
+  const addresses = filter.address === undefined ? []
+    : (Array.isArray(filter.address) ? filter.address : [filter.address]);
+  if (addresses.length === 0) return SHAPE_LIMITS.noAddress;
+  if (addresses.length > 1) return SHAPE_LIMITS.severalAddresses;
+  return topicCount(filter.topics) > 1 ? SHAPE_LIMITS.oneAddressTwoTopics : SHAPE_LIMITS.oneAddressOneTopic;
+};
+
+const failureOf = (url, method, outcome = {}) => ({
+  url,
+  method,
+  ...(outcome.status === undefined ? {} : { status: outcome.status }),
+  ...(outcome.code === undefined ? {} : { code: outcome.code }),
+  ...(outcome.message === undefined ? {} : { message: String(outcome.message) }),
+});
+
+const rangeFailure = (failure) => {
+  const message = String(failure.message || "");
+  if (Number(failure.code) === -32005 && !/rate|too many requests|busy|retry|request limit|limit reached/i.test(message)) return true;
+  return /(?:block\s*range|range\s+too|too\s+many\s+(?:blocks|results)|more\s+than\s+\d+\s+results|too\s+wide|maximum.*(?:block|range)|max\s*results|response\s+size|narrow the block range|exceed(?:s|ed)?\s+(?:the\s+)?(?:range|maximum|max))/i
+    .test(message);
+};
+
+/** The span a provider names in its refusal, when it names one. */
+const namedLimit = (failure) => {
+  const message = String(failure.message || "");
+  const match = /only (\d+) (?:blocks )?are allowed/i.exec(message)
+    ?? /ranges over (\d+) blocks are not supported/i.exec(message)
+    ?? /limit(?:ed)? (?:to )?(\d+) (?:blocks|results)/i.exec(message);
+  if (!match) return null;
+  const limit = Number(match[1]);
+  return Number.isSafeInteger(limit) && limit > 0 ? limit : null;
+};
+
+const busyFailure = (failure) => {
+  const status = Number(failure.status);
+  if (status === 408 || status === 429 || (status >= 500 && status <= 599)) return true;
+  if (Number(failure.code) === 429) return true;
+  if (Number(failure.code) === -32005) return true;
+  return /rate limit|too many requests|busy|timeout|timed out|temporarily unavailable|request limit|limit reached|retry/i
+    .test(String(failure.message || ""));
 };
 
 const matchesFilter = (log, filter) => {
@@ -61,53 +152,147 @@ const matchesFilter = (log, filter) => {
   return true;
 };
 
-async function readBlockReceipts({ rpcs, fetchImpl, timeoutMs, block, filter }) {
-  for (const url of rpcs) {
-    let body;
-    try {
-      const response = await fetchImpl(url, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getBlockReceipts", params: [block] }),
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      if (!response.ok) continue;
-      body = await response.json();
-    } catch {
-      continue;
-    }
-    if (!body || body.error || !Array.isArray(body.result)) continue;
-    const logs = [];
-    for (const receipt of body.result) {
-      for (const log of Array.isArray(receipt && receipt.logs) ? receipt.logs : []) {
-        if (matchesFilter(log, filter)) logs.push(log);
-      }
-    }
-    return logs;
-  }
-  throw failed("block-receipts");
-}
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * Build the `evmLogs` seam used by `readEscrowEventsByTopic`.
+ * Build the `evmLogs` seam used by the recovery readers.
  *
- * `rpcs` are tried in order. A range refused as too wide is split down to one block; a single block refused by
- * every RPC falls back to `eth_getBlockReceipts`, requested by block number only, and the same address/topic
- * filters are applied locally. If no provider can complete the evidence, the reader throws: an incomplete answer
- * is unknown, never an empty list.
+ * `rpcs` are tried in order for one span. A busy or timed-out provider is asked again with a short backoff; a
+ * range refusal is split at the next provider. A single block refused by every RPC falls back to
+ * `eth_getBlockReceipts`, requested by block number only, and the same address/topic filters are applied locally.
+ * If no provider can complete the evidence, the reader throws: an incomplete answer is unknown, never an empty
+ * list. `request.onSpan(fromBlock, toBlock)` reports every completed span, so a screen can draw a progress bar.
  */
 export function createSettlementLogReader(options = {}) {
   const rpcs = options.rpcs;
   const fetchImpl = options.fetchImpl === undefined ? globalThis.fetch : options.fetchImpl;
   const timeoutMs = options.timeoutMs === undefined ? SETTLEMENT_LOG_TIMEOUT_MS : options.timeoutMs;
-  const maxWindow = options.maxWindow === undefined ? SETTLEMENT_LOG_WINDOW : options.maxWindow;
+  const configuredWindow = options.maxWindow;
+  const minWindow = options.minWindow === undefined ? DEFAULT_MIN_WINDOW : options.minWindow;
+  const concurrency = options.concurrency === undefined ? DEFAULT_CONCURRENCY : options.concurrency;
+  const retries = options.retries === undefined ? DEFAULT_RETRIES : options.retries;
+  const configuredMaxRequests = options.maxRequests;
+  const pause = options.pause === undefined ? wait : options.pause;
 
   if (!Array.isArray(rpcs) || rpcs.length === 0 || rpcs.some((url) => typeof url !== "string" || !url)) {
     throw bad("rpcs");
   }
   if (typeof fetchImpl !== "function") throw bad("fetchImpl");
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) throw bad("timeoutMs");
-  if (!Number.isSafeInteger(maxWindow) || maxWindow <= 0) throw bad("maxWindow");
+  if (configuredWindow !== undefined && (!Number.isSafeInteger(configuredWindow) || configuredWindow <= 0)) {
+    throw bad("maxWindow");
+  }
+  if (!Number.isSafeInteger(minWindow) || minWindow <= 0) throw bad("minWindow");
+  if (!Number.isSafeInteger(concurrency) || concurrency <= 0) throw bad("concurrency");
+  if (!Number.isSafeInteger(retries) || retries < 0) throw bad("retries");
+  if (configuredMaxRequests !== undefined && (!Number.isSafeInteger(configuredMaxRequests) || configuredMaxRequests <= 0)) {
+    throw bad("maxRequests");
+  }
+  if (typeof pause !== "function") throw bad("pause");
+
+  const requestProvider = async (url, method, params) => {
+    let response;
+    try {
+      response = await fetchImpl(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (error) {
+      return { failure: failureOf(url, method, { message: error && error.message ? error.message : "no answer" }) };
+    }
+    if (!response || !response.ok) {
+      return { failure: failureOf(url, method, { status: response && response.status, message: "HTTP " + (response && response.status) }) };
+    }
+    let body;
+    try { body = await response.json(); }
+    catch { return { failure: failureOf(url, method, { status: response.status, message: "bad JSON" }) }; }
+    if (body && body.error) {
+      return { failure: failureOf(url, method, {
+        status: response.status,
+        code: body.error.code,
+        message: body.error.message || "provider error",
+      }) };
+    }
+    if (body === null || body === undefined) {
+      return { failure: failureOf(url, method, { status: response.status, message: "empty answer" }) };
+    }
+    return { body };
+  };
+
+  const askProvider = async (url, method, params) => {
+    let last = null;
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      const outcome = await requestProvider(url, method, params);
+      if (outcome.body !== undefined) return outcome;
+      last = outcome.failure;
+      if (rangeFailure(last) || !busyFailure(last) || attempt === retries) return outcome;
+      await pause(1_000 * 2 ** attempt);
+    }
+    return { failure: last };
+  };
+
+  const readFromProviders = async (filter, budget = null) => {
+    const failures = [];
+    let refusedWidth = false;
+    let limit = null;
+    for (const url of rpcs) {
+      if (budget) {
+        budget.requests += 1;
+        if (budget.requests > budget.max) {
+          throw failed("too-many-requests", [{ url, method: "eth_getLogs", message: "request cap" }]);
+        }
+      }
+      const outcome = await askProvider(url, "eth_getLogs", [filter]);
+      if (outcome.body !== undefined) {
+        if (Array.isArray(outcome.body.result)) return outcome.body.result;
+        failures.push(failureOf(url, "eth_getLogs", { message: "logs are not a list" }));
+        continue;
+      }
+      failures.push(outcome.failure);
+      if (rangeFailure(outcome.failure)) {
+        refusedWidth = true;
+        const named = namedLimit(outcome.failure);
+        if (named !== null && (limit === null || named < limit)) limit = named;
+      }
+    }
+    if (refusedWidth) throw new RangeTooWide(failures, limit);
+    throw new ProviderFailure(failures);
+  };
+
+  const readHead = async () => {
+    for (const url of rpcs) {
+      const outcome = await askProvider(url, "eth_blockNumber", []);
+      if (outcome.body !== undefined && isHexBlock(outcome.body.result)) {
+        const number = Number(BigInt(outcome.body.result));
+        if (Number.isSafeInteger(number)) return number;
+      }
+    }
+    return null;
+  };
+
+  const readBlockReceipts = async ({ block, filter }) => {
+    const failures = [];
+    for (const url of rpcs) {
+      const outcome = await askProvider(url, "eth_getBlockReceipts", [block]);
+      if (outcome.body !== undefined) {
+        if (!Array.isArray(outcome.body.result)) {
+          failures.push(failureOf(url, "eth_getBlockReceipts", { message: "receipts are not a list" }));
+          continue;
+        }
+        const logs = [];
+        for (const receipt of outcome.body.result) {
+          for (const log of Array.isArray(receipt && receipt.logs) ? receipt.logs : []) {
+            if (matchesFilter(log, filter)) logs.push(log);
+          }
+        }
+        return logs;
+      }
+      failures.push(outcome.failure);
+    }
+    throw failed("block-receipts", failures);
+  };
 
   return async function readLogs(request) {
     if (!request || typeof request !== "object") throw bad("request");
@@ -125,84 +310,159 @@ export function createSettlementLogReader(options = {}) {
         throw bad("address");
       }
     }
+    const onSpan = typeof request.onSpan === "function" ? request.onSpan : null;
+    // REPORT EACH BLOCK ONCE. Two OrderCreated forms can cover the same range, and a split range can later be
+    // reported again as a larger successful read. A progress bar that adds `to - from + 1` must not exceed 100%.
+    let covered = [];
+    const report = (fromBlock, toBlock) => {
+      if (!onSpan) return;
+      let pieces = [[fromBlock, toBlock]];
+      for (const [coveredFrom, coveredTo] of covered) {
+        const next = [];
+        for (const [pieceFrom, pieceTo] of pieces) {
+          if (coveredTo < pieceFrom || coveredFrom > pieceTo) next.push([pieceFrom, pieceTo]);
+          else {
+            if (pieceFrom < coveredFrom) next.push([pieceFrom, coveredFrom - 1]);
+            if (coveredTo < pieceTo) next.push([coveredTo + 1, pieceTo]);
+          }
+        }
+        pieces = next;
+      }
+      covered.push([fromBlock, toBlock]);
+      covered.sort((a, b) => a[0] - b[0]);
+      const merged = [];
+      for (const interval of covered) {
+        const last = merged[merged.length - 1];
+        if (last && interval[0] <= last[1] + 1) last[1] = Math.max(last[1], interval[1]);
+        else merged.push([interval[0], interval[1]]);
+      }
+      covered = merged;
+      for (const [pieceFrom, pieceTo] of pieces) {
+        try { onSpan(pieceFrom, pieceTo); } catch { /* progress is presentation, not correctness */ }
+      }
+    };
+
     const from = blockTag(request.fromBlock, "earliest", "fromBlock");
     const to = blockTag(request.toBlock, "latest", "toBlock");
     const filter = { topics: request.topics };
     if (address !== undefined) filter.address = Array.isArray(address) ? address.map((entry) => entry.toLowerCase()) : address.toLowerCase();
 
-    const windows = [];
-    if (HEX_BLOCK_RE.test(from) && HEX_BLOCK_RE.test(to)) {
-      const start = Number(BigInt(from));
-      const end = Number(BigInt(to));
-      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start) throw bad("toBlock");
-      for (let at = start; at <= end; at += maxWindow) {
-        windows.push([blockTag(at, null, "fromBlock"), blockTag(Math.min(end, at + maxWindow - 1), null, "toBlock")]);
-      }
-    } else {
-      windows.push([from, to]);
+    // NUMERIC RANGES CAN BE SPLIT AND COUNTED. A tag range cannot: `earliest` and `latest` are names, not heights.
+    // Resolve `latest` once so the reader can report progress and the caller can see the exact range it covered.
+    const numericFrom = from === "earliest" ? 0 : blockNumber(from);
+    let numericTo = blockNumber(to);
+    if (numericTo === null && to === "latest") numericTo = await readHead();
+    if (numericFrom === null || numericTo === null) {
+      // A provider that cannot answer `eth_blockNumber` still gets the tag request. If that range is refused, it
+      // remains a named unknown rather than a raw BigInt error from the split branch.
+      const answer = await readFromProviders({ ...filter, fromBlock: from, toBlock: to })
+        .catch((error) => error);
+      if (answer instanceof RangeTooWide) throw failed("range-too-wide", answer.providers);
+      if (answer instanceof ProviderFailure) throw failed("providers", answer.providers);
+      if (answer instanceof Error) throw answer;
+      return answer;
     }
+    if (numericTo < numericFrom) throw bad("toBlock");
 
-    const readRange = async (fromBlock, toBlock) => {
-      const providerFilter = { ...filter, fromBlock, toBlock };
+    const initialSpan = Math.min(configuredWindow === undefined ? shapeLimit(filter) : configuredWindow, shapeLimit(filter));
+    let span = initialSpan;
+    const total = numericTo - numericFrom + 1;
+    // A CALLER CANNOT MAKE THE READ UNBOUNDED. The cap follows the work the initial span implies, with room for
+    // splitting and retries. A node with a 100-block limit therefore fails this cap instead of asking 180,000 times.
+    const budget = {
+      requests: 0,
+      max: configuredMaxRequests === undefined
+        ? Math.max(100, Math.ceil(total / initialSpan) * 2 + concurrency)
+        : configuredMaxRequests,
+    };
+    const waiting = [];
+    for (let at = numericFrom; at <= numericTo; at += span) {
+      waiting.push([at, Math.min(numericTo, at + span - 1)]);
+    }
+    const chunks = [];
+    let active = 0;
+    let failure = null;
+    const waiters = [];
+    const wake = () => { while (waiters.length) waiters.shift()(); };
+    const enqueue = (start, end) => {
+      if (failure) return;
+      waiting.push([start, end]);
+      wake();
+    };
+
+    const readRange = async (start, end) => {
+      if (failure) return;
+      // A limit learned from one provider applies to the ranges that were queued before it was known.
+      if (end - start + 1 > span) {
+        for (let at = start; at <= end; at += span) enqueue(at, Math.min(end, at + span - 1));
+        return;
+      }
+      const providerFilter = { ...filter, fromBlock: blockTag(start, null, "fromBlock"), toBlock: blockTag(end, null, "toBlock") };
       try {
-        return await readFromProviders(providerFilter);
+        const logs = await readFromProviders(providerFilter, budget);
+        report(start, end);
+        chunks.push({ start, logs });
       } catch (error) {
         if (error instanceof RangeTooWide) {
-          // ONLY NUMERIC HEX ENDPOINTS CAN BE SUBDIVIDED. `earliest`/`latest` are tags, not heights: calling
-          // BigInt on them would throw a raw SyntaxError and hide the incomplete read. A tag range is returned as
-          // the named unknown instead.
-          if (!isHexBlock(fromBlock) || !isHexBlock(toBlock)) throw failed("range-too-wide");
-          if (fromBlock !== toBlock) {
-            const start = Number(BigInt(fromBlock));
-            const end = Number(BigInt(toBlock));
-            const middle = Math.floor((start + end) / 2);
-            const left = await readRange(blockTag(start, null, "fromBlock"), blockTag(middle, null, "toBlock"));
-            const right = await readRange(blockTag(middle + 1, null, "fromBlock"), blockTag(end, null, "toBlock"));
-            return [...left, ...right];
+          if (start === end) {
+            const logs = await readBlockReceipts({ block: providerFilter.fromBlock, filter });
+            report(start, end);
+            chunks.push({ start, logs });
+            return;
           }
+          const size = end - start + 1;
+          // A provider that names its limit is cheaper to obey than to halve: ask exactly the spans it accepts.
+          if (error.limit !== null && error.limit < size) {
+            if (error.limit < minWindow) throw failed("range-too-wide", error.providers);
+            span = Math.min(span, error.limit);
+            for (let at = start; at <= end; at += error.limit) {
+              enqueue(at, Math.min(end, at + error.limit - 1));
+            }
+            return;
+          }
+          if (size <= 1) throw failed("range-too-wide", error.providers);
+          const middle = Math.floor((start + end) / 2);
+          enqueue(start, middle);
+          enqueue(middle + 1, end);
+          return;
         }
         // A ONE-BLOCK READ THAT STILL FAILS IS THE HARD CASE. The receipts are a second, address-free view of the
         // same block; the caller's filters are applied locally after the provider answers.
-        if (isHexBlock(fromBlock) && fromBlock === toBlock) {
-          return readBlockReceipts({ rpcs, fetchImpl, timeoutMs, block: fromBlock, filter });
+        if (start === end) {
+          const logs = await readBlockReceipts({ block: providerFilter.fromBlock, filter });
+          report(start, end);
+          chunks.push({ start, logs });
+          return;
         }
+        if (error instanceof ProviderFailure) throw failed("providers", error.providers);
         throw error;
       }
     };
 
-    const logs = [];
-    for (const [fromBlock, toBlock] of windows) logs.push(...(await readRange(fromBlock, toBlock)));
-    return logs;
-  };
-
-  async function readFromProviders(filter) {
-    let refusedWidth = false;
-    for (const url of rpcs) {
-      let body;
-      try {
-        const response = await fetchImpl(url, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getLogs", params: [filter] }),
-          signal: AbortSignal.timeout(timeoutMs),
-        });
-        if (!response.ok) continue;
-        body = await response.json();
-      } catch {
-        continue;
-      }
-      if (body && body.error) {
-        const message = String(body.error.message || "");
-        if (Number(body.error.code) === -32005 || message.match(/(?:block\s*range|range\s+too|too\s+many\s+(?:blocks|results)|more\s+than\s+\d+\s+results|too\s+wide|maximum.*(?:block|range)|max\s*results|response\s+size)/i)) {
-          refusedWidth = true;
+    const worker = async () => {
+      for (;;) {
+        while (!waiting.length && active > 0) {
+          await new Promise((resolve) => waiters.push(resolve));
         }
-        continue;
+        if (!waiting.length && active === 0) return;
+        if (failure) return;
+        const [start, end] = waiting.shift();
+        active += 1;
+        try {
+          await readRange(start, end);
+        } catch (error) {
+          failure = failure || error;
+          waiting.length = 0;
+        } finally {
+          active -= 1;
+          wake();
+        }
       }
-      if (!body || !Array.isArray(body.result)) continue;
-      return body.result;
-    }
-    throw refusedWidth ? new RangeTooWide() : failed("providers");
-  }
+    };
+    await Promise.all(Array.from({ length: Math.min(concurrency, waiting.length || 1) }, worker));
+    if (failure) throw failure;
+    return chunks.sort((a, b) => a.start - b.start).flatMap((chunk) => chunk.logs);
+  };
 }
 
 export { ADDRESS_RE as SETTLEMENT_ADDRESS_RE, HEX_BLOCK_RE as SETTLEMENT_BLOCK_RE };

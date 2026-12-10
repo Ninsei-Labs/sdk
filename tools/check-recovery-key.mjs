@@ -133,7 +133,7 @@ export const recoveryKeyCheck = async () => {
   check(found.swaps[0].derivation === "salt-v2" && found.swaps[0].factory === factory && found.swaps[0].salt === salt, "the v2 order lost its derivation fields");
   check(!("index" in found.swaps[0]), "the v2 order still carries an index");
   check(found.complete === true && !("nextIndex" in found) && !("scanned" in found) && !("searchedUpTo" in found), "the result still names an index bound");
-  check(calls.length === 2 && calls.every((call) => !JSON.stringify(call).includes(halves.spendHalf)), "the address query leaked a half or made the wrong number of calls");
+  check(calls.length === 4 && calls.every((call) => !JSON.stringify(call).includes(halves.spendHalf)), "the address query leaked a half or made the wrong number of calls");
   check(found.swaps[0].xmrAmount === null && found.swaps[0].xmrAmountReason === "no-code-reader", "a search without a code reader invented an amount");
 
   const foreign = {
@@ -143,7 +143,7 @@ export const recoveryKeyCheck = async () => {
   const allCalls = [];
   const all = await recovery.findSwaps({ mnemonic: WORDS, chainId: CHAIN, factory,
     evmLogs: async (request) => { allCalls.push(request); return [v2Log, foreign]; } });
-  check(all.swaps.length === 1 && allCalls.length === 1 && all.complete === true, "a full log read did not return exactly the v2 order");
+  check(all.swaps.length === 1 && allCalls.length === 2 && all.complete === true, "a full log read did not return exactly the v2 order");
 
   {
     const broken = { ...v2Log, data: "0xzz", topics: [TOPIC, v2Log.topics[1], v2Log.topics[2], v2Log.topics[3]] };
@@ -170,7 +170,10 @@ export const recoveryKeyCheck = async () => {
     });
     check(multi.swaps.length === 2 && multi.swaps.some((row) => row.factory === factory)
       && multi.swaps.some((row) => row.factory === otherFactory), `multi-factory search returned ${multi.swaps.length}`);
-    check(seen.length === 2 && seen[0].fromBlock === 10 && seen[1].fromBlock === 20, "each factory was not searched from its own deployment block");
+    check(seen.length === 4
+      && seen.filter((row) => row.address === factory).every((row) => row.fromBlock === 10)
+      && seen.filter((row) => row.address === otherFactory).every((row) => row.fromBlock === 20),
+    "each factory was not searched from its own deployment block");
   }
 
   const xmrWord = BigInt(5_000_000_000_000).toString(16).padStart(64, "0");
