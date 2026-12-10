@@ -1,5 +1,6 @@
 ## Unreleased
 
+- The recovery log reader chooses its span from the provider limit for the filter shape, asks spans in parallel, retries a busy answer, reports every completed span, and returns the provider failures instead of a silent empty read; the order search and the event read stay within the request budgets in the issue.
 - A bid relay answer checks `nodeHalf` against the signed locker half before the predicted escrow or joint address is built; a mismatch is refused as `quote-refused/node-half`.
 - A chain order with `side: "claimer"` selects the v4 bid context even when the caller omits an explicit side; the regression pins that implicit path.
 - A lagging tip no longer hides an earlier block at or after the target in the same header range; the range returns that closed end instead of `beyondTip`.
