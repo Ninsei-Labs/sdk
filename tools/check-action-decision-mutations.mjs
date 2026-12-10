@@ -2,7 +2,7 @@
 // BREAKING RUNS FOR THE ACTION DECISION. Each case damages one load-bearing boundary, runs the table and requires
 // the table's own message. A guard without a breaking run is decoration.
 //
-// Run: node tools/run-teeth-isolated.mjs tools/check-action-decision-teeth.mjs
+// Run: node tools/run-mutations-isolated.mjs tools/check-action-decision-mutations.mjs
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -91,4 +91,4 @@ if (hash(readFileSync(source, "utf8")) !== hash(original)) {
   okay("source restored byte for byte");
 }
 if (failed) process.exit(1);
-console.log("action decision teeth: " + (cases.length + 1) + " checks passed.");
+console.log("action decision mutations: " + (cases.length + 1) + " checks passed.");

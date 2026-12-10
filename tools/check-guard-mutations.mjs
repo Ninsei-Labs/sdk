@@ -2,7 +2,7 @@
 // THE BREAKING RUNS FOR THE GUARDS THAT TOUCH MONEY. Each case changes one guard, boundary or constant in a source copy, runs the
 // named check, and requires it to redden with its own reason. Every source file is restored byte for byte.
 //
-// Run: node tools/check-guard-teeth.mjs
+// Run: node tools/check-guard-mutations.mjs
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -322,20 +322,67 @@ const cases = [
   },
 ];
 
+// TWO BALANCED CORE GROUPS. The split is by check, so a check's baseline is paid once per group and the two jobs
+// never mutate the same source file at the same time. Keep every check in exactly one group; the CI matrix runs both.
+const groups = {
+  "quote-wire": new Set([
+    "relay-adapter",
+    "dleq-vectors",
+    "relay-http",
+    "uniswapx-refusal",
+    "uniswap-relay-refusal",
+    "fees",
+    "arrival-consensus",
+    "recovery-key",
+  ]),
+  "action-recovery": new Set([
+    "action-state",
+    "sell-start",
+    "sell-watch",
+    "action-decision",
+    "claim-sender",
+    "funding-receipt",
+    "order-proof",
+    "claim-tip",
+    "refund-if-missing",
+    "relay-claim",
+    "key-view",
+    "wallet-balances",
+    "arrival-recovery",
+    "recovery-read",
+    "sweep-adapter",
+  ]),
+};
+const groupArg = process.argv.find((arg) => arg.startsWith("--group="));
+const groupName = groupArg ? groupArg.slice("--group=".length) : null;
+const selectedCases = groupName
+  ? cases.filter((item) => groups[groupName] && groups[groupName].has(item.check))
+  : cases;
+if (groupName && !groups[groupName]) {
+  console.error("unknown guard-mutations group: " + groupName);
+  process.exit(2);
+}
+const groupedChecks = new Set(Object.values(groups).flatMap((checks) => [...checks]));
+const ungrouped = [...new Set(cases.map((item) => item.check))].filter((check) => !groupedChecks.has(check));
+if (ungrouped.length) {
+  console.error("guard-mutations checks outside every group: " + ungrouped.join(", "));
+  process.exit(2);
+}
+
 const originals = new Map();
-for (const item of cases) if (!originals.has(item.source)) originals.set(item.source, read(item.source));
+for (const item of selectedCases) if (!originals.has(item.source)) originals.set(item.source, read(item.source));
 let failed = 0;
 const fail = (message) => { failed += 1; console.log("  FAIL  " + message); };
 const ok = (message) => console.log("  ok    " + message);
 
-const baselines = new Set(cases.map((item) => item.check));
+const baselines = new Set(selectedCases.map((item) => item.check));
 for (const check of baselines) {
   const result = guard(check);
   if (result.code !== 0) fail("baseline " + check + " is already red");
   else ok("baseline " + check + " is green");
 }
 
-for (const item of cases) {
+for (const item of selectedCases) {
   const original = originals.get(item.source);
   const normalized = original.replace(/\r\n/g, "\n");
   const mutated = normalized.replace(item.from, item.to);
@@ -360,4 +407,4 @@ if (failed) {
   console.log("FAILED: " + failed + " case(s)");
   process.exit(1);
 }
-console.log("guard teeth: " + (cases.length + baselines.size + 1) + " checks passed.");
+console.log("guard mutations: " + (selectedCases.length + baselines.size + 1) + " checks passed.");

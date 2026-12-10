@@ -20,7 +20,7 @@ const spendPub = G.multiply(SPEND).toHex();
 const viewPub = G.multiply(VIEW).toHex();
 const address = addressFromKeys({ network: "stagenet", kind: "primary", spendPub, viewPub }, { keccak256 });
 const wrongSpend = G.multiply(SPEND + 1n).toHex();
-const dir = mkdtempSync(join(tmpdir(), "sdk-arrival-teeth-"));
+const dir = mkdtempSync(join(tmpdir(), "sdk-arrival-mutations-"));
 
 function isHost(url, host) {
   try { return new URL(url).hostname === host; } catch { return false; }
@@ -185,4 +185,4 @@ if (problems.length) {
   console.log("FAILED: " + problems.length + " (passed " + pass + ")");
   process.exit(1);
 }
-console.log("arrival teeth: " + pass + " checks passed.");
+console.log("arrival mutations: " + pass + " checks passed.");

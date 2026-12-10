@@ -17,7 +17,7 @@
 // about a bite), every case must turn it RED and NAME its own reason, and the run after the last restore must be
 // GREEN again.
 //
-// Run: node tools/check-refusals-teeth.mjs
+// Run: node tools/check-refusals-mutations.mjs
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";

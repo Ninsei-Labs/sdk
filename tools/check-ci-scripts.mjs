@@ -75,7 +75,7 @@ for (const entry of readdirSync(WORKFLOWS)) {
 }
 
 // A NAMED STEP FOR A REGISTERED CHECK RUNS IT TWICE: once here and once under `coverage`. The registry is the
-// single list the coverage step walks; external check scripts (live, anvil, teeth, pack) are the only ones that
+// single list the coverage step walks; external check scripts (live, anvil, mutations, pack) are the only ones that
 // still need a named step. Keep both the package command and the workflow honest.
 function registryKeysForScript(name) {
   const registry = new Set(registryCheckNames());

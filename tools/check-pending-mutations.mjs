@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const dir = mkdtempSync(join(tmpdir(), "sdk-pending-teeth-"));
+const dir = mkdtempSync(join(tmpdir(), "sdk-pending-mutations-"));
 const salt = "0x" + "22".repeat(32);
 const escrow = "0x" + "55".repeat(20);
 const factory = "0x" + "33".repeat(20);
@@ -58,4 +58,4 @@ if (problems.length) {
   console.log("FAILED: " + problems.length + " (passed " + pass + ")");
   process.exit(1);
 }
-console.log("pending funding teeth: " + pass + " checks passed.");
+console.log("pending funding mutations: " + pass + " checks passed.");

@@ -1,7 +1,7 @@
 // THE CLAIM TIP IS SIZED BY THE CLAIM, NOT BY THE MAKER'S MOOD.
 //
 // The helpers below survived the direct-quote removal and are still used by the relay path. Every refusal must be
-// named, and a tip above the measured ceiling must not pass. `check-guard-teeth` removes the ceiling comparison
+// named, and a tip above the measured ceiling must not pass. `check-guard-mutations` removes the ceiling comparison
 // and requires this check to redden.
 import { claimPriorityFeeOfBlock, claimTipVerdict } from "../src/quotes.mjs";
 

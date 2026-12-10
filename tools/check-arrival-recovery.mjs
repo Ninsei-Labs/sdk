@@ -551,11 +551,11 @@ console.log("=== 1c3) A LIVE STATUS 2 IS PENDING, NOT WITHDRAWN ===");
     && verdict.spends.length === 1 && verdict.spends[0].pool === true,
     "a live pool answer turns a block spend into pending");
 }
-console.log("=== 1c4) THE LIVE-STATUS GUARD HAS TEETH ===");
+console.log("=== 1c4) THE LIVE-STATUS GUARD HAS MUTATIONS ===");
 {
   const root = join(dirname(fileURLToPath(import.meta.url)), "..");
   const original = readFileSync(join(root, "src", "xmr-arrival.mjs"), "utf8").replace(/\r\n/g, "\n");
-  const dir = mkdtempSync(join(tmpdir(), "sdk-spent-status-teeth-"));
+  const dir = mkdtempSync(join(tmpdir(), "sdk-spent-status-mutations-"));
   try {
     const rewrite = (source) => source.replace(/from\s+"(\.[^"]+)"/g,
       (whole, rel) => `from "${pathToFileURL(join(root, "src", rel)).href}"`);
@@ -565,7 +565,7 @@ console.log("=== 1c4) THE LIVE-STATUS GUARD HAS TEETH ===");
     if (mutant === original) bad("the live-status conflict anchor was not found");
     const file = join(dir, "arrival-spent-status.mjs");
     writeFileSync(file, rewrite(mutant), "utf8");
-    const changed = await (await import(pathToFileURL(file).href + "?v=teeth")).verifyRecovery({
+    const changed = await (await import(pathToFileURL(file).href + "?v=mutations")).verifyRecovery({
       ...request(rpc({ blockTxids: [T1], txs: { [T1]: { ...fixture(ATOMIC_SHORT),
         vin: [{ key: { k_image: "ab".repeat(32) } }] } } })),
       keyImages: [{ keyImage: "ab".repeat(32), outputKey: fixture(ATOMIC_SHORT).vout[0].target.tagged_key.key }],
@@ -1210,13 +1210,13 @@ console.log("=== 8) EACH OPERATOR'S OWN ANSWER IS LISTED, NOT INFERRED FROM `che
     const sourcePath = join(root, "src", "xmr-arrival.mjs");
     const original = readFileSync(sourcePath, "utf8").replace(/\r\n/g, "\n");
     const mutated = original.replace('answer.outcome = "saw-nothing";', 'answer.outcome = "unknown";');
-    const dir = mkdtempSync(join(tmpdir(), "sdk-operator-answers-teeth-"));
+    const dir = mkdtempSync(join(tmpdir(), "sdk-operator-answers-mutations-"));
     try {
       const rewritten = mutated.replace(/from\s+"(\.{1,2}\/[^"]+)"/g,
         (whole, rel) => `from "${pathToFileURL(join(root, "src", rel)).href}"`);
       const file = join(dir, "arrival-no-saw-nothing.mjs");
       writeFileSync(file, rewritten, "utf8");
-      const mutant = await import(pathToFileURL(file).href + "?v=teeth");
+      const mutant = await import(pathToFileURL(file).href + "?v=mutations");
       const verdict = await mutant.verifyArrival({
         ...request(perNode({ "a.example": seenA, "b.example": emptyB }), undefined,
           { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE }),
@@ -1240,13 +1240,13 @@ console.log("=== 8) EACH OPERATOR'S OWN ANSWER IS LISTED, NOT INFERRED FROM `che
     const mixed = G.add(ed25519.Point.fromHex(torsion)).toHex();
     const forged = fixture(ATOMIC_QUOTE);
     forged.extra = [1, ...hexToBytes(mixed)];
-    const dir = mkdtempSync(join(tmpdir(), "sdk-operator-refusal-teeth-"));
+    const dir = mkdtempSync(join(tmpdir(), "sdk-operator-refusal-mutations-"));
     try {
       const rewritten = mutated.replace(/from\s+"(\.{1,2}\/[^"]+)"/g,
         (whole, rel) => `from "${pathToFileURL(join(root, "src", rel)).href}"`);
       const file = join(dir, "arrival-no-decode-refusal.mjs");
       writeFileSync(file, rewritten, "utf8");
-      const mutant = await import(pathToFileURL(file).href + "?v=teeth");
+      const mutant = await import(pathToFileURL(file).href + "?v=mutations");
       const verdict = await mutant.verifyArrival({
         ...request(perNode({ "a.example": rpc({ blockTxids: [T2], txs: { [T2]: forged } }), "b.example": emptyB }),
           undefined, { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE }),
@@ -1511,7 +1511,7 @@ console.log("=== 9) A ONE- OR TWO-BLOCK TOP DIFFERENCE IS PROPAGATION, NOT A FAI
   {
     const root = join(dirname(fileURLToPath(import.meta.url)), "..");
     const original = readFileSync(join(root, "src", "xmr-arrival.mjs"), "utf8").replace(/\r\n/g, "\n");
-    const dir = mkdtempSync(join(tmpdir(), "sdk-arrival-top-teeth-"));
+    const dir = mkdtempSync(join(tmpdir(), "sdk-arrival-top-mutations-"));
     try {
       const rewrite = (source) => source.replace(/from\s+"(\.[^"]+)"/g,
         (whole, rel) => `from "${pathToFileURL(join(root, "src", rel)).href}"`);
@@ -1521,7 +1521,7 @@ console.log("=== 9) A ONE- OR TWO-BLOCK TOP DIFFERENCE IS PROPAGATION, NOT A FAI
       if (movedMutant === original) bad("the primary-movement anchor was not found");
       const first = join(dir, "arrival-height-moved.mjs");
       writeFileSync(first, rewrite(movedMutant), "utf8");
-      const mutant = await import(pathToFileURL(first).href + "?v=teeth");
+      const mutant = await import(pathToFileURL(first).href + "?v=mutations");
       const broken = await mutant.verifyArrival({
         ...request(movingPrimary(payment, 122), undefined, { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE, minConfirmations: 16 }),
       });
@@ -1533,7 +1533,7 @@ console.log("=== 9) A ONE- OR TWO-BLOCK TOP DIFFERENCE IS PROPAGATION, NOT A FAI
       if (ownMutant === original) bad("the per-operator confirmation anchor was not found");
       const second = join(dir, "arrival-row-top.mjs");
       writeFileSync(second, rewrite(ownMutant), "utf8");
-      const oldRow = await import(pathToFileURL(second).href + "?v=teeth");
+      const oldRow = await import(pathToFileURL(second).href + "?v=mutations");
       const oldAhead = await oldRow.verifyRecovery(request(heightsFetch(payment, { "a.example": 121, "b.example": 123 })));
       const oldRowB = (oldAhead.transfers[0]?.agreedBy || []).find((row) => row.operator === "B");
       okIf(oldRowB && oldRowB.confirmations === 16,
@@ -1753,7 +1753,7 @@ console.log("=== 10) THE PRE-WITHDRAWAL CHECK STAYS ON THE ARRIVAL RECORD ===");
   {
     const root = join(dirname(fileURLToPath(import.meta.url)), "..");
     const original = readFileSync(join(root, "src", "xmr-arrival.mjs"), "utf8").replace(/\r\n/g, "\n");
-    const dir = mkdtempSync(join(tmpdir(), "sdk-withdrawal-height-teeth-"));
+    const dir = mkdtempSync(join(tmpdir(), "sdk-withdrawal-height-mutations-"));
     try {
       const rewrite = (source) => source.replace(/from\s+"(\.[^"]+)"/g,
         (whole, rel) => `from "${pathToFileURL(join(root, "src", rel)).href}"`);
@@ -1763,7 +1763,7 @@ console.log("=== 10) THE PRE-WITHDRAWAL CHECK STAYS ON THE ARRIVAL RECORD ===");
       if (mutant === original) bad("the height guard anchor was not found");
       const file = join(dir, "arrival-withdrawal-height.mjs");
       writeFileSync(file, rewrite(mutant), "utf8");
-      const broken = await (await import(pathToFileURL(file).href + "?v=teeth")).readWithdrawalCheck({
+      const broken = await (await import(pathToFileURL(file).href + "?v=mutations")).readWithdrawalCheck({
         node: { url: "https://a.example", operator: "A" }, arrival: arrivalRecordOf(arrived, ATOMIC_QUOTE),
         keyImages: images, address: ADDRESS, network: "stagenet", minConfirmations: 10, fetch: ambiguous,
       });

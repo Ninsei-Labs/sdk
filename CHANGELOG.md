@@ -209,7 +209,7 @@
 - Relay-level answers `rate_limited`, `bad_request`, `unsupported_version` and `no_quote` are `claim-unknown` (`relay-<code>`), not a sender refusal; the sender keeps its slot.
 - Funding compares `commitHalfLocker`, `edPointLocker` and `edViewPointLocker` with the signed quote before sending, so a locker-half mismatch is refused before the factory.
 - `engine/**` is now the SDK's own source; the generated-mirror headers and the `www/js` source-of-truth comments are gone.
-- The claim guards have a mutation suite in `tools/check-claim-teeth.mjs`, run in CI after `check:guard-teeth`.
+- The claim guards have a mutation suite in `tools/check-claim-mutations.mjs`, run in CI after `check:guard-mutations`.
 - CI uses Rust 1.100.0 and pnpm 12.21.0; Cargo resolves registry dependencies with a three-day cooldown.
 - The supported version line is `0.61.x`; `package.json` and the baked-in `SDK_VERSION` move to 0.61.0.
 
@@ -271,7 +271,7 @@
 
 - The provider settings search now includes the documented `rfq/` layout and has no duplicate candidates; the local file still outranks the production one.
 
-- Every teeth script now runs against a throwaway copy of the tree, so a hard interruption cannot leave a mutated source file in the checkout. The coverage command enforces committed floors for the critical money-path modules and refuses a new never-loaded critical file.
+- Every mutations script now runs against a throwaway copy of the tree, so a hard interruption cannot leave a mutated source file in the checkout. The coverage command enforces committed floors for the critical money-path modules and refuses a new never-loaded critical file.
 
 - `arbitrum-sepolia` moves to the `contracts-testnet-2026.11.03-fix` deployment: factory
   `0x6ab0ef3aa67b022d4007550e7556108537debb55` (block `325677796`), cashier
@@ -841,7 +841,7 @@ spec are corrected: it keeps no such copy.
   - every kind a writer produces has an entry, and every declared terminal is one a writer can produce (or the
   fallback an unknown kind comes out as). A declared-but-unwritable terminal is RED naming the declaration it came
   from. The check also drives the reclaim to its own phase and holds `terminal: null` there.
-- `tools/check-terminal-teeth.mjs` exercises it with EIGHT breaking runs: the dead key put back, the refund's code
+- `tools/check-terminal-mutations.mjs` exercises it with EIGHT breaking runs: the dead key put back, the refund's code
   sent to another declared code, a key nothing writes, the decline's own key dropped, a rename in the engine's
   mirror, a terminal with no writer in the engine's table, the same in the public union, and the reclaim's phase
   renamed - each RED, naming its own reason, every file restored byte for byte with sha256 compared.
@@ -851,8 +851,8 @@ spec are corrected: it keeps no such copy.
   node runs it from the entry and is bound to it by the guard on its imports, and the behaviour is pinned by the
   vectors. No assertion, no line of logic, no signature and no export name changed.
 
-Checks: `node tools/check.mjs` - all 21 green; `node tools/check-terminal-teeth.mjs` (8 breaking runs),
-`node tools/check-decline-teeth.mjs` (5), `node tools/check-types-teeth.mjs` (4), `node tools/check-refusals-teeth.mjs`
+Checks: `node tools/check.mjs` - all 21 green; `node tools/check-terminal-mutations.mjs` (8 breaking runs),
+`node tools/check-decline-mutations.mjs` (5), `node tools/check-types-mutations.mjs` (4), `node tools/check-refusals-mutations.mjs`
 (5), `node tools/npm-tag.test.mjs` (28 cases) and `node tools/sweep-refusal.test.mjs` (11 checks) are green too.
 
 ## 0.42.1 — 2026-10-12
@@ -869,7 +869,7 @@ level boundary.
   boundaries.
 
 Checks: `node tools/check.mjs` - all 19 green; `node tools/sync-version.mjs`, `node tools/npm-tag.test.mjs`, the two
-teeth runs and `tools/sweep-refusal.test.mjs` are green too.
+mutations runs and `tools/sweep-refusal.test.mjs` are green too.
 
 ## 0.42.0 — 2026-10-12
 
@@ -887,7 +887,7 @@ own copies of two rules the engine already carries. Both are closed here.
 - A `types` check keeps the declarations and the runtime equal in both directions: every subpath with an import or
   default target must declare `types` (a subpath left without them must be named, with its reason, in the check's own
   table - `./adapters` is), the declared file must exist and read as declarations, and every symbol the barrel
-  re-exports must be declared, and nothing else. `tools/check-types-teeth.mjs` is its breaking run: four patches, each
+  re-exports must be declared, and nothing else. `tools/check-types-mutations.mjs` is its breaking run: four patches, each
   RED with its own named reason, each file restored byte for byte.
 - `SDK_VERSION` is baked into `src/version.mjs` from `package.json` by `npm run sync:version`: a page cannot fetch
   `package.json`, so the version is a value in the code, and the `version` check refuses a mismatch and refuses a
@@ -1444,7 +1444,7 @@ The core is built for the browser, the facade performs the start itself — the 
   (201), the core reached the XMR wait — 32 checks, 0 failures.
 - **The page really loads the core**: `tools/check-sdk-browser.mjs` (6 checks, a real browser): the core loads as a
   module, the bundle returns the facade, the swap start in the browser reaches the lock, the bridge goes into the
-  facade's `swaps.start` and answers with a CODE, not `null`. Teeth: without the bundle file — 5 failures.
+  facade's `swaps.start` and answers with a CODE, not `null`. Mutations: without the bundle file — 5 failures.
 - Why this matters: previously only the surfaces that did not drag the primitives were migrated to the core; now
   everything is available to the page, and the swap path can be migrated as a whole.
 - Checks: SDK 229 (was 226), assets 13, the order flow 26, the guard 257, the sell page 42, the browser one 21.

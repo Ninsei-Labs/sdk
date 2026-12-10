@@ -16,7 +16,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SOURCE = join(ROOT, "src", "recovery-logs.mjs");
 const TOPIC = "0x" + "11".repeat(32);
 const RPC = "https://one.example";
-const dir = mkdtempSync(join(tmpdir(), "sdk-settlement-logs-teeth-"));
+const dir = mkdtempSync(join(tmpdir(), "sdk-settlement-logs-mutations-"));
 
 let checks = 0;
 const problems = [];
@@ -54,7 +54,7 @@ try {
 
   const source = readFileSync(SOURCE, "utf8").replace(/\r\n/g, "\n");
   const guard = 'throw failed("block-receipts", failures);';
-  if (!source.includes(guard)) throw new Error("the receipts fallback moved; update this teeth check");
+  if (!source.includes(guard)) throw new Error("the receipts fallback moved; update this mutations check");
   const mutantSource = source
     .replace('from "./errors.mjs"', `from "${pathToFileURL(join(ROOT, "src", "errors.mjs")).href}"`)
     .replace(guard, "return [];");
@@ -90,7 +90,7 @@ try {
     bad("request cap mutation", "the mutant did not complete the two windows");
   }
 } catch (error) {
-  bad("teeth setup", String(error && error.message ? error.message : error));
+  bad("mutations setup", String(error && error.message ? error.message : error));
 } finally {
   rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
@@ -99,4 +99,4 @@ if (problems.length) {
   console.log(`FAILED: ${problems.length} (passed ${checks})`);
   process.exit(1);
 }
-console.log(`settlement logs teeth: ${checks} checks passed.`);
+console.log(`settlement logs mutations: ${checks} checks passed.`);

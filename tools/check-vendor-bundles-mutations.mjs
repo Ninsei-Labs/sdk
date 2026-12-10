@@ -51,4 +51,4 @@ if (problems.length) {
   console.error("FAILED: " + problems.join("; "));
   process.exit(1);
 }
-console.log("vendor-bundles teeth: 3 breaking cases red and named");
+console.log("vendor-bundles mutations: 3 breaking cases red and named");

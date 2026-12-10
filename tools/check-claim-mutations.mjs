@@ -2,7 +2,7 @@
 // THE BREAKING RUNS FOR THE CLAIM GUARDS THAT LANDED IN 0.61.0. Each case removes one guard from a source copy,
 // runs its check, and requires the check to redden with its own reason. Sources are restored byte for byte.
 //
-// Run: node tools/check-claim-teeth.mjs
+// Run: node tools/check-claim-mutations.mjs
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -142,4 +142,4 @@ if (failed) {
   console.log("FAILED: " + failed + " case(s)");
   process.exit(1);
 }
-console.log("claim guard teeth: " + (cases.length + baselines.size + 1) + " checks passed.");
+console.log("claim guard mutations: " + (cases.length + baselines.size + 1) + " checks passed.");
