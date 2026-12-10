@@ -2170,27 +2170,29 @@ console.log("=== 14) EVERY OUTPUT ACCEPTED BY THE ARRIVAL ANSWER IS COUNTED ==="
   const images = await createSweep().keyImages({ keys, arrival: { outputs } });
   const arrived = await readRecovery({ ...request(source), fromHeight: 995, toHeight: 996,
     keyImages: images, spentStatus: false });
+  const fetchFor = (statuses, requests) => async (url, init) => {
+    const body = JSON.parse(init.body);
+    requests.push({ path: new URL(url).pathname, method: body.method || null });
+    if (url.endsWith("/json_rpc")) {
+      return { ok: true, json: async () => ({ result: { height: 1003, synchronized: true } }) };
+    }
+    if (url.endsWith("/get_transactions")) {
+      const hashes = body.txs_hashes || [];
+      return { ok: true, json: async () => ({ status: "OK", txs: hashes.map((txid) => ({ tx_hash: txid,
+        block_height: txid === T1 ? 995 : 996, confirmations: 10, in_pool: false })) }) };
+    }
+    if (url.endsWith("/is_key_image_spent")) {
+      const values = (body.key_images || []).map((_, index) => statuses[index] ?? 0);
+      return { ok: true, json: async () => ({ status: "OK", spent_status: values }) };
+    }
+    throw new Error("block request in the accepted-output check: " + url);
+  };
   const check = async (amountRule, statuses) => {
     const requests = [];
-    const fetch = async (url, init) => {
-      const body = JSON.parse(init.body);
-      requests.push({ path: new URL(url).pathname, method: body.method || null });
-      if (url.endsWith("/json_rpc")) {
-        return { ok: true, json: async () => ({ result: { height: 1003, synchronized: true } }) };
-      }
-      if (url.endsWith("/get_transactions")) {
-        const hashes = body.txs_hashes || [];
-        return { ok: true, json: async () => ({ status: "OK", txs: hashes.map((txid) => ({ tx_hash: txid,
-          block_height: txid === T1 ? 995 : 996, confirmations: 10, in_pool: false })) }) };
-      }
-      if (url.endsWith("/is_key_image_spent")) {
-        return { ok: true, json: async () => ({ status: "OK", spent_status: statuses }) };
-      }
-      throw new Error("block request in the accepted-output check: " + url);
-    };
     const verdict = await readWithdrawalCheck({ node: { url: "https://a.example", operator: "A" },
       arrival: { ...arrivalRecordOf(arrived, amountA), amountRule, amountComparison: "over" },
-      keyImages: images, address: ADDRESS, network: "stagenet", minConfirmations: 10, fetch });
+      keyImages: images, address: ADDRESS, network: "stagenet", minConfirmations: 10,
+      fetch: fetchFor(statuses, requests) });
     return { verdict, requests };
   };
   const expected = (amountA + amountB).toString();
@@ -2206,6 +2208,36 @@ console.log("=== 14) EVERY OUTPUT ACCEPTED BY THE ARRIVAL ANSWER IS COUNTED ==="
       && after.verdict.unspentAtomic === amountB.toString() && after.verdict.availableAtomic === amountB.toString()
       && !hasBlock && before.requests.length <= 6 && after.requests.length <= 6,
       `${amountRule}: the output after the signed amount is counted, available and partly withdrawn when spent`);
+  }
+  // A BREAKING RUN: force the later-answer cutoff onto the first arrived answer and require the accepted output to
+  // disappear. The mutation runs on a copy; the source under test is untouched.
+  {
+    const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+    const original = readFileSync(join(root, "src", "xmr-arrival.mjs"), "utf8").replace(/\r\n/g, "\n");
+    const dir = mkdtempSync(join(tmpdir(), "sdk-withdrawal-accepted-outputs-mutations-"));
+    try {
+      const mutant = original.replace(
+        'const laterAnswer = arrivalOuter.state === "over";',
+        "const laterAnswer = true;");
+      if (mutant === original) bad("the accepted-output cutoff anchor was not found");
+      else {
+        const rewrite = (source) => source.replace(/from\s+"(\.[^"]+)"/g,
+          (whole, rel) => `from "${pathToFileURL(join(root, "src", rel)).href}"`);
+        const file = join(dir, "arrival-withdrawal-accepted-outputs.mjs");
+        writeFileSync(file, rewrite(mutant), "utf8");
+        const broken = await (await import(pathToFileURL(file).href + "?v=mutations")).readWithdrawalCheck({
+          node: { url: "https://a.example", operator: "A" },
+          arrival: { ...arrivalRecordOf(arrived, amountA), amountRule: "sale-105", amountComparison: "over" },
+          keyImages: images, address: ADDRESS, network: "stagenet", minConfirmations: 10,
+          fetch: fetchFor([0, 0], []),
+        });
+        okIf(broken.receivedAtomic === amountA.toString() && broken.availableAtomic === amountA.toString(),
+          "breaking run REDDENS: forcing the later-answer cutoff drops the accepted output: " + JSON.stringify({
+            received: broken.receivedAtomic, available: broken.availableAtomic, complete: broken.complete,
+            failed: broken.failed,
+          }));
+      }
+    } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
   }
 }
 return { note: "recovery reads every transfer without the quoted amount", problems: fails, notes: fails.length ? [] : ["short, over, split and pool transfers are returned"] };
