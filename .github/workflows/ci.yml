@@ -71,6 +71,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # STATIC CORRECTNESS BEFORE THE LONG BATTERY. A syntax/static error in the SDK or its checks is cheap to find
+      # here; `no-console` keeps the library from writing into a consumer's console.
+      - name: Lint the SDK and its checks
+        run: pnpm run check:lint
+
       # A SECRET-SHAPED TEST LITERAL MUST NOT COST THE LONG BATTERY. The other preflight checks are equally cheap.
       - name: Check secrets, version and deployment pins
         run: node tools/check.mjs --only=version,secrets,vendor-bundles,factory-policy,deployment-pins

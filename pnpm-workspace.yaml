@@ -13,6 +13,12 @@ minimumReleaseAge: 4320
 minimumReleaseAgeExclude:
   - '@scure/bip39@2.5.0'
 
+# ESLint 10 resolves minimatch to 11.0.12, published inside the three-day hold. 11.0.11 is the immediately
+# previous patch, published before the cutoff; keep the transitive coordinate pinned rather than exempting the
+# whole minimatch line.
+overrides:
+  minimatch: 11.0.11
+
 # Flat node_modules, the way npm lays it out: bundlers and the checks expect it.
 nodeLinker: hoisted
 

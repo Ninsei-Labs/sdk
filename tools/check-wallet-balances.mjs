@@ -26,7 +26,7 @@ function fixture({ account = A, chain = 421614, during = null, zero = false } = 
   let chainId = chain;
   const handlers = new Map();
   const provider = {
-    async request({ method, params }) {
+    async request({ method }) {
       if (method === "eth_requestAccounts" || method === "eth_accounts") return accounts;
       if (method === "eth_chainId") return hexChain(chainId);
       if (method === "wallet_switchEthereumChain") return null;

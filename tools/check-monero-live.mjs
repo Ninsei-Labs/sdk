@@ -74,7 +74,6 @@ try {
     watched: [{ address, viewSecret: "0x" + hex(view), spendPub }],
     tipHeight: tip, concurrency: 1,
   });
-  const row = result.results && result.results[0];
   // A COINBASE TRANSACTION IS NOT RINGCT, so the coinbase outputs cannot match the RingCT scanner. What this
   // proves is the wire path: every block was read, every transaction wrapper came back and the range is complete.
   // The RingCT match itself is covered by the synthetic fixtures with their own amount/mask encoding.

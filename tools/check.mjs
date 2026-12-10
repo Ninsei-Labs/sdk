@@ -505,7 +505,7 @@ const COW_TEST_ADDRESS = "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a";
 export const cowCheck = async () => {
   const problems = [];
   const notes = [];
-  const legs = await loadFresh(p("src", "legs", "cow.mjs"));
+  const _legs = await loadFresh(p("src", "legs", "cow.mjs"));
   const spec = await loadFresh(COW_SRC());
   const shape = await loadFresh(p("src", "legs", "shape.mjs"));
   const evm = await loadFresh(p("src", "legs", "evm.mjs"));
@@ -868,7 +868,7 @@ const KYBER_TEST_ADDRESS = "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a";
 export const kyberCheck = async () => {
   const problems = [];
   const notes = [];
-  const routes = await loadFresh(p("src", "legs", "kyber.mjs"));
+  const _routes = await loadFresh(p("src", "legs", "kyber.mjs"));
   const spec = await loadFresh(KYBER_SDK_SPEC());
   const evm = await loadFresh(p("src", "legs", "evm.mjs"));
   const { keccak256 } = await import(pathToFileURL(p("src", "primitives.mjs")).href);
@@ -1018,7 +1018,7 @@ export const kyberRefusalCheck = async () => {
   const done = await kyber.kyberSettled({ id: 12, chainId: 137, maker: MAKER }, { fetchImpl: filled, now: () => 0, sleep: async () => {} });
   if (!(done.ok === true && done.done === true && done.settled === true && done.status === "filled")) problems.push(`settled: a filled order did not end as settled (${JSON.stringify(done)})`);
   else notes.push("settled: a filled order ends as done + settled with status filled");
-  const dead = await kyber.kyberSettled({ id: 13, chainId: 137, maker: MAKER }, { fetchImpl: async (u, i) => (String(u).includes("status=active") ? response(200, { code: 0, message: "ok", data: { orders: [] } }) : response(200, { code: 0, message: "ok", data: { orders: [{ id: 13, status: "cancelled" }] } })), now: () => 0, sleep: async () => {} });
+  const dead = await kyber.kyberSettled({ id: 13, chainId: 137, maker: MAKER }, { fetchImpl: async (u, _i) => (String(u).includes("status=active") ? response(200, { code: 0, message: "ok", data: { orders: [] } }) : response(200, { code: 0, message: "ok", data: { orders: [{ id: 13, status: "cancelled" }] } })), now: () => 0, sleep: async () => {} });
   if (!(dead.ok === true && dead.done === true && dead.settled === false && dead.status === "cancelled")) problems.push(`settled: a cancelled order did not end as done + not-settled (${JSON.stringify(dead)})`);
   else notes.push("settled: a cancelled order ends as done + not-settled with status cancelled");
 
@@ -2770,7 +2770,7 @@ const runScriptCheck = (tool, label, timeoutMs = 300_000) => {
     const out = execFileSync(process.execPath, [p("tools", tool)], {
       encoding: "utf8", timeout: timeoutMs, killSignal: "SIGKILL",
     });
-    const passed = (out.match(/^  ok    /gm) || []).length;
+    const passed = (out.match(/^ {2}ok {4}/gm) || []).length;
     // AN EXIT ZERO WITHOUT AN ASSERTION IS NOT EVIDENCE. The named scripts print one `ok` line per executed case;
     // a script that only imported a module and returned would otherwise be counted as a passing check.
     if (passed === 0) problems.push(`${tool} exited 0 without a single ok assertion`);

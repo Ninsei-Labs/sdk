@@ -328,7 +328,7 @@ export const recoveryKeyCheck = async () => {
     check(unread.swaps[0].identified === false && unread.swaps[0].identifiedReason === "not-read",
       "a single key match was treated as identified without a factory read");
     const owned = await recovery.findSwaps({ mnemonic: WORDS, chainId: CHAIN, factory,
-      evmLogs: async () => [v2Log], evmCall: async ({ data }) => "0x" + "00".repeat(12) + v2Log.topics[1].slice(-40) });
+      evmLogs: async () => [v2Log], evmCall: async () => "0x" + "00".repeat(12) + v2Log.topics[1].slice(-40) });
     check(owned.swaps[0].identified === true && owned.swaps[0].identifiedReason === null,
       "the factory's salt owner did not identify the order");
 

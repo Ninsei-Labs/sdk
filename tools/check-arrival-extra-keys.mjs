@@ -200,7 +200,7 @@ console.log("=== 7) THE OTHER BYTE-ORDER READING IS NOT A SECOND ADDRESS ===");
   if (hit.length === 0) ok("a payment to the other byte-order reading is not our arrival");
   else bad("the other byte-order reading produced " + hit.length + " hit(s)");
   const scanFetch = async (url, init) => {
-    const body = JSON.parse(init.body);
+    JSON.parse(init.body);
     if (url.endsWith("/json_rpc")) {
       return { ok: true, json: async () => ({ result: { json: JSON.stringify({ tx_hashes: ["aa"] }) } }) };
     }

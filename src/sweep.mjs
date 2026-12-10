@@ -328,7 +328,7 @@ export function createSweep({ call = null, fetchImpl = null } = {}) {
       // THE RESTORE HEIGHT COMES FROM THE FILE OR THE CHAIN. The SDK does not ask a service by address: a static
       // page and a widget must not tell their own host which deal they are recovering. A missing height is named in
       // `missing`; the caller can pass one from `findSwaps` or the person can type it.
-      let restoreHeight = Number(wallet.restoreHeight) || 0;
+      const restoreHeight = Number(wallet.restoreHeight) || 0;
       if (!(restoreHeight > 0)) missing.push("restore-height");
 
       // THE COUNTERPARTY'S REVEALED HALF - FROM THE CALLER FIRST, THEN THE CHAIN. A caller that already read the

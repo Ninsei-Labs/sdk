@@ -17,7 +17,6 @@ import {
   amountMaskCommitment,
   bytesToHex,
   derivedOutputKey,
-  ED_ORDER,
   hashToScalar,
   hexToBytes,
   keyDerivation, viewTagOf,

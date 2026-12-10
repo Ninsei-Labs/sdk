@@ -25,17 +25,6 @@ import { ERROR_CODES, ERROR_META, ERROR_SIDES, STEP_CODES, CHECK_CODES } from ".
 // A surface declared by the contract but answering with a code: that is more honest than returning an empty
 // value that looks like data. The stage number is named so the interface understands what to expect
 // (sdk/README.md, "Stages").
-const stageOf = {
-  "swaps.start": 2,
-  "swaps.list": 2,
-  "swaps.get": 2,
-};
-
-const notImplemented = (surface) => {
-  const error = new SdkError("not-implemented", { surface, stage: stageOf[surface] ?? null });
-  return async () => { throw error; };
-};
-
 const normalizeOptions = (options) => {
   const o = options && typeof options === "object" ? options : {};
   const settlement = o.settlement && typeof o.settlement === "object" ? o.settlement : null;

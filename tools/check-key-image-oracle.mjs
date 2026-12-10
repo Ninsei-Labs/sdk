@@ -35,7 +35,7 @@ let checks = 0;
 const check = (condition, message) => { checks += 1; if (!condition) problems.push(message); };
 const le32 = (value) => BigInt(value).toString(16).padStart(64, "0").match(/../g).reverse().join("");
 const scalarOf = (label) => {
-  let value = hashToScalar(new TextEncoder().encode(label));
+  const value = hashToScalar(new TextEncoder().encode(label));
   return value === 0n ? 1n : value;
 };
 const run = (requests) => {

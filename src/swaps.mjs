@@ -7,7 +7,6 @@
 import { SdkError } from "./errors.mjs";
 import { checkAddressOrThrow } from "./addressGuard.mjs";
 import { quoteLifeVerdict } from "./quotePolicy.mjs";
-import { SDK_VERSION } from "./version.mjs";
 import * as engine from "./engine.mjs";
 // The name is NOT `record`: inside start there is a variable with that name, and referencing the module before it
 // ran into "Cannot access 'record' before initialization" - a refusal without a code, that is, a breakdown. A check
@@ -71,7 +70,6 @@ const num = (v) => {
 // decided by the SERVICE, which alone reads the chain's outputs; the core does NOT re-derive it from the amount -
 // it reads THIS state. That is the one rule: the indexer and the wallet path classify unlock_time, and the core
 // treats locked funds as not-an-arrival instead of inventing a second rule of its own.
-const LOCKED_STATUS = "xmr_locked";
 
 // --- THE "SERVER" STEP: RECORDING THE SWAP WITH US AND WATCHING THE MONERO ADDRESS -------------------
 //
@@ -414,7 +412,7 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
   // The check on the ACTUAL sender is done in start() below, ONE place, right before the send - the wallet adapter
   // only HANDS OUT the current account (`address()`), it does not carry the policy.
   denylist = null,
-  watch: watchOptions = null,
+  watch: _watchOptions = null,
   // THE CHAIN LOG READER FOR THE DECLINE CHECK. A seam, as the chain read is: by default the logs are
   // read through the page's wallet (`readDeclinedLogs`), and from outside a caller brings its own
   // ({ address, topics, fromBlock, toBlock }) -> logs. It is a READ of the escrow's own event, not a node
@@ -1347,7 +1345,7 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
       // THE ORDER TERMS ARE CHECKED BEFORE THE RECORD. The context is assembled by the engine from the very fields the
       // firm quote's signature is bound to; incomplete terms - a refusal with a named field, not a substitution of empty
       // values: the DLEQ proof would then be bound to nothing.
-      const orderContext = contextOf(request.order);
+      const _orderContext = contextOf(request.order);
 
       // THE KEY RECORD AND THE SIDE. A key is made once and kept through the SDK's store; this path uses the
       // per-order salt, and no per-swap file is assembled here.

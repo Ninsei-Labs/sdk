@@ -6,7 +6,7 @@
 import { pathToFileURL } from "node:url";
 import { createRecoveryKey, takerHalvesV2 } from "../src/recovery-key.mjs";
 import { buildOwnSideFromHalves, jointAddress } from "../src/order.mjs";
-import { primitives, keccak256, secp256k1 } from "../src/primitives.mjs";
+import { keccak256, secp256k1 } from "../src/primitives.mjs";
 import { quoteDigest, signQuoteDigest } from "../src/quoteEip712Spec.mjs";
 import { createSwaps } from "../src/swaps.mjs";
 import { postRelayClaim } from "../src/relayClaim.mjs";
@@ -1017,7 +1017,7 @@ export const relayClaimCheck = async () => {
     let calls = 0;
     const result = await swaps.claimViaRelay({ id: record.id, claimSenders: [relaySender, secondSender],
       slotMs, pollMs: 2_000,
-      fetchImpl: async (url) => {
+      fetchImpl: async () => {
         calls += 1;
         if (calls === 1) throw Object.assign(new Error("lost answer"), { code: "claim-unknown" });
         chainStatus.claimed = true;

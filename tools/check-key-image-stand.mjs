@@ -122,7 +122,7 @@ const additional = await funder.createTx({ accountIndex: 0, destinations: [
   { address: sub1, amount: 3_000_000_000_000n }, { address: sub2, amount: 4_000_000_000_000n },
 ], relay: true });
 await startMining(funderAddress);
-const tip = await waitHeight(fundedAt + 2);
+await waitHeight(fundedAt + 2);
 await stopMining();
 await target.sync();
 const outputs = await target.getOutputs();

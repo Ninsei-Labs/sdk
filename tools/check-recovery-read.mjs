@@ -280,7 +280,7 @@ for (const [label, options] of [
   const base = daemon({ topHeight: 11 });
   let moved = false;
   const fetch = async (url, init) => {
-    const body = JSON.parse(init.body);
+    JSON.parse(init.body);
     if (new URL(url).pathname.endsWith("/get_transaction_pool_hashes") && !moved) {
       moved = true;
       base.setTopHeight(12);
@@ -295,7 +295,7 @@ for (const [label, options] of [
   const emptyBase = daemon({ topHeight: 11 });
   let emptyMoved = false;
   const emptyFetch = async (url, init) => {
-    const body = JSON.parse(init.body);
+    JSON.parse(init.body);
     if (new URL(url).pathname.endsWith("/get_transaction_pool_hashes") && !emptyMoved) {
       emptyMoved = true;
       emptyBase.setTopHeight(12);
@@ -524,7 +524,7 @@ check(badRead.complete === true && badDaemon.calls.some((c) => c.method === "get
   const movingDaemon = daemon({ topHeight: 11 });
   let movedStatus = false;
   const movingFetch = async (url, init) => {
-    const body = JSON.parse(init.body);
+    JSON.parse(init.body);
     if (url.endsWith("/is_key_image_spent") && !movedStatus) {
       movedStatus = true;
       movingDaemon.setTopHeight(12);

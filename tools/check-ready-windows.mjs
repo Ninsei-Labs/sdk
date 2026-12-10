@@ -3,7 +3,6 @@
 // The maker advertises `readyMinSeconds`/`readyMaxSeconds` in its signed firm features. A sale must use those
 // numbers for its wait, its late-arrival boundary and its refund lead; a record without them is refused by name
 // rather than filled with the retired local constants.
-import { SdkError } from "../src/errors.mjs";
 import { createSwaps } from "../src/swaps.mjs";
 import { assertTimeForConfirmations } from "../src/xmr-arrival.mjs";
 import { readReadyWindow, readyLateSec, readyLeadSec, readyWindowMs } from "../src/readyWindow.mjs";

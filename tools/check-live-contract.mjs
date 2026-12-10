@@ -51,7 +51,6 @@ async function rpc(method, params = []) {
   throw last;
 }
 const codeOf = (address) => rpc("eth_getCode", [address, "latest"]);
-const word = (v) => BigInt(v).toString(16).padStart(64, "0");
 const selector = (signature) => "0x" + Buffer.from(keccak256(new TextEncoder().encode(signature))).subarray(0, 4).toString("hex");
 
 console.log("=== 1) THE RPC IS THE CONFIGURED CHAIN ===");

@@ -120,7 +120,7 @@ const baseTerms = (sideName, featuresHash) => ({
   claimTip: "0",
 });
 
-function open(payload, featuresDigest) {
+function open(payload, _featuresDigest) {
   const termDigest = hex(firmTermsDigest({ crypto: { keccak256 }, terms: payload.terms, relayKey }));
   const info = relayViewInfo({
     termsDigest: termDigest,

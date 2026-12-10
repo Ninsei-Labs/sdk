@@ -48,7 +48,7 @@ function wallet({ signed = [{ signed: true }], walletHeight = 200, nodeHeight = 
   };
   if (rescanSpentMissing) delete driver.rescanSpent;
   return {
-    calls, driver,
+    calls,
     async open() {}, async sync() {}, async unlockedBalance() { return unlocked; },
     async sweepUnlocked() { calls.sweepUnlocked += 1; return signed; },
     async relay() { calls.relay += 1; return ["tx-1"]; },

@@ -980,7 +980,7 @@ function availableAtomicOf(transfers, tracked, spends, minConfirmations = 1) {
   return complete ? total.toString() : null;
 }
 
-async function scanRecoveryBlocks(node, { watched, fromHeight, toHeight, nowSec, fetchImpl, timeoutMs }) {
+async function _scanRecoveryBlocks(node, { watched, fromHeight, toHeight, nowSec, fetchImpl, timeoutMs }) {
   const transfers = [];
   const failures = [];
   let complete = true;
@@ -1039,7 +1039,7 @@ async function scanRecoveryPoolState(node, { watched, tracked, tip, nowSec, fetc
   return { transfers, spends, target, refusals };
 }
 
-async function scanRecoveryPool(node, { watched, tip, nowSec, fetchImpl, timeoutMs }) {
+async function _scanRecoveryPool(node, { watched, tip, nowSec, fetchImpl, timeoutMs }) {
   const state = await scanRecoveryPoolState(node, { watched, tracked: normalizeKeyImages(null), tip, nowSec, fetchImpl, timeoutMs });
   return state.transfers;
 }
@@ -2152,7 +2152,7 @@ export async function readRecoveryWitness(request) {
     // the transactions read after the fix.
     const beforeEnd = (height) => toHeight === null
       || (height !== null && height !== undefined && Number(height) <= toHeight);
-    let transfers = startRecord ? startRecord.transfers.filter((transfer) => transfer.height < windowStart
+    const transfers = startRecord ? startRecord.transfers.filter((transfer) => transfer.height < windowStart
       && beforeEnd(transfer.height)) : [];
     let spends = [];
     const spendMap = new Map();
