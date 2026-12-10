@@ -461,10 +461,12 @@ export declare const ESCROW_EVENT_TOPICS: {
  * current (non-removed) logs are returned. */
 export declare function readEscrowEvents(request: {
   escrows: readonly string[];
-  evmLogs: (request: { address: readonly string[]; topics: (string | null)[][]; fromBlock: number | string; toBlock: number | string }) => Promise<unknown[]>;
+  evmLogs: (request: { address: readonly string[]; topics: (string | null)[][]; fromBlock: number | string; toBlock: number | string; onSpan?: (fromBlock: number, toBlock: number) => void }) => Promise<unknown[]>;
   evmBlockTimes?: (blocks: readonly number[]) => Promise<ReadonlyMap<number, number>>;
   fromBlock?: number | string;
   toBlock?: number | string;
+  /** Called for every successfully read span, for a progress bar. */
+  onSpan?: (fromBlock: number, toBlock: number) => void;
 }): Promise<EscrowEvent[]>;
 
 /**
@@ -474,13 +476,15 @@ export declare function readEscrowEvents(request: {
  * `escrow`. This is the privacy-preserving path for a recovery page.
  */
 export declare function readEscrowEventsByTopic(request: {
-  evmLogs: (request: { topics: (string | null)[][]; fromBlock: number | string; toBlock: number | string }) => Promise<unknown[]>;
+  evmLogs: (request: { topics: (string | null)[][]; fromBlock: number | string; toBlock: number | string; onSpan?: (fromBlock: number, toBlock: number) => void }) => Promise<unknown[]>;
   evmBlockTimes?: (blocks: readonly number[]) => Promise<ReadonlyMap<number, number>>;
   fromBlock?: number | string;
   toBlock?: number | string;
+  /** Called for every successfully read span, for a progress bar. */
+  onSpan?: (fromBlock: number, toBlock: number) => void;
 }): Promise<EscrowEvent[]>;
 
-/** The default number of blocks in one log request. */
+/** The largest span allowed for one address and one topic; other filter shapes use smaller provider limits. */
 export declare const SETTLEMENT_LOG_WINDOW: number;
 /** The default per-RPC timeout, in milliseconds. */
 export declare const SETTLEMENT_LOG_TIMEOUT_MS: number;
@@ -491,6 +495,8 @@ export interface SettlementLogRequest {
   readonly topics: readonly (string | readonly string[] | null)[];
   readonly fromBlock?: number | string;
   readonly toBlock?: number | string;
+  /** Called for every successfully read span, for a progress bar. */
+  onSpan?: (fromBlock: number, toBlock: number) => void;
 }
 
 /** The transport inputs. The caller owns the RPC list and may inject fetch and the limits. */
@@ -498,16 +504,27 @@ export interface SettlementLogReaderOptions {
   readonly rpcs: readonly string[];
   readonly fetchImpl?: typeof fetch;
   readonly timeoutMs?: number;
+  /** A lower span than the shape limit; it cannot raise the provider limit. */
   readonly maxWindow?: number;
+  /** The smallest span the reader may split to. Defaults to one block. */
+  readonly minWindow?: number;
+  /** Spans asked at once. Defaults to six. */
+  readonly concurrency?: number;
+  /** Retries for a busy or timed-out provider. Defaults to two. */
+  readonly retries?: number;
+  /** The pause between busy retries; an injected clock keeps tests deterministic. */
+  readonly pause?: (ms: number) => Promise<void>;
 }
 
 /**
- * Build the `evmLogs` seam for `readEscrowEventsByTopic`.
+ * Build the `evmLogs` seam for the recovery readers.
  *
- * Providers are tried in order. A refused range is split down to one block; a single block refused by every
- * provider is read through `eth_getBlockReceipts` without an address filter and filtered locally. If the evidence
- * cannot be completed, the reader throws `recovery-failed` with `stage: "logs"`; it never returns an empty list as
- * a complete answer.
+ * Providers are tried in order. The span follows the filter shape (10M for one address and one topic, 100k for one
+ * address and two topics or several addresses, 30k without an address), and spans are asked in parallel. A refused
+ * range is split; a single block refused by every provider is read through `eth_getBlockReceipts` without an address
+ * filter and filtered locally. A busy answer is retried. If the evidence cannot be completed, the reader throws
+ * `recovery-failed` with `stage: "logs"` and the provider answers in `params.providers`; it never returns an empty
+ * list as a complete answer.
  */
 export declare function createSettlementLogReader(
   options: SettlementLogReaderOptions,
@@ -522,7 +539,7 @@ export declare function findSwaps(request: {
   /** Every factory of the chain, with its own deployment block; older orders stay searchable. */
   factories?: readonly (string | { readonly address?: string; readonly factory?: string; readonly deploymentBlock?: number | null })[] | null;
   address?: string | null;
-  evmLogs: (request: { address: string; topics: (string | null)[]; fromBlock: number | string; toBlock: number | string }) => Promise<unknown[]>;
+  evmLogs: (request: { address: string; topics: (string | null)[]; fromBlock: number | string; toBlock: number | string; onSpan?: (fromBlock: number, toBlock: number) => void }) => Promise<unknown[]>;
   fromBlock?: number | string;
   /** The factory's deployment block from the chain registry; used when `fromBlock` is omitted. */
   deploymentBlock?: number | null;
@@ -564,6 +581,8 @@ export declare function findSwaps(request: {
   /** The caller's store for the start height of each found order. The same adapter shape as the recovery-key store;
    * a missing, corrupt or differently-keyed record falls back to the search. */
   storage?: RecoveryKeyStorage | null;
+  /** Called for every successfully read order range, once per range, for a progress bar. */
+  onSpan?: (fromBlock: number, toBlock: number) => void;
   /** Convenience: the node URLs the caller already probed. When the two Monero readers above are absent, the SDK
    * asks these for `get_info` and `get_block_header_by_height` itself. */
   xmrNodes?: readonly (string | { readonly url: string })[];

@@ -7,7 +7,7 @@
 
 import assert from "node:assert/strict";
 import { SdkError } from "../src/errors.mjs";
-import { ESCROW_EVENT_TOPICS, createSettlementLogReader, readEscrowEventsByTopic } from "../src/public/recovery.mjs";
+import { ESCROW_EVENT_TOPICS, createSettlementLogReader, findSwaps, readEscrowEventsByTopic } from "../src/public/recovery.mjs";
 
 const RPCS = ["https://one.example", "https://two.example", "https://three.example"];
 const TOPIC = "0x" + "11".repeat(32);
@@ -180,6 +180,148 @@ const log = (address, topic, data = "0x") => ({
     (error) => error instanceof SdkError && error.code === "bad-input" && error.params.field === "rpcs",
   );
   ok("an empty RPC list is refused");
+}
+
+// THE SHAPE OF THE FILTER DECIDES THE SPAN. These are the official Arbitrum limits from the issue: a request
+// without an address may span 30,000 blocks, one address with one topic may span 10,000,000. The old fixed
+// 9,000,000 window made every topic-only read start with a refusal.
+{
+  const LIMITS = { noAddress: 30_000, oneAddressOneTopic: 10_000_000 };
+  const calls = [];
+  const official = (filter, limit) => {
+    const from = Number(BigInt(filter.fromBlock));
+    const to = Number(BigInt(filter.toBlock));
+    if (to - from + 1 > limit) {
+      return response({ jsonrpc: "2.0", id: 1, error: { code: -32005,
+        message: `only ${limit} are allowed for this request; narrow the block range, or send one value per position` } });
+    }
+    return response({ jsonrpc: "2.0", id: 1, result: [] });
+  };
+  const fetchImpl = async (url, init) => {
+    const request = requestOf(init);
+    if (request.method === "eth_getLogs") {
+      const [filter] = request.params;
+      calls.push(filter);
+      return official(filter, filter.address === undefined ? LIMITS.noAddress : LIMITS.oneAddressOneTopic);
+    }
+    if (request.method === "eth_blockNumber") return response({ jsonrpc: "2.0", id: 1, result: "0x6acfc00" });
+    throw new Error(`unexpected method ${request.method}`);
+  };
+
+  const eventReader = createSettlementLogReader({ rpcs: RPCS, fetchImpl, pause: async () => {} });
+  const spans = [];
+  await readEscrowEventsByTopic({
+    evmLogs: eventReader,
+    fromBlock: 0,
+    toBlock: 17_999_999,
+    onSpan: (from, to) => spans.push([from, to]),
+  });
+  assert.equal(calls.length, 600, "an 18M topic-only read did not use the 30k spans");
+  assert.ok(calls.length <= 800, "the event read exceeded 800 requests");
+  spans.sort((a, b) => a[0] - b[0]);
+  assert.equal(spans[0][0], 0);
+  assert.equal(spans.at(-1)[1], 17_999_999);
+  for (let index = 0; index < spans.length; index++) {
+    assert.equal(spans[index][0], index === 0 ? 0 : spans[index - 1][1] + 1, "reported spans are not contiguous");
+  }
+  ok("18M topic-only blocks use 600 requests and report every span once");
+
+  const orderReader = createSettlementLogReader({ rpcs: RPCS, fetchImpl, pause: async () => {} });
+  await orderReader({ address: ESCROW, topics: [TOPIC], fromBlock: 0, toBlock: 114_999_999 });
+  assert.equal(calls.length - 600, 12, "a 115M address+topic read did not use the 10M span");
+  assert.ok(calls.length - 600 <= 100, "the order read exceeded 100 requests");
+  ok("115M address+topic blocks use 12 requests");
+}
+
+// ONE BUSY ANSWER IS NOT A FAILED READ. The same span is asked again; a complete answer follows.
+{
+  let calls = 0;
+  const reader = createSettlementLogReader({
+    rpcs: [RPCS[0]],
+    pause: async () => {},
+    fetchImpl: async () => {
+      calls += 1;
+      if (calls === 1) return response({ jsonrpc: "2.0", id: 1, error: { code: -32000, message: "rate limited" } });
+      return response({ jsonrpc: "2.0", id: 1, result: [] });
+    },
+  });
+  await reader({ topics: [[TOPIC]], fromBlock: 0, toBlock: 1 });
+  assert.equal(calls, 2, "a busy provider was not asked again");
+  ok("a busy answer is retried and the read completes");
+}
+
+// WHEN NOTHING CAN READ THE RANGE, THE ERROR NAMES THE NODES AND THEIR ANSWERS. It never degrades to [].
+{
+  const reader = createSettlementLogReader({
+    rpcs: RPCS,
+    pause: async () => {},
+    fetchImpl: async (url) => response({ jsonrpc: "2.0", id: 1,
+      error: { code: -32000, message: url === RPCS[0] ? "backend unavailable" : "server error" } }),
+  });
+  let error = null;
+  try {
+    await readEscrowEventsByTopic({ evmLogs: reader, fromBlock: 700, toBlock: 701 });
+  } catch (caught) { error = caught; }
+  assert.ok(error instanceof SdkError && error.code === "recovery-failed", "an incomplete read did not throw");
+  assert.equal(error.params.stage, "logs");
+  assert.ok(Array.isArray(error.params.providers) && error.params.providers.length === RPCS.length,
+    "the failure did not name every provider");
+  assert.deepEqual(error.params.providers.map((entry) => entry.url), RPCS);
+  assert.ok(error.params.providers.every((entry) => entry.message), "a provider failure has no answer");
+  ok("an incomplete read names every node and its failure");
+}
+
+// A PROVIDER THAT NAMES A SMALLER LIMIT IS OBEYED DIRECTLY, not halved. The first request is refused; the two
+// five-block requests complete.
+{
+  let calls = 0;
+  const reader = createSettlementLogReader({
+    rpcs: [RPCS[0]],
+    pause: async () => {},
+    fetchImpl: async () => {
+      calls += 1;
+      if (calls === 1) return response({ jsonrpc: "2.0", id: 1, error: { code: -32005,
+        message: "only 5 are allowed for this request; narrow the block range" } });
+      return response({ jsonrpc: "2.0", id: 1, result: [] });
+    },
+  });
+  await reader({ topics: [[TOPIC]], fromBlock: 0, toBlock: 9 });
+  assert.equal(calls, 3, "the reader did not use the provider's named limit");
+  ok("a named provider limit is applied without halving");
+}
+
+// THE ORDER SEARCH USES THE SAME SHAPE RULE. Both OrderCreated forms are queried one at a time, so the factory's
+// address keeps the 10M span instead of falling to the 100k limit of a two-topic filter.
+{
+  const calls = [];
+  const reader = createSettlementLogReader({
+    rpcs: [RPCS[0]],
+    pause: async () => {},
+    fetchImpl: async (url, init) => {
+      const request = requestOf(init);
+      const [filter] = request.params;
+      calls.push(filter);
+      const from = Number(BigInt(filter.fromBlock));
+      const to = Number(BigInt(filter.toBlock));
+      if (to - from + 1 > 10_000_000) {
+        return response({ jsonrpc: "2.0", id: 1, error: { code: -32005,
+          message: "only 10000000 are allowed for this request; narrow the block range" } });
+      }
+      return response({ jsonrpc: "2.0", id: 1, result: [] });
+    },
+  });
+  const found = await findSwaps({
+    mnemonic: "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    chainId: 421614,
+    factory: ESCROW,
+    evmLogs: reader,
+    fromBlock: 0,
+    toBlock: 114_999_999,
+  });
+  assert.equal(found.swaps.length, 0);
+  assert.equal(calls.length, 24, "the order search did not use one request per event form and span");
+  assert.ok(calls.length <= 100, "the order search exceeded 100 requests");
+  ok("the order search reads 115M blocks in 24 requests");
 }
 
 console.log("");

@@ -53,7 +53,7 @@ try {
   }
 
   const source = readFileSync(SOURCE, "utf8").replace(/\r\n/g, "\n");
-  const guard = 'throw failed("block-receipts");';
+  const guard = 'throw failed("block-receipts", failures);';
   if (!source.includes(guard)) throw new Error("the receipts fallback moved; update this teeth check");
   const mutantSource = source
     .replace('from "./errors.mjs"', `from "${pathToFileURL(join(ROOT, "src", "errors.mjs")).href}"`)

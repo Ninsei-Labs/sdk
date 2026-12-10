@@ -227,7 +227,7 @@ const createdLog = ({ removed = false, blockNumber = 100, salt = "0x" + "ab".rep
   const one = await run(oneCreated, oneTerms);
   const two = await run(twoCreated, twoTerms);
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-  check(none.requests.length === 2 && same(none.requests, one.requests) && same(one.requests, two.requests),
+  check(none.requests.length === 3 && same(none.requests, one.requests) && same(one.requests, two.requests),
     "a key history sent different requests for none, one and two orders");
   check(none.requests.every((request) => !Array.isArray(request.address)),
     "a key history named its escrows to the RPC");

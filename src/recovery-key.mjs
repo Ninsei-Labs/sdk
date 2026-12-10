@@ -461,7 +461,12 @@ async function readLogs(evmLogs, request) {
   let logs;
   try {
     logs = await evmLogs(request);
-  } catch {
+  } catch (error) {
+    // THE TRANSPORT'S NODE REPORT IS PART OF THE ANSWER. Wrapping every failure in a bare `logs` error would
+    // hide which providers were asked and how each answered, which is exactly what a recovery screen needs.
+    if (error instanceof SdkError && error.code === "recovery-failed" && error.params && error.params.stage === "logs") {
+      throw error;
+    }
     throw failed("logs");
   }
   if (!Array.isArray(logs)) throw failed("logs");
@@ -530,7 +535,7 @@ async function withEventBlockTimes(events, logs, evmBlockTimes) {
  * `evmBlockTimes` is an optional batch reader `(blocks) => Map<block, seconds>`; it is asked for every block in
  * the log answer, not only the events this call returns.
  */
-export async function readEscrowEvents({ escrows, evmLogs, evmBlockTimes = null, fromBlock = "earliest", toBlock = "latest" } = {}) {
+export async function readEscrowEvents({ escrows, evmLogs, evmBlockTimes = null, fromBlock = "earliest", toBlock = "latest", onSpan = null } = {}) {
   if (!Array.isArray(escrows) || !escrows.length) throw bad("escrows");
   for (const escrow of escrows) {
     if (typeof escrow !== "string" || !ADDRESS_RE.test(escrow)) throw bad("escrows");
@@ -540,6 +545,7 @@ export async function readEscrowEvents({ escrows, evmLogs, evmBlockTimes = null,
     topics: [[ESCROW_EVENT_TOPICS.halfRevealed, ESCROW_EVENT_TOPICS.ready, ESCROW_EVENT_TOPICS.declined]],
     fromBlock,
     toBlock,
+    ...(typeof onSpan === "function" ? { onSpan } : {}),
   });
   // The address filter is a request, not a guarantee. Keep only the escrows this call asked for.
   return withEventBlockTimes(decodeEscrowEvents(logs, new Set(escrows.map((escrow) => escrow.toLowerCase()))), logs, evmBlockTimes);
@@ -552,11 +558,12 @@ export async function readEscrowEvents({ escrows, evmLogs, evmBlockTimes = null,
  * visitor can ask for the topics over a block range and filter the returned events locally by `escrow`. The
  * decoder is the same one `readEscrowEvents` uses; this function only builds a request without an address filter.
  */
-export async function readEscrowEventsByTopic({ evmLogs, evmBlockTimes = null, fromBlock = "earliest", toBlock = "latest" } = {}) {
+export async function readEscrowEventsByTopic({ evmLogs, evmBlockTimes = null, fromBlock = "earliest", toBlock = "latest", onSpan = null } = {}) {
   const logs = await readLogs(evmLogs, {
     topics: [[ESCROW_EVENT_TOPICS.halfRevealed, ESCROW_EVENT_TOPICS.ready, ESCROW_EVENT_TOPICS.declined]],
     fromBlock,
     toBlock,
+    ...(typeof onSpan === "function" ? { onSpan } : {}),
   });
   return withEventBlockTimes(decodeEscrowEvents(logs), logs, evmBlockTimes);
 }
@@ -1004,14 +1011,15 @@ async function recoveredStartHeight(order, { evmBlockTime, moneroTip, moneroBloc
 /**
  * Find orders made with this key.
  *
- * `evmLogs` is the caller's read seam: ({ address, topics, fromBlock, toBlock }) -> logs. With an address, the
- * search asks for it as the locker and as the claimer (two queries; the RPC topic filter cannot say OR across two
- * positions) and merges the answers. Without one, every OrderCreated of the factory is read and matched locally.
+ * `evmLogs` is the caller's read seam: ({ address, topics, fromBlock, toBlock }) -> logs. With an address, each
+ * OrderCreated form is asked as the locker and as the claimer (four queries; the RPC topic filter cannot say OR
+ * across two positions). Without one, every OrderCreated of the factory is read and matched locally. The two forms
+ * are separate requests so a provider's one-topic span is not reduced to its two-topic span.
  */
 export async function findSwaps({ mnemonic, chainId, factory = null, factories = null, address = null, evmLogs,
   fromBlock = null, deploymentBlock = null, madeBlock = null, startAt = null, head = null, blockAt = null, toBlock = "latest",
   evmBlockTime = null, evmBlockTimes = null, evmCode = null, evmCall = null, moneroTip = null, moneroBlockTimestamp = null,
-  moneroHeader = null, moneroHeaderRange = null, storage = null,
+  moneroHeader = null, moneroHeaderRange = null, storage = null, onSpan = null,
   xmrNodes = null, moneroNetwork = null, fetchImpl = globalThis.fetch } = {}) {
   // FACTORY HISTORY IS PART OF THE SEARCH. A chain can have more than one factory after a contract change;
   // searching only the newest one hides every older order. Callers may pass `factories` as addresses or as
@@ -1035,6 +1043,15 @@ export async function findSwaps({ mnemonic, chainId, factory = null, factories =
   const chain = numberField(chainId, "chainId");
   let orders = [];
   const seenLogs = new Set();
+  // ONE RANGE IS REPORTED ONCE, even when the two OrderCreated forms are read separately. The screen counts the
+  // search, not the shape of the request that carries it.
+  const reported = new Set();
+  const reportSpan = typeof onSpan === "function" ? (from, at) => {
+    const key = `${from}:${at}`;
+    if (reported.has(key)) return;
+    reported.add(key);
+    try { onSpan(from, at); } catch { /* progress is presentation, not correctness */ }
+  } : null;
   for (const target of targets) {
     // THE CHAIN SAYS WHERE ITS ORDERS CAN START. An explicit fromBlock wins; otherwise the factory's own
     // deployment block is used. Zero remains the last resort for a caller that knows the factory existed at genesis.
@@ -1042,17 +1059,22 @@ export async function findSwaps({ mnemonic, chainId, factory = null, factories =
       ? (await recoveryStartBlock({ madeBlock, deploymentBlock: target.deploymentBlock === null ? 0 : target.deploymentBlock,
         startAt, head, blockAt })).block
       : fromBlock;
-    const base = { address: target.factory, fromBlock: startBlock, toBlock };
+    const base = { address: target.factory, fromBlock: startBlock, toBlock, ...(reportSpan ? { onSpan: reportSpan } : {}) };
     let logs = [];
+    // TWO EVENT FORMS ARE TWO REQUEST SHAPES. A topic array with both forms in one position turns a provider's
+    // 10-million-block limit into its 100-thousand-block limit. Asking for one form at a time keeps the larger
+    // span and still returns the same orders.
     if (address) {
       const padded = topicAddress(address);
-      const [asLocker, asClaimer] = await Promise.all([
-        readLogs(evmLogs, { ...base, topics: [ORDER_CREATED_TOPICS, null, padded, null] }),
-        readLogs(evmLogs, { ...base, topics: [ORDER_CREATED_TOPICS, null, null, padded] }),
-      ]);
-      logs = asLocker.concat(asClaimer);
+      const reads = [];
+      for (const topic of ORDER_CREATED_TOPICS) {
+        reads.push(readLogs(evmLogs, { ...base, topics: [topic, null, padded, null] }));
+        reads.push(readLogs(evmLogs, { ...base, topics: [topic, null, null, padded] }));
+      }
+      logs = (await Promise.all(reads)).flat();
     } else {
-      logs = await readLogs(evmLogs, { ...base, topics: [ORDER_CREATED_TOPICS] });
+      const reads = ORDER_CREATED_TOPICS.map((topic) => readLogs(evmLogs, { ...base, topics: [topic] }));
+      logs = (await Promise.all(reads)).flat();
     }
     for (const log of logs) {
       if (!log || typeof log !== "object") continue;
