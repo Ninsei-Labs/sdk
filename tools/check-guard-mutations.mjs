@@ -362,7 +362,7 @@ if (groupName && !groups[groupName]) {
   console.error("unknown guard-mutations group: " + groupName);
   process.exit(2);
 }
-const groupedChecks = new Set(Object.values(groups).flat());
+const groupedChecks = new Set(Object.values(groups).flatMap((checks) => [...checks]));
 const ungrouped = [...new Set(cases.map((item) => item.check))].filter((check) => !groupedChecks.has(check));
 if (ungrouped.length) {
   console.error("guard-mutations checks outside every group: " + ungrouped.join(", "));
