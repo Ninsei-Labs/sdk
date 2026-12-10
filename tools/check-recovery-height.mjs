@@ -218,6 +218,33 @@ export const recoveryHeightCheck = async () => {
   check(ranged.height >= exact.height,
     `the non-monotonic end ${ranged.height} fell below the exact ${exact.height}`);
   check(rangeCalls <= 5, `the non-monotonic end made ${rangeCalls} range calls`);
+  // THE BREAKING RUN MUST REDDEN THE SAME CHECK. A copy that takes the first header in the range returns 2,400
+  // and falls below the exact answer; the last-downward-crossing bound is what keeps the end safe.
+  const source = readFileSync(join(ROOT, "src", "monero-height.mjs"), "utf8");
+  const anchor = "const found = headers[below + 1];";
+  if (!source.includes(anchor)) {
+    check(false, "the conservative end anchor is missing from the search module");
+  } else {
+    const dir = mkdtempSync(join(tmpdir(), "height-end-teeth-"));
+    try {
+      const copy = join(dir, "monero-height.mjs");
+      writeFileSync(copy, source.replace(anchor, "const found = headers[0];"));
+      const mutant = await import(pathToFileURL(copy).href + "?run=" + Date.now());
+      const broken = await mutant.heightAtOrAfter(target, {
+        top: TOP, topHeader: endSpike(TOP),
+        header: async (height) => endSpike(height),
+        range: async (from, to) => {
+          const out = [];
+          for (let height = from; height <= to; height += 1) out.push(endSpike(height));
+          return out;
+        },
+      });
+      check(broken.height < exact.height,
+        `the unsafe first-header end did not fall below the exact answer: ${broken.height} vs ${exact.height}`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
 }
 
 // REAL HEADERS: THE MIDDLE 800 BLOCKS OF EACH RECORDED RANGE. Every target is a real timestamp, and the old search
