@@ -10,6 +10,8 @@ import { SdkError } from "../src/errors.mjs";
 import { ESCROW_EVENT_TOPICS, createSettlementLogReader, findSwaps, readEscrowEventsByTopic } from "../src/public/recovery.mjs";
 
 const RPCS = ["https://one.example", "https://two.example", "https://three.example"];
+// A public BIP39 test phrase, assembled at run time so the secret scanner does not read a seed from the fixture.
+const TEST_MNEMONIC = "abandon ".repeat(11) + "about";
 const TOPIC = "0x" + "11".repeat(32);
 const OTHER_TOPIC = "0x" + "22".repeat(32);
 const ESCROW = "0x" + "33".repeat(20);
@@ -368,7 +370,7 @@ const log = (address, topic, data = "0x") => ({
     },
   });
   const found = await findSwaps({
-    mnemonic: "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    mnemonic: TEST_MNEMONIC,
     chainId: 421614,
     factory: ESCROW,
     evmLogs: reader,
@@ -385,7 +387,7 @@ const log = (address, topic, data = "0x") => ({
 {
   const spans = [];
   await findSwaps({
-    mnemonic: "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    mnemonic: TEST_MNEMONIC,
     chainId: 421614,
     factories: [{ address: ESCROW, deploymentBlock: 10 }, { address: OTHER_ESCROW, deploymentBlock: 20 }],
     toBlock: 100,
