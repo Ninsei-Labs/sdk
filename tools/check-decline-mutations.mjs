@@ -12,7 +12,7 @@
 // about a bite), every case must turn it RED and NAME its own reason, and the run after the last restore must be
 // GREEN again.
 //
-// Run: node tools/check-decline-teeth.mjs
+// Run: node tools/check-decline-mutations.mjs
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";

@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const dir = mkdtempSync(join(tmpdir(), "sdk-status-teeth-"));
+const dir = mkdtempSync(join(tmpdir(), "sdk-status-mutations-"));
 
 let pass = 0;
 const problems = [];
@@ -45,4 +45,4 @@ if (problems.length) {
   console.log("FAILED: " + problems.length + " (passed " + pass + ")");
   process.exit(1);
 }
-console.log("status teeth: " + pass + " checks passed.");
+console.log("status mutations: " + pass + " checks passed.");

@@ -25,7 +25,7 @@
 //
 // The baseline, against the real npm on PATH, must be GREEN: a red guard proves nothing about a bite.
 //
-// Run: node tools/check-pack-teeth.mjs
+// Run: node tools/check-pack-mutations.mjs
 import { execFileSync, execSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -66,7 +66,7 @@ const shapeHere = Array.isArray(raw) ? "npm 11's - an array of one entry" : "npm
 const dirs = [];
 /** A stub packer answering `listing`, put in front of PATH for one run. */
 const stubPack = (listing) => {
-  const dir = mkdtempSync(join(tmpdir(), "pack-teeth-"));
+  const dir = mkdtempSync(join(tmpdir(), "pack-mutations-"));
   dirs.push(dir);
   const fixture = join(dir, "listing.json");
   writeFileSync(fixture, JSON.stringify(listing), "utf8");

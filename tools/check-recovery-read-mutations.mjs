@@ -2,7 +2,7 @@
 // THE PRIMARY READ MUST RESUME AFTER THE CHECKPOINT, NOT AT IT. If the `through + 1` boundary is changed to
 // `through`, a resumed read re-scans the last block and returns the same transfer twice. This is a real answer
 // change, so it is the load-bearing line tested here.
-// Run: node tools/check-recovery-read-teeth.mjs
+// Run: node tools/check-recovery-read-mutations.mjs
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -22,7 +22,7 @@ const mutantPath = join(temp, "xmr-arrival.mjs");
 const source = readFileSync(sourcePath, "utf8");
 const guard = "for (let height = through ? through.height + 1 : fromHeight; height <= top; height += 1) {";
 const parentGuard = "if (previousHash && (!block.parent || normalizedHash(block.parent) !== previousHash)) throw new Error(\"reorg\");";
-if (!source.includes(guard) || !source.includes(parentGuard)) throw new Error("the resume or parent guard moved; update this teeth check");
+if (!source.includes(guard) || !source.includes(parentGuard)) throw new Error("the resume or parent guard moved; update this mutations check");
 const mutantSource = source
   .replace('from "./errors.mjs"', `from "${pathToFileURL(join(ROOT, "src/errors.mjs")).href}"`)
   .replace('from "./engine.mjs"', `from "${pathToFileURL(join(ROOT, "src/engine.mjs")).href}"`)
@@ -117,7 +117,7 @@ try {
     throw new Error("removing the +1 resume boundary did not change the blocks read: the check is not load-bearing");
   }
   // THE STRICT SPEND KEY COPY MUST REFUSE THE VIEW-ONLY REQUEST. Restoring the old facade check is the
-  // regression this teeth case proves.
+  // regression this mutations case proves.
   const strict = await import(pathToFileURL(strictPath).href + "?v=" + process.pid);
   let strictRefusal = null;
   try {
@@ -131,7 +131,7 @@ try {
   rmSync(temp, { recursive: true, force: true });
 }
 console.log("  ok    removing the resume boundary changes the answer");
-console.log("recovery read teeth: the checkpoint boundary is load-bearing");
+console.log("recovery read mutations: the checkpoint boundary is load-bearing");
 
 function memoryCheckpointFrom(value) {
   let saved = structuredClone(value);

@@ -222,7 +222,7 @@ export const recoveryHeightCheck = async () => {
   if (!source.includes(anchor)) {
     check(false, "the conservative start anchor is missing from the search module");
   } else {
-    const dir = mkdtempSync(join(tmpdir(), "height-teeth-"));
+    const dir = mkdtempSync(join(tmpdir(), "height-mutations-"));
     try {
       const copy = join(dir, "monero-height.mjs");
       writeFileSync(copy, source.replace(anchor, "const found = headers[headers.length - 1];"));
@@ -277,7 +277,7 @@ export const recoveryHeightCheck = async () => {
   if (!source.includes(anchor)) {
     check(false, "the conservative end anchor is missing from the search module");
   } else {
-    const dir = mkdtempSync(join(tmpdir(), "height-end-teeth-"));
+    const dir = mkdtempSync(join(tmpdir(), "height-end-mutations-"));
     try {
       const copy = join(dir, "monero-height.mjs");
       writeFileSync(copy, source.replace(anchor, "const found = headers[0];"));

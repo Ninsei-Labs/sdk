@@ -2814,18 +2814,18 @@ const backupConfirmationCheck = () => runScriptCheck("check-backup-confirmation.
 const keyViewCheck = () => runScriptCheck("check-key-view.mjs", "key view", 600_000);
 const orderReadCheck = () => runScriptCheck("check-order-read.mjs", "order read");
 const keyImageCheck = () => runScriptCheck("check-key-image.mjs", "key image");
-const keyImageMutationsCheck = () => runScriptCheck("check-key-image-teeth.mjs", "key image mutations");
+const keyImageMutationsCheck = () => runScriptCheck("check-key-image-mutations.mjs", "key image mutations");
 const recoveryReadCheck = () => runScriptCheck("check-recovery-read.mjs", "recovery read");
 const recoverySubkeyCheck = () => runScriptCheck("check-recovery-subkey.mjs", "recovery subkeys");
 const deliveryReceiptCheck = () => runScriptCheck("check-delivery-receipt.mjs", "delivery receipt");
-const recoveryReadTeethCheck = () => runScriptCheck("check-recovery-read-teeth.mjs", "recovery read teeth");
+const recoveryReadMutationsCheck = () => runScriptCheck("check-recovery-read-mutations.mjs", "recovery read mutations");
 const sweepReconcileCheck = () => runScriptCheck("check-sweep-reconcile.mjs", "sweep reconcile");
 const quoteFiguresCheck = () => runScriptCheck("check-quote-figures.mjs", "quote and money figures");
 const recoveryWitnessCheck = () => runScriptCheck("check-recovery-witness.mjs", "recovery witness");
 const witnessCheckpointCheck = () => runScriptCheck("check-witness-checkpoint.mjs", "witness checkpoint");
-const recoveryWitnessTeethCheck = () => runScriptCheck("check-recovery-witness-teeth.mjs", "recovery witness teeth");
-const pendingTeethCheck = () => runScriptCheck("check-pending-teeth.mjs", "pending funding teeth");
-const statusTeethCheck = () => runScriptCheck("check-status-teeth.mjs", "status answer teeth");
+const recoveryWitnessMutationsCheck = () => runScriptCheck("check-recovery-witness-mutations.mjs", "recovery witness mutations");
+const pendingMutationsCheck = () => runScriptCheck("check-pending-mutations.mjs", "pending funding mutations");
+const statusMutationsCheck = () => runScriptCheck("check-status-mutations.mjs", "status answer mutations");
 const relayViewCheck = () => runScriptCheck("check-relay-view.mjs", "relay view");
 const relayTermsCheck = () => runScriptCheck("check-relay-terms.mjs", "relay terms");
 const factoryPolicyCheck = () => runScriptCheck("check-factory-policy.mjs", "factory policy");
@@ -2844,7 +2844,7 @@ const sellStartCheck = () => runScriptCheck("check-sell-start.mjs", "sell start"
 const arrivalConsensusCheck = () => runScriptCheck("check-arrival-consensus.mjs", "arrival consensus");
 const arrivalPointsCheck = () => runScriptCheck("check-arrival-points.mjs", "arrival points");
 const arrivalShadowCheck = () => runScriptCheck("check-arrival-shadow.mjs", "arrival shadow");
-const arrivalTeethCheck = () => runScriptCheck("check-arrival-teeth.mjs", "arrival teeth");
+const arrivalMutationsCheck = () => runScriptCheck("check-arrival-mutations.mjs", "arrival mutations");
 const arrivalRealCheck = () => runScriptCheck("check-arrival-real.mjs", "real arrival");
 const arrivalExtraKeysCheck = () => runScriptCheck("check-arrival-extra-keys.mjs", "extra keys");
 const orderProofCheck = () => runScriptCheck("check-order-proof.mjs", "order proof");
@@ -2934,7 +2934,7 @@ const CHECKS = {
   "recovery-subkey": recoverySubkeyCheck,
   "delivery-receipt": deliveryReceiptCheck,
   "settlement-logs": () => runScriptCheck("check-settlement-logs.mjs", "settlement logs"),
-  "settlement-logs-mutations": () => runScriptCheck("check-settlement-logs-teeth.mjs", "settlement logs mutations"),
+  "settlement-logs-mutations": () => runScriptCheck("check-settlement-logs-mutations.mjs", "settlement logs mutations"),
   "monero-keys": moneroKeysCheck,
   "action-state": actionStateCheck,
   "vendor-bundles": vendorBundlesCheck,
@@ -2946,8 +2946,8 @@ const CHECKS = {
   "order-read": orderReadCheck,
   "key-image": keyImageCheck,
   "key-image-mutations": keyImageMutationsCheck,
-  "pending-teeth": pendingTeethCheck,
-  "status-teeth": statusTeethCheck,
+  "pending-mutations": pendingMutationsCheck,
+  "status-mutations": statusMutationsCheck,
   "relay-view": relayViewCheck,
   "relay-terms": relayTermsCheck,
   "factory-policy": factoryPolicyCheck,
@@ -2966,12 +2966,12 @@ const CHECKS = {
   "arrival-points": arrivalPointsCheck,
   "arrival-recovery": arrivalRecoveryCheck,
   "recovery-read": recoveryReadCheck,
-  "recovery-read-teeth": recoveryReadTeethCheck,
+  "recovery-read-mutations": recoveryReadMutationsCheck,
   "recovery-witness": recoveryWitnessCheck,
   "witness-checkpoint": witnessCheckpointCheck,
-  "recovery-witness-teeth": recoveryWitnessTeethCheck,
+  "recovery-witness-mutations": recoveryWitnessMutationsCheck,
   "arrival-shadow": arrivalShadowCheck,
-  "arrival-teeth": arrivalTeethCheck,
+  "arrival-mutations": arrivalMutationsCheck,
   "arrival-real": arrivalRealCheck,
   "arrival-extra-keys": arrivalExtraKeysCheck,
   "order-proof": orderProofCheck,

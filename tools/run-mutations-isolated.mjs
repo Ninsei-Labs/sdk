@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// RUN A TEETH SCRIPT IN A THROWAWAY COPY OF THE TREE.
+// RUN A MUTATIONS SCRIPT IN A THROWAWAY COPY OF THE TREE.
 //
-// A teeth script deliberately damages a source file, runs the guard, and restores the bytes in `finally`. A hard
+// A mutations script deliberately damages a source file, runs the guard, and restores the bytes in `finally`. A hard
 // kill (SIGKILL, a job timeout, a power loss) skips `finally` and can leave the working checkout modified. The
 // copy here is the isolation boundary: the repository that runs this command is never the tree the mutation sees.
 //
@@ -17,19 +17,19 @@ import { fileURLToPath } from "node:url";
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const targetArg = process.argv[2];
 if (!targetArg) {
-  console.error("usage: node tools/run-teeth-isolated.mjs tools/check-*-teeth.mjs");
+  console.error("usage: node tools/run-mutations-isolated.mjs tools/check-*-mutations.mjs");
   process.exit(2);
 }
 const target = resolve(ROOT, targetArg);
 if (!existsSync(target)) {
-  console.error("no such teeth script: " + targetArg);
+  console.error("no such mutations script: " + targetArg);
   process.exit(2);
 }
 
-// The generated and VCS directories are not inputs to a teeth run. `assets` and `engine` are: the guards import
+// The generated and VCS directories are not inputs to a mutations run. `assets` and `engine` are: the guards import
 // the browser bundle and the engine sources, and a missing asset makes the child fail for the wrong reason.
 const SKIP = new Set(["node_modules", ".git", "coverage", ".hermes", "out", "cache", "dist"]);
-const temp = mkdtempSync(join(tmpdir(), "sdk-teeth-isolated-"));
+const temp = mkdtempSync(join(tmpdir(), "sdk-mutations-isolated-"));
 try {
   cpSync(ROOT, temp, {
     recursive: true,
@@ -44,11 +44,11 @@ try {
     symlinkSync(modules, join(temp, "node_modules"), process.platform === "win32" ? "junction" : "dir");
   }
   const targetCopy = join(temp, relative(ROOT, target));
-  console.log("isolated teeth: " + targetArg + " in " + temp);
-  execFileSync(process.execPath, [targetCopy], {
+  console.log("isolated mutations: " + targetArg + " in " + temp);
+  execFileSync(process.execPath, [targetCopy, ...process.argv.slice(3)], {
     cwd: temp,
     stdio: "inherit",
-    env: { ...process.env, SDK_TEETH_ISOLATED: "1" },
+    env: { ...process.env, SDK_MUTATIONS_ISOLATED: "1" },
   });
 } finally {
   // Windows can hold a module handle for a moment after the child exits; retries make cleanup best-effort without

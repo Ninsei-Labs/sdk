@@ -84,7 +84,7 @@ EVERY PUBLISHED SUBPATH CARRIES ITS OWN DECLARATIONS: `.` (`index.d.ts`), `./xmr
 the same surface the runtime has, and nothing else.
 `tools/check.mjs --only=types` keeps the two sides equal (a subpath without a `types` target, a declarations
 file that does not read as declarations, or a symbol declared on one side only is red), and
-`tools/check-types-teeth.mjs` is its breaking run.
+`tools/check-types-mutations.mjs` is its breaking run.
 
 ```js
 import { createNinsei } from "@ninsei-labs/sdk";

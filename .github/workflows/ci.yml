@@ -98,21 +98,23 @@ jobs:
       - name: Check that every script CI names exists
         run: pnpm run check:ci-scripts
 
-  # THREE INDEPENDENT BLOCKS, ONE JOB ID. `fail-fast` cancels the other matrix legs when one fails. Coverage is
+  # FOUR INDEPENDENT BLOCKS, ONE JOB ID. `fail-fast` cancels the other matrix legs when one fails. Coverage is
   # deliberately one block: its baseline is computed over the complete registry, so splitting the registry would
-  # change the meaning of the gate.
+  # change the meaning of the gate. The core guard battery is split by measured runtime, not by test meaning.
   checks:
     name: ${{ matrix.label }}
     needs: preflight
     strategy:
       fail-fast: true
-      max-parallel: 3
+      max-parallel: 4
       matrix:
         include:
           - block: coverage
             label: SDK coverage
-          - block: core
-            label: SDK core
+          - block: core-a
+            label: SDK core A
+          - block: core-b
+            label: SDK core B
           - block: claim
             label: SDK claim
     runs-on: ubuntu-latest
@@ -146,47 +148,51 @@ jobs:
         run: pnpm run check:factory-selectors
 
       - name: Break the pack guard (both containers read, unknown shapes refused)
-        if: matrix.block == 'core'
+        if: matrix.block == 'core-b'
         run: pnpm run check:pack-mutations
 
       - name: Break the vendor-bundle guard (RED, then named)
-        if: matrix.block == 'core'
+        if: matrix.block == 'core-b'
         run: pnpm run check:vendor-bundles-mutations
 
-      - name: Break the action-window and sell guards (RED, then restored)
-        if: matrix.block == 'core'
-        run: pnpm run check:guard-mutations
+      - name: Break the relay and wire guards (RED, then restored)
+        if: matrix.block == 'core-a'
+        run: pnpm run check:guard-mutations -- --group=core-a
+
+      - name: Break the action and recovery guards (RED, then restored)
+        if: matrix.block == 'core-b'
+        run: pnpm run check:guard-mutations -- --group=core-b
 
       - name: Break the entry-types guard (RED, then restored)
-        if: matrix.block == 'core'
+        if: matrix.block == 'core-b'
         run: pnpm run check:types-mutations
 
       - name: Break the refusals guard (RED, then restored)
-        if: matrix.block == 'core'
+        if: matrix.block == 'core-b'
         run: pnpm run check:refusals-mutations
 
       # THE NATIVE AMOUNT AND THE SIGNED XMR ATOMIC. The native check runs in the coverage battery; this step
       # proves its rounding guards are load-bearing.
       - name: Break the native amount guard (RED, then restored)
-        if: matrix.block == 'core'
+        if: matrix.block == 'core-b'
         run: pnpm run check:native-amount-mutations
 
       - name: Break the decline guard (RED, then restored)
-        if: matrix.block == 'core'
+        if: matrix.block == 'core-b'
         run: pnpm run check:decline-mutations
 
       - name: Break the terminal-states guard (RED, then restored)
-        if: matrix.block == 'core'
+        if: matrix.block == 'core-b'
         run: pnpm run check:terminal-mutations
 
       - name: Break the action-decision guard (RED, then restored)
-        if: matrix.block == 'core'
+        if: matrix.block == 'core-b'
         run: pnpm run check:action-decision-mutations
 
       # DLEQ WIRE IS JS-ONLY. Keeping it out of the oracle job means a Go/Rust build failure cannot hide a parser
       # regression, and the check does not wait for the external binaries.
       - name: Fuzz the DLEQ wire shape
-        if: matrix.block == 'core'
+        if: matrix.block == 'core-b'
         run: pnpm run check:dleq-wire
 
       # THE CLAIM AND FUNDING CHECKS: the second money path. Keeping them beside the core checks would make one job wait
