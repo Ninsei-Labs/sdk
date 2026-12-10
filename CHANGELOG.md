@@ -1,5 +1,7 @@
 ## Unreleased
 
+- The toolchain is now Node.js 24.24.0 and pnpm 12.28.0; `engines`, CI, the Docker build and the support docs name the same Node line. Direct npm dependencies are exact pins: `@noble/curves` and `@noble/hashes` 2.5.0, `@scure/bip39` 2.5.0 and `keccak256` 1.0.6; the only release-age exception is `@scure/bip39@2.5.0`.
+- The test toolchains move to Go 1.27.5, Rust 1.100.1 and Foundry 1.10.1; the Monero nightly uses v0.18.5.5.
 - A one-time key reused in two transactions is excluded from the arrival, so the scanner cannot report the same output twice; `scanRange` names the reused key in `duplicateOutputKeys`.
 - The Monero scanner refuses a transaction extra that the wallet cannot parse: padding before another field, a nonce longer than 255 bytes, or an unknown tag leaves no partial key list.
 - An arrival output whose `view_tag` does not match its derivation is excluded, so the SDK does not count XMR the withdrawal wallet cannot see.
