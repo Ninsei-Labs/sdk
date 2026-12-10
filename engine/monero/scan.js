@@ -172,6 +172,19 @@ export function derivedOutputKey(derivation, outputIndex, spendPubHex, spendPoin
   return point.toHex();
 }
 
+// view_tag = first byte of H("view_tag" || derivation || varint(output_index)). The wallet skips an output whose
+// tag does not match before it derives the one-time key; a payment that a maker tags wrongly is not spendable from
+// the wallet, so the scanner must not count it as an arrival either.
+export function viewTagOf(derivation, outputIndex) {
+  const salt = new TextEncoder().encode("view_tag");
+  const index = varint(outputIndex);
+  const buf = new Uint8Array(salt.length + derivation.length + index.length);
+  buf.set(salt, 0);
+  buf.set(derivation, salt.length);
+  buf.set(index, salt.length + derivation.length);
+  return bytesToHex(keccak(buf).subarray(0, 1));
+}
+
 // Helper: the tx public key sits in the transaction extra, tag 0x01, 32 bytes. We read extra as is - the same
 // parse the wallet does. extra arrives from the node as a BYTE ARRAY (not hex), so both forms are accepted.
 //
@@ -201,29 +214,45 @@ export function txKeysFromExtra(extra) {
   const b = Array.isArray(extra) ? Uint8Array.from(extra) : hexToBytes(extra);
   const txPublicKeys = [];
   const additionalPublicKeys = [];
+  const invalid = (field, reason, index) => ({
+    txPublicKeys: [], additionalPublicKeys: [],
+    invalid: { code: "xmr-extra-invalid", field, reason, index },
+  });
   let i = 0;
   while (i < b.length) {
+    const tagIndex = i;
     const tag = b[i++];
     if (tag === 0x00) {
-      // Padding is a run of zeros; the next non-zero byte is the next tag (or the end).
-      while (i < b.length && b[i] === 0x00) i++;
+      // PADDING IS ONLY TRAILING BYTES IN MONERO. `tx_extra_padding` reads zero bytes until the end; a non-zero
+      // byte after padding makes the wallet refuse the whole extra. It also caps the run at 255 bytes.
+      let count = 1;
+      while (i < b.length && b[i] === 0x00) { i += 1; count += 1; }
+      if (count > 255) return invalid("extra", "padding-too-long", tagIndex);
+      if (i < b.length) return invalid("extra", "padding-before-data", tagIndex);
       continue;
     }
     if (tag === 0x01) {
-      if (i + 32 > b.length) break;
+      if (i + 32 > b.length) return invalid("txPublicKey", "truncated", tagIndex);
       txPublicKeys.push(bytesToHex(b.subarray(i, i + 32)));
       i += 32;
       continue;
     }
-    if (tag === 0x02 || tag === 0x03) {
+    if (tag === 0x02 || tag === 0x03 || tag === 0xDE) {
       const size = readExtraVarint(b, i);
-      if (!size || size.value > BigInt(b.length - size.next)) break;
+      if (!size) return invalid(tag === 0x02 ? "nonce" : "extra", "bad-length", tagIndex);
+      // A NONCE IS AT MOST 255 BYTES. The wallet's `tx_extra_nonce` refuses a longer field, and then the whole
+      // transaction is invisible: a key parsed before it must not survive as a partial answer.
+      if (tag === 0x02 && size.value > 255n) return invalid("nonce", "too-long", tagIndex);
+      if (size.value > BigInt(b.length - size.next)) return invalid(tag === 0x02 ? "nonce" : "extra", "truncated", tagIndex);
       i = size.next + Number(size.value);
       continue;
     }
     if (tag === 0x04) {
       const count = readExtraVarint(b, i);
-      if (!count || count.value > BigInt(Math.floor((b.length - count.next) / 32))) break;
+      if (!count) return invalid("additionalPublicKey", "bad-count", tagIndex);
+      if (count.value > BigInt(Math.floor((b.length - count.next) / 32))) {
+        return invalid("additionalPublicKey", "truncated", tagIndex);
+      }
       i = count.next;
       for (let n = 0; n < Number(count.value); n++) {
         additionalPublicKeys.push(bytesToHex(b.subarray(i, i + 32)));
@@ -231,15 +260,17 @@ export function txKeysFromExtra(extra) {
       }
       continue;
     }
-    // An unknown tag is not a guess: stop before it and use only what was parsed unambiguously.
-    break;
+    // An unknown tag is not a guess: the wallet's parser refuses it, and so do we. Keeping the keys parsed before
+    // it would count an output the wallet never sees.
+    return invalid("extra", "unknown-tag", tagIndex);
   }
-  return { txPublicKeys, additionalPublicKeys };
+  return { txPublicKeys, additionalPublicKeys, invalid: null };
 }
 
 /** The first tx public key in `extra`, or null. Kept for callers that only need the primary key. */
 export function txPublicKeyFromExtra(extra) {
-  return txKeysFromExtra(extra).txPublicKeys[0] || null;
+  const keys = txKeysFromExtra(extra);
+  return keys.invalid ? null : (keys.txPublicKeys[0] || null);
 }
 
 // Amount and mask decryption. THE ENCODING IS CHOSEN BY THE RingCT TYPE, not by a boolean:
@@ -343,6 +374,12 @@ export function findOurOutputs({ txPublicKey = null, txPublicKeys = null, additi
         const scalar = hashToScalar(derivation, varint(o.index));
         const derived = derivedOutputKey(derivation, o.index, spendPubHex, spend);
         if (derived.toLowerCase() !== keyText) continue;
+        // THE VIEW TAG IS THE WALLET'S FIRST FILTER. A correct output key with a wrong tag is still invisible to the
+        // withdrawal wallet; count it and the arrival reports XMR that cannot be spent from the page.
+        if (o.viewTag !== null && o.viewTag !== undefined && String(o.viewTag) !== viewTagOf(derivation, o.index)) {
+          refusals.push({ code: "xmr-view-tag", field: "view-tag", reason: "mismatch", index: o.index });
+          break;
+        }
         // THE OUTPUT PAYS THE ADDRESS. Its key is a money-bearing point now, so the strict decode is still applied.
         try { pointFromHex(o.key, "output-key"); }
         catch (error) {
@@ -497,6 +534,12 @@ function matchBoundTransaction(tx, boundWatched, { height = null, tipHeight = nu
   // BOTH KEY LISTS ARE PART OF THE TRANSACTION. A subaddress output carries its own key under tag 0x04; using only
   // `txPublicKeyFromExtra` drops exactly those outputs.
   const keys = txKeysFromExtra(tx.extra);
+  if (keys.invalid) {
+    // THE WALLET DOES NOT SEE A TRANSACTION WITH AN INVALID EXTRA. Return no output and name the refusal; keeping
+    // the keys parsed before the bad field would count an arrival the wallet cannot spend.
+    out.refusals = [keys.invalid];
+    return out;
+  }
   if (!keys.txPublicKeys.length && !keys.additionalPublicKeys.length) return out;
   // WHETHER THE OUTPUT IS LOCKED IS DECIDED HERE, ONCE PER TRANSACTION: all its outputs carry one unlock_time.
   // A normal transaction (unlock_time = 0) goes as before; the height comes from the block holding the transfer.
@@ -507,7 +550,12 @@ function matchBoundTransaction(tx, boundWatched, { height = null, tipHeight = nu
   const unlockHeight = tipHeight === null || tipHeight === undefined ? blockHeight : Number(tipHeight);
   const unlock = unlockStateOf(tx.unlock_time, { height: unlockHeight, nowSec });
   const keyOf = (o) => ((o.target || {}).tagged_key || o.target || {}).key;
-  const outputs = (tx.vout || []).map((o, i) => ({ index: i, key: keyOf(o) }));
+  const viewTagOfOutput = (o) => {
+    const value = ((o.target || {}).tagged_key || {}).view_tag;
+    if (value === null || value === undefined || value === "") return null;
+    return String(value).replace(/^0x/i, "").toLowerCase();
+  };
+  const outputs = (tx.vout || []).map((o, i) => ({ index: i, key: keyOf(o), viewTag: viewTagOfOutput(o) }));
   const ecdh = ((tx.rct_signatures || {}).ecdhInfo || []);
   const ecdhAmounts = ecdh.map((e) => e.amount);
   const ecdhMasks = ecdh.map((e) => e.mask);

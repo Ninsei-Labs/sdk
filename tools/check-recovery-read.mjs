@@ -8,7 +8,7 @@ import { readRecovery, readRecoveryWitness, recoveryEndHeight, verifyArrival, ve
 import { createSwaps } from "../src/swaps.mjs";
 import { addressFromKeys } from "../engine/monero/address.js";
 import {
-  amountMaskCommitment, bytesToHex, derivedOutputKey, hashToScalar, hexToBytes, keyDerivation,
+  amountMaskCommitment, bytesToHex, derivedOutputKey, hashToScalar, hexToBytes, keyDerivation, viewTagOf,
   scalarToBytesLE, varint,
 } from "../engine/monero/scan.js";
 
@@ -36,7 +36,7 @@ const fixture = (amount, index = 0, r = R) => {
   const outPk = amountMaskCommitment(amount, mask);
   const key = derivedOutputKey(derivation, index, SPEND_PUB);
   return { version: 2, unlock_time: 0, extra: [1, ...hexToBytes(txPublicKey)],
-    vout: [{ amount: 0, target: { tagged_key: { key, view_tag: "00" } } }],
+    vout: [{ amount: 0, target: { tagged_key: { key, view_tag: viewTagOf(derivation, index) } } }],
     rct_signatures: { type: 6, ecdhInfo: [{ amount: bytesToHex(Uint8Array.from(amountCipher)) }], outPk: [outPk] } };
 };
 const H = (height) => (height < 0 ? "00" : height.toString(16).padStart(2, "0")).repeat(32);

@@ -12,7 +12,7 @@ import { verifyArrivalShadow } from "../src/xmr-arrival.mjs";
 import { witnessCheckpointMessage, witnessSliceRoot } from "../src/witness-slice.mjs";
 import {
   amountMaskCommitment, bytesToHex, derivedOutputKey, hashToScalar, hexToBytes,
-  keyDerivation, scalarToBytesLE, varint,
+  keyDerivation, scalarToBytesLE, varint, viewTagOf,
 } from "../engine/monero/scan.js";
 import { addressFromKeys } from "../engine/monero/address.js";
 
@@ -68,7 +68,7 @@ function fixture() {
     version: 2,
     unlock_time: 0,
     extra: [1, ...hexToBytes(txPublicKey)],
-    vout: [{ amount: 0, target: { tagged_key: { key, view_tag: "00" } } }],
+    vout: [{ amount: 0, target: { tagged_key: { key, view_tag: viewTagOf(derivation, 0) } } }],
     rct_signatures: { type: 6, ecdhInfo: [{ amount: bytesToHex(amountCipher) }], outPk: [outPk] },
   };
 }

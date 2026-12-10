@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { ed25519, keccak256 } from "../src/primitives.mjs";
 import { addressFromKeys } from "../engine/monero/address.js";
 import {
-  amountMaskCommitment, bytesToHex, derivedOutputKey, hashToScalar, hexToBytes, keyDerivation,
+  amountMaskCommitment, bytesToHex, derivedOutputKey, hashToScalar, hexToBytes, keyDerivation, viewTagOf,
   scalarToBytesLE, varint, scanRange,
 } from "../engine/monero/scan.js";
 
@@ -88,7 +88,7 @@ function paymentFixture(amountAtomic) {
     address, viewSecret: VIEW, spendPub,
     tx: {
       version: 2, unlock_time: 0, extra: [1, ...hexToBytes(txPublicKey)],
-      vout: [{ amount: 0, target: { tagged_key: { key, view_tag: "00" } } }],
+      vout: [{ amount: 0, target: { tagged_key: { key, view_tag: viewTagOf(derivation, 0) } } }],
       rct_signatures: { type: 6, ecdhInfo: [{ amount: bytesToHex(Uint8Array.from(amountCipher)) }],
         outPk: [amountMaskCommitment(amountAtomic, mask)] },
     },
@@ -325,6 +325,29 @@ console.log("=== 15) BREAKING RUN: REMOVING THE REUSED-KEY FILTER COUNTS TWICE =
     else bad("the mutated copy still counted once: " + JSON.stringify({ received: row && String(row.receivedAtomic) }));
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+console.log("=== 16) A MALFORMED EXTRA OR A WRONG VIEW TAG IS NOT MONEY ===");
+{
+  const payment = paymentFixture(3_000_000_000n);
+  const watched = [{ address: payment.address, viewSecret: payment.viewSecret, spendPub: payment.spendPub }];
+  const scanned = async (tx) => (await scanRange({
+    daemonUrl: "https://node.example", fromHeight: 100, toHeight: 100, watched,
+    fetchImpl: rpc({ hashesAt100: ["aa"], bodyFor: () => tx }),
+  })).results[0];
+  const normal = await scanned(payment.tx);
+  const wrongTag = structuredClone(payment.tx);
+  wrongTag.vout[0].target.tagged_key.view_tag = wrongTag.vout[0].target.tagged_key.view_tag === "ff" ? "00" : "ff";
+  const padded = { ...payment.tx, extra: [0x00, ...payment.tx.extra] };
+  const longNonce = { ...payment.tx, extra: [0x02, ...varint(256), ...new Uint8Array(256), ...payment.tx.extra] };
+  const cases = [["normal", normal], ["wrong view tag", await scanned(wrongTag)],
+    ["key after padding", await scanned(padded)], ["long nonce", await scanned(longNonce)]];
+  const badCases = cases.filter(([name, row]) => name !== "normal" && row && row.receivedAtomic !== 0n);
+  if (normal && normal.receivedAtomic === 3_000_000_000n && badCases.length === 0) {
+    ok("a normal payment counts; wrong tag, padding and a long nonce count nothing");
+  } else {
+    bad("unspendable outputs -> " + JSON.stringify(cases.map(([name, row]) => [name, row && String(row.receivedAtomic)])));
   }
 }
 
