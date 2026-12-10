@@ -741,6 +741,20 @@ check(cancelledError && cancelledError.code === "xmr-no-nodes"
   });
   check(nullTarget.state !== "arrived" && nullTarget.needConfirmations === 10,
     `a null confirmation target used ${nullTarget.needConfirmations}, not the configured count`);
+  const fromRead = await facade.verifyArrivalFromRead({
+    nodes: [{ url: "https://one.example", operator: "one" }, { url: "https://two.example", operator: "two" }],
+    address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB,
+    expectedAtomic: "100000000000", fromHeight: 5,
+  });
+  check(fromRead.state !== "arrived" && fromRead.needConfirmations === 10,
+    `swaps.verifyArrivalFromRead used ${fromRead.needConfirmations}, not the configured confirmation target`);
+  const fromReadExplicit = await facade.verifyArrivalFromRead({
+    nodes: [{ url: "https://one.example", operator: "one" }, { url: "https://two.example", operator: "two" }],
+    address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB,
+    expectedAtomic: "100000000000", fromHeight: 5, minConfirmations: 1,
+  });
+  check(fromReadExplicit.state === "arrived" && fromReadExplicit.needConfirmations === 1,
+    `an explicit target did not win in swaps.verifyArrivalFromRead: ${fromReadExplicit.needConfirmations}`);
   // THE RECOVERY READS TAKE THE SAME TARGET. Without a request value they must use the client's count in the
   // figures, not the pure read's one-confirmation default.
   const recoveryRequest = (topHeight, block = 6) => ({
