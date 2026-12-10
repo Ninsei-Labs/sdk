@@ -1,5 +1,6 @@
-## Unreleased
+## 0.66.0 — 2026-12-10
 
+- The instance `evmCall` option now documents its `block` argument, and `evmBlock` documents that it accepts a tag or a concrete height and returns the block's number, hash and timestamp. The order and action reads pin a height so their fields belong to one chain cut.
 - The SDK has a static ESLint gate (`check:lint`) for `src` and `tools`; the library refuses console output, and the findings in the existing code and checks were fixed.
 - The recovery log reader chooses its span from the provider limit for the filter shape, asks spans in parallel, retries a busy answer, reports every completed span, and returns the provider failures instead of a silent empty read; the order search and the event read stay within the request budgets in the issue.
 - A bid relay answer checks `nodeHalf` against the signed locker half before the predicted escrow or joint address is built; a mismatch is refused as `quote-refused/node-half`.
@@ -56,9 +57,6 @@
 - `tools/bench-recovery-scan.mjs` replays 151 recorded mainnet blocks through `readRecovery` with a fake daemon and reports CPU and wall time; the `recovery-scan` CI job keeps the measurement reproducible.
 - `findSwaps` finds the Monero start height with one bounded header range instead of a binary search over the whole chain, and `recoveryEndHeight` does the same for the window's end. A range answer is used when it covers the target; a timestamp inversion is handled conservatively, and the exact single-header search remains the fallback when the window has no usable crossing. A start stays at or below the old answer and an end at or above it.
 - A found order's start height and block hash can be kept in the caller's `storage`; a later search reuses them after one header read, while a missing record, another network, a changed hash or a later block time falls back to the search.
-
-## 0.65.2 — 2026-12-06
-
 - `findSwaps` reads the salt owner for every distinct `(factory, salt)` in the event answer before matching, instead of only for orders that already matched the key. A key with one match and a key with none now send the same `escrowBySalt` request list; matching still decides which orders are returned, and an ambiguous salt stays ambiguous.
 - The secret scan runs in the preflight, before the long registry, and the salt-owner test uses a generated key with no matches instead of a hardcoded mnemonic.
 

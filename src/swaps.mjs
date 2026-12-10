@@ -2234,8 +2234,9 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
      * CLAIM THE ETH ON A SELL WITHOUT A WALLET.
      *
      * The seller holds XMR and no ETH, so the escrow pays the signed `claimTip` to whoever submits the claim.
-     * `claimSenders` is the client's ordered list: the relay's own sender first, then the listed makers. The SDK
-     * sends the half to one sender at a time through `POST /v1/claims/{sender}/{escrow}`; a refusal moves on at once,
+     * `claimSenders` is the client's ordered list. The live relay-only model passes the relay's own sender as its
+     * only entry; the SDK still walks a provided list one at a time through `POST /v1/claims/{sender}/{escrow}`.
+     * A refusal moves on at once,
      * a txid or unknown answer is followed by reading the escrow for the rest of that sender's 15-30 s slot, and
      * only `claimed` on chain is success. An exhausted list returns `state: "claim-yourself"` with the time left
      * before `t1`. The deal's maker and its quote-key owner are refused before the half leaves the client. This

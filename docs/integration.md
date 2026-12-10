@@ -38,9 +38,9 @@ until the caller names nodes through `nodes` or `addNodes`.
 | --- | --- | --- |
 | `storage` | Persisting swaps and the recovery key | `get` / `set` / `remove`, all synchronous. The core store is synchronous; a promise-returning adapter is not supported. A failed read/write is `storage-unavailable`, never an empty state. |
 | wallet adapter | Any action that signs or reads the wallet | `vm`, `connect`, `disconnect`, `address`, `chainId`, `subscribe`, `driver`, plus `send` / `receipt` for actions. `evmWallet(provider)` is the EVM implementation. |
-| `evmCall` | Quote policy, order slots, contract state | `({ to, data }) => Promise<hex>`. If absent, action guards read through the wallet adapter's `driver()` provider. |
+| `evmCall` | Quote policy, order slots, contract state | `({ to, data, block? }) => Promise<hex>`. If absent, action guards read through the wallet adapter's `driver()` provider. When `block` is given, answer at that exact height (a hex height or a tag), not at `latest`. |
 | `evmCode` | Factory/implementation code checks | `(address: string) => Promise<hex>`; without it the code-hash policy cannot be applied. |
-| `evmBlock` | Quote tip and block-time checks | `(tag?) => Promise<{ number, timestamp, baseFeePerGas?, baseFeeWei?, priorityFeePerGas?, maxPriorityFeePerGas?, gasPrice?, ... }>`; the priority fee may be explicit or derived from `gasPrice - baseFee`; an unread block is a named refusal, not zero. |
+| `evmBlock` | Quote tip, order reads and block-time checks | `(tag?: string | number) => Promise<{ number, hash, timestamp, baseFeePerGas?, baseFeeWei?, priorityFeePerGas?, maxPriorityFeePerGas?, gasPrice?, ... }>`; a tag or a concrete height (hex or number) is accepted, and the answer must name that block's height, hash and timestamp. The priority fee may be explicit or derived from `gasPrice - baseFee`; an unread block is a named refusal, not zero. |
 | `evmLogs` | Decline and order event reads | `({ address, topics, fromBlock, toBlock }) => Promise<logs>`. |
 | `fetch` | HTTP and Monero-node probes | `fetch`-compatible function. The client uses it as the default transport for relay quotes/claims, Monero height probes and witness checks; a per-call `fetchImpl` wins for relay quote/claim and `fetch` wins for arrival/witness checks. |
 | `createRecord` | A host-owned swap record | Optional capability. The default record builder is part of the SDK. |
@@ -108,9 +108,9 @@ There are two claim paths, and the host picks by what the seller holds:
   enough native coin for gas. This path is unchanged, and `actions.claim` still refuses a sender that is not the
   claimer.
 - `swaps.claimViaRelay({ id, claimSenders })` - the no-wallet path. The seller has XMR and no ETH; the escrow pays
-  the signed `claimTip` to the sender, so the relay that answered the quote submits the half. The client passes an
-  ordered list with the relay's own sender first, then other listed makers; no wallet is created or used and the
-  client signs no chain transaction.
+  the signed `claimTip` to the sender, so the relay that answered the quote submits the half. In the live model the
+  relay's own sender is the only entry; the SDK still walks a longer list one entry at a time if a caller provides
+  one. No wallet is created or used and the client signs no chain transaction.
 
 The SDK tries one sender at a time for a 15-30 s slot. A refusal moves on at once; an accepted txid or
 `claim-unknown` is followed by reading the escrow until it says `claimed` or the slot ends. The deal's maker and
