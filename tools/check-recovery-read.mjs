@@ -535,6 +535,26 @@ check(badRead.complete === true && badDaemon.calls.some((c) => c.method === "get
   check(moved.complete === false && moved.withdrawalState === "unknown"
     && moved.failed.some((failure) => failure.why === "height-moved"),
     "a tip that moves during spent status was accepted as a complete read");
+
+  // A CLOSED WINDOW DOES NOT BECOME UNKNOWN WHEN A LATER BLOCK IS MINED. The spent status is read again at the
+  // new tip, because that block can contain a spend; the closed range itself is unchanged.
+  const closedDaemon = daemon({ topHeight: 11 });
+  let closedMoved = false;
+  const closedFetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (url.endsWith("/is_key_image_spent") && !closedMoved) {
+      closedMoved = true;
+      closedDaemon.setTopHeight(12);
+    }
+    return closedDaemon.fetch(url, init);
+  };
+  const closed = await readRecovery(request(closedFetch, null, { toHeight: 9, keyImages }));
+  check(closed.complete === true && closed.withdrawalState !== "unknown"
+    && !closed.failed.some((failure) => failure.why === "height-moved"),
+    "a closed window re-read the spent status at the later tip instead of becoming unknown: " + JSON.stringify({
+      complete: closed.complete, withdrawalState: closed.withdrawalState, tip: closed.tip,
+      failed: closed.failed, received: closed.receivedAtomic,
+    }));
 }
 // AN UNVERIFIED OUTPUT IS NOT ZERO AND IS NOT SILENTLY LEFT OUT: the available remainder is unknown.
 {

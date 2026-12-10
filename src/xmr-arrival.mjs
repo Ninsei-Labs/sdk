@@ -831,10 +831,11 @@ function recoveryTotals(transfers, tracked, spends) {
   if (!complete) return { receivedAtomic: null, spentAtomic: null, unspentAtomic: null, withdrawalState: "unknown" };
   const unspent = received - spentTotal;
   const poolSpent = spends.some((spend) => spend.pool === true);
-  // A POOL SPEND IS NOT A COMPLETED WITHDRAWAL, even when only part of the window is being spent. The confirmed
-  // and pending parts stay visible in `spentAtomic`/`unspentAtomic`; the state says the money is still in flight.
+  const poolArrival = transfers.some((transfer) => transfer.pool === true);
+  // A POOL ARRIVAL IS NOT SPENDABLE YET. It is pending even when no spend exists: reporting `unspent` beside a
+  // zero `availableAtomic` makes the UI offer money the wallet cannot move.
   const withdrawalState = received === 0n ? "empty"
-    : spentTotal === 0n ? "unspent"
+    : spentTotal === 0n ? (poolArrival ? "pending" : "unspent")
       : poolSpent ? "pending"
         : spentTotal === received ? "withdrawn" : "partly-withdrawn";
   return { receivedAtomic: received.toString(), spentAtomic: spentTotal.toString(),
@@ -1262,7 +1263,9 @@ function withdrawalRecordOfArrival(arrivalOuter, request) {
     const outputs = [];
     for (const output of transfer.outputs || []) {
       if (!output || output.amountVerified !== true || output.amountAtomic === null || output.amountAtomic === undefined) continue;
-      const id = output.key ? String(output.key) + ":" + String(output.amountAtomic) : String(transfer.txid) + ":" + String(output.index);
+      const id = output.key
+        ? String(output.key).replace(/^0x/i, "").toLowerCase()
+        : String(transfer.txid) + ":" + String(output.index);
       if (selectedOutputs.has(id)) continue;
       if (signed !== null && signed > 0n && total >= signed) break;
       let amount;
@@ -1874,7 +1877,17 @@ export async function readRecovery(request) {
       }
     }
     if (spentStatus && tracked.provided && tracked.byImage.size) {
-      const status = await readSpentStatus(node, tracked, fetchImpl, timeoutMs, { signal });
+      let status = await readSpentStatus(node, tracked, fetchImpl, timeoutMs, { signal });
+      let afterStatus = await rereadTipAfterStatus(observedTip);
+      // A CLOSED WINDOW IS STILL COMPLETE WHEN A LATER BLOCK IS MINED. The block walk ended at `toHeight`, but
+      // the later block can contain a spend, so the status is read again at the new tip instead of being called
+      // stale. One retry is enough: a tip that keeps moving is still unknown rather than an unspent answer.
+      if (afterStatus && windowClosed && status.complete
+          && Number.isSafeInteger(Number(afterStatus.height)) && Number(afterStatus.height) > observedTip) {
+        observedTip = Number(afterStatus.height);
+        status = await readSpentStatus(node, tracked, fetchImpl, timeoutMs, { signal });
+        afterStatus = await rereadTipAfterStatus(observedTip);
+      }
       if (status.complete) {
         const conflicts = applySpentStatus(spendMap, status.statuses, node, tracked);
         if (conflicts.length) {
@@ -1887,7 +1900,6 @@ export async function readRecovery(request) {
         failures = [...failures, status.failed[0]];
         if (!poolFailure) poolFailure = status.failed[0];
       }
-      const afterStatus = await rereadTipAfterStatus(observedTip);
       if (afterStatus) {
         failures = [...failures, afterStatus];
         if (!poolFailure) poolFailure = afterStatus;
