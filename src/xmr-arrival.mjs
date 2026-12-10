@@ -90,10 +90,19 @@ const blankOperatorAnswer = (node) => ({
 export function normalizeNodes(nodes) {
   if (!Array.isArray(nodes)) throw new SdkError("bad-input", { field: "nodes" });
   const out = [];
+  const seen = new Set();
+  const add = (node) => {
+    // ONE URL IS ONE NODE. Two labels on one endpoint are one operator's opinion, not two witnesses;
+    // silently keeping both would let a single empty answer satisfy the two-operator quorum and open
+    // a refund. Refuse the configuration instead of guessing which label was intended.
+    if (seen.has(node.url)) throw new SdkError("bad-input", { field: "nodes", why: "duplicate-url" });
+    seen.add(node.url);
+    out.push(node);
+  };
   for (const raw of nodes) {
     if (isStr(raw)) {
       const url = raw.replace(/\/+$/, "");
-      out.push({ url, operator: hostOf(url) });
+      add({ url, operator: hostOf(url) });
     } else if (raw && typeof raw === "object" && isStr(raw.url)) {
       const url = raw.url.replace(/\/+$/, "");
       const node = { url, operator: isStr(raw.operator) ? raw.operator : hostOf(url) };
@@ -106,7 +115,7 @@ export function normalizeNodes(nodes) {
         if (!isStr(raw.protocol)) throw new SdkError("bad-input", { field: "nodes.protocol" });
         node.protocol = raw.protocol;
       }
-      out.push(node);
+      add(node);
     } else {
       throw new SdkError("bad-input", { field: "nodes", why: "each-node-is-url-or-url+operator" });
     }
@@ -831,10 +840,11 @@ function recoveryTotals(transfers, tracked, spends) {
   if (!complete) return { receivedAtomic: null, spentAtomic: null, unspentAtomic: null, withdrawalState: "unknown" };
   const unspent = received - spentTotal;
   const poolSpent = spends.some((spend) => spend.pool === true);
-  // A POOL SPEND IS NOT A COMPLETED WITHDRAWAL, even when only part of the window is being spent. The confirmed
-  // and pending parts stay visible in `spentAtomic`/`unspentAtomic`; the state says the money is still in flight.
+  const poolArrival = transfers.some((transfer) => transfer.pool === true);
+  // A POOL ARRIVAL IS NOT SPENDABLE YET. It is pending even when no spend exists: reporting `unspent` beside a
+  // zero `availableAtomic` makes the UI offer money the wallet cannot move.
   const withdrawalState = received === 0n ? "empty"
-    : spentTotal === 0n ? "unspent"
+    : spentTotal === 0n ? (poolArrival ? "pending" : "unspent")
       : poolSpent ? "pending"
         : spentTotal === received ? "withdrawn" : "partly-withdrawn";
   return { receivedAtomic: received.toString(), spentAtomic: spentTotal.toString(),
@@ -1262,7 +1272,9 @@ function withdrawalRecordOfArrival(arrivalOuter, request) {
     const outputs = [];
     for (const output of transfer.outputs || []) {
       if (!output || output.amountVerified !== true || output.amountAtomic === null || output.amountAtomic === undefined) continue;
-      const id = output.key ? String(output.key) + ":" + String(output.amountAtomic) : String(transfer.txid) + ":" + String(output.index);
+      const id = output.key
+        ? String(output.key).replace(/^0x/i, "").toLowerCase()
+        : String(transfer.txid) + ":" + String(output.index);
       if (selectedOutputs.has(id)) continue;
       if (signed !== null && signed > 0n && total >= signed) break;
       let amount;
@@ -1874,7 +1886,17 @@ export async function readRecovery(request) {
       }
     }
     if (spentStatus && tracked.provided && tracked.byImage.size) {
-      const status = await readSpentStatus(node, tracked, fetchImpl, timeoutMs, { signal });
+      let status = await readSpentStatus(node, tracked, fetchImpl, timeoutMs, { signal });
+      let afterStatus = await rereadTipAfterStatus(observedTip);
+      // A CLOSED WINDOW IS STILL COMPLETE WHEN A LATER BLOCK IS MINED. The block walk ended at `toHeight`, but
+      // the later block can contain a spend, so the status is read again at the new tip instead of being called
+      // stale. One retry is enough: a tip that keeps moving is still unknown rather than an unspent answer.
+      if (afterStatus && windowClosed && status.complete
+          && Number.isSafeInteger(Number(afterStatus.height)) && Number(afterStatus.height) > observedTip) {
+        observedTip = Number(afterStatus.height);
+        status = await readSpentStatus(node, tracked, fetchImpl, timeoutMs, { signal });
+        afterStatus = await rereadTipAfterStatus(observedTip);
+      }
       if (status.complete) {
         const conflicts = applySpentStatus(spendMap, status.statuses, node, tracked);
         if (conflicts.length) {
@@ -1887,7 +1909,6 @@ export async function readRecovery(request) {
         failures = [...failures, status.failed[0]];
         if (!poolFailure) poolFailure = status.failed[0];
       }
-      const afterStatus = await rereadTipAfterStatus(observedTip);
       if (afterStatus) {
         failures = [...failures, afterStatus];
         if (!poolFailure) poolFailure = afterStatus;

@@ -437,6 +437,37 @@ console.log("=== 1c2) ABSENCE NEEDS EVERY CONFIGURED OPERATOR, AND A WITNESS AHE
     "a primary behind its witness did not claim absence");
 }
 
+console.log("=== 1c3) ONE URL IS ONE OPERATOR, NOT A TWO-OPERATOR QUORUM ===");
+{
+  const duplicate = [
+    { url: "https://a.example", operator: "A" },
+    { url: "https://a.example", operator: "B" },
+  ];
+  let verdict = null;
+  let error = null;
+  try {
+    verdict = await verifyArrival({
+      ...request(rpc(), duplicate, { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE }),
+    });
+  } catch (caught) { error = caught; }
+  const refused = error && error.code === "bad-input" && error.params && error.params.why === "duplicate-url";
+  if (refused) {
+    ok("one URL under two labels is refused, never as absence");
+  } else {
+    bad("duplicate URL quorum: " + JSON.stringify({
+      code: error && error.code, params: error && error.params,
+      absent: verdict && verdict.absent, operators: verdict && verdict.completedOperators,
+    }));
+  }
+
+  const distinct = await verifyArrival({
+    ...request(rpc(), [{ url: "https://a.example", operator: "A" }, { url: "https://b.example", operator: "B" }],
+      { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE }),
+  });
+  okIf(distinct.absent === true,
+    "two distinct empty operators still reach absence");
+}
+
 console.log("=== 1d) A DOWN PRIMARY IS NOT REPLACED BY A WITNESS ===");
 {
   const baseFetch = rpc({ blockTxids: [T2], txs: { [T2]: fixture(ATOMIC_QUOTE) } });
@@ -1581,6 +1612,42 @@ console.log("=== 10) THE PRE-WITHDRAWAL CHECK STAYS ON THE ARRIVAL RECORD ===");
   okIf(unspent.complete === true && unspent.withdrawalState === "unspent" && unspent.transfers.length === 1
     && unspent.transfers[0].confirmations === 10 && unspent.receivedAtomic === ATOMIC_QUOTE.toString(),
     "the arrival record answers unspent with no block request: " + JSON.stringify(unspent.failed));
+
+  // A STORED RECORD CAN REUSE ONE OUTPUT KEY IN TWO TRANSACTIONS. One key image cannot fund two outputs; the
+  // selection must count the key once, not once per amount.
+  {
+    const reusedKey = "aa".repeat(32);
+    const reusedImage = { keyImage: "bb".repeat(32), outputKey: reusedKey };
+    const duplicateArrival = {
+      state: "arrived", seen: true, signedAtomic: null,
+      transfers: [
+        { txid: T1, agreed: true, outputs: [{ key: reusedKey, amountAtomic: "100", amountVerified: true }] },
+        { txid: T2, agreed: true, outputs: [{ key: reusedKey, amountAtomic: "200", amountVerified: true }] },
+      ],
+      address: ADDRESS, network: "stagenet", fromHeight: 105, toHeight: 106,
+    };
+    const duplicateFetch = async (url, init) => {
+      const body = JSON.parse(init.body);
+      if (url.endsWith("/json_rpc")) return { ok: true, json: async () => ({ result: { height: 107, synchronized: true } }) };
+      if (url.endsWith("/get_transactions")) {
+        const hashes = body.txs_hashes || [];
+        return { ok: true, json: async () => ({ status: "OK", txs: hashes.map((txid) => ({ tx_hash: txid,
+          block_height: txid === T1 ? 105 : 106, confirmations: 10, in_pool: false })) }) };
+      }
+      if (url.endsWith("/is_key_image_spent")) {
+        return { ok: true, json: async () => ({ status: "OK", spent_status: (body.key_images || []).map(() => 0) }) };
+      }
+      throw new Error("unexpected duplicate-key request: " + url);
+    };
+    const duplicate = await readWithdrawalCheck({ node: { url: "https://a.example", operator: "A" },
+      arrival: duplicateArrival, keyImages: [reusedImage], address: ADDRESS, network: "stagenet",
+      minConfirmations: 10, fetch: duplicateFetch });
+    okIf(duplicate.fromArrival === true && duplicate.receivedAtomic === "100"
+      && duplicate.unspentAtomic === "100" && duplicate.availableAtomic === "100",
+      "a reused output key is counted once in the arrival record: " + JSON.stringify({
+        received: duplicate.receivedAtomic, unspent: duplicate.unspentAtomic, available: duplicate.availableAtomic,
+      }));
+  }
   const extra = { keyImage: "de".repeat(32), outputKey: "be".repeat(32) };
   const extraRead = await readWithdrawalCheck({ node: { url: "https://a.example", operator: "A" },
     arrival: arrivalRecordOf(arrived, ATOMIC_QUOTE), keyImages: [...images, extra], address: ADDRESS,
@@ -1750,8 +1817,8 @@ console.log("=== 11) MULTI-TRANSACTION PRE-WITHDRAWAL CHECK ===");
     && partly.spentAtomic === "3" && partly.unspentAtomic === "7" && partly.spends.length === 1,
     "one of two outputs spent answers partly-withdrawn");
   const pool = await check([0, 0], { mode: "pool" });
-  okIf(pool.complete === true && pool.withdrawalState === "unspent" && pool.availableAtomic === "3",
-    "a transfer back in the pool is not offered as available");
+  okIf(pool.complete === true && pool.withdrawalState === "pending" && pool.availableAtomic === "3",
+    "a transfer back in the pool is pending, not unspent");
   const remined = await check([0, 0], { mode: "remined" });
   okIf(remined.complete === true && remined.availableAtomic === "3" && remined.unspentAtomic === "10",
     "a transfer mined again at nine confirmations is not available at ten");

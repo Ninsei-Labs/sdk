@@ -535,6 +535,46 @@ check(badRead.complete === true && badDaemon.calls.some((c) => c.method === "get
   check(moved.complete === false && moved.withdrawalState === "unknown"
     && moved.failed.some((failure) => failure.why === "height-moved"),
     "a tip that moves during spent status was accepted as a complete read");
+
+  // A CLOSED WINDOW DOES NOT BECOME UNKNOWN WHEN A LATER BLOCK IS MINED. The spent status is read again at the
+  // new tip, because that block can contain a spend; the closed range itself is unchanged.
+  const closedDaemon = daemon({ topHeight: 11 });
+  let closedStatusCalls = 0;
+  const closedFetch = async (url, init) => {
+    if (url.endsWith("/is_key_image_spent")) {
+      closedStatusCalls += 1;
+      if (closedStatusCalls === 1) closedDaemon.setTopHeight(12);
+      return { ok: true, json: async () => ({ status: "OK",
+        spent_status: closedStatusCalls === 1 ? [1, 0] : [1, 1] }) };
+    }
+    return closedDaemon.fetch(url, init);
+  };
+  const closed = await readRecovery(request(closedFetch, null, { toHeight: 9, keyImages }));
+  check(closed.complete === true && closed.withdrawalState === "withdrawn"
+    && closed.spentAtomic === "300000000000" && closedStatusCalls === 2,
+    "a closed window re-read the spent status at the later tip instead of becoming unknown: " + JSON.stringify({
+      complete: closed.complete, withdrawalState: closed.withdrawalState, tip: closed.tip,
+      spent: closed.spentAtomic, statusCalls: closedStatusCalls, failed: closed.failed,
+    }));
+
+  // THE RETRY IS BOUNDED. If the tip moves again after the second status read, the answer is unknown, not a
+  // stale unspent result.
+  const retryDaemon = daemon({ topHeight: 11 });
+  let retryStatusCalls = 0;
+  const retryFetch = async (url, init) => {
+    if (url.endsWith("/is_key_image_spent")) {
+      retryStatusCalls += 1;
+      retryDaemon.setTopHeight(retryStatusCalls === 1 ? 12 : 13);
+      return { ok: true, json: async () => ({ status: "OK", spent_status: [1, 0] }) };
+    }
+    return retryDaemon.fetch(url, init);
+  };
+  const retried = await readRecovery(request(retryFetch, null, { toHeight: 9, keyImages }));
+  check(retried.complete === false && retried.withdrawalState === "unknown"
+    && retryStatusCalls === 2 && retried.failed.some((failure) => failure.why === "height-moved"),
+    "a tip that moves again after the closed-window retry remains unknown: " + JSON.stringify({
+      complete: retried.complete, statusCalls: retryStatusCalls, failed: retried.failed,
+    }));
 }
 // AN UNVERIFIED OUTPUT IS NOT ZERO AND IS NOT SILENTLY LEFT OUT: the available remainder is unknown.
 {
