@@ -54,5 +54,5 @@ new behaviour has tests that reach it.
   dedicated coverage tool only after an explicit dependency decision.
 - A numeric gate should be set per critical module, not for the whole package. Start with “no regression against
   the baseline”, then add per-file minimums where the invariant map shows a small, stable surface.
-- Mutation testing remains a separate contour; the existing `*-teeth.mjs` checks are targeted breaking runs, not a
+- Mutation testing remains a separate contour; the existing `*-mutations.mjs` checks are targeted breaking runs, not a
   full mutation score.

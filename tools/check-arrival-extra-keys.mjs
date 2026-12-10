@@ -7,13 +7,18 @@
 // additional key. The same transaction without the tag is the negative control.
 //
 // Run: node tools/check-arrival-extra-keys.mjs
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { ed25519, keccak256 } from "../src/primitives.mjs";
 import { addressFromKeys } from "../engine/monero/address.js";
 import {
-  amountMaskCommitment, bytesToHex, derivedOutputKey, hashToScalar, hexToBytes, keyDerivation,
+  amountMaskCommitment, bytesToHex, derivedOutputKey, hashToScalar, hexToBytes, keyDerivation, viewTagOf,
   matchTransaction, scalarToBytesLE, txKeysFromExtra, varint, scanRange,
 } from "../engine/monero/scan.js";
 
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const G = ed25519.Point.BASE;
 const VIEW = 17n;
 const SPEND = 19n;
@@ -64,7 +69,7 @@ function fixture({ additional = true, view = VIEW } = {}) {
       extra,
       vout: [
         { amount: 0, target: { tagged_key: { key: otherKey, view_tag: "00" } } },
-        { amount: 0, target: { tagged_key: { key: ownKey, view_tag: "00" } } },
+        { amount: 0, target: { tagged_key: { key: ownKey, view_tag: viewTagOf(derivation, 1) } } },
       ],
       rct_signatures: {
         type: 6,
@@ -124,13 +129,50 @@ console.log("=== 4) THE ADDITIONAL KEY IS BOUND TO ITS OUTPUT INDEX ===");
   else bad("the wrong-index key produced " + hit.length + " hit(s)");
 }
 
-console.log("=== 5) PADDING BEFORE THE KEY IS SKIPPED ===");
+console.log("=== 5) PADDING BEFORE A KEY IS NOT A WALLET-READABLE EXTRA ===");
 {
   const f = fixture();
+  // MONERO'S PADDING MUST BE TRAILING. `tx_extra_padding` reads zero bytes until the end; a key after it makes the
+  // wallet refuse the whole extra, so the scanner must not keep the key parsed before the refusal.
   const padded = { ...f.tx, extra: [0x00, 0x00, ...f.tx.extra] };
   const keys = txKeysFromExtra(padded.extra);
-  if (keys.txPublicKeys[0] === f.primary) ok("zero padding does not consume the next tag");
-  else bad("padding parse: " + JSON.stringify(keys));
+  const hit = matchTransaction(padded, [{ address: f.address, viewSecret: VIEW, spendPub: f.spendPub }], { height: 100 });
+  if (keys.invalid && keys.invalid.code === "xmr-extra-invalid" && keys.invalid.reason === "padding-before-data"
+    && hit.length === 0) ok("a key after padding is refused, not counted");
+  else bad("padding parse: " + JSON.stringify({ keys, hit: hit.length }));
+}
+
+console.log("=== 5b) A NONCE LONGER THAN 255 BYTES IS REFUSED ===");
+{
+  const f = fixture();
+  const longNonce = { ...f.tx, extra: [0x02, ...varint(256), ...new Uint8Array(256), ...f.tx.extra] };
+  const keys = txKeysFromExtra(longNonce.extra);
+  const hit = matchTransaction(longNonce, [{ address: f.address, viewSecret: VIEW, spendPub: f.spendPub }], { height: 100 });
+  if (keys.invalid && keys.invalid.code === "xmr-extra-invalid" && keys.invalid.reason === "too-long"
+    && hit.length === 0) ok("a long nonce does not leave a partial key list");
+  else bad("long nonce parse: " + JSON.stringify({ keys, hit: hit.length }));
+}
+
+console.log("=== 5c) A WRONG VIEW TAG EXCLUDES AN OTHERWISE CORRECT OUTPUT ===");
+{
+  const f = fixture();
+  const wrong = structuredClone(f.tx);
+  wrong.vout[1].target.tagged_key.view_tag = wrong.vout[1].target.tagged_key.view_tag === "ff" ? "00" : "ff";
+  const hit = matchTransaction(wrong, [{ address: f.address, viewSecret: VIEW, spendPub: f.spendPub }], { height: 100 });
+  const refused = Array.isArray(hit.refusals) && hit.refusals.some((r) => r.code === "xmr-view-tag" && r.index === 1);
+  if (hit.length === 0 && refused) ok("the output is excluded and the refusal is named");
+  else bad("wrong view tag: " + JSON.stringify({ hit: hit.length, refusals: hit.refusals }));
+}
+
+console.log("=== 5d) AN OLD TRANSACTION WITHOUT A VIEW TAG STILL COUNTS ===");
+{
+  const f = fixture();
+  const old = structuredClone(f.tx);
+  delete old.vout[1].target.tagged_key.view_tag;
+  const hit = matchTransaction(old, [{ address: f.address, viewSecret: VIEW, spendPub: f.spendPub }], { height: 100 });
+  if (hit.length === 1 && hit[0].outputs.length === 1 && hit[0].outputs[0].index === 1) {
+    ok("a missing view tag is allowed for an old transaction");
+  } else bad("old transaction without a view tag -> " + JSON.stringify({ hit: hit.length }));
 }
 
 console.log("=== 6) A MALFORMED EXTRA KEY DOES NOT HIDE THE REAL OUTPUT ===");
@@ -158,7 +200,7 @@ console.log("=== 7) THE OTHER BYTE-ORDER READING IS NOT A SECOND ADDRESS ===");
   if (hit.length === 0) ok("a payment to the other byte-order reading is not our arrival");
   else bad("the other byte-order reading produced " + hit.length + " hit(s)");
   const scanFetch = async (url, init) => {
-    const body = JSON.parse(init.body);
+    JSON.parse(init.body);
     if (url.endsWith("/json_rpc")) {
       return { ok: true, json: async () => ({ result: { json: JSON.stringify({ tx_hashes: ["aa"] }) } }) };
     }
@@ -174,6 +216,34 @@ console.log("=== 7) THE OTHER BYTE-ORDER READING IS NOT A SECOND ADDRESS ===");
   const row = scanned.results[0] || {};
   if (row.receivedAtomic === 0n && (row.txids || []).length === 0) ok("the public scanRange applies the same address binding");
   else bad("scanRange counted the other byte-order reading: " + JSON.stringify({ received: String(row.receivedAtomic), txids: row.txids }));
+}
+
+console.log("=== 8) BREAKING RUN: REMOVING THE VIEW-TAG FILTER COUNTS A WRONG TAG ===");
+{
+  const source = readFileSync(join(ROOT, "engine/monero/scan.js"), "utf8");
+  const anchor = 'if (o.viewTag !== null && o.viewTag !== undefined && String(o.viewTag) !== viewTagOf(derivation, o.index)) {';
+  if (!source.includes(anchor)) throw new Error("the view-tag anchor is missing from the scanner");
+  const mutated = source
+    .replace(anchor, "if (false) {")
+    .replace('from "@noble/curves/ed25519.js"', 'from "' + import.meta.resolve("@noble/curves/ed25519.js") + '"')
+    .replace('from "@noble/hashes/sha3.js"', 'from "' + import.meta.resolve("@noble/hashes/sha3.js") + '"')
+    .replace('from "../atomic/ed25519-point.js"', 'from "' + pathToFileURL(join(ROOT, "engine/atomic/ed25519-point.js")).href + '"')
+    .replace('from "./unlock.js"', 'from "' + pathToFileURL(join(ROOT, "engine/monero/unlock.js")).href + '"')
+    .replace('from "./arrivalRead.js"', 'from "' + pathToFileURL(join(ROOT, "engine/monero/arrivalRead.js")).href + '"');
+  const dir = mkdtempSync(join(tmpdir(), "arrival-view-tag-"));
+  try {
+    const copy = join(dir, "scan.mjs");
+    writeFileSync(copy, mutated, "utf8");
+    const mod = await import(pathToFileURL(copy).href + "?run=" + Date.now());
+    const f = fixture();
+    const wrong = structuredClone(f.tx);
+    wrong.vout[1].target.tagged_key.view_tag = wrong.vout[1].target.tagged_key.view_tag === "ff" ? "00" : "ff";
+    const hit = mod.matchTransaction(wrong, [{ address: f.address, viewSecret: VIEW, spendPub: f.spendPub }], { height: 100 });
+    if (hit.length === 1 && hit[0].outputs.length === 1) ok("the mutated copy counts the wrong-tag output");
+    else bad("the mutated copy still excluded the wrong tag: " + JSON.stringify({ hit: hit.length }));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 console.log("");

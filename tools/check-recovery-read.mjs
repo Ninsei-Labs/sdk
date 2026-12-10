@@ -4,11 +4,11 @@
 // A fake daemon is the only way to interrupt at every boundary and to move a block hash. The live-node smoke lives
 // in the nightly job; this check is deterministic.
 import { ed25519, keccak256 } from "../src/primitives.mjs";
-import { readRecovery, readRecoveryWitness, recoveryEndHeight, verifyArrivalFromRead } from "../src/xmr-arrival.mjs";
+import { readRecovery, readRecoveryWitness, recoveryEndHeight, verifyArrival, verifyArrivalFromRead } from "../src/xmr-arrival.mjs";
 import { createSwaps } from "../src/swaps.mjs";
 import { addressFromKeys } from "../engine/monero/address.js";
 import {
-  amountMaskCommitment, bytesToHex, derivedOutputKey, hashToScalar, hexToBytes, keyDerivation,
+  amountMaskCommitment, bytesToHex, derivedOutputKey, hashToScalar, hexToBytes, keyDerivation, viewTagOf,
   scalarToBytesLE, varint,
 } from "../engine/monero/scan.js";
 
@@ -36,7 +36,7 @@ const fixture = (amount, index = 0, r = R) => {
   const outPk = amountMaskCommitment(amount, mask);
   const key = derivedOutputKey(derivation, index, SPEND_PUB);
   return { version: 2, unlock_time: 0, extra: [1, ...hexToBytes(txPublicKey)],
-    vout: [{ amount: 0, target: { tagged_key: { key, view_tag: "00" } } }],
+    vout: [{ amount: 0, target: { tagged_key: { key, view_tag: viewTagOf(derivation, index) } } }],
     rct_signatures: { type: 6, ecdhInfo: [{ amount: bytesToHex(Uint8Array.from(amountCipher)) }], outPk: [outPk] } };
 };
 const H = (height) => (height < 0 ? "00" : height.toString(16).padStart(2, "0")).repeat(32);
@@ -280,7 +280,7 @@ for (const [label, options] of [
   const base = daemon({ topHeight: 11 });
   let moved = false;
   const fetch = async (url, init) => {
-    const body = JSON.parse(init.body);
+    JSON.parse(init.body);
     if (new URL(url).pathname.endsWith("/get_transaction_pool_hashes") && !moved) {
       moved = true;
       base.setTopHeight(12);
@@ -295,7 +295,7 @@ for (const [label, options] of [
   const emptyBase = daemon({ topHeight: 11 });
   let emptyMoved = false;
   const emptyFetch = async (url, init) => {
-    const body = JSON.parse(init.body);
+    JSON.parse(init.body);
     if (new URL(url).pathname.endsWith("/get_transaction_pool_hashes") && !emptyMoved) {
       emptyMoved = true;
       emptyBase.setTopHeight(12);
@@ -521,6 +521,60 @@ check(badRead.complete === true && badDaemon.calls.some((c) => c.method === "get
   check(broken.complete === false && broken.withdrawalState === "unknown" && broken.receivedAtomic === null
     && broken.failed.some((failure) => failure.why === "spent-status"),
     "an unreadable spent answer was accepted as unspent");
+  const movingDaemon = daemon({ topHeight: 11 });
+  let movedStatus = false;
+  const movingFetch = async (url, init) => {
+    JSON.parse(init.body);
+    if (url.endsWith("/is_key_image_spent") && !movedStatus) {
+      movedStatus = true;
+      movingDaemon.setTopHeight(12);
+    }
+    return movingDaemon.fetch(url, init);
+  };
+  const moved = await readRecovery(request(movingFetch, null, { keyImages }));
+  check(moved.complete === false && moved.withdrawalState === "unknown"
+    && moved.failed.some((failure) => failure.why === "height-moved"),
+    "a tip that moves during spent status was accepted as a complete read");
+
+  // A CLOSED WINDOW DOES NOT BECOME UNKNOWN WHEN A LATER BLOCK IS MINED. The spent status is read again at the
+  // new tip, because that block can contain a spend; the closed range itself is unchanged.
+  const closedDaemon = daemon({ topHeight: 11 });
+  let closedStatusCalls = 0;
+  const closedFetch = async (url, init) => {
+    if (url.endsWith("/is_key_image_spent")) {
+      closedStatusCalls += 1;
+      if (closedStatusCalls === 1) closedDaemon.setTopHeight(12);
+      return { ok: true, json: async () => ({ status: "OK",
+        spent_status: closedStatusCalls === 1 ? [1, 0] : [1, 1] }) };
+    }
+    return closedDaemon.fetch(url, init);
+  };
+  const closed = await readRecovery(request(closedFetch, null, { toHeight: 9, keyImages }));
+  check(closed.complete === true && closed.withdrawalState === "withdrawn"
+    && closed.spentAtomic === "300000000000" && closedStatusCalls === 2,
+    "a closed window re-read the spent status at the later tip instead of becoming unknown: " + JSON.stringify({
+      complete: closed.complete, withdrawalState: closed.withdrawalState, tip: closed.tip,
+      spent: closed.spentAtomic, statusCalls: closedStatusCalls, failed: closed.failed,
+    }));
+
+  // THE RETRY IS BOUNDED. If the tip moves again after the second status read, the answer is unknown, not a
+  // stale unspent result.
+  const retryDaemon = daemon({ topHeight: 11 });
+  let retryStatusCalls = 0;
+  const retryFetch = async (url, init) => {
+    if (url.endsWith("/is_key_image_spent")) {
+      retryStatusCalls += 1;
+      retryDaemon.setTopHeight(retryStatusCalls === 1 ? 12 : 13);
+      return { ok: true, json: async () => ({ status: "OK", spent_status: [1, 0] }) };
+    }
+    return retryDaemon.fetch(url, init);
+  };
+  const retried = await readRecovery(request(retryFetch, null, { toHeight: 9, keyImages }));
+  check(retried.complete === false && retried.withdrawalState === "unknown"
+    && retryStatusCalls === 2 && retried.failed.some((failure) => failure.why === "height-moved"),
+    "a tip that moves again after the closed-window retry remains unknown: " + JSON.stringify({
+      complete: retried.complete, statusCalls: retryStatusCalls, failed: retried.failed,
+    }));
 }
 // AN UNVERIFIED OUTPUT IS NOT ZERO AND IS NOT SILENTLY LEFT OUT: the available remainder is unknown.
 {
@@ -637,8 +691,25 @@ check(cancelledError && cancelledError.code === "xmr-no-nodes"
   check(found.toHeight === 50 && found.beyondTip === false && found.tip === 199,
     "the window end is the first block whose timestamp reaches t1");
   const beyond = await recoveryEndHeight({ node, t1: base + 1_000 * 120, marginSeconds: 0, fetch: headerFetch });
-  check(beyond.toHeight === 199 && beyond.beyondTip === true,
-    "a deadline past the tip returns the tip, not a fabricated height");
+  check(beyond.toHeight === null && beyond.beyondTip === true,
+    "an open window has no closed end, so the caller must read to the head");
+  const stampFetchAt = (tip) => async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (body.method === "get_info") return { ok: true, json: async () => ({ result: { height: tip + 1, synchronized: true, nettype: "stagenet" } }) };
+    if (body.method === "get_block_header_by_height") {
+      const height = Number(body.params.height);
+      return { ok: true, json: async () => ({ result: { block_header: {
+        height, timestamp: height === tip ? base + 2_990 * 120 : base + height * 120, hash: H(height),
+      } } }) };
+    }
+    return { ok: false, status: 404 };
+  };
+  const sibling = await recoveryEndHeight({ node, t1: base + 3_001 * 120, marginSeconds: 0, fetch: stampFetchAt(3002) });
+  check(sibling.toHeight === 3_001 && sibling.beyondTip === false,
+    `a tip whose timestamp is behind the target did not hide the closed end: ${sibling.toHeight}`);
+  const siblingTen = await recoveryEndHeight({ node, t1: base + 3_001 * 120, marginSeconds: 0, fetch: stampFetchAt(3010) });
+  check(siblingTen.toHeight === 3_001 && siblingTen.beyondTip === false,
+    `a tip ten blocks above the closed end did not hide it: ${siblingTen.toHeight}`);
   check(headerHeights.every((height) => height <= 199),
     `the block count was requested as a header: ${Math.max(...headerHeights)}`);
   let badT1 = null;
@@ -670,6 +741,87 @@ check(cancelledError && cancelledError.code === "xmr-no-nodes"
   });
   check(nullTarget.state !== "arrived" && nullTarget.needConfirmations === 10,
     `a null confirmation target used ${nullTarget.needConfirmations}, not the configured count`);
+  const fromRead = await facade.verifyArrivalFromRead({
+    nodes: [{ url: "https://one.example", operator: "one" }, { url: "https://two.example", operator: "two" }],
+    address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB,
+    expectedAtomic: "100000000000", fromHeight: 5,
+  });
+  check(fromRead.state !== "arrived" && fromRead.needConfirmations === 10,
+    `swaps.verifyArrivalFromRead used ${fromRead.needConfirmations}, not the configured confirmation target`);
+  const fromReadExplicit = await facade.verifyArrivalFromRead({
+    nodes: [{ url: "https://one.example", operator: "one" }, { url: "https://two.example", operator: "two" }],
+    address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB,
+    expectedAtomic: "100000000000", fromHeight: 5, minConfirmations: 1,
+  });
+  check(fromReadExplicit.state === "arrived" && fromReadExplicit.needConfirmations === 1,
+    `an explicit target did not win in swaps.verifyArrivalFromRead: ${fromReadExplicit.needConfirmations}`);
+  // THE RECOVERY READS TAKE THE SAME TARGET. Without a request value they must use the client's count in the
+  // figures, not the pure read's one-confirmation default.
+  const recoveryRequest = (topHeight, block = 6) => ({
+    nodes: [{ url: "https://one.example", operator: "one" }, { url: "https://two.example", operator: "two" }],
+    address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB, fromHeight: block, toHeight: block,
+    keyImages: [{ keyImage: UNSPENT_IMAGE, outputKey: block === 6 ? FUNDING_6_KEY : FUNDING_9_KEY }],
+    fetch: daemon({ topHeight }).fetch,
+  });
+  const atNine = await facade.verifyRecovery(recoveryRequest(18, 9));
+  check(atNine.minConfirmations === 10 && atNine.receivedAtomic === "200000000000"
+    && atNine.availableAtomic === "0",
+    `swaps.verifyRecovery counted ${atNine.availableAtomic} available at 9 confirmations with target ${atNine.minConfirmations}`);
+  const atTen = await facade.verifyRecovery(recoveryRequest(19, 9));
+  check(atTen.minConfirmations === 10 && atTen.receivedAtomic === "200000000000"
+    && atTen.availableAtomic === "200000000000",
+    `swaps.verifyRecovery did not release the payment at 10 confirmations: ${atTen.availableAtomic}`);
+  const readAtNine = await facade.readRecovery({ ...recoveryRequest(15), nodes: undefined, node: { url: "https://one.example", operator: "one" } });
+  check(readAtNine.minConfirmations === 10 && readAtNine.receivedAtomic === "100000000000"
+    && readAtNine.availableAtomic === "0",
+    `swaps.readRecovery counted ${readAtNine.availableAtomic} available at 9 confirmations with target ${readAtNine.minConfirmations}`);
+  const readAtTen = await facade.readRecovery({ ...recoveryRequest(16), nodes: undefined, node: { url: "https://one.example", operator: "one" } });
+  check(readAtTen.minConfirmations === 10 && readAtTen.receivedAtomic === "100000000000"
+    && readAtTen.availableAtomic === "100000000000",
+    `swaps.readRecovery did not release the payment at 10 confirmations: ${readAtTen.availableAtomic}`);
+  // THE PRE-WITHDRAWAL CHECK IS THE SAME CONSUMER ENTRY: its available figure must use the configured count too.
+  const withdrawalCheckpoint = memoryCheckpoint();
+  const withdrawalArrival = await facade.readRecovery({
+    ...recoveryRequest(18, 9), nodes: undefined, node: { url: "https://one.example", operator: "one" },
+    checkpoint: withdrawalCheckpoint,
+  });
+  const withdrawalFetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (url.endsWith("/json_rpc")) return { ok: true, json: async () => ({ result: { height: 11, synchronized: true } }) };
+    if (url.endsWith("/get_transactions")) {
+      const hashes = body.txs_hashes || [];
+      return { ok: true, json: async () => ({ status: "OK", txs: hashes.map((txid) => ({
+        tx_hash: txid, block_height: 9, confirmations: 3, in_pool: false,
+      })) }) };
+    }
+    if (url.endsWith("/is_key_image_spent")) {
+      return { ok: true, json: async () => ({ status: "OK", spent_status: (body.key_images || []).map(() => 0) }) };
+    }
+    throw new Error("unexpected withdrawal request: " + url);
+  };
+  const withdrawalBase = {
+    node: { url: "https://one.example", operator: "one" },
+    address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB, fromHeight: 9, toHeight: 9,
+    keyImages: [{ keyImage: UNSPENT_IMAGE, outputKey: FUNDING_9_KEY }],
+    arrival: { ...withdrawalArrival, state: "arrived", seen: true, signedAtomic: "100000000000",
+      transfers: withdrawalArrival.transfers.map((transfer) => ({ ...transfer, agreed: true })) },
+    fetch: withdrawalFetch,
+  };
+  const noTargetWithdrawal = await facade.readWithdrawalCheck(withdrawalBase);
+  check(noTargetWithdrawal.fromArrival === true && noTargetWithdrawal.availableAtomic === "0",
+    `swaps.readWithdrawalCheck counted ${noTargetWithdrawal.availableAtomic} available at 3 live confirmations with the configured target`);
+  const explicitWithdrawal = await facade.readWithdrawalCheck({ ...withdrawalBase, minConfirmations: 3 });
+  check(explicitWithdrawal.availableAtomic === "200000000000",
+    `an explicit target did not win in swaps.readWithdrawalCheck: ${explicitWithdrawal.availableAtomic}`);
+  const explicitThree = await facade.readRecovery({
+    ...recoveryRequest(9), nodes: undefined, node: { url: "https://one.example", operator: "one" },
+    minConfirmations: 3,
+  });
+  check(explicitThree.minConfirmations === 3 && explicitThree.availableAtomic === "100000000000",
+    `an explicit target did not win over the configured count: ${explicitThree.minConfirmations}`);
+  const explicitVerify = await facade.verifyRecovery({ ...recoveryRequest(9), minConfirmations: 3 });
+  check(explicitVerify.minConfirmations === 3 && explicitVerify.availableAtomic === "100000000000",
+    `an explicit target did not win over the configured count in verifyRecovery: ${explicitVerify.minConfirmations}`);
   let watched = null;
   try {
     watched = await facade.watch({
@@ -693,6 +845,70 @@ check(cancelledError && cancelledError.code === "xmr-no-nodes"
   }
   check(watched && watched.seen === true && watched.receivedXmr >= 0.1,
     "a buy watch with no amount rule did not accept an overpayment");
+  // A PAID BUY IS READ BEFORE THE CONFIRMATION DEADLINE. With 100 s left the old preflight threw `xmr-too-late`
+  // without asking the nodes; the payment is already there. An unpaid address at the same point still refuses.
+  {
+    const near = Math.floor(Date.now() / 1000) + 100;
+    const watchBase = {
+      id: "watch-near-deadline",
+      escrow: "0x" + "12".repeat(20),
+      readyWindow: { readyMinSeconds: 2400, readyMaxSeconds: 3000, side: "ask" },
+      readyBySec: near,
+      verify: {
+        nodes: [{ url: "https://one.example", operator: "one" }, { url: "https://two.example", operator: "two" }],
+        address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB,
+        expectedAtomic: "50000000000", fromHeight: 5,
+      },
+      minConfirmations: 1, pollMs: 1, timeoutMs: 100,
+    };
+    const paidNear = await facade.watch(watchBase);
+    check(paidNear && paidNear.seen === true,
+      "a paid buy near the confirmation deadline was refused instead of read");
+    let unpaid = null;
+    try {
+      await facade.watch({ ...watchBase, id: "watch-near-deadline-unpaid",
+        verify: { ...watchBase.verify, fromHeight: 11 } });
+    } catch (error) { unpaid = error; }
+    check(unpaid && unpaid.code === "xmr-too-late",
+      "an unpaid buy near the confirmation deadline did not keep xmr-too-late: "
+        + JSON.stringify(unpaid && (unpaid.code || unpaid.message)));
+  }
+}
+// AN OPEN WINDOW READ TO THE HEAD KEEPS A POOLED PAYMENT VISIBLE. `recoveryEndHeight` returns toHeight:null in this
+// state; a client that followed the old tip would have treated the next block as a closed window and missed the pool.
+{
+  const poolDaemon = daemon({ topHeight: 120, poolHashes: [LATE], poolTxs: { [LATE]: LATE_TX } });
+  const endBase = 1_000_000;
+  const openFetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (body.method === "get_block_header_by_height") {
+      const height = Number(body.params.height);
+      return { ok: true, json: async () => ({ result: { block_header: {
+        height, timestamp: endBase + height * 120, hash: H(height),
+      } } }) };
+    }
+    return poolDaemon.fetch(url, init);
+  };
+  const node = { url: "https://one.example", operator: "one" };
+  const end = await recoveryEndHeight({ node, t1: endBase + 1_000 * 120, marginSeconds: 0, fetch: openFetch });
+  check(end.toHeight === null && end.beyondTip === true,
+    "the open window has no closed end before the next block is mined");
+  poolDaemon.setTopHeight(121);
+  const openFacade = createSwaps({
+    fetchImpl: poolDaemon.fetch,
+    logs: () => Promise.resolve([]),
+    config: { limits: { xmrConfirmations: 10 } },
+  });
+  const openRequest = {
+    nodes: [{ url: "https://one.example", operator: "one" }, { url: "https://two.example", operator: "two" }],
+    address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB,
+    expectedAtomic: "50000000000000", amountRule: "at-least",
+    fromHeight: 100, toHeight: end.toHeight, minConfirmations: 1, fetch: openFetch,
+  };
+  const openRead = await openFacade.verifyArrival(openRequest);
+  const rawRead = await verifyArrival(openRequest);
+  check(openRead.absent !== true && rawRead.absent !== true,
+    "after one empty block both arrival entries kept the pooled payment visible");
 }
 // A SECOND REORG IS A NAMED INCOMPLETE READ, NOT A NODE FAILURE. The first reorg replays; a reorg during that
 // replay must still tell the caller the chain moved, so a client can show its chain-disagreement branch.

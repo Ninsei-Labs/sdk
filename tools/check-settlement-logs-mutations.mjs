@@ -16,7 +16,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SOURCE = join(ROOT, "src", "recovery-logs.mjs");
 const TOPIC = "0x" + "11".repeat(32);
 const RPC = "https://one.example";
-const dir = mkdtempSync(join(tmpdir(), "sdk-settlement-logs-teeth-"));
+const dir = mkdtempSync(join(tmpdir(), "sdk-settlement-logs-mutations-"));
 
 let checks = 0;
 const problems = [];
@@ -53,8 +53,8 @@ try {
   }
 
   const source = readFileSync(SOURCE, "utf8").replace(/\r\n/g, "\n");
-  const guard = 'throw failed("block-receipts");';
-  if (!source.includes(guard)) throw new Error("the receipts fallback moved; update this teeth check");
+  const guard = 'throw failed("block-receipts", failures);';
+  if (!source.includes(guard)) throw new Error("the receipts fallback moved; update this mutations check");
   const mutantSource = source
     .replace('from "./errors.mjs"', `from "${pathToFileURL(join(ROOT, "src", "errors.mjs")).href}"`)
     .replace(guard, "return [];");
@@ -69,8 +69,28 @@ try {
   } else {
     bad("receipts fallback mutation", "the mutant did not produce the empty answer");
   }
+
+  // THE REQUEST CAP IS ALSO LOAD-BEARING. Remove it from a copy and prove that a one-request budget no longer
+  // stops a two-window read.
+  const capGuard = "if (budget.requests > budget.max) {";
+  if (!source.includes(capGuard)) throw new Error("the request cap moved; update this teeth check");
+  const capSource = source
+    .replace('from "./errors.mjs"', `from "${pathToFileURL(join(ROOT, "src", "errors.mjs")).href}"`)
+    .replace(capGuard, "if (false) {");
+  if (capSource === source) throw new Error("the cap mutation changed nothing");
+  const capPath = join(dir, "recovery-logs-cap.mjs");
+  writeFileSync(capPath, capSource, "utf8");
+  const capModule = await import(pathToFileURL(capPath).href + "?v=" + process.pid);
+  const capSuccess = async () => response({ jsonrpc: "2.0", id: 1, result: [] });
+  const capped = capModule.createSettlementLogReader({ rpcs: [RPC], fetchImpl: capSuccess, maxRequests: 1, pause: async () => {} });
+  const cappedLogs = await capped({ topics: [[TOPIC]], fromBlock: 0, toBlock: 30_000 });
+  if (Array.isArray(cappedLogs) && cappedLogs.length === 0) {
+    ok("removing the request cap lets a one-request budget read two windows (the cap is load-bearing)");
+  } else {
+    bad("request cap mutation", "the mutant did not complete the two windows");
+  }
 } catch (error) {
-  bad("teeth setup", String(error && error.message ? error.message : error));
+  bad("mutations setup", String(error && error.message ? error.message : error));
 } finally {
   rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
@@ -79,4 +99,4 @@ if (problems.length) {
   console.log(`FAILED: ${problems.length} (passed ${checks})`);
   process.exit(1);
 }
-console.log(`settlement logs teeth: ${checks} checks passed.`);
+console.log(`settlement logs mutations: ${checks} checks passed.`);

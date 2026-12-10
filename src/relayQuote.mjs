@@ -265,6 +265,9 @@ export function verifyFirmAnswer({ answer, features, request, now = null, relayK
   }
   const quote = { ...payload.quote, factory: request.terms.order.factory };
   if (!quote.quoteSignature) quote.quoteSignature = payload.quoteSignature;
+  // BOTH NAMES CARRY THE NODE'S SIGNATURE. `firmRelay` historically exposed `quoteSignature` while `startSell`
+  // read `signature`; normalising here lets the same verified answer feed a sale without a manual copy.
+  if (!quote.signature) quote.signature = payload.quoteSignature;
   let context = null;
   try {
     context = engine.orderContext.orderContextString(request.terms.order, {
@@ -292,6 +295,10 @@ export function verifyFirmAnswer({ answer, features, request, now = null, relayK
     if (!same(nodeHalf.commitHalf, quote.commitHalfClaimer) || !same(nodeHalf.edPoint, quote.edPointClaimer)) {
       throw new SdkError("quote-refused", { step: "answer", why: "node-half" });
     }
+  } else if (!same(nodeHalf.commitHalf, quote.commitHalfLocker) || !same(nodeHalf.edPoint, quote.edPointLocker)) {
+    // A BID'S NODE IS THE LOCKER. `quotes.firmRelay` builds the predicted escrow and joint address from these
+    // fields before `startSell` sees the slots, so a half that does not match the signed quote is refused here.
+    throw new SdkError("quote-refused", { step: "answer", why: "node-half" });
   }
   return {
     quote,

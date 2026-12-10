@@ -6,9 +6,10 @@
 import { pathToFileURL } from "node:url";
 import { createRecoveryKey, takerHalvesV2 } from "../src/recovery-key.mjs";
 import { buildOwnSideFromHalves, jointAddress } from "../src/order.mjs";
-import { primitives, keccak256, secp256k1 } from "../src/primitives.mjs";
+import { keccak256, secp256k1 } from "../src/primitives.mjs";
 import { quoteDigest, signQuoteDigest } from "../src/quoteEip712Spec.mjs";
 import { createSwaps } from "../src/swaps.mjs";
+import { postRelayClaim } from "../src/relayClaim.mjs";
 import { createNinsei } from "../src/index.mjs";
 import * as engine from "../src/engine.mjs";
 import { createStore, memoryStorage } from "../engine/core/store.js";
@@ -187,6 +188,30 @@ export const relayClaimCheck = async () => {
   check(stored && stored.claimTip === claimTip && stored.escrow && stored.escrow.half,
     "the sale record does not carry the positive tip and the half");
 
+  // A FIRM ANSWER MAY NAME THE SIGNATURE `quoteSignature`. The same offer must resume without a manual copy;
+  // a changed signature is still refused.
+  {
+    const signatureOnly = { ...quote };
+    delete signatureOnly.signature;
+    signatureOnly.quoteSignature = quote.signature;
+    let resumed = null;
+    try {
+      resumed = await swaps.startSell({ offer: { ...offer, escrow, jointAddress: stored.escrow.moneroAddress,
+        quote: signatureOnly, orderQuote: quote }, recoveryKey: mnemonic, onRecoveryKey: accept });
+    } catch (error) { resumed = error; }
+    check(resumed && resumed.resumed === true && resumed.id === record.id,
+      "startSell refused a firm answer that names the signature quoteSignature: "
+        + JSON.stringify(resumed && (resumed.code || resumed.params || resumed.message)));
+    let changed = null;
+    try {
+      await swaps.startSell({ offer: { ...offer, escrow, jointAddress: stored.escrow.moneroAddress,
+        quote: { ...signatureOnly, signature: "0x" + "00".repeat(65) }, orderQuote: quote },
+      recoveryKey: mnemonic, onRecoveryKey: accept });
+    } catch (error) { changed = error; }
+    check(changed && changed.code === "quote-refused",
+      "startSell accepted a changed signature");
+  }
+
   // (0b) THE LIST IS STORED AT START AND USED WITHOUT REPEATING IT AT CLAIM.
   {
     const listed = await seed({ claimSenders: [secondSender, relaySender], omitClaimSender: true });
@@ -329,11 +354,35 @@ export const relayClaimCheck = async () => {
     if (calls.length === 1) {
       const body = JSON.parse(calls[0].init && calls[0].init.body || "{}");
       check(calls[0].init && calls[0].init.method === "POST", "the claim was not a POST");
+      check(calls[0].init && calls[0].init.redirect === "error", "the claim transport did not refuse redirects");
       check(body.version === 1 && body.halfClaimer === stored.escrow.half && Object.keys(body).length === 2,
         "the claim body is not exactly {version:1, halfClaimer}");
       check(!JSON.stringify(claimed).toLowerCase().includes(String(stored.escrow.half).replace(/^0x/, "")),
         "the result echoed the half");
     }
+  }
+
+  // A REDIRECT IS NOT A CLAIM HOP. The transport must refuse it; a fetch double that would return a valid answer
+  // only when redirects are allowed proves the old path could have accepted it.
+  {
+    let calls = 0;
+    let refused = null;
+    try {
+      await postRelayClaim({
+        relayUrl: "https://relay.example", provider: relaySender, escrow,
+        halfClaimer: stored.escrow.half, expectedTipWei: claimTip,
+        fetchImpl: async (url, init) => {
+          calls += 1;
+          if (init.redirect !== "error") {
+            return { ok: true, status: 200, json: async () => ({ version: 1,
+              txid: "0x" + "ab".repeat(32), from: relaySender, provider: relaySender, escrow, tipWei: claimTip }) };
+          }
+          throw new TypeError("redirect refused");
+        },
+      });
+    } catch (error) { refused = error; }
+    check(refused && refused.code === "claim-unknown" && calls === 1,
+      "a redirect-capable claim transport was not refused: " + JSON.stringify({ code: refused && refused.code, calls }));
   }
 
   // (2) A REFUSAL MOVES TO THE NEXT SENDER AT ONCE.
@@ -857,24 +906,27 @@ export const relayClaimCheck = async () => {
     readyBySec = order.readyBy;
     statusUnreadable = false;
     clockMs = (order.readyBy + 10) * 1000;
-    let firstError = null;
+    let first = null;
     let posts = 0;
     try {
-      await swaps.claimViaRelay({ id: record.id, claimSenders: [relaySender], slotMs: 15_000, pollMs: 1_000,
+      first = await swaps.claimViaRelay({ id: record.id, claimSenders: [relaySender], slotMs: 15_000, pollMs: 1_000,
         fetchImpl: async () => {
           posts += 1;
           statusUnreadable = true;
           return answer(relaySender, "0x" + "f8".repeat(32));
         } });
-    } catch (error) { firstError = error; }
-    check(firstError && firstError.code === "claim-unknown" && posts === 1,
-      "a status read throw inside the slot was not claim-unknown: "
-        + JSON.stringify({ code: firstError && firstError.code, posts }));
+    } catch (error) { first = { error }; }
+    check(first && first.state === "claim-unknown" && first.reason === "escrow-unread"
+      && first.relayAnswer && first.relayAnswer.txid === "0x" + "f8".repeat(32)
+      && first.escrowError && first.escrowError.why === "escrow-unread"
+      && first.escrowError.detail === "escrow status is unreadable" && posts === 1,
+      "a status read throw inside the slot did not keep the relay answer: "
+        + JSON.stringify({ first, posts }));
     const afterThrow = engine.swap.getSwap(record.id, store);
     const lastAttempt = afterThrow && Array.isArray(afterThrow.claimAttempts)
       ? afterThrow.claimAttempts[afterThrow.claimAttempts.length - 1] : null;
-    check(lastAttempt && lastAttempt.outcome === "sending",
-      "a thrown slot did not persist its sending entry: " + JSON.stringify(lastAttempt));
+    check(lastAttempt && lastAttempt.outcome === "unknown" && lastAttempt.txid === "0x" + "f8".repeat(32),
+      "a thrown slot did not persist its unknown attempt with the relay txid: " + JSON.stringify(lastAttempt));
     statusUnreadable = false;
     let recovered = null;
     try {
@@ -965,7 +1017,7 @@ export const relayClaimCheck = async () => {
     let calls = 0;
     const result = await swaps.claimViaRelay({ id: record.id, claimSenders: [relaySender, secondSender],
       slotMs, pollMs: 2_000,
-      fetchImpl: async (url) => {
+      fetchImpl: async () => {
         calls += 1;
         if (calls === 1) throw Object.assign(new Error("lost answer"), { code: "claim-unknown" });
         chainStatus.claimed = true;
@@ -1272,8 +1324,9 @@ export const relayClaimCheck = async () => {
         statusUnreadable = true;
         return answer(relaySender, "0x" + "af".repeat(32));
       } }).catch((error) => error);
-    check(first && first.code === "claim-unknown" && first.params && first.params.why === "escrow-unread",
-      "a failed slot read was not claim-unknown: " + JSON.stringify(first));
+    check(first && first.state === "claim-unknown" && first.reason === "escrow-unread"
+      && first.relayAnswer && first.relayAnswer.txid === "0x" + "af".repeat(32),
+      "a failed slot read lost its relay answer: " + JSON.stringify(first));
     check(firstCalls === 1, "the failed slot did not post once");
     statusUnreadable = false;
     const resumed = engine.swap.getSwap(record.id, store);

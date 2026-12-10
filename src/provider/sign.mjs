@@ -17,7 +17,7 @@ import { dirname } from "node:path";
 
 // The canonical form of the packet: the signature is excluded, the keys are sorted, there are no spaces.
 export function canonical(payload) {
-  const { signature, ...rest } = payload || {};
+  const { signature: _signature, ...rest } = payload || {};
   const sortKeys = (v) => {
     if (Array.isArray(v)) return v.map(sortKeys);
     if (v && typeof v === "object") {

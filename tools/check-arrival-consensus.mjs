@@ -17,10 +17,9 @@ import {
   amountMaskCommitment,
   bytesToHex,
   derivedOutputKey,
-  ED_ORDER,
   hashToScalar,
   hexToBytes,
-  keyDerivation,
+  keyDerivation, viewTagOf,
   scalarToBytesLE,
   varint,
 } from "../engine/monero/scan.js";
@@ -73,7 +72,7 @@ function fixture({ amount = AMOUNT, unlockTime = 0 } = {}) {
     version: 2,
     unlock_time: unlockTime,
     extra: [1, ...hexToBytes(txPublicKey)],
-    vout: [{ amount: 0, target: { tagged_key: { key, view_tag: "00" } } }],
+    vout: [{ amount: 0, target: { tagged_key: { key, view_tag: viewTagOf(derivation, 0) } } }],
     rct_signatures: {
       type: 6,
       ecdhInfo: [{ amount: bytesToHex(amountCipher) }],
@@ -89,7 +88,9 @@ function rpcFor(txByHost, { synchronized = true, confirmations = {} } = {}) {
       return { ok: true, json: async () => ({ result: { height: 100 + (confirmations[new URL(url).hostname] ?? 21), synchronized } }) };
     }
     if (body.method === "get_block") {
-      return { ok: true, json: async () => ({ result: { block_header: { hash: BLOCK_HASH }, tx_hashes: [TXID] } }) };
+      const at = Number(body.params && body.params.height);
+      return { ok: true, json: async () => ({ result: { block_header: { hash: BLOCK_HASH },
+        tx_hashes: at === 100 ? [TXID] : [] } }) };
     }
     const tx = Object.entries(txByHost).find(([base]) => base !== "default" && url.startsWith(base))?.[1] || txByHost.default;
     return {
@@ -132,7 +133,9 @@ console.log("=== 1b) A RESTRICTED NODE ACCEPTS THE WALK IN BATCHES OF AT MOST 10
       return { ok: true, json: async () => ({ result: { height: 121, synchronized: true } }) };
     }
     if (body.method === "get_block") {
-      return { ok: true, json: async () => ({ result: { block_header: { hash: BLOCK_HASH }, tx_hashes: many } }) };
+      const at = Number(body.params && body.params.height);
+      return { ok: true, json: async () => ({ result: { block_header: { hash: BLOCK_HASH },
+        tx_hashes: at === 100 ? many : [] } }) };
     }
     const hashes = (body.txs_hashes || []).map((hash) => String(hash).toLowerCase());
     requests.push(hashes.length);
@@ -168,7 +171,11 @@ console.log("=== 1b) A RESTRICTED NODE ACCEPTS THE WALK IN BATCHES OF AT MOST 10
   const partialFetch = async (url, init) => {
     const body = JSON.parse(init.body);
     if (body.method === "get_info") return { ok: true, json: async () => ({ result: { height: 121, synchronized: true } }) };
-    if (body.method === "get_block") return { ok: true, json: async () => ({ result: { block_header: { hash: BLOCK_HASH }, tx_hashes: many } }) };
+    if (body.method === "get_block") {
+      const at = Number(body.params && body.params.height);
+      return { ok: true, json: async () => ({ result: { block_header: { hash: BLOCK_HASH },
+        tx_hashes: at === 100 ? many : [] } }) };
+    }
     const hashes = (body.txs_hashes || []).map((hash) => String(hash).toLowerCase());
     if (hashes.length > 100) return { ok: true, json: async () => ({ status: "Too many transactions requested in restricted mode" }) };
     const kept = hashes.length === 2 ? hashes.slice(0, 1) : hashes;
@@ -304,7 +311,11 @@ console.log("=== 1a0) A DUST TRANSFER BEFORE THE FULL PAYOUT IS NOT THE ARRIVAL 
   const rpc = async (url, init) => {
     const body = JSON.parse(init.body);
     if (body.method === "get_info") return { ok: true, json: async () => ({ result: { height: 121, synchronized: true } }) };
-    if (body.method === "get_block") return { ok: true, json: async () => ({ result: { block_header: { hash: BLOCK_HASH }, tx_hashes: [DUST_ID, TXID] } }) };
+    if (body.method === "get_block") {
+      const at = Number(body.params && body.params.height);
+      return { ok: true, json: async () => ({ result: { block_header: { hash: BLOCK_HASH },
+        tx_hashes: at === 100 ? [DUST_ID, TXID] : [] } }) };
+    }
     return { ok: true, json: async () => ({
       txs: [{ tx_hash: DUST_ID, block_height: 100, confirmations: 21 }, { tx_hash: TXID, block_height: 100, confirmations: 21 }],
       txs_as_json: [JSON.stringify(dust), JSON.stringify(full)],
@@ -357,7 +368,11 @@ console.log("=== 1a0c) AN UNLOCKED FULL PAYOUT WINS OVER A LOCKED FULL PAYOUT ==
   const rpc = async (url, init) => {
     const body = JSON.parse(init.body);
     if (body.method === "get_info") return { ok: true, json: async () => ({ result: { height: 121, synchronized: true } }) };
-    if (body.method === "get_block") return { ok: true, json: async () => ({ result: { block_header: { hash: BLOCK_HASH }, tx_hashes: [LOCKED_ID, TXID] } }) };
+    if (body.method === "get_block") {
+      const at = Number(body.params && body.params.height);
+      return { ok: true, json: async () => ({ result: { block_header: { hash: BLOCK_HASH },
+        tx_hashes: at === 100 ? [LOCKED_ID, TXID] : [] } }) };
+    }
     return { ok: true, json: async () => ({
       txs: [{ tx_hash: LOCKED_ID, block_height: 100, confirmations: 21 }, { tx_hash: TXID, block_height: 100, confirmations: 21 }],
       txs_as_json: [JSON.stringify(locked), JSON.stringify(full)],

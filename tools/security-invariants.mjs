@@ -46,7 +46,7 @@ export const SECURITY_INVARIANTS = [
     checks: ["tools/check-recovery-key.mjs", "tools/check-recovery-open.mjs", "tools/check-sweep-relay.mjs",
       "tools/check-spent-status.mjs", "tools/check-sweep-adapter.mjs", "tools/check-sweep-sign-guards.mjs",
       "tools/check-sweep-inputs.mjs", "tools/check-sweep-reconcile.mjs",
-      "tools/check-key-image.mjs", "tools/check-key-image-teeth.mjs"],
+      "tools/check-key-image.mjs", "tools/check-key-image-mutations.mjs"],
   },
   {
     id: "STORE-01",
@@ -64,7 +64,7 @@ export const SECURITY_INVARIANTS = [
     id: "STATE-01",
     statement: "A swap cannot claim before readiness, cannot settle twice, and a terminal refusal is not reported as success.",
     files: ["src/swaps.mjs", "src/swap-flow.mjs", "src/actions.mjs"],
-    checks: ["tools/check-terminal-teeth.mjs", "tools/check-action-state.mjs", "tools/check-funding-receipt.mjs"],
+    checks: ["tools/check-terminal-mutations.mjs", "tools/check-action-state.mjs", "tools/check-funding-receipt.mjs"],
   },
   {
     id: "ARRIVAL-01",
@@ -77,14 +77,14 @@ export const SECURITY_INVARIANTS = [
     statement: "Every DEX leg rejects foreign status, a foreign settlement event and a removed event; a route refusal is named, not accepted as a quote.",
     files: ["src/legs/cow.mjs", "src/legs/kyber.mjs", "src/legs/uniswapx.mjs", "src/legs/uniswaprelay.mjs",
       "src/legs/index.mjs", "src/legs/profiles.mjs", "src/legs/shape.mjs"],
-    checks: ["tools/check-refusals-teeth.mjs", "tools/check-guard-teeth.mjs", "tools/check-settlement-profiles.mjs"],
+    checks: ["tools/check-refusals-mutations.mjs", "tools/check-guard-mutations.mjs", "tools/check-settlement-profiles.mjs"],
   },
   {
     id: "AMOUNT-01",
     statement: "A native, fee or XMR amount is exact: no silent rounding, truncation or Number precision loss reaches funding.",
     files: ["engine/evm/fees.js", "engine/evm/funding.js", "engine/core/xmrAmount.js", "src/legs/evm.mjs"],
     checks: ["tools/check-fees.mjs", "tools/check-native-amount.mjs", "tools/check-xmr-amount.mjs",
-      "tools/check-native-amount-teeth.mjs", "tools/check-quote-figures.mjs"],
+      "tools/check-native-amount-mutations.mjs", "tools/check-quote-figures.mjs"],
   },
   {
     id: "ADAPTER-01",

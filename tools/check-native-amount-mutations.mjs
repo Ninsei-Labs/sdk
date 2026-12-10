@@ -8,7 +8,7 @@
 // Each case removes one rule, runs `tools/check.mjs --only=native-amount`, requires a RED answer that names its
 // case, and restores the file byte for byte. The baseline and the final run must be green.
 //
-// Run: pnpm run check:native-amount-teeth (isolated copy; do not run this file directly)
+// Run: pnpm run check:native-amount-mutations (isolated copy; do not run this file directly)
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -37,7 +37,7 @@ const CASES = [
     wants: "the amount must not fund a different value from the signed one",
     expects: "extra decimals accepted",
     patch: (text) => text.replace(
-      /  if \(fraction\.length > dec && \/\[1-9\]\/\.test\(fraction\.slice\(dec\)\)\) \{\r?\n    throw new Error\("the amount has more decimal digits than the token"\);\r?\n  \}/,
+      / {2}if \(fraction\.length > dec && \/\[1-9\]\/\.test\(fraction\.slice\(dec\)\)\) \{\r?\n {4}throw new Error\("the amount has more decimal digits than the token"\);\r?\n {2}\}/,
       "",
     ),
   },
@@ -47,7 +47,7 @@ const CASES = [
     wants: "a number above the exact range must be refused before it is parsed",
     expects: "unsafe number accepted",
     patch: (text) => text.replace(
-      /  if \(typeof raw === "number" && Math\.abs\(raw\) > Number\.MAX_SAFE_INTEGER\) \{\r?\n    return \{ ok: false, code: "native-amount-unread", reason: "the quote's native amount is not a safe number" \};\r?\n  \}/,
+      / {2}if \(typeof raw === "number" && Math\.abs\(raw\) > Number\.MAX_SAFE_INTEGER\) \{\r?\n {4}return \{ ok: false, code: "native-amount-unread", reason: "the quote's native amount is not a safe number" \};\r?\n {2}\}/,
       "",
     ),
   },

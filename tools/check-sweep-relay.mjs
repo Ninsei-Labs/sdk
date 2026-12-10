@@ -49,7 +49,7 @@ function wallet({ relay } = {}) {
     async getHeight() { return 100; }, async getDaemonHeight() { return 100; },
   };
   return {
-    calls, driver,
+    calls,
     async open() { calls.open += 1; },
     async sync() { calls.sync += 1; },
     async unlockedBalance() { calls.unlockedBalance += 1; return 5_000_000_000_000n; },

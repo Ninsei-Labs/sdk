@@ -12,7 +12,7 @@
 // about a bite), every case must turn it RED and NAME its own reason, and the run after the last restore must be
 // GREEN again.
 //
-// Run: node tools/check-decline-teeth.mjs
+// Run: node tools/check-decline-mutations.mjs
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -64,7 +64,7 @@ const CASES = [
     file: "src/swaps.mjs",
     expects: "the record of a declined swap does not report the state",
     patch: (text) => text.replace(
-      /        try \{ engine\.swap\.saveSwap\(swap(?:, store)?\); \} catch \{ throw new SdkError\("storage-unavailable", \{ step: "decline" \}\); \}\r?\n/,
+      / {8}try \{ engine\.swap\.saveSwap\(swap(?:, store)?\); \} catch \{ throw new SdkError\("storage-unavailable", \{ step: "decline" \}\); \}\r?\n/,
       "        // BREAKING RUN D: the record is not written.\n"),
   },
   {
@@ -73,7 +73,7 @@ const CASES = [
     file: "src/decline.mjs",
     expects: "carries reason",
     patch: (text) => text.replace(
-      /  for \(const key of DECLINE_FIELDS\) out\[key\] = fields\[key\] === undefined \? null : fields\[key\];\r?\n/,
+      / {2}for \(const key of DECLINE_FIELDS\) out\[key\] = fields\[key\] === undefined \? null : fields\[key\];\r?\n/,
       "  for (const key of DECLINE_FIELDS) out[key] = fields[key] === undefined ? null : fields[key];\n  out.reason = \"BREAKING RUN E\";\n"),
   },
 ];

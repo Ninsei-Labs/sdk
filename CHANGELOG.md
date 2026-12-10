@@ -1,6 +1,44 @@
-## Unreleased
+## 0.66.0 — 2026-12-10
 
 - The instance `evmCall` option now documents its `block` argument, and `evmBlock` documents that it accepts a tag or a concrete height and returns the block's number, hash and timestamp. The order and action reads pin a height so their fields belong to one chain cut.
+- The SDK has a static ESLint gate (`check:lint`) for `src` and `tools`; the library refuses console output, and the findings in the existing code and checks were fixed.
+- The recovery log reader chooses its span from the provider limit for the filter shape, asks spans in parallel, retries a busy answer, reports every completed span, and returns the provider failures instead of a silent empty read; the order search and the event read stay within the request budgets in the issue.
+- A bid relay answer checks `nodeHalf` against the signed locker half before the predicted escrow or joint address is built; a mismatch is refused as `quote-refused/node-half`.
+- A chain order with `side: "claimer"` selects the v4 bid context even when the caller omits an explicit side; the regression pins that implicit path.
+- A lagging tip no longer hides an earlier block at or after the target in the same header range; the range returns that closed end instead of `beyondTip`.
+- `swaps.verifyArrivalFromRead` applies the configured `xmrConfirmations` default when the request omits a target; an explicit `minConfirmations` still wins.
+- A duplicate node URL in the arrival node list is refused instead of being counted as two operators, so one endpoint cannot satisfy the two-operator absence quorum and open a refund.
+- A closed-window recovery read re-reads the spent status at the later tip instead of returning `unknown`, because the new block can contain a spend; a tip that keeps moving remains unknown.
+- A stored arrival record counts a reused output key once, and a pool arrival is `pending`, not `unspent`.
+- The recent Monero height search uses the header range even when a recorded timestamp goes backwards; a start stays at or below and an end at or above the old search, within five round trips.
+- The toolchain is now Node.js 24.24.0 and pnpm 12.28.0; `engines`, CI, the Docker build and the support docs name the same Node line. Direct npm dependencies are exact pins: `@noble/curves` and `@noble/hashes` 2.5.0, `@scure/bip39` 2.5.0 and `keccak256` 1.0.6; the only release-age exception is `@scure/bip39@2.5.0`.
+- The test toolchains move to Go 1.27.5, Rust 1.100.1 and Foundry 1.10.1; the Monero nightly uses v0.18.5.5.
+- A one-time key reused in two transactions is excluded from the arrival, so the scanner cannot report the same output twice; `scanRange` names the reused key in `duplicateOutputKeys`.
+- The Monero scanner refuses a transaction extra that the wallet cannot parse: padding before another field, a nonce longer than 255 bytes, or an unknown tag leaves no partial key list.
+- An arrival output whose `view_tag` does not match its derivation is excluded, so the SDK does not count XMR the withdrawal wallet cannot see.
+- The pre-withdrawal check counts only the agreed outputs of the arrival verdict that found XMR arrived and stops at the signed amount; a checkpoint, a partial read or a one-node verdict falls back to the full read.
+- The recent height search asks for a header range with a span of at most 1,000 blocks, because a restricted node refuses a wider request and the old per-header walk took over.
+- `scanRange` reads the block's miner transaction as well as `tx_hashes`, and reports duplicate hashes, a transaction under another block, or a miner transaction repeated in `tx_hashes` as `ambiguousHeights` with `incompleteReason: "blocks-ambiguous"`.
+- The pre-withdrawal check reads the tip before and after the spent-status call; a moving tip is `unknown`, never `unspent`. `reconcileFunding` refuses to write over a Forget made in another tab.
+- `swaps.claimViaRelay` keeps the relay's txid and the failed escrow read in one `claim-unknown` result, and stores the reply as an unknown attempt, so a later read can reconcile the claim instead of sending the half again.
+- `swaps.list` and `swaps.get` name the state source: a live record is `source: "record"` and `stale: true`; a simulator record is `source: "simulator"`, so stored progress is not presented as a fresh chain fact.
+- `quotes.firmRelay` checks the provider allow-list before the relay request and refuses a Monero network outside the configured list, so a disallowed provider receives no sealed view material.
+- The SDK HTTP transport (relay, CoW and Kyber) refuses redirects (`redirect: "error"`), so a substituted endpoint cannot forward a signed claim or quote to another origin.
+- `firmRelay` refuses a bid quote whose claimer commitment or ed25519 point is not the half the caller's recovery key produces, so a seller cannot carry an unusable offer into `startSell`.
+- A firm answer carries the node signature under both `signature` and `quoteSignature`; `startSell` accepts either and still refuses a changed signature.
+- A witness whose pool answer is followed by a new block no longer lets `verifyArrival` report absence; the read is `unknown`, `topMoved` is set, and the refund helper receives no absence. The absence check also pins the mainnet operator quorum: two empty operators still cannot answer absence.
+- A further sale payment mined after the primary's old top is read and returned as an unagreed transfer, so the sale stays `unknown` and opens no unmarked claim. An empty new block leaves the sale's claim unchanged.
+- `swaps.watch` reads the arrival before refusing a buy for too little time. A paid buy near `readyBy` returns `arrived`; an unpaid address keeps `xmr-too-late`.
+- A buy paid in parts waits while a visible part is confirming or in the pool, instead of offering an early refund for the counted part.
+- The watch decline check pins a later `Declined` answer after an empty first answer and treats a failed escrow read as no decline.
+- A closed recovery window drops a transfer or spend mined after `toHeight` even when a witness sees it. The witness still reads every block of its grid window, so the request shape does not reveal the exact window end.
+- `swaps.verifyRecovery`, `swaps.readRecovery` and `swaps.readWithdrawalCheck` apply the configured `xmrConfirmations` when the request omits a target; an explicit `minConfirmations` still wins, so a page cannot offer XMR that the wallet cannot spend yet.
+- `recoveryEndHeight` returns `toHeight: null` with `beyondTip: true` while the swap window is open, so a client reads to the head instead of treating the next block as a closed end. A tip whose timestamp lags the target no longer hides the closed end below it.
+- `scanRange` splits a block's `/get_transactions` read into batches of at most 100 hashes, so a restricted public node can finish a block of any size; a refused batch still leaves that block in `missingHeights`.
+- The pre-withdrawal check acceptance covers each operator's own confirmation rows, no block walk at open and closed windows, two- and three-transaction arrivals, live spent status, every missing-answer shape, key-image scoping and the full-read fallback.
+- The arrival check pins each operator's own confirmations for one-block top differences, for both amount rules and both configured orders.
+- The reconcile check replays raw answers recorded from real monerod nodes for the present, unknown, spent and pool cases; the fixture README names each node, request and date.
+- A resumed escrow history replays the caller range, so a log answer that lagged the saved checkpoint by any distance cannot lose a claim or refund.
 - The exported `moneroWallet` reuses the library wallet opened before `sweep.restore`; `sweep.sign` refuses with `sweep-scan-incomplete` / `wallet-reopened` when an adapter replaces the scanned wallet. A factory that returns a new wallet on every call no longer hides an unscanned signer.
 - The pre-withdrawal check treats an untrusted spent-status answer as `unknown`, never `withdrawn`, and every failure branch keeps the declared verdict shape (`availableAtomic: null`, an empty `spends` array).
 - A pre-withdrawal check (`swaps.readWithdrawalCheck`) answers from the arrival record's exact outputs and the selected node's live transaction and key-image answers, without a block walk. An unusable record falls back to the full recovery read when the caller supplies its range.
@@ -17,11 +55,8 @@
 - **Release note:** a sale funded under the v3 bid context cannot be verified by this SDK after the cutover. The SDK, node and relay must ship the v4 context together, and in-flight v3 sales stay with the older SDK until settled.
 - A recovery scan compares each derived output key with the output text first and strict-decodes only an output that pays the watched address; the public spend key is decoded once per watched address, the watched address is bound once per walk, and the fallback derivation is not recomputed. A malformed output key on an unrelated output is therefore ignored rather than reported as a point refusal.
 - `tools/bench-recovery-scan.mjs` replays 151 recorded mainnet blocks through `readRecovery` with a fake daemon and reports CPU and wall time; the `recovery-scan` CI job keeps the measurement reproducible.
-- `findSwaps` finds the Monero start height with one bounded header range instead of a binary search over the whole chain, and `recoveryEndHeight` does the same for the window's end. A range answer is used only when it covers the target and its timestamps are monotonic; otherwise the exact single-header search remains the fallback. A start stays at or below the old answer and an end at or above it.
+- `findSwaps` finds the Monero start height with one bounded header range instead of a binary search over the whole chain, and `recoveryEndHeight` does the same for the window's end. A range answer is used when it covers the target; a timestamp inversion is handled conservatively, and the exact single-header search remains the fallback when the window has no usable crossing. A start stays at or below the old answer and an end at or above it.
 - A found order's start height and block hash can be kept in the caller's `storage`; a later search reuses them after one header read, while a missing record, another network, a changed hash or a later block time falls back to the search.
-
-## 0.65.2 — 2026-12-06
-
 - `findSwaps` reads the salt owner for every distinct `(factory, salt)` in the event answer before matching, instead of only for orders that already matched the key. A key with one match and a key with none now send the same `escrowBySalt` request list; matching still decides which orders are returned, and an ambiguous salt stays ambiguous.
 - The secret scan runs in the preflight, before the long registry, and the salt-owner test uses a generated key with no matches instead of a hardcoded mnemonic.
 
@@ -173,7 +208,7 @@
 - Relay-level answers `rate_limited`, `bad_request`, `unsupported_version` and `no_quote` are `claim-unknown` (`relay-<code>`), not a sender refusal; the sender keeps its slot.
 - Funding compares `commitHalfLocker`, `edPointLocker` and `edViewPointLocker` with the signed quote before sending, so a locker-half mismatch is refused before the factory.
 - `engine/**` is now the SDK's own source; the generated-mirror headers and the `www/js` source-of-truth comments are gone.
-- The claim guards have a mutation suite in `tools/check-claim-teeth.mjs`, run in CI after `check:guard-teeth`.
+- The claim guards have a mutation suite in `tools/check-claim-mutations.mjs`, run in CI after `check:guard-mutations`.
 - CI uses Rust 1.100.0 and pnpm 12.21.0; Cargo resolves registry dependencies with a three-day cooldown.
 - The supported version line is `0.61.x`; `package.json` and the baked-in `SDK_VERSION` move to 0.61.0.
 
@@ -235,7 +270,7 @@
 
 - The provider settings search now includes the documented `rfq/` layout and has no duplicate candidates; the local file still outranks the production one.
 
-- Every teeth script now runs against a throwaway copy of the tree, so a hard interruption cannot leave a mutated source file in the checkout. The coverage command enforces committed floors for the critical money-path modules and refuses a new never-loaded critical file.
+- Every mutations script now runs against a throwaway copy of the tree, so a hard interruption cannot leave a mutated source file in the checkout. The coverage command enforces committed floors for the critical money-path modules and refuses a new never-loaded critical file.
 
 - `arbitrum-sepolia` moves to the `contracts-testnet-2026.11.03-fix` deployment: factory
   `0x6ab0ef3aa67b022d4007550e7556108537debb55` (block `325677796`), cashier
@@ -805,7 +840,7 @@ spec are corrected: it keeps no such copy.
   - every kind a writer produces has an entry, and every declared terminal is one a writer can produce (or the
   fallback an unknown kind comes out as). A declared-but-unwritable terminal is RED naming the declaration it came
   from. The check also drives the reclaim to its own phase and holds `terminal: null` there.
-- `tools/check-terminal-teeth.mjs` exercises it with EIGHT breaking runs: the dead key put back, the refund's code
+- `tools/check-terminal-mutations.mjs` exercises it with EIGHT breaking runs: the dead key put back, the refund's code
   sent to another declared code, a key nothing writes, the decline's own key dropped, a rename in the engine's
   mirror, a terminal with no writer in the engine's table, the same in the public union, and the reclaim's phase
   renamed - each RED, naming its own reason, every file restored byte for byte with sha256 compared.
@@ -815,8 +850,8 @@ spec are corrected: it keeps no such copy.
   node runs it from the entry and is bound to it by the guard on its imports, and the behaviour is pinned by the
   vectors. No assertion, no line of logic, no signature and no export name changed.
 
-Checks: `node tools/check.mjs` - all 21 green; `node tools/check-terminal-teeth.mjs` (8 breaking runs),
-`node tools/check-decline-teeth.mjs` (5), `node tools/check-types-teeth.mjs` (4), `node tools/check-refusals-teeth.mjs`
+Checks: `node tools/check.mjs` - all 21 green; `node tools/check-terminal-mutations.mjs` (8 breaking runs),
+`node tools/check-decline-mutations.mjs` (5), `node tools/check-types-mutations.mjs` (4), `node tools/check-refusals-mutations.mjs`
 (5), `node tools/npm-tag.test.mjs` (28 cases) and `node tools/sweep-refusal.test.mjs` (11 checks) are green too.
 
 ## 0.42.1 — 2026-10-12
@@ -833,7 +868,7 @@ level boundary.
   boundaries.
 
 Checks: `node tools/check.mjs` - all 19 green; `node tools/sync-version.mjs`, `node tools/npm-tag.test.mjs`, the two
-teeth runs and `tools/sweep-refusal.test.mjs` are green too.
+mutations runs and `tools/sweep-refusal.test.mjs` are green too.
 
 ## 0.42.0 — 2026-10-12
 
@@ -851,7 +886,7 @@ own copies of two rules the engine already carries. Both are closed here.
 - A `types` check keeps the declarations and the runtime equal in both directions: every subpath with an import or
   default target must declare `types` (a subpath left without them must be named, with its reason, in the check's own
   table - `./adapters` is), the declared file must exist and read as declarations, and every symbol the barrel
-  re-exports must be declared, and nothing else. `tools/check-types-teeth.mjs` is its breaking run: four patches, each
+  re-exports must be declared, and nothing else. `tools/check-types-mutations.mjs` is its breaking run: four patches, each
   RED with its own named reason, each file restored byte for byte.
 - `SDK_VERSION` is baked into `src/version.mjs` from `package.json` by `npm run sync:version`: a page cannot fetch
   `package.json`, so the version is a value in the code, and the `version` check refuses a mismatch and refuses a
@@ -1408,7 +1443,7 @@ The core is built for the browser, the facade performs the start itself — the 
   (201), the core reached the XMR wait — 32 checks, 0 failures.
 - **The page really loads the core**: `tools/check-sdk-browser.mjs` (6 checks, a real browser): the core loads as a
   module, the bundle returns the facade, the swap start in the browser reaches the lock, the bridge goes into the
-  facade's `swaps.start` and answers with a CODE, not `null`. Teeth: without the bundle file — 5 failures.
+  facade's `swaps.start` and answers with a CODE, not `null`. Mutations: without the bundle file — 5 failures.
 - Why this matters: previously only the surfaces that did not drag the primitives were migrated to the core; now
   everything is available to the page, and the swap path can be migrated as a whole.
 - Checks: SDK 229 (was 226), assets 13, the order flow 26, the guard 257, the sell page 42, the browser one 21.

@@ -4,11 +4,10 @@
 import { createNinsei } from "../src/index.mjs";
 import { orderRead } from "../src/swap-flow.mjs";
 import { orderHistory, orderLookup, orderFunding } from "../src/order-read.mjs";
-import { findSwaps, recoverySearchStart, recoveryStartBlock, takerHalvesV2 } from "../src/recovery-key.mjs";
+import { ESCROW_EVENT_TOPICS, findSwaps, recoverySearchStart, recoveryStartBlock, takerHalvesV2 } from "../src/recovery-key.mjs";
 import { ESCROW_METHODS, ORDER_TERMS_TOPIC } from "../engine/evm/escrow.js";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { ORDER_CREATED_TOPIC } from "../engine/evm/factory.js";
-import { ESCROW_EVENT_TOPICS } from "../src/recovery-key.mjs";
 
 const WORDS = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 const CHAIN = 421614;
@@ -227,7 +226,7 @@ const createdLog = ({ removed = false, blockNumber = 100, salt = "0x" + "ab".rep
   const one = await run(oneCreated, oneTerms);
   const two = await run(twoCreated, twoTerms);
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-  check(none.requests.length === 2 && same(none.requests, one.requests) && same(one.requests, two.requests),
+  check(none.requests.length === 3 && same(none.requests, one.requests) && same(one.requests, two.requests),
     "a key history sent different requests for none, one and two orders");
   check(none.requests.every((request) => !Array.isArray(request.address)),
     "a key history named its escrows to the RPC");
@@ -412,16 +411,43 @@ const createdLog = ({ removed = false, blockNumber = 100, salt = "0x" + "ab".rep
   let resumedFrom = null;
   const resumed = await orderHistory({
     escrows: [ESCROW], fromBlock: 0, toBlock: 20, checkpoint: first.checkpoint, previous: first.escrows,
-    evmLogs: async (request) => { resumedFrom = request.fromBlock; return [claim]; }, evmBlock: block,
+    evmLogs: async (request) => { resumedFrom = request.fromBlock;
+      return Number(request.fromBlock) <= Number(claim.blockNumber) ? [claim] : []; }, evmBlock: block,
   });
   const full = await orderHistory({
     escrows: [ESCROW], fromBlock: 0, toBlock: 20, evmLogs: async () => [...firstLogs, claim], evmBlock: block,
   });
-  check(resumedFrom === 8 && resumed.escrows[0].status.isClaimed === true,
+  check(resumedFrom === 0 && resumed.escrows[0].status.isClaimed === true,
     "a claim in the log lag was lost after the resume");
   check(JSON.stringify(resumed.escrows[0].status) === JSON.stringify(full.escrows[0].status)
     && resumed.escrows[0].events.length === full.escrows[0].events.length,
     "a resumed history over lagging logs did not match the full history");
+}
+
+// --- a resumed history matches a full one for every log lag ---
+{
+  const block = async (tag) => ({ number: Number(tag), hash: H(Number(tag)), timestamp: 1000 });
+  for (const lag of [12, 13, 50]) {
+    const firstLogs = [termsLog({ blockNumber: 7 })];
+    const claim = settlementLog(ESCROW_EVENT_TOPICS.halfRevealed, 50 - lag, words("0x" + "14".repeat(32), 1));
+    const first = await orderHistory({
+      escrows: [ESCROW], fromBlock: 0, toBlock: 50, evmLogs: async () => firstLogs, evmBlock: block,
+    });
+    let resumedFrom = null;
+    const resumed = await orderHistory({
+      escrows: [ESCROW], fromBlock: 0, toBlock: 50, checkpoint: first.checkpoint, previous: first.escrows,
+      evmLogs: async (request) => { resumedFrom = request.fromBlock;
+        return Number(request.fromBlock) <= Number(claim.blockNumber) ? [claim] : []; }, evmBlock: block,
+    });
+    const full = await orderHistory({
+      escrows: [ESCROW], fromBlock: 0, toBlock: 50, evmLogs: async () => [...firstLogs, claim], evmBlock: block,
+    });
+    check(resumedFrom === 0 && resumed.escrows[0].status.isClaimed === true,
+      "a claim " + lag + " blocks below the saved checkpoint was lost after the resume");
+    check(JSON.stringify(resumed.escrows[0].status) === JSON.stringify(full.escrows[0].status)
+      && resumed.escrows[0].events.length === full.escrows[0].events.length,
+      "a resumed history over a " + lag + "-block log lag did not match the full history");
+  }
 }
 
 // --- unread terms are refused, never reported as an unfunded order ---

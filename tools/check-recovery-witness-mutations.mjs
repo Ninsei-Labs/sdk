@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // THE WINDOW START MUST COME FROM THE GRID, NOT FROM THE ORDER'S EXACT START. Replacing the grid start with
 // `fromHeight` makes two starts inside one window issue different requests; the original must keep them equal.
-// Run: node tools/check-recovery-witness-teeth.mjs
+// Run: node tools/check-recovery-witness-mutations.mjs
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -10,7 +10,7 @@ import { ed25519, keccak256 } from "../src/primitives.mjs";
 import { readRecoveryWitness } from "../src/xmr-arrival.mjs";
 import { addressFromKeys } from "../engine/monero/address.js";
 import {
-  amountMaskCommitment, bytesToHex, derivedOutputKey, hashToScalar, hexToBytes, keyDerivation,
+  amountMaskCommitment, bytesToHex, derivedOutputKey, hashToScalar, hexToBytes, keyDerivation, viewTagOf,
   scalarToBytesLE, varint,
 } from "../engine/monero/scan.js";
 
@@ -20,7 +20,7 @@ const temp = mkdtempSync(join(tmpdir(), "sdk-recovery-witness-"));
 const mutantPath = join(temp, "xmr-arrival.mjs");
 const source = readFileSync(sourcePath, "utf8");
 const guard = "const start = witnessSliceStart(window);";
-if (!source.includes(guard)) throw new Error("the witness window start moved; update this teeth check");
+if (!source.includes(guard)) throw new Error("the witness window start moved; update this mutations check");
 const mutantSource = source
   .replace('from "./errors.mjs"', `from "${pathToFileURL(join(ROOT, "src/errors.mjs")).href}"`)
   .replace('from "./engine.mjs"', `from "${pathToFileURL(join(ROOT, "src/engine.mjs")).href}"`)
@@ -32,7 +32,7 @@ writeFileSync(mutantPath, mutantSource, "utf8");
 const slicePath = join(ROOT, "src/witness-slice.mjs");
 const sliceSource = readFileSync(slicePath, "utf8");
 const sliceGuard = "return Math.floor(value / WITNESS_SLICE_BLOCKS);";
-if (!sliceSource.includes(sliceGuard)) throw new Error("the slice index moved; update this teeth check");
+if (!sliceSource.includes(sliceGuard)) throw new Error("the slice index moved; update this mutations check");
 const sliceMutantPath = join(temp, "witness-slice.mjs");
 writeFileSync(sliceMutantPath, sliceSource
   .replace('from "./errors.mjs"', `from "${pathToFileURL(join(ROOT, "src/errors.mjs")).href}"`)
@@ -68,7 +68,7 @@ const fixture = (amount) => {
   const amountCipher = xor(Array.from(le8(amount)), factorOf("amount", scalarLE));
   const mask = hashToScalar(new TextEncoder().encode("commitment_mask"), scalarLE);
   return { version: 2, unlock_time: 0, extra: [1, ...hexToBytes(txPublicKey)],
-    vout: [{ amount: 0, target: { tagged_key: { key: derivedOutputKey(derivation, 0, SPEND_PUB), view_tag: "00" } } }],
+    vout: [{ amount: 0, target: { tagged_key: { key: derivedOutputKey(derivation, 0, SPEND_PUB), view_tag: viewTagOf(derivation, 0) } } }],
     rct_signatures: { type: 6, ecdhInfo: [{ amount: bytesToHex(Uint8Array.from(amountCipher)) }], outPk: [amountMaskCommitment(amount, mask)] } };
 };
 const H = (height) => (height < 0 ? "00" : height.toString(16).padStart(2, "0")).repeat(32);
@@ -126,4 +126,4 @@ console.log("  ok    replacing the grid start with the exact start changes the r
   console.log("  ok    moving the grid boundary by one changes the start for height 20");
 }
 rmSync(temp, { recursive: true, force: true });
-console.log("recovery witness teeth: the grid boundary is load-bearing");
+console.log("recovery witness mutations: the grid boundary is load-bearing");

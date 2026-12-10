@@ -10,7 +10,7 @@ import { checkCodeFor } from "./codes.mjs";
 // The engine's refusal reason is a phrase for a person; the SDK does not hand it out: the interface translates the code itself.
 const toCheck = (verdict) => {
   const v = verdict && typeof verdict === "object" ? verdict : {};
-  const { reason, kind, ok, checked, blocks, ...params } = v;
+  const { reason: _reason, kind, ok, checked, blocks, ...params } = v;
   return {
     code: checkCodeFor(kind),
     ok: ok === true,

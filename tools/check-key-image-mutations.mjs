@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // A KEY IMAGE MUST BELONG TO ITS OUTPUT. Removing the `x*G == outputKey` binding must change the answer: the
 // original refuses a derivation for another output, while the mutant returns an image that no node can match.
-// Run: node tools/check-key-image-teeth.mjs
+// Run: node tools/check-key-image-mutations.mjs
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -16,7 +16,7 @@ const temp = mkdtempSync(join(tmpdir(), "sdk-key-image-"));
 const mutantPath = join(temp, "keyImage.mjs");
 const source = readFileSync(sourcePath, "utf8");
 const guard = "if (x === 0n || output.toHex().toLowerCase() !== ed25519.Point.BASE.multiply(x).toHex().toLowerCase()) {";
-if (!source.includes(guard)) throw new Error("the key-image guard moved; update this teeth check");
+if (!source.includes(guard)) throw new Error("the key-image guard moved; update this mutations check");
 // A COPY OUTSIDE THE REPOSITORY. Bare and relative imports stop resolving from a temporary directory, so they are
 // rewritten to absolute URLs before the module is loaded; a mutation that only fails to import proves nothing.
 const mutantSource = source
@@ -47,4 +47,4 @@ try {
 }
 if (!mutantReturned) throw new Error("removing the output binding did not change the answer: the check is not load-bearing");
 console.log("  ok    removing the output binding changes the answer");
-console.log("key image teeth: the binding is load-bearing");
+console.log("key image mutations: the binding is load-bearing");

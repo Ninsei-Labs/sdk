@@ -29,6 +29,21 @@ export function contextOf(order, options = {}) {
 }
 
 /**
+ * The quote's claimer half must be the half this recovery key actually produces. Both `firmRelay` (producer) and
+ * `startSell` (consumer) use this one comparison; a copy in each place would drift exactly where the escrow checks.
+ * Returns `null` when it matches, otherwise the field that differs.
+ */
+export function claimerHalfMismatch(quote, own) {
+  const bare = (value) => String(value === undefined || value === null ? "" : value)
+    .replace(/^0x/, "").toLowerCase();
+  if (!quote || !own || !own.commitHalf || bare(quote.commitHalfClaimer) !== bare(own.commitHalf)) {
+    return "commitment";
+  }
+  if (bare(quote.edPointClaimer) !== bare(own.spendPoint)) return "spend-point";
+  return null;
+}
+
+/**
  * Check the counterparty's side in the order context. It passed - return the side itself; it did not - a refusal
  * with a CODE (`quote-refused { step: "proof" }`). "Probably fine" does not exist here: the side is either proven
  * or it is not.

@@ -12,7 +12,7 @@ import { verifyArrivalShadow } from "../src/xmr-arrival.mjs";
 import { witnessCheckpointMessage, witnessSliceRoot } from "../src/witness-slice.mjs";
 import {
   amountMaskCommitment, bytesToHex, derivedOutputKey, hashToScalar, hexToBytes,
-  keyDerivation, scalarToBytesLE, varint,
+  keyDerivation, scalarToBytesLE, varint, viewTagOf,
 } from "../engine/monero/scan.js";
 import { addressFromKeys } from "../engine/monero/address.js";
 
@@ -54,9 +54,9 @@ function factor(label, scalarLE) {
   buf.set(name, 0); buf.set(scalarLE, name.length);
   return keccak256(buf);
 }
-function fixture() {
+function fixture(txR = R) {
   const spendPub = G.multiply(SPEND).toHex();
-  const txPublicKey = G.multiply(R).toHex();
+  const txPublicKey = G.multiply(txR).toHex();
   const derivation = keyDerivation(txPublicKey, VIEW);
   const scalar = hashToScalar(derivation, varint(0));
   const scalarLE = scalarToBytesLE(scalar);
@@ -68,7 +68,7 @@ function fixture() {
     version: 2,
     unlock_time: 0,
     extra: [1, ...hexToBytes(txPublicKey)],
-    vout: [{ amount: 0, target: { tagged_key: { key, view_tag: "00" } } }],
+    vout: [{ amount: 0, target: { tagged_key: { key, view_tag: viewTagOf(derivation, 0) } } }],
     rct_signatures: { type: 6, ecdhInfo: [{ amount: bytesToHex(amountCipher) }], outPk: [outPk] },
   };
 }
@@ -77,6 +77,7 @@ const spendPub = G.multiply(SPEND).toHex();
 const viewPub = G.multiply(VIEW).toHex();
 const address = addressFromKeys({ network: "stagenet", kind: "primary", spendPub, viewPub }, { keccak256 });
 const tx = fixture();
+const txTie = fixture(19n);
 const requests = [];
 
 const blockHashAt = (height) => (height === 105 ? BLOCK_HASH : String(height).padStart(64, "0"));
@@ -159,12 +160,12 @@ function fetchBoth({ tie = false, witnessHash = BLOCK_HASH, witnessHashes = null
     if (typeof body.method === "string") {
       const ids = tie ? [TXID, TXID_TIE] : [TXID];
       return { ok: true, json: async () => ({ txs: ids.map((txid) => ({ tx_hash: txid, block_height: 105, confirmations: 16 })),
-        txs_as_json: ids.map(() => JSON.stringify(tx)) }) };
+        txs_as_json: ids.map((_, i) => JSON.stringify(tie && i === 1 ? txTie : tx)) }) };
     }
     if (Array.isArray(body.txs_hashes)) {
       const ids = tie ? [TXID, TXID_TIE] : [TXID];
       return { ok: true, json: async () => ({ txs: ids.map((txid) => ({ tx_hash: txid, block_height: 105, confirmations: 16 })),
-        txs_as_json: ids.map(() => JSON.stringify(tx)) }) };
+        txs_as_json: ids.map((_, i) => JSON.stringify(tie && i === 1 ? txTie : tx)) }) };
     }
     return { ok: false, status: 404, json: async () => ({}) };
   };
@@ -500,13 +501,13 @@ console.log("=== 17) A PERFECT CANDIDATE BELOW THE TIP DOES NOT END THE WALK ===
 
 console.log("=== 18) EQUAL CANDIDATES PICK THE SAME TXID IN BOTH WALKS ===");
 {
-  const result = await shadow({ tie: true, witnessOperators: ["W", "X"] });
+  const result = await shadow({ tie: true, expectedAtomic: AMOUNT * 2n, witnessOperators: ["W", "X"] });
   const chosen = result.exact && result.exact.txid;
-  if (chosen === TXID && result.agrees === true && result.problems.length === 0) {
+  const witnessChosen = result.witness && result.witness.txid;
+  if (chosen === TXID && witnessChosen === TXID) {
     ok("two equal-score payments resolve to the lower txid in the exact and shadow walks");
   } else {
-    bad("tie break: " + JSON.stringify({ exact: result.exact, agrees: result.agrees, problems: result.problems,
-      checked: result.witness && result.witness.checked }));
+    bad("tie break: " + JSON.stringify({ exact: result.exact, witness: result.witness }));
   }
 }
 

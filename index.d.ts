@@ -840,9 +840,9 @@ export interface SwapsApi {
    */
   readRecoveryWitness(request: XmrRecoveryWitnessRequest): Promise<XmrRecoveryWitnessVerdict>;
   /**
-   * THE FIRST BLOCK PAST `t1`, read from the trusted primary node. Pass the returned height as `toHeight`; a `t1`
-   * beyond the node's tip returns the tip with `beyondTip: true`. The default two-hour margin covers block
-   * timestamps that lag the wall clock.
+   * THE FIRST BLOCK PAST `t1`, read from the trusted primary node. Pass the returned height as `toHeight` only when
+   * `beyondTip` is false; an open window returns `toHeight: null` with `beyondTip: true`, so the caller reads to the
+   * head. The default two-hour margin covers block timestamps that lag the wall clock.
    */
   recoveryEndHeight(request: XmrRecoveryEndHeightRequest): Promise<XmrRecoveryEndHeightResult>;
   /**
@@ -993,6 +993,7 @@ export interface XmrRecoveryRequest {
   readonly fromHeight: number;
   /** The first block past the order's `t1` (inclusive); omitted reads to the head. */
   readonly toHeight?: number | null;
+  /** Omitted: the facade uses `config.limits.xmrConfirmations` (10 by default); an explicit value wins. */
   readonly minConfirmations?: number;
   readonly nowSec?: number;
   readonly idleTimeoutMs?: number;
@@ -1061,8 +1062,8 @@ export interface XmrRecoveryEndHeightRequest {
 }
 
 export interface XmrRecoveryEndHeightResult {
-  /** The first block whose timestamp reaches `t1 + marginSeconds`, or the tip when there is none. */
-  readonly toHeight: number;
+  /** The first block whose timestamp reaches `t1 + marginSeconds`; null while the window is open. */
+  readonly toHeight: number | null;
   readonly tip: number;
   readonly t1: number;
   readonly marginSeconds: number;
@@ -1079,6 +1080,7 @@ export interface XmrRecoveryReadRequest {
   readonly fromHeight: number;
   /** The first block past the order's `t1` (inclusive); omitted reads to the head. */
   readonly toHeight?: number | null;
+  /** Omitted: the facade uses `config.limits.xmrConfirmations` (10 by default); an explicit value wins. */
   readonly minConfirmations?: number;
   readonly network?: string;
   readonly nowSec?: number;
@@ -1120,6 +1122,8 @@ export interface XmrRecoveryReadVerdict extends XmrRecoveryTotals {
   readonly availableSource?: { readonly url: string; readonly operator: string };
   readonly checkpoint: XmrRecoveryCheckpoint | null;
   readonly blocked: boolean;
+  /** One-time output keys seen in two transactions; every copy was excluded from the transfers and totals. */
+  readonly duplicateOutputKeys?: readonly string[];
   readonly failed: readonly { readonly url: string; readonly operator: string; readonly code?: string; readonly why?: string; readonly height?: number; readonly status?: number }[];
 }
 
@@ -1127,9 +1131,8 @@ export interface XmrRecoveryReadVerdict extends XmrRecoveryTotals {
 export interface XmrWithdrawalCheckRequest {
   /** The trusted node selected for this check; no other node receives key images. */
   readonly node: XmrNode | string;
-  /** The arrival verdict, its checkpoint, or the checkpoint wrapped with `complete`. */
-  readonly arrival?: XmrRecoveryReadVerdict | XmrRecoveryCheckpoint
-    | { readonly complete?: boolean; readonly checkpoint?: XmrRecoveryCheckpoint | null };
+  /** The arrival verdict that found XMR arrived. A checkpoint, a partial read or a one-node verdict is not that answer; a later read is cut at the signed amount. */
+  readonly arrival?: XmrArrivalVerdict | null;
   readonly keyImages: readonly (string | XmrRecoveryKeyImage)[];
   readonly address?: string;
   readonly network?: string;
@@ -1138,6 +1141,7 @@ export interface XmrWithdrawalCheckRequest {
   readonly spendPub?: string;
   readonly fromHeight?: number;
   readonly toHeight?: number | null;
+  /** Omitted: the facade uses `config.limits.xmrConfirmations` (10 by default); an explicit value wins. */
   readonly minConfirmations?: number;
   readonly nowSec?: number;
   readonly timeoutMs?: number;
@@ -1160,6 +1164,8 @@ export interface XmrWithdrawalCheckVerdict extends XmrRecoveryTotals {
   readonly availableSource?: { readonly url: string; readonly operator: string };
   readonly checkpoint: XmrRecoveryCheckpoint | null;
   readonly blocked: boolean;
+  /** One-time output keys seen in two transactions; every copy was excluded from the transfers and totals. */
+  readonly duplicateOutputKeys?: readonly string[];
   readonly failed: readonly { readonly url: string; readonly operator: string; readonly code?: string; readonly why?: string; readonly height?: number; readonly status?: number }[];
   /** False when the supplied arrival record was not usable and the full read ran instead. */
   readonly fromArrival: boolean;
@@ -1291,6 +1297,9 @@ export interface XmrRecoveryVerdict extends XmrRecoveryTotals {
   /** True only when every synchronized checked node reported the same `get_info` height. Absence requires it:
    * a witness one or two blocks from the primary is a valid payment operator but has not read the primary's last block. */
   readonly topsEqual?: boolean;
+  /** True when a witness's tip advanced after its pool answer, so the read may have missed a payment. Absence must
+   * stay closed; a payment already agreed at its depth may still settle. */
+  readonly topMoved?: boolean;
   readonly completedOperators?: readonly string[];
   /** Named point refusals. An output-key refusal does not block the range; an uncorroborated derivation refusal does. */
   readonly pointRefusals?: readonly { readonly url: string; readonly operator: string; readonly code: string;
@@ -1407,6 +1416,9 @@ export interface XmrArrivalVerdict {
   readonly absent?: boolean;
   /** The operators whose complete read found no matching transaction. */
   readonly completedOperators?: readonly string[];
+  /** True when a witness's tip advanced after its pool answer, so the read may have missed a payment. Absence must
+   * stay closed; a payment already agreed at its depth may still settle. */
+  readonly topMoved?: boolean;
   readonly txid: string | null;
   /** A block height; null when the matching transfer is still in a node's pool. */
   readonly height?: number | null;
@@ -1702,7 +1714,30 @@ export interface RelayClaimWindow {
   readonly tried: readonly RelayClaimAttempt[];
 }
 
-export type RelayClaimResult = RelayClaimed | RelayClaimYourself | RelayClaimWindow;
+/** The half reached a sender, but the escrow could not be read. The relay answer is kept for a later reconcile. */
+export interface RelayClaimUnknown {
+  readonly state: "claim-unknown";
+  readonly reason: "escrow-unread";
+  readonly id: string;
+  readonly provider: string;
+  readonly escrow: string;
+  readonly relayUrl: string;
+  /** The txid the relay reported; not proof that this transaction is the one that landed. */
+  readonly txid: string | null;
+  /** The sender the relay named; diagnostic only, not the contract's proven `msg.sender`. */
+  readonly from: string | null;
+  readonly tipWei: null;
+  readonly promisedTipWei: string;
+  readonly t1: number | null;
+  readonly secondsLeft: number | null;
+  readonly tried: readonly RelayClaimAttempt[];
+  /** The validated relay body, or null when the POST itself did not return one. */
+  readonly relayAnswer: { readonly txid: string; readonly from: string; readonly tipWei: string } | null;
+  /** The escrow read that failed after the answer. */
+  readonly escrowError: { readonly code: string; readonly why: "escrow-unread"; readonly detail: string | null };
+}
+
+export type RelayClaimResult = RelayClaimed | RelayClaimYourself | RelayClaimWindow | RelayClaimUnknown;
 
 export interface SellWatchRequest {
   /** The escrow predicted by the relay adapter. */
@@ -1958,6 +1993,15 @@ export interface SwapState {
   readonly actions: { readonly markReady: boolean; readonly sweep: boolean; readonly refund: boolean };
   /** What in this state is simulated and what is real. */
   readonly simulated: { readonly evm: boolean; readonly xmr: boolean };
+  /**
+   * WHERE THIS STATE CAME FROM. `list` and `get` read the stored record, not the chain: a live record therefore
+   * reports `record` and is stale until the caller reads the chain. A record made in the simulator reports
+   * `simulator`, so simulated progress is never presented as a chain fact.
+   */
+  readonly source: "record" | "simulator";
+  /** `true` when the answer is a stored live record, not a fresh chain read. Simulator records are authoritative
+   * for their own sandbox and report `false`. */
+  readonly stale: boolean;
   /** The refusal reason, if any: a code and params, no text. */
   readonly error?: { readonly code: ErrorCode; readonly params?: Readonly<Record<string, unknown>> };
   /**

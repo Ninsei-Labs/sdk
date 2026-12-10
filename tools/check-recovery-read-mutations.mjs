@@ -2,7 +2,7 @@
 // THE PRIMARY READ MUST RESUME AFTER THE CHECKPOINT, NOT AT IT. If the `through + 1` boundary is changed to
 // `through`, a resumed read re-scans the last block and returns the same transfer twice. This is a real answer
 // change, so it is the load-bearing line tested here.
-// Run: node tools/check-recovery-read-teeth.mjs
+// Run: node tools/check-recovery-read-mutations.mjs
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -11,7 +11,7 @@ import { ed25519, keccak256 } from "../src/primitives.mjs";
 import { readRecovery } from "../src/xmr-arrival.mjs";
 import { addressFromKeys } from "../engine/monero/address.js";
 import {
-  amountMaskCommitment, bytesToHex, derivedOutputKey, hashToScalar, hexToBytes, keyDerivation,
+  amountMaskCommitment, bytesToHex, derivedOutputKey, hashToScalar, hexToBytes, keyDerivation, viewTagOf,
   scalarToBytesLE, varint,
 } from "../engine/monero/scan.js";
 
@@ -22,7 +22,7 @@ const mutantPath = join(temp, "xmr-arrival.mjs");
 const source = readFileSync(sourcePath, "utf8");
 const guard = "for (let height = through ? through.height + 1 : fromHeight; height <= top; height += 1) {";
 const parentGuard = "if (previousHash && (!block.parent || normalizedHash(block.parent) !== previousHash)) throw new Error(\"reorg\");";
-if (!source.includes(guard) || !source.includes(parentGuard)) throw new Error("the resume or parent guard moved; update this teeth check");
+if (!source.includes(guard) || !source.includes(parentGuard)) throw new Error("the resume or parent guard moved; update this mutations check");
 const mutantSource = source
   .replace('from "./errors.mjs"', `from "${pathToFileURL(join(ROOT, "src/errors.mjs")).href}"`)
   .replace('from "./engine.mjs"', `from "${pathToFileURL(join(ROOT, "src/engine.mjs")).href}"`)
@@ -57,25 +57,27 @@ const factorOf = (label, scalarLE) => {
   buf.set(name); buf.set(scalarLE, name.length);
   return keccak256(buf);
 };
-const fixture = (amount) => {
-  const txPublicKey = G.multiply(R).toHex();
+const fixture = (amount, txR = R) => {
+  const txPublicKey = G.multiply(txR).toHex();
   const derivation = keyDerivation(txPublicKey, VIEW);
   const scalarLE = scalarToBytesLE(hashToScalar(derivation, varint(0)));
   const amountCipher = xor(Array.from(le8(amount)), factorOf("amount", scalarLE));
   const mask = hashToScalar(new TextEncoder().encode("commitment_mask"), scalarLE);
   return { version: 2, unlock_time: 0, extra: [1, ...hexToBytes(txPublicKey)],
-    vout: [{ amount: 0, target: { tagged_key: { key: derivedOutputKey(derivation, 0, SPEND_PUB), view_tag: "00" } } }],
+    vout: [{ amount: 0, target: { tagged_key: { key: derivedOutputKey(derivation, 0, SPEND_PUB), view_tag: viewTagOf(derivation, 0) } } }],
     rct_signatures: { type: 6, ecdhInfo: [{ amount: bytesToHex(Uint8Array.from(amountCipher)) }], outPk: [amountMaskCommitment(amount, mask)] } };
 };
 const H = (height) => (height < 0 ? "00" : height.toString(16).padStart(2, "0")).repeat(32);
 const TX = { 6: "a".repeat(64), 9: "b".repeat(64) };
-const TXS = { 6: { [TX[6]]: fixture(100_000_000_000n) }, 9: { [TX[9]]: fixture(200_000_000_000n) } };
+const TXS = { 6: { [TX[6]]: fixture(100_000_000_000n, 17n) }, 9: { [TX[9]]: fixture(200_000_000_000n, 19n) } };
 const daemon = ({ failAt: initialFailAt = null } = {}) => {
   let failAt = initialFailAt;
+  const stats = { getBlock: 0 };
   const fetch = async (url, init) => {
     const body = JSON.parse(init.body);
     if (body.method === "get_info") return { ok: true, json: async () => ({ result: { height: 11, synchronized: true, nettype: "stagenet" } }) };
     if (body.method === "get_block") {
+      stats.getBlock += 1;
       const height = Number(body.params.height);
       if (height === failAt) return { ok: false, status: 503 };
       return { ok: true, json: async () => ({ result: { block_header: { height, hash: H(height), prev_hash: H(height - 1), num_txes: TXS[height] ? 1 : 0 }, tx_hashes: TXS[height] ? Object.keys(TXS[height]) : [] } }) };
@@ -88,7 +90,7 @@ const daemon = ({ failAt: initialFailAt = null } = {}) => {
     }
     return { ok: false, status: 404 };
   };
-  return { fetch, setFailAt: (value) => { failAt = value; } };
+  return { fetch, stats, setFailAt: (value) => { failAt = value; }, reset: () => { stats.getBlock = 0; } };
 };
 const request = (fetch, checkpoint) => ({ node: { url: "https://one.example", operator: "one" },
   address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB, fromHeight: 5, fetch, checkpoint });
@@ -101,18 +103,21 @@ const first = await readRecovery(request(firstDaemon.fetch, checkpoint));
 if (first.complete !== false || first.transfers.length !== 1) throw new Error("the setup read did not interrupt");
 const savedCheckpoint = structuredClone(checkpoint.value);
 firstDaemon.setFailAt(null);
+firstDaemon.reset();
 const resumed = await readRecovery(request(firstDaemon.fetch, checkpoint));
+const baselineBlocks = firstDaemon.stats.getBlock;
 if (resumed.complete !== true || resumed.transfers.length !== 2) throw new Error("the original resume is broken");
 
 let mutant;
 try {
   mutant = await import(pathToFileURL(mutantPath).href + "?v=" + process.pid);
+  firstDaemon.reset();
   const mutantResume = await mutant.readRecovery(request(firstDaemon.fetch, memoryCheckpointFrom(savedCheckpoint)));
-  if (!(mutantResume.complete === true && mutantResume.transfers.length > resumed.transfers.length)) {
-    throw new Error("removing the +1 resume boundary did not change the answer: the check is not load-bearing");
+  if (!(mutantResume.complete === true && firstDaemon.stats.getBlock > baselineBlocks)) {
+    throw new Error("removing the +1 resume boundary did not change the blocks read: the check is not load-bearing");
   }
   // THE STRICT SPEND KEY COPY MUST REFUSE THE VIEW-ONLY REQUEST. Restoring the old facade check is the
-  // regression this teeth case proves.
+  // regression this mutations case proves.
   const strict = await import(pathToFileURL(strictPath).href + "?v=" + process.pid);
   let strictRefusal = null;
   try {
@@ -126,7 +131,7 @@ try {
   rmSync(temp, { recursive: true, force: true });
 }
 console.log("  ok    removing the resume boundary changes the answer");
-console.log("recovery read teeth: the checkpoint boundary is load-bearing");
+console.log("recovery read mutations: the checkpoint boundary is load-bearing");
 
 function memoryCheckpointFrom(value) {
   let saved = structuredClone(value);

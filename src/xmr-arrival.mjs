@@ -90,10 +90,19 @@ const blankOperatorAnswer = (node) => ({
 export function normalizeNodes(nodes) {
   if (!Array.isArray(nodes)) throw new SdkError("bad-input", { field: "nodes" });
   const out = [];
+  const seen = new Set();
+  const add = (node) => {
+    // ONE URL IS ONE NODE. Two labels on one endpoint are one operator's opinion, not two witnesses;
+    // silently keeping both would let a single empty answer satisfy the two-operator quorum and open
+    // a refund. Refuse the configuration instead of guessing which label was intended.
+    if (seen.has(node.url)) throw new SdkError("bad-input", { field: "nodes", why: "duplicate-url" });
+    seen.add(node.url);
+    out.push(node);
+  };
   for (const raw of nodes) {
     if (isStr(raw)) {
       const url = raw.replace(/\/+$/, "");
-      out.push({ url, operator: hostOf(url) });
+      add({ url, operator: hostOf(url) });
     } else if (raw && typeof raw === "object" && isStr(raw.url)) {
       const url = raw.url.replace(/\/+$/, "");
       const node = { url, operator: isStr(raw.operator) ? raw.operator : hostOf(url) };
@@ -106,7 +115,7 @@ export function normalizeNodes(nodes) {
         if (!isStr(raw.protocol)) throw new SdkError("bad-input", { field: "nodes.protocol" });
         node.protocol = raw.protocol;
       }
-      out.push(node);
+      add(node);
     } else {
       throw new SdkError("bad-input", { field: "nodes", why: "each-node-is-url-or-url+operator" });
     }
@@ -218,12 +227,26 @@ async function getBlock(node, height, fetchImpl, timeoutMs, options = {}) {
   const hash = (r.block_header && r.block_header.hash) || null;
   const parent = (r.block_header && r.block_header.prev_hash) || null;
   const numTxes = r.block_header && Number.isFinite(Number(r.block_header.num_txes)) ? Number(r.block_header.num_txes) : null;
+  const json = typeof r.json === "string" ? JSON.parse(r.json) : (r.json && typeof r.json === "object" ? r.json : null);
   let txHashes = Array.isArray(r.tx_hashes) ? r.tx_hashes : null;
-  if (!txHashes) {
-    const json = typeof r.json === "string" ? JSON.parse(r.json) : r.json;
-    txHashes = (json && json.tx_hashes) || [];
+  if (!txHashes) txHashes = (json && json.tx_hashes) || [];
+  txHashes = txHashes.map((txid) => String(txid).replace(/^0x/, "").toLowerCase());
+  // THE MINER TRANSACTION IS NOT IN `tx_hashes`. It can pay the watched address, so carry its decoded body (or its
+  // hash, when the node supplied only the header) with the block.
+  const minerBody = json && json.miner_tx && typeof json.miner_tx === "object" ? json.miner_tx : null;
+  const minerHash = normalizedHash((json && json.miner_tx_hash)
+    || (r.block_header && r.block_header.miner_tx_hash)
+    || (minerBody && minerBody.tx_hash));
+  if (minerBody && !minerHash) throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-ambiguous", height });
+  if (minerHash && txHashes.includes(minerHash)) {
+    throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-ambiguous", height });
   }
-  return { hash, parent, numTxes, txHashes };
+  if (new Set(txHashes).size !== txHashes.length) {
+    throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-ambiguous", height });
+  }
+  return { hash, parent, numTxes, txHashes,
+    minerHash: minerHash || null,
+    minerTx: minerBody ? { ...minerBody, tx_hash: minerHash, block_height: height } : null };
 }
 
 // ALL THE BLOCK'S TRANSACTIONS in bounded requests. Public monerod runs restricted and refuses more than 100
@@ -233,6 +256,7 @@ const RESTRICTED_TRANSACTIONS_COUNT = 100;
 async function getBlockTxs(node, hashes, fetchImpl, timeoutMs, options = {}) {
   if (!hashes.length) return [];
   const out = [];
+  const expectedHeight = options.height === undefined || options.height === null ? null : Number(options.height);
   for (let start = 0; start < hashes.length; start += RESTRICTED_TRANSACTIONS_COUNT) {
     const batch = hashes.slice(start, start + RESTRICTED_TRANSACTIONS_COUNT);
     const batchOffset = { batchStart: start, batchEnd: start + batch.length, total: hashes.length };
@@ -246,6 +270,7 @@ async function getBlockTxs(node, hashes, fetchImpl, timeoutMs, options = {}) {
       throw new SdkError("xmr-no-nodes", { node: node.url, why: "partial-transactions", want: batch.length, got: bodies.length, ...batchOffset });
     }
     const wanted = new Set(batch.map((hash) => String(hash).toLowerCase()));
+    const seen = new Set();
     const parsed = bodies.map((s, i) => {
       let body;
       try { body = typeof s === "string" ? JSON.parse(s) : s; }
@@ -254,6 +279,14 @@ async function getBlockTxs(node, hashes, fetchImpl, timeoutMs, options = {}) {
       body.tx_hash = String(w.tx_hash || body.tx_hash || "").replace(/^0x/, "").toLowerCase();
       body.block_height = w.block_height ?? null;
       body.confirmations = w.confirmations ?? null;
+      if (expectedHeight !== null && body.block_height !== null
+        && Number(body.block_height) !== expectedHeight) {
+        throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-ambiguous", height: expectedHeight });
+      }
+      if (seen.has(body.tx_hash)) {
+        throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-ambiguous", height: expectedHeight });
+      }
+      seen.add(body.tx_hash);
       return body;
     }).filter((body) => wanted.has(String(body.tx_hash || "").toLowerCase()));
     if (parsed.length !== batch.length) {
@@ -275,7 +308,10 @@ const pointRefusalsOf = (hit) => (Array.isArray(hit && hit.refusals) ? hit.refus
 // A MALFORMED DERIVATION KEY IS NOT THE SAME AS A MALFORMED OUTPUT KEY. The derivation inputs decide which outputs
 // the scanner is able to derive; a bad `txPublicKey`/`additionalPublicKey` can hide our output. An output key that
 // cannot be our prime-order key is simply not ours, so it must not hold the whole range unknown.
-const DERIVATION_FIELDS = new Set(["txPublicKey", "txPublicKeys", "additionalPublicKey", "additionalPublicKeys"]);
+const DERIVATION_FIELDS = new Set(["txPublicKey", "txPublicKeys", "additionalPublicKey", "additionalPublicKeys",
+  // A MALFORMED EXTRA HIDES EVERY OUTPUT IN THE TRANSACTION. Treat it like a refused derivation key: a lone node
+  // that cannot parse what the wallet rejects must not turn a payment into a complete empty read.
+  "extra", "nonce"]);
 const isDerivationRefusal = (refusal) => DERIVATION_FIELDS.has(String((refusal && refusal.field) || ""));
 const pointFailure = (node, refusal, height = null) => ({
   url: node.url, operator: node.operator,
@@ -326,10 +362,13 @@ async function locate(node, { expectedAtomic, address, viewSecret, spendPub, fro
   if (!Number.isFinite(to) || to < from) throw new SdkError("bad-input", { field: "fromHeight", got: fromHeight });
   let best = null;
   for (let h = from; h <= to; h++) {
-    const { txHashes } = await getBlock(node, h, fetchImpl, timeoutMs);
-    if (!txHashes.length) continue;
+    const block = await getBlock(node, h, fetchImpl, timeoutMs);
+    // THE MINER TRANSACTION IS PART OF THE BLOCK. A coinbase can pay the watched address; skipping it made a
+    // no-txid lookup answer `no-tx` for money that is on the address.
+    if (!block.txHashes.length && !block.minerTx) continue;
     // EVERY BLOCK IS WALKED. The reported hint cannot hide a full payout in another block.
-    const txs = await getBlockTxs(node, txHashes, fetchImpl, timeoutMs);
+    const txs = await getBlockTxs(node, block.txHashes, fetchImpl, timeoutMs, { height: h });
+    if (block.minerTx) txs.unshift(block.minerTx);
     for (const tx of txs) {
       const hit = engine.xmrScan.matchTransaction(tx, [{ address, viewSecret, spendPub }], {
         height: h, tipHeight: Math.max(0, to), nowSec,
@@ -556,9 +595,15 @@ export async function verifyArrivalLegacy(request) {
     catch (error) { record.state = "down"; record.failure = failureOf(error, node); failed.push(record.failure); seen.push(record); continue; }
     record.blockHash = block.hash;
     // A SYNCED NODE WITHOUT THIS TRANSACTION IN THAT BLOCK IS A DISAGREEMENT (it may hold a different block hash).
-    if (!block.hash || !block.txHashes.includes(located.txid)) { record.state = "no-tx"; seen.push(record); continue; }
+    const inBlock = block.txHashes.includes(located.txid) || block.minerHash === located.txid;
+    if (!block.hash || !inBlock) { record.state = "no-tx"; seen.push(record); continue; }
     let body = null;
-    try { body = (await getBlockTxs(node, block.txHashes, fetchImpl, timeoutMs)).find((t) => t.tx_hash === located.txid) || null; }
+    try {
+      body = block.minerHash === located.txid
+        ? (block.minerTx || null)
+        : (await getBlockTxs(node, block.txHashes, fetchImpl, timeoutMs, { height: located.height }))
+          .find((t) => t.tx_hash === located.txid) || null;
+    }
     catch (error) { record.state = "down"; record.failure = failureOf(error, node); failed.push(record.failure); seen.push(record); continue; }
     if (!body) { record.state = "no-tx"; seen.push(record); continue; }
     // THE LOCK IS JUDGED AT THE WITNESS'S TIP, NOT AT THE BLOCK THAT MINED THE TRANSFER. `located.height` stays for
@@ -736,6 +781,42 @@ async function readSpentStatus(node, tracked, fetchImpl, timeoutMs, options = {}
 
 const UNKNOWN_TOTALS = { receivedAtomic: null, spentAtomic: null, unspentAtomic: null, withdrawalState: "unknown" };
 
+// ONE ONE-TIME KEY HAS ONE KEY IMAGE. When the same key appears in two transactions, neither output is a reliable
+// spendable arrival: remove every copy, not the first one to be read. The result keeps the reused keys so a caller can
+// name the refusal, and a transfer that loses all its outputs is dropped.
+function dedupeRecoveryOutputs(transfers) {
+  const counts = new Map();
+  for (const transfer of transfers || []) {
+    for (const output of transfer.outputs || []) {
+      const key = String(output.key || "").replace(/^0x/i, "").toLowerCase();
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+  }
+  const duplicateOutputKeys = [...counts].filter(([, count]) => count > 1).map(([key]) => key).sort();
+  if (!duplicateOutputKeys.length) return { transfers: transfers || [], duplicateOutputKeys };
+  const duplicated = new Set(duplicateOutputKeys);
+  const unique = [];
+  for (const transfer of transfers || []) {
+    const outputs = (transfer.outputs || []).filter((output) =>
+      !duplicated.has(String(output.key || "").replace(/^0x/i, "").toLowerCase()));
+    if (!outputs.length) continue;
+    const amount = outputs.every((output) => output.amountVerified === true && output.amountAtomic !== null
+      && output.amountAtomic !== undefined)
+      ? outputs.reduce((sum, output) => sum + BigInt(output.amountAtomic), 0n) : null;
+    unique.push({ ...transfer, outputs, amountAtomic: amount === null ? null : amount.toString(),
+      amountVerified: amount !== null });
+  }
+  return { transfers: unique, duplicateOutputKeys };
+}
+
+function finalizeRecoveryResult(result, tracked, minConfirmations) {
+  const { transfers, duplicateOutputKeys } = dedupeRecoveryOutputs(result.transfers || []);
+  if (!duplicateOutputKeys.length) return result;
+  const totals = result.complete ? recoveryTotals(transfers, tracked, result.spends || []) : UNKNOWN_TOTALS;
+  return { ...result, transfers, ...totals, duplicateOutputKeys,
+    ...(result.complete ? { availableAtomic: availableAtomicOf(transfers, tracked, result.spends || [], minConfirmations) } : {}) };
+}
+
 // THE WINDOW'S MONEY, IN ONE PLACE. A window whose received amount is known is "empty", "unspent", "withdrawn" or
 // "partly-withdrawn"; an output whose amount is unverified makes every total unknown, never a partial sum.
 function recoveryTotals(transfers, tracked, spends) {
@@ -759,10 +840,11 @@ function recoveryTotals(transfers, tracked, spends) {
   if (!complete) return { receivedAtomic: null, spentAtomic: null, unspentAtomic: null, withdrawalState: "unknown" };
   const unspent = received - spentTotal;
   const poolSpent = spends.some((spend) => spend.pool === true);
-  // A POOL SPEND IS NOT A COMPLETED WITHDRAWAL, even when only part of the window is being spent. The confirmed
-  // and pending parts stay visible in `spentAtomic`/`unspentAtomic`; the state says the money is still in flight.
+  const poolArrival = transfers.some((transfer) => transfer.pool === true);
+  // A POOL ARRIVAL IS NOT SPENDABLE YET. It is pending even when no spend exists: reporting `unspent` beside a
+  // zero `availableAtomic` makes the UI offer money the wallet cannot move.
   const withdrawalState = received === 0n ? "empty"
-    : spentTotal === 0n ? "unspent"
+    : spentTotal === 0n ? (poolArrival ? "pending" : "unspent")
       : poolSpent ? "pending"
         : spentTotal === received ? "withdrawn" : "partly-withdrawn";
   return { receivedAtomic: received.toString(), spentAtomic: spentTotal.toString(),
@@ -898,30 +980,6 @@ function availableAtomicOf(transfers, tracked, spends, minConfirmations = 1) {
   return complete ? total.toString() : null;
 }
 
-async function scanRecoveryBlocks(node, { watched, fromHeight, toHeight, nowSec, fetchImpl, timeoutMs }) {
-  const transfers = [];
-  const failures = [];
-  let complete = true;
-  for (let height = fromHeight; height <= toHeight; height++) {
-    let block;
-    try { block = await getBlock(node, height, fetchImpl, timeoutMs); }
-    catch (error) { failures.push({ ...failureOf(error, node), height }); complete = false; break; }
-    if (!block.txHashes.length) continue;
-    let txs;
-    try { txs = await getBlockTxs(node, block.txHashes, fetchImpl, timeoutMs); }
-    catch (error) { failures.push({ ...failureOf(error, node), height }); complete = false; break; }
-    for (const tx of txs) {
-      const hit = engine.xmrScan.matchTransaction(tx, [watched], {
-        height, tipHeight: Math.max(0, toHeight), nowSec,
-      });
-      if (!hit.length) continue;
-      const confirmations = confirmationsOf(tx, height, toHeight);
-      transfers.push(recoveryObservation(tx, hit, node, { height, blockHash: block.hash, confirmations }));
-    }
-  }
-  return { transfers, failures, complete };
-}
-
 async function scanRecoveryPoolState(node, { watched, tracked, tip, nowSec, fetchImpl, timeoutMs, txid = null }) {
   const refusals = [];
   const body = await call(node, "/get_transaction_pool_hashes", {}, fetchImpl, timeoutMs);
@@ -954,11 +1012,6 @@ async function scanRecoveryPoolState(node, { watched, tracked, tip, nowSec, fetc
     transfers.push(recoveryObservation(tx, hit, node, { height: null, blockHash: null, confirmations: 0, pool: true }));
   }
   return { transfers, spends, target, refusals };
-}
-
-async function scanRecoveryPool(node, { watched, tip, nowSec, fetchImpl, timeoutMs }) {
-  const state = await scanRecoveryPoolState(node, { watched, tracked: normalizeKeyImages(null), tip, nowSec, fetchImpl, timeoutMs });
-  return state.transfers;
 }
 
 // ---------------------------------------------------------------------------
@@ -1165,11 +1218,62 @@ export async function readWithdrawalState(request = {}) {
 }
 
 /**
- * THE CHECK BEFORE A WITHDRAWAL, FROM THE ARRIVAL RECORD. A returning client has the arrival read's verified
- * transfers and outputs; it does not need to walk the swap window again to ask whether those outputs were spent.
- * This read asks the selected trusted node for the exact arrival transactions and their key images, and no block
- * range. A record that is missing, incomplete, for another address/network or otherwise not trustworthy falls back
- * to the ordinary full read when the caller supplied its range.
+ * THE RECORD THE CHECK MAY USE: THE ARRIVAL ANSWER THAT FOUND XMR ARRIVED. A checkpoint, a partial read, an
+ * unknown or one-node verdict is not proof. A later answer may carry a further payment; the selected transfers stop
+ * at the signed amount, so the payment mined after the arrival answer is not counted.
+ */
+function withdrawalRecordOfArrival(arrivalOuter, request) {
+  // A LATER `exact` OR `sale-105` READ REPORTS `over`, NOT `arrived`. The client stores that later answer, and the
+  // check must still stop at the signed amount: the outputs that met the arrival are the first ones in the record.
+  if (!arrivalOuter || (arrivalOuter.state !== "arrived" && arrivalOuter.state !== "over")) return null;
+  if (!Array.isArray(arrivalOuter.transfers) || arrivalOuter.transfers.length === 0) return null;
+  const signed = (() => {
+    try {
+      if (arrivalOuter.signedAtomic === null || arrivalOuter.signedAtomic === undefined) return null;
+      return BigInt(arrivalOuter.signedAtomic);
+    } catch { return null; }
+  })();
+  if (signed !== null && signed < 0n) return null;
+  const transfers = [];
+  const selectedOutputs = new Set();
+  let total = 0n;
+  for (const transfer of arrivalOuter.transfers) {
+    if (!transfer || transfer.agreed !== true) continue;
+    const outputs = [];
+    for (const output of transfer.outputs || []) {
+      if (!output || output.amountVerified !== true || output.amountAtomic === null || output.amountAtomic === undefined) continue;
+      const id = output.key
+        ? String(output.key).replace(/^0x/i, "").toLowerCase()
+        : String(transfer.txid) + ":" + String(output.index);
+      if (selectedOutputs.has(id)) continue;
+      if (signed !== null && signed > 0n && total >= signed) break;
+      let amount;
+      try { amount = BigInt(output.amountAtomic); } catch { continue; }
+      if (amount < 0n) continue;
+      selectedOutputs.add(id);
+      outputs.push(output);
+      total += amount;
+    }
+    if (outputs.length) transfers.push({ ...transfer, outputs });
+    if (signed !== null && signed > 0n && total >= signed) break;
+  }
+  // A PARTIAL AGREED SUM IS NOT THE ARRIVAL ANSWER. If the agreed outputs do not reach the signed amount, the
+  // client's record is not the answer that opened the swap; let the ordinary full read decide.
+  if (!transfers.length) return null;
+  if (signed !== null && signed > 0n && total < signed) return null;
+  const address = arrivalOuter.address ?? request.address;
+  const network = arrivalOuter.network ?? request.network;
+  const fromHeight = arrivalOuter.fromHeight ?? request.fromHeight;
+  const toHeight = arrivalOuter.toHeight ?? request.toHeight ?? null;
+  return { transfers, address, network, fromHeight, toHeight };
+}
+
+/**
+ * THE CHECK BEFORE A WITHDRAWAL, FROM THE ARRIVAL VERDICT. A returning client has the verdict that found the XMR
+ * arrived; it does not need to walk the swap window again to ask whether those outputs were spent. This read asks
+ * the selected trusted node for the exact arrival transactions and their key images, and no block range. A verdict
+ * that is not the arrived answer (a checkpoint, a partial, one-node or unrelated read, another address/network or an
+ * unreadable one) falls back to the ordinary full read when the caller supplied its range.
  *
  * The live spent answer is authoritative per key image (#558): 1 is a confirmed spend, 2 is pending and 0 beside a
  * spend the record already carried is unknown, never unspent.
@@ -1188,20 +1292,12 @@ export async function readWithdrawalCheck(request = {}) {
     throw new SdkError("bad-input", { field: "keyImages", why: "empty" });
   }
   const arrivalOuter = request.arrival && typeof request.arrival === "object" ? request.arrival : null;
-  const record = arrivalOuter && arrivalOuter.checkpoint && typeof arrivalOuter.checkpoint === "object"
-    ? arrivalOuter.checkpoint : arrivalOuter;
-  const recordComplete = arrivalOuter && Object.prototype.hasOwnProperty.call(arrivalOuter, "complete")
-    ? arrivalOuter.complete === true : true;
-  let usable = null;
-  if (record && recordComplete) {
-    const identity = {
-      network: record.network, address: record.address, fromHeight: record.fromHeight,
-      toHeight: record.toHeight ?? null, keyImages: record.keyImages ?? [],
-    };
-    try { usable = validCheckpoint(record, identity, { allowViewOnlyCheckpoint: true }); }
-    catch { usable = null; }
-    if (usable && request.address !== undefined && String(request.address) !== String(usable.address)) usable = null;
+  let usable = withdrawalRecordOfArrival(arrivalOuter, request);
+  if (usable) {
+    if (request.address !== undefined && String(request.address) !== String(usable.address)) usable = null;
     if (usable && request.network !== undefined && String(request.network) !== String(usable.network)) usable = null;
+    if (usable && request.fromHeight !== undefined && usable.fromHeight !== null
+      && Number(request.fromHeight) !== Number(usable.fromHeight)) usable = null;
   }
   const unknownAnswer = (failed, fromArrival) => ({
     transfers: [], tip: null, fromHeight: usable.fromHeight, toHeight: usable.toHeight,
@@ -1254,8 +1350,20 @@ export async function readWithdrawalCheck(request = {}) {
     return unknownAnswer(answers.failed, true);
   }
   let status;
-  try { status = await readSpentStatus(node, scopedTracked, fetchImpl, timeoutMs, { signal }); }
-  catch (error) { return unknownAnswer([failureOf(error, node)], true); }
+  try {
+    // THE TIP IS READ BEFORE THE SPENT-STATUS CALL. The status is a point-in-time answer; a block mined while it
+    // was asked can change what the outputs mean, so the same tip must still stand after it.
+    let tipBefore;
+    try { tipBefore = Number((await getInfo(node, fetchImpl, timeoutMs, { signal })).height); }
+    catch (error) { return unknownAnswer([failureOf(error, node)], true); }
+    status = await readSpentStatus(node, scopedTracked, fetchImpl, timeoutMs, { signal });
+    let tipAfter;
+    try { tipAfter = Number((await getInfo(node, fetchImpl, timeoutMs, { signal })).height); }
+    catch (error) { return unknownAnswer([failureOf(error, node)], true); }
+    if (!Number.isSafeInteger(tipBefore) || !Number.isSafeInteger(tipAfter) || tipBefore !== tipAfter) {
+      return unknownAnswer([{ url: node.url, operator: node.operator, code: "stale", why: "tip-moved" }], true);
+    }
+  } catch (error) { return unknownAnswer([failureOf(error, node)], true); }
   if (!status.complete) {
     return unknownAnswer(status.failed, true);
   }
@@ -1327,9 +1435,9 @@ async function readArrivalTransactions(node, txids, fetchImpl, timeoutMs, option
 }
 /**
  * THE FIRST BLOCK PAST `t1`, FROM THE TRUSTED NODE. Monero blocks carry a timestamp, not the order's clock; the
- * margin covers the blocks whose timestamp is behind the wall clock when they are mined. The client passes the
- * returned height as `toHeight`, so the read stops at the swap window instead of walking to the head. A `t1` beyond
- * the node's tip returns the tip: there is no later block to read yet.
+ * margin covers the blocks whose timestamp is behind the wall clock when they are mined. Pass `toHeight` only when
+ * `beyondTip` is false; an open window returns `toHeight: null` with `beyondTip: true`, so the read goes to the head
+ * and does not mistake the next block for the window's end. A `t1` beyond the node's tip has no closed end yet.
  */
 export async function recoveryEndHeight(request = {}) {
   if (!request || typeof request !== "object") throw new SdkError("bad-input", { field: "request" });
@@ -1381,7 +1489,10 @@ export async function recoveryEndHeight(request = {}) {
   // THE TOP HEADER IS READ ONCE. The range answer then replaces the old binary search when it covers the target;
   // the exact single-header search remains the fallback when the window is outside the estimate.
   const found = await heightAtOrAfter(target, { top: tip, topHeader: top, header, range, headerTimestamp: async (height) => (await header(height)).timestamp });
-  return { toHeight: found.height, tip, t1, marginSeconds, block: found.block, beyondTip: found.beyondTip === true };
+  // AN OPEN WINDOW HAS NO CLOSED END. Returning the tip with `beyondTip` made a client that followed the old
+  // documentation pass a height that became a closed window after the next block. `toHeight: null` tells the read
+  // to go to the head, and the flag still says why the window is open.
+  return { toHeight: found.beyondTip ? null : found.height, tip, t1, marginSeconds, block: found.block, beyondTip: found.beyondTip === true };
 }
 
 /**
@@ -1461,6 +1572,17 @@ export async function readRecovery(request) {
   }
   const tipTop = Math.max(0, info.height - 1);
   const top = toHeight === null ? tipTop : Math.min(tipTop, toHeight);
+  // THE SPENT ANSWER IS A POINT-IN-TIME FACT. Read the tip again after it: a block mined in between can make the
+  // status stale, and a stale status is unknown, never a complete unspent answer.
+  const rereadTipAfterStatus = async (expected) => {
+    let after;
+    try { after = await getInfo(node, fetchImpl, timeoutMs, { signal }); }
+    catch (error) { return { ...failureOf(error, node), why: "height-read" }; }
+    if (!Number.isSafeInteger(Number(after.height)) || Number(after.height) !== Number(expected)) {
+      return { url: node.url, operator: node.operator, code: "stale", why: "height-moved", height: after.height };
+    }
+    return null;
+  };
   if (top < fromHeight) {
     // A RANGE ABOVE THE TIP HAS NO BLOCKS, BUT THE POOL IS STILL READ. The old early return called an empty
     // block range complete without asking the pool, so a withdrawal already waiting there looked absent.
@@ -1495,16 +1617,22 @@ export async function readRecovery(request) {
         failures = [...failures, status.failed[0]];
         if (!poolFailure) poolFailure = status.failed[0];
       }
+      const afterStatus = await rereadTipAfterStatus(info.height);
+      if (afterStatus) {
+        failures = [...failures, afterStatus];
+        if (!poolFailure) poolFailure = afterStatus;
+      }
     }
     const totals = poolFailure
       ? { receivedAtomic: null, spentAtomic: null, unspentAtomic: null, withdrawalState: "unknown" }
       : recoveryTotals(transfers, tracked, spends);
-    return { transfers, tip: info.height, fromHeight, toHeight, minConfirmations, target,
+    const result = { transfers, tip: info.height, fromHeight, toHeight, minConfirmations, target,
       complete: poolFailure === null, through: null, spends, ...totals, checkpoint: null, blocked: false,
       ...(poolFailure
         ? { failed: failures }
         : { availableAtomic: availableAtomicOf(transfers, tracked, spends, minConfirmations),
           availableSource: { url: node.url, operator: node.operator }, failed: [] }) };
+    return finalizeRecoveryResult(result, tracked, minConfirmations);
   }
   const keyImages = [...tracked.byImage.values()].sort((a, b) => a.keyImage.localeCompare(b.keyImage))
     .map((entry) => ({ keyImage: entry.keyImage, outputKey: entry.outputKey }));
@@ -1573,7 +1701,8 @@ export async function readRecovery(request) {
         if (block.numTxes !== null && block.txHashes.length !== block.numTxes) throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-incomplete", height });
         if (previousHash && (!block.parent || normalizedHash(block.parent) !== previousHash)) throw new Error("reorg");
         if (!block.txHashes.every((hash) => hash64(hash))) throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-incomplete", height });
-        if (block.txHashes.length) txs = await getBlockTxs(node, block.txHashes, fetchImpl, timeoutMs, { signal, onBytes: countBytes });
+        if (block.txHashes.length) txs = await getBlockTxs(node, block.txHashes, fetchImpl, timeoutMs, { signal, onBytes: countBytes, height });
+        if (block.minerTx) txs.unshift(block.minerTx);
       } catch (error) {
         if (String(error && error.message) === "reorg") throw error;
         if (signal && signal.aborted) throw error;
@@ -1664,8 +1793,80 @@ export async function readRecovery(request) {
         failures = [poolFailure];
       }
     }
+    // A LATER TOP CAN HOLD A FURTHER PAYMENT. The walk ended at the old top; a sale that counted the signed
+    // payment would otherwise call the new block settled and open an unmarked claim. Read the new blocks here and
+    // add their transfers. A witness that read only the old top keeps them unagreed, so the combined verdict stays
+    // unknown; an empty block adds nothing and leaves the sale claim as before.
+    if (poolFailure === null && observedTip > Number(info.height)) {
+      const extraTop = toHeight === null ? observedTip - 1 : Math.min(observedTip - 1, toHeight);
+      for (let height = top + 1; height <= extraTop; height += 1) {
+        let block;
+        let txs = [];
+        try {
+          block = await getBlock(node, height, fetchImpl, timeoutMs, { signal, onBytes: countBytes });
+          if (!hash64(block.hash)) throw new SdkError("xmr-no-nodes", { node: node.url, why: "no-block", height });
+          if (block.numTxes !== null && block.txHashes.length !== block.numTxes) throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-incomplete", height });
+          if (previousHash && (!block.parent || normalizedHash(block.parent) !== previousHash)) throw new Error("reorg");
+          if (!block.txHashes.every((hash) => hash64(hash))) throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-incomplete", height });
+          if (block.txHashes.length) txs = await getBlockTxs(node, block.txHashes, fetchImpl, timeoutMs, { signal, onBytes: countBytes, height });
+          if (block.minerTx) txs.unshift(block.minerTx);
+        } catch (error) {
+          if (String(error && error.message) === "reorg") throw error;
+          if (signal && signal.aborted) throw error;
+          const failure = { ...failureOf(error, node), why: "height-block-read", height };
+          poolFailure = failure;
+          failures = [failure];
+          break;
+        }
+        const tipHeight = Math.max(0, observedTip - 1);
+        for (const tx of txs) {
+          const txid = normalizedHash(tx.tx_hash);
+          const previous = transfers.find((transfer) => transfer.txid === txid);
+          // A PAYMENT THAT WAS IN THE POOL IS REPLACED BY ITS MINED COPY, not appended beside it. The pool read
+          // already ran before the new block; keeping both would count the same output twice in `recoveryTotals`.
+          if (previous && previous.pool !== true) continue;
+          if (targetTxid !== null && target === null && txid === targetTxid) {
+            target = { txid: targetTxid, height, blockHash: normalizedHash(block.hash), pool: false };
+          }
+          addSpends(spendMap, spendsOfTx(tx, tracked, node, { height, blockHash: block.hash }));
+          const hit = engine.xmrScan.matchTransaction(tx, [watched], { height, tipHeight, nowSec: request.nowSec, boundWatched });
+          if (!hit.length) {
+            for (const refusal of pointRefusalsOf(hit)) {
+              pointRefusals.push({ ...pointFailure(node, refusal, height), txid });
+            }
+            continue;
+          }
+          if (previous) transfers = transfers.filter((transfer) => transfer.txid !== txid);
+          transfers.push(recoveryObservation(tx, hit, node, {
+            height, blockHash: block.hash, confirmations: confirmationsOf(tx, height, tipHeight),
+          }));
+        }
+        through = { height, hash: normalizedHash(block.hash) };
+        previousHash = through.hash;
+        blocksVerified += 1;
+        if (checkpoint && typeof checkpoint.save === "function") {
+          try {
+            checkpoint.save(checkpointRecord({
+              ...identity, through,
+              transfers: transfers.filter((transfer) => transfer.pool !== true),
+              spends: [...spendMap.values()].filter((spend) => spend.pool !== true),
+            }));
+          } catch (error) { throw callerFailure("checkpoint.save", error); }
+        }
+      }
+    }
     if (spentStatus && tracked.provided && tracked.byImage.size) {
-      const status = await readSpentStatus(node, tracked, fetchImpl, timeoutMs, { signal });
+      let status = await readSpentStatus(node, tracked, fetchImpl, timeoutMs, { signal });
+      let afterStatus = await rereadTipAfterStatus(observedTip);
+      // A CLOSED WINDOW IS STILL COMPLETE WHEN A LATER BLOCK IS MINED. The block walk ended at `toHeight`, but
+      // the later block can contain a spend, so the status is read again at the new tip instead of being called
+      // stale. One retry is enough: a tip that keeps moving is still unknown rather than an unspent answer.
+      if (afterStatus && windowClosed && status.complete
+          && Number.isSafeInteger(Number(afterStatus.height)) && Number(afterStatus.height) > observedTip) {
+        observedTip = Number(afterStatus.height);
+        status = await readSpentStatus(node, tracked, fetchImpl, timeoutMs, { signal });
+        afterStatus = await rereadTipAfterStatus(observedTip);
+      }
       if (status.complete) {
         const conflicts = applySpentStatus(spendMap, status.statuses, node, tracked);
         if (conflicts.length) {
@@ -1677,6 +1878,10 @@ export async function readRecovery(request) {
       if (!status.complete) {
         failures = [...failures, status.failed[0]];
         if (!poolFailure) poolFailure = status.failed[0];
+      }
+      if (afterStatus) {
+        failures = [...failures, afterStatus];
+        if (!poolFailure) poolFailure = afterStatus;
       }
     }
     spends = [...spendMap.values()];
@@ -1707,7 +1912,7 @@ export async function readRecovery(request) {
   };
   for (;;) {
     try {
-      return await run(prior);
+      return finalizeRecoveryResult(await run(prior), tracked, minConfirmations);
     } catch (error) {
       if (signal && signal.aborted) throw error;
       if (error && error.caller) throw error;
@@ -1913,11 +2118,17 @@ export async function readRecoveryWitness(request) {
   const run = async (startRecord) => {
     const fromWindow = startRecord ? witnessSliceIndex(startRecord.through.height) : firstWindow;
     const windowStart = witnessSliceStart(fromWindow);
-    let transfers = startRecord ? startRecord.transfers.filter((transfer) => transfer.height < windowStart) : [];
+    // A RECORD FROM BEFORE THIS FIX MAY HOLD A LATE TRANSFER. A resumed closed window must drop it too, not only
+    // the transactions read after the fix.
+    const beforeEnd = (height) => toHeight === null
+      || (height !== null && height !== undefined && Number(height) <= toHeight);
+    const transfers = startRecord ? startRecord.transfers.filter((transfer) => transfer.height < windowStart
+      && beforeEnd(transfer.height)) : [];
     let spends = [];
     const spendMap = new Map();
     if (startRecord) {
-      spends = startRecord.spends.filter((spend) => spend.height === null || spend.height < windowStart);
+      spends = startRecord.spends.filter((spend) => (spend.height === null || spend.height < windowStart)
+        && beforeEnd(spend.height));
       addSpends(spendMap, spends);
     }
     let through = null;
@@ -1982,7 +2193,8 @@ export async function readRecoveryWitness(request) {
             }
           } else {
             block = await getBlock(node, height, fetchImpl, timeoutMs, { signal, onBytes: countBytes });
-            if (block.txHashes.length) txs = await getBlockTxs(node, block.txHashes, fetchImpl, timeoutMs, { signal, onBytes: countBytes });
+            if (block.txHashes.length) txs = await getBlockTxs(node, block.txHashes, fetchImpl, timeoutMs, { signal, onBytes: countBytes, height });
+            if (block.minerTx) txs.unshift(block.minerTx);
           }
           if (!hash64(block.hash)) throw new SdkError("xmr-no-nodes", { node: node.url, why: "no-block", height });
           if (block.numTxes !== null && block.txHashes.length !== block.numTxes) throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-incomplete", height });
@@ -2003,6 +2215,9 @@ export async function readRecoveryWitness(request) {
         }
         if (priorThrough && height === priorThrough.height && normalizedHash(block.hash) !== priorThrough.hash) throw new Error("reorg");
         for (const tx of txs) {
+          // A CLOSED WINDOW ENDS AT toHeight. The witness still walks its whole grid window for privacy, but a
+          // transfer or spend mined after the end belongs to the next window and must not enter this answer.
+          if (toHeight !== null && height > toHeight) continue;
           addSpends(spendMap, spendsOfTx(tx, tracked, node, { height, blockHash: block.hash }));
           const hit = engine.xmrScan.matchTransaction(tx, [watched], { height, tipHeight: observedTip, nowSec: request.nowSec, boundWatched });
           if (!hit.length) {
@@ -2038,7 +2253,7 @@ export async function readRecoveryWitness(request) {
   };
   for (;;) {
     try {
-      return await run(prior);
+      return finalizeRecoveryResult(await run(prior), tracked, minConfirmations);
     } catch (error) {
       if (signal && signal.aborted) throw error;
       if (error && error.caller) throw error;
@@ -2216,6 +2431,7 @@ export async function verifyArrivalFromRead(request) {
   const completedOperators = recovery.completedOperators || [];
   const requiredOperators = Number(recovery.requiredOperators) || 2;
   const quorate = completedOperators.length >= requiredOperators;
+  const topMoved = recovery.topMoved === true;
   // A DERIVATION REFUSAL WITHOUT A SECOND CLEAN OPERATOR IS AN UNKNOWN READ, not pending or absent. The point may
   // belong to our address and the refusing node could be hiding it.
   const refusalUnknown = (recovery.pointRefusals || []).some(isDerivationRefusal) && !quorate;
@@ -2229,7 +2445,7 @@ export async function verifyArrivalFromRead(request) {
   // operator finished the range (and the pool, while the window is open), and there are enough operators to form a
   // quorum. A failing third operator or a one-node read must leave the answer unknown, never absent.
   const absent = signedOk && transfers.length === 0 && !poolHit && recovery.complete === true
-    && recovery.topsEqual === true && quorate;
+    && recovery.topsEqual === true && !topMoved && quorate;
   const lockedTransfer = source.find((transfer) => transfer.locked === true) || null;
   const need = Number(recovery.minConfirmations) || 1;
   const confirming = source.some((transfer) => !transfer.pool && !transfer.confirmed && Number(transfer.confirmations) < need);
@@ -2237,7 +2453,7 @@ export async function verifyArrivalFromRead(request) {
   if (seen) state = "arrived";
   else if (poolHit) state = "pool";
   else if (!signedOk) state = "one-node";
-  else if (recovery.complete !== true || (transfers.length === 0 && recovery.topsEqual !== true) || refusalUnknown) state = "unknown";
+  else if (recovery.complete !== true || (transfers.length === 0 && (recovery.topsEqual !== true || topMoved)) || refusalUnknown) state = "unknown";
   else if (source.length === 0) state = "pending";
   else if (rule !== "at-least" && unagreed) state = "unknown";
   else if (lockedTransfer) state = "locked";
@@ -2290,6 +2506,7 @@ export async function verifyArrivalFromRead(request) {
     confirmations: figuresKnown && answer.length ? Math.min(...answer.map((transfer) => Number(transfer.confirmations))) : null,
     needConfirmations: recovery.minConfirmations,
     tip: recovery.tip,
+    topMoved,
     operators: [...new Set(answer.flatMap((transfer) => transfer.operators || []))],
     checked: recovery.checked,
     failed: recovery.failed,
@@ -2400,6 +2617,7 @@ export async function verifyRecovery(request) {
   // A CONFIGURED NODE THAT DID NOT ANSWER `get_info` IS NOT PART OF A COMPLETE READ. `at-least` may still settle on
   // the operator quorum; `exact` and absence may not.
   let complete = failed.length === 0;
+  let topMoved = false;
   const completedOperators = new Set();
   const refusedOperators = new Set();
   const pointRefusals = [];
@@ -2488,6 +2706,18 @@ export async function verifyRecovery(request) {
         complete = false;
         poolComplete = false;
         poolFailure = "pool-read";
+      }
+      // A WITNESS HAS TO SAY ITS POOL ANSWER STILL MATCHED ITS OWN TIP. The pool request is the moment a block can
+      // be mined after the walk and before the verdict. An empty pool with a raised top means the witness could have
+      // missed the block's payment; the combined answer must not call that absence.
+      if (!poolFailure && nodeTransfers.length === 0) {
+        try {
+          const after = await getInfo(node, fetchImpl, timeoutMs, { signal });
+          if (Number(after.height) > Number(info.height)) topMoved = true;
+        } catch (error) {
+          if (signal && signal.aborted) throw error;
+          topMoved = true;
+        }
       }
     }
     if (!isPrimary && ((Array.isArray(read.roots) && read.roots.length)
@@ -2653,6 +2883,7 @@ export async function verifyRecovery(request) {
     requiredOperators,
     complete: completeVerdict,
     topsEqual,
+    topMoved,
     completedOperators: [...completedOperators],
     checkpoints: { operators: signedRoots.operators, slices: signedRoots.rootsBySlice, commonRoots: signedRoots.commonRoots,
       missingSlices: signedRoots.missingSlices, rootsAgree: signedRoots.rootsAgree,

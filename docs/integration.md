@@ -120,7 +120,9 @@ margin (plus a slot and time for the seller's own claim) it returns `state: "cla
 posts nothing. The window and `secondsLeft` use the chain's block timestamp, not the device clock; without a
 readable chain clock the result is `claim-window` / `unreadable` and no half leaves the client. An escrow read that
 fails before any send is also `claim-window` / `unreadable`; if an earlier attempt may already have sent the half,
-it is `claim-unknown` with `why: "escrow-unread"`, never `claim-yourself`. A relay answer such as `claim-not-ready`
+it is `claim-unknown` with `why: "escrow-unread"`, never `claim-yourself`. When the relay has already answered and
+the following escrow read fails, the result is `state: "claim-unknown"` with `relayAnswer` and `escrowError` - it
+is returned, not thrown, so the answer is not lost. A relay answer such as `claim-not-ready`
 or `claim-window-closed` stops the list instead of passing the half to the next sender. When the list is exhausted
 the result is `state: "claim-yourself"` with `t1` and `secondsLeft`; `sellClaim` remains the fallback. A refunded escrow
 is `state: "claim-window"` with `reason: "escrow-refunded"`, not a request to claim; recovery is the next step. It
@@ -212,7 +214,7 @@ split payments are data there, not refusals. Pass `toHeight` (the first block pa
 closed window at that block; without it the read goes to the head. A checkpoint carries the window end and the
 key-image set, so changing either replays from the start. The primary read asks its trusted node for the spent
 status of the key images; a witness never receives them. The answer carries `receivedAtomic`, `spentAtomic`,
-`unspentAtomic` and `withdrawalState` (`empty`, `unspent`, `partly-withdrawn`, `withdrawn`, `unknown`). A spend's
+`unspentAtomic` and `withdrawalState` (`empty`, `pending`, `unspent`, `partly-withdrawn`, `withdrawn`, `unknown`). A spend's
 `txid`, `height` and `blockHash` are present only when the spend was found in a block body; a spend supplied by the
 trusted spent-status answer, including a resumed spend pass, has them `null`, so a caller must not rely on that
 provenance after a resume. The totals
@@ -222,7 +224,9 @@ unknown. `verifyArrival` now uses the one read with the exact rule; the old exac
 checkpoint, progress and cancellation signal as `readRecovery`; the checkpoint belongs to the primary read, and
 witnesses are read again from their grid windows. `verifyRecovery` names the network and the operator
 quorum; `at-least` may settle on that quorum when another node failed, while `exact` still needs the whole read and a
-one-node match is `unknown`. `recoveryEndHeight` turns the order's `t1` into the first block past it, for `toHeight`.
+one-node match is `unknown`. `recoveryEndHeight` turns the order's `t1` into the first block past it, for `toHeight`;
+an open window returns `toHeight: null` with `beyondTip: true`, so the caller reads to the head instead of treating the
+next block as the window's end.
 Before slice-only verification is enabled, `swaps.verifyArrivalShadow` runs that exact check and a
 `witness-v1` slice check side by side:
 
@@ -319,7 +323,7 @@ sole reason for a user-facing message or a retry decision.
 ## 11. Support matrix
 
 - ESM only.
-- Node.js 24.23.0 or newer for the package build and Node consumers.
+- Node.js 24.24.0 or newer for the package build and Node consumers.
 - Browser use requires a bundler that understands the package `exports` map and the `assetsBase` path.
 - EVM wallets must expose EIP-1193 `request`, `eth_accounts`, `eth_chainId`, `eth_sendTransaction` and
   `eth_getTransactionReceipt`. WalletConnect is supported through the same adapter shape.

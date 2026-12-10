@@ -192,8 +192,8 @@ function makeAnswer(source, {
     nonce: "1",
     xmrAmount: source.terms.xmrAmount,
     claimTip: source.terms.claimTip,
-    commitHalfLocker: "0x" + "a1".repeat(32),
-    edPointLocker: "0x" + "a2".repeat(32),
+    commitHalfLocker: ask ? "0x" + "a1".repeat(32) : nodeHalf.commitHalf,
+    edPointLocker: ask ? "0x" + "a2".repeat(32) : nodeHalf.edPoint,
     edViewPointLocker: "0x" + "a3".repeat(32),
     factory,
   };

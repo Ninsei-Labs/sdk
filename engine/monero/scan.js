@@ -172,6 +172,19 @@ export function derivedOutputKey(derivation, outputIndex, spendPubHex, spendPoin
   return point.toHex();
 }
 
+// view_tag = first byte of H("view_tag" || derivation || varint(output_index)). The wallet skips an output whose
+// tag does not match before it derives the one-time key; a payment that a maker tags wrongly is not spendable from
+// the wallet, so the scanner must not count it as an arrival either.
+export function viewTagOf(derivation, outputIndex) {
+  const salt = new TextEncoder().encode("view_tag");
+  const index = varint(outputIndex);
+  const buf = new Uint8Array(salt.length + derivation.length + index.length);
+  buf.set(salt, 0);
+  buf.set(derivation, salt.length);
+  buf.set(index, salt.length + derivation.length);
+  return bytesToHex(keccak(buf).subarray(0, 1));
+}
+
 // Helper: the tx public key sits in the transaction extra, tag 0x01, 32 bytes. We read extra as is - the same
 // parse the wallet does. extra arrives from the node as a BYTE ARRAY (not hex), so both forms are accepted.
 //
@@ -201,29 +214,45 @@ export function txKeysFromExtra(extra) {
   const b = Array.isArray(extra) ? Uint8Array.from(extra) : hexToBytes(extra);
   const txPublicKeys = [];
   const additionalPublicKeys = [];
+  const invalid = (field, reason, index) => ({
+    txPublicKeys: [], additionalPublicKeys: [],
+    invalid: { code: "xmr-extra-invalid", field, reason, index },
+  });
   let i = 0;
   while (i < b.length) {
+    const tagIndex = i;
     const tag = b[i++];
     if (tag === 0x00) {
-      // Padding is a run of zeros; the next non-zero byte is the next tag (or the end).
-      while (i < b.length && b[i] === 0x00) i++;
+      // PADDING IS ONLY TRAILING BYTES IN MONERO. `tx_extra_padding` reads zero bytes until the end; a non-zero
+      // byte after padding makes the wallet refuse the whole extra. It also caps the run at 255 bytes.
+      let count = 1;
+      while (i < b.length && b[i] === 0x00) { i += 1; count += 1; }
+      if (count > 255) return invalid("extra", "padding-too-long", tagIndex);
+      if (i < b.length) return invalid("extra", "padding-before-data", tagIndex);
       continue;
     }
     if (tag === 0x01) {
-      if (i + 32 > b.length) break;
+      if (i + 32 > b.length) return invalid("txPublicKey", "truncated", tagIndex);
       txPublicKeys.push(bytesToHex(b.subarray(i, i + 32)));
       i += 32;
       continue;
     }
-    if (tag === 0x02 || tag === 0x03) {
+    if (tag === 0x02 || tag === 0x03 || tag === 0xDE) {
       const size = readExtraVarint(b, i);
-      if (!size || size.value > BigInt(b.length - size.next)) break;
+      if (!size) return invalid(tag === 0x02 ? "nonce" : "extra", "bad-length", tagIndex);
+      // A NONCE IS AT MOST 255 BYTES. The wallet's `tx_extra_nonce` refuses a longer field, and then the whole
+      // transaction is invisible: a key parsed before it must not survive as a partial answer.
+      if (tag === 0x02 && size.value > 255n) return invalid("nonce", "too-long", tagIndex);
+      if (size.value > BigInt(b.length - size.next)) return invalid(tag === 0x02 ? "nonce" : "extra", "truncated", tagIndex);
       i = size.next + Number(size.value);
       continue;
     }
     if (tag === 0x04) {
       const count = readExtraVarint(b, i);
-      if (!count || count.value > BigInt(Math.floor((b.length - count.next) / 32))) break;
+      if (!count) return invalid("additionalPublicKey", "bad-count", tagIndex);
+      if (count.value > BigInt(Math.floor((b.length - count.next) / 32))) {
+        return invalid("additionalPublicKey", "truncated", tagIndex);
+      }
       i = count.next;
       for (let n = 0; n < Number(count.value); n++) {
         additionalPublicKeys.push(bytesToHex(b.subarray(i, i + 32)));
@@ -231,15 +260,17 @@ export function txKeysFromExtra(extra) {
       }
       continue;
     }
-    // An unknown tag is not a guess: stop before it and use only what was parsed unambiguously.
-    break;
+    // An unknown tag is not a guess: the wallet's parser refuses it, and so do we. Keeping the keys parsed before
+    // it would count an output the wallet never sees.
+    return invalid("extra", "unknown-tag", tagIndex);
   }
-  return { txPublicKeys, additionalPublicKeys };
+  return { txPublicKeys, additionalPublicKeys, invalid: null };
 }
 
 /** The first tx public key in `extra`, or null. Kept for callers that only need the primary key. */
 export function txPublicKeyFromExtra(extra) {
-  return txKeysFromExtra(extra).txPublicKeys[0] || null;
+  const keys = txKeysFromExtra(extra);
+  return keys.invalid ? null : (keys.txPublicKeys[0] || null);
 }
 
 // Amount and mask decryption. THE ENCODING IS CHOSEN BY THE RingCT TYPE, not by a boolean:
@@ -343,6 +374,12 @@ export function findOurOutputs({ txPublicKey = null, txPublicKeys = null, additi
         const scalar = hashToScalar(derivation, varint(o.index));
         const derived = derivedOutputKey(derivation, o.index, spendPubHex, spend);
         if (derived.toLowerCase() !== keyText) continue;
+        // THE VIEW TAG IS THE WALLET'S FIRST FILTER. A correct output key with a wrong tag is still invisible to the
+        // withdrawal wallet; count it and the arrival reports XMR that cannot be spent from the page.
+        if (o.viewTag !== null && o.viewTag !== undefined && String(o.viewTag) !== viewTagOf(derivation, o.index)) {
+          refusals.push({ code: "xmr-view-tag", field: "view-tag", reason: "mismatch", index: o.index });
+          break;
+        }
         // THE OUTPUT PAYS THE ADDRESS. Its key is a money-bearing point now, so the strict decode is still applied.
         try { pointFromHex(o.key, "output-key"); }
         catch (error) {
@@ -432,11 +469,21 @@ export async function fetchBlock(daemonUrl, height, fetchImpl = globalThis.fetch
 // silently returns empty, which looks like "no transactions".
 export async function fetchTransactions(daemonUrl, hashes, fetchImpl = globalThis.fetch, timeoutMs = 8000) {
   if (!hashes.length) return [];
+  // A RESTRICTED MONEROD REFUSES A REQUEST WITH MORE THAN 100 HASHES. Splitting here keeps the batch rule in one
+  // place: every caller gets the same complete set, and a refused batch still makes the whole read fail loudly.
+  const uniqueHashes = [...new Set(hashes.map((h) => String(h).replace(/^0x/, "").toLowerCase()))];
+  if (uniqueHashes.length > 100) {
+    const out = [];
+    for (let from = 0; from < uniqueHashes.length; from += 100) {
+      out.push(...await fetchTransactions(daemonUrl, uniqueHashes.slice(from, from + 100), fetchImpl, timeoutMs));
+    }
+    return out;
+  }
   const signal = typeof AbortSignal !== "undefined" && AbortSignal.timeout
     ? AbortSignal.timeout(Math.max(1, Number(timeoutMs) || 8000)) : undefined;
   const res = await fetchImpl(`${baseUrl(daemonUrl)}/get_transactions`, {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ txs_hashes: hashes, decode_as_json: true }),
+    body: JSON.stringify({ txs_hashes: uniqueHashes, decode_as_json: true }),
     signal,
   });
   const j = await res.json();
@@ -487,6 +534,12 @@ function matchBoundTransaction(tx, boundWatched, { height = null, tipHeight = nu
   // BOTH KEY LISTS ARE PART OF THE TRANSACTION. A subaddress output carries its own key under tag 0x04; using only
   // `txPublicKeyFromExtra` drops exactly those outputs.
   const keys = txKeysFromExtra(tx.extra);
+  if (keys.invalid) {
+    // THE WALLET DOES NOT SEE A TRANSACTION WITH AN INVALID EXTRA. Return no output and name the refusal; keeping
+    // the keys parsed before the bad field would count an arrival the wallet cannot spend.
+    out.refusals = [keys.invalid];
+    return out;
+  }
   if (!keys.txPublicKeys.length && !keys.additionalPublicKeys.length) return out;
   // WHETHER THE OUTPUT IS LOCKED IS DECIDED HERE, ONCE PER TRANSACTION: all its outputs carry one unlock_time.
   // A normal transaction (unlock_time = 0) goes as before; the height comes from the block holding the transfer.
@@ -497,7 +550,12 @@ function matchBoundTransaction(tx, boundWatched, { height = null, tipHeight = nu
   const unlockHeight = tipHeight === null || tipHeight === undefined ? blockHeight : Number(tipHeight);
   const unlock = unlockStateOf(tx.unlock_time, { height: unlockHeight, nowSec });
   const keyOf = (o) => ((o.target || {}).tagged_key || o.target || {}).key;
-  const outputs = (tx.vout || []).map((o, i) => ({ index: i, key: keyOf(o) }));
+  const viewTagOfOutput = (o) => {
+    const value = ((o.target || {}).tagged_key || {}).view_tag;
+    if (value === null || value === undefined || value === "") return null;
+    return String(value).replace(/^0x/i, "").toLowerCase();
+  };
+  const outputs = (tx.vout || []).map((o, i) => ({ index: i, key: keyOf(o), viewTag: viewTagOfOutput(o) }));
   const ecdh = ((tx.rct_signatures || {}).ecdhInfo || []);
   const ecdhAmounts = ecdh.map((e) => e.amount);
   const ecdhMasks = ecdh.map((e) => e.mask);
@@ -548,12 +606,25 @@ export async function scanRange({ daemonUrl, fromHeight, toHeight, watched, log 
   if (!(from >= 0) || !(to >= from)) throw new Error("bad height range: " + fromHeight + ".." + toHeight);
   const acc = new Map();
   for (const w of watched) acc.set(w.address, { address: w.address, receivedAtomic: 0n, lockedAtomic: 0n, lockedUntil: null, lockedTxids: [], txids: [], bestHeight: null, outputs: 0, viewKeyForm: null });
+  // MATCHES ARE COLLECTED FIRST, THEN AGGREGATED. A key reused in two blocks must remove both outputs, and parallel
+  // workers cannot decide which occurrence came first.
+  const matches = [];
   // BIND ONCE PER WATCHED ADDRESS. The binding does not depend on the transaction, and an invalid entry is skipped
   // here exactly as the public matcher skips it.
   const boundWatched = bindWatched(watched);
   const heights = [];
   for (let h = from; h <= to; h++) heights.push(h);
   const missingHeights = [];
+  const ambiguousHeights = [];
+  // ONE TRANSACTION BELONGS TO ONE BLOCK. A node that returns the same hash in two blocks (or twice in one) is
+  // ambiguous, not a complete payment; track the height so the range says so instead of counting it twice.
+  const seenTransactions = new Map();
+  const ambiguousError = (message) => {
+    const error = new Error(message);
+    error.code = "block-ambiguous";
+    return error;
+  };
+  const hashOf = (value) => String(value || "").replace(/^0x/, "").toLowerCase();
 
   // Bounded parallelism: the node is a shared resource and blocks are independent.
   let cursor = 0;
@@ -562,52 +633,95 @@ export async function scanRange({ daemonUrl, fromHeight, toHeight, watched, log 
       const h = heights[cursor++];
       try {
         const block = await fetchBlock(daemonUrl, h, fetchImpl);
-        const hashes = block.json ? (typeof block.json === "string" ? JSON.parse(block.json) : block.json).tx_hashes || [] : [];
-        if (!hashes.length) continue;
-        const txs = await fetchTransactions(daemonUrl, hashes, fetchImpl);
+        const body = block.json ? (typeof block.json === "string" ? JSON.parse(block.json) : block.json) : {};
+        const hashes = Array.isArray(body.tx_hashes) ? body.tx_hashes.map(hashOf) : [];
+        // THE MINER TRANSACTION IS NOT IN `tx_hashes`. A coinbase can pay the watched address too, so read it from
+        // the decoded block when the node supplies the body; otherwise fetch it by the header's hash.
+        const minerBody = body.miner_tx && typeof body.miner_tx === "object" ? body.miner_tx : null;
+        const minerHash = hashOf(body.miner_tx_hash || (block.block_header && block.block_header.miner_tx_hash)
+          || (minerBody && minerBody.tx_hash));
+        if (body.miner_tx && !minerHash) throw ambiguousError("miner transaction without a hash");
+        if (minerHash && hashes.includes(minerHash)) throw ambiguousError("miner transaction in tx_hashes");
+        if (new Set(hashes).size !== hashes.length) throw ambiguousError("duplicate transaction hash in block");
+        const requested = minerBody || !minerHash ? hashes : [...hashes, minerHash];
+        const txs = [];
+        if (minerBody) {
+          if (seenTransactions.has(minerHash)) throw ambiguousError("transaction in two blocks");
+          seenTransactions.set(minerHash, h);
+          txs.push({ ...minerBody, tx_hash: minerHash, block_height: h });
+        }
+        if (requested.length) {
+          const fetched = await fetchTransactions(daemonUrl, requested, fetchImpl);
+          for (const tx of fetched) {
+            const hash = hashOf(tx.tx_hash);
+            if (!hash) throw ambiguousError("transaction without a hash");
+            if (tx.block_height !== null && tx.block_height !== undefined && Number(tx.block_height) !== h) {
+              throw ambiguousError("transaction under another block");
+            }
+            if (seenTransactions.has(hash)) throw ambiguousError("transaction in two blocks");
+            seenTransactions.set(hash, h);
+            txs.push(tx);
+          }
+        }
         for (const tx of txs) {
           for (const hit of matchBoundTransaction(tx, boundWatched, { height: h, tipHeight: tipHeight === null || tipHeight === undefined ? to : tipHeight, nowSec })) {
-            const a = acc.get(hit.address);
-            if (!a) continue;
-            if (hit.viewKeyForm) a.viewKeyForm = hit.viewKeyForm;   // what matched - this goes to the log
+            if (!acc.has(hit.address)) continue;
             const lockedHere = !!(hit.unlock && hit.unlock.locked);
             const hash = String(tx.tx_hash || "").replace(/^0x/, "");
             for (const o of hit.outputs) {
-              // AN UNVERIFIED AMOUNT IS NOT MONEY. A node can alter ecdhInfo.amount; until the Pedersen
-              // commitment confirms it, the figure is not added to any sum.
-              const amount = o.amountVerified ? (o.amountAtomic || 0n) : 0n;
-              // A LOCKED OUTPUT IS NOT AN ARRIVAL. Its transfer shows in txids (money is on the address) but the
-              // sum does NOT go into receivedAtomic: else 'ready' would allow claiming ETH against locked XMR.
-              if (lockedHere) {
-                a.lockedAtomic += amount;
-                if (hash && !a.lockedTxids.includes(hash)) a.lockedTxids.push(hash);
-                if (laterBoundary(hit.unlock) > laterBoundary(a.lockedUntil)) a.lockedUntil = hit.unlock;
-              } else {
-                a.receivedAtomic += amount;
-                a.outputs += 1;
-              }
-              if (hash && !a.txids.includes(hash)) a.txids.push(hash);
-              if (a.bestHeight === null || h > a.bestHeight) a.bestHeight = h;
+              matches.push({
+                address: hit.address, key: String(o.key || "").replace(/^0x/i, "").toLowerCase(),
+                // AN UNVERIFIED AMOUNT IS NOT MONEY. Until the Pedersen commitment confirms it, the figure is zero.
+                amountAtomic: o.amountVerified ? (o.amountAtomic || 0n) : 0n,
+                locked: lockedHere, hash, height: h, unlock: hit.unlock || null, viewKeyForm: hit.viewKeyForm || null,
+              });
             }
           }
         }
       } catch (e) {
         // A BLOCK THAT COULD NOT BE READ IS NOT A BLOCK WITH NO MONEY. Keep its height so the caller can say the
-        // range is partial instead of treating a smaller sum as complete.
+        // range is partial instead of treating a smaller sum as complete. Duplicate or conflicting transactions are
+        // named separately: the range is ambiguous, not merely unreadable.
         missingHeights.push(h);
+        if (e && (e.code === "block-ambiguous" || /transactions-(duplicate|extra)/.test(String(e.message)))) {
+          ambiguousHeights.push(h);
+        }
         log({ event: "indexer_block_error", height: h, error: String(e.message).slice(0, 160) });
       }
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, heights.length)) }, worker));
+  const keyCounts = new Map();
+  for (const match of matches) keyCounts.set(match.key, (keyCounts.get(match.key) || 0) + 1);
+  const duplicateOutputKeys = [...keyCounts].filter(([, count]) => count > 1).map(([key]) => key).sort();
+  const duplicated = new Set(duplicateOutputKeys);
+  for (const match of matches) {
+    if (duplicated.has(match.key)) continue;
+    const a = acc.get(match.address);
+    if (!a) continue;
+    if (match.viewKeyForm) a.viewKeyForm = match.viewKeyForm;
+    if (match.locked) {
+      a.lockedAtomic += match.amountAtomic;
+      if (match.hash && !a.lockedTxids.includes(match.hash)) a.lockedTxids.push(match.hash);
+      if (laterBoundary(match.unlock) > laterBoundary(a.lockedUntil)) a.lockedUntil = match.unlock;
+    } else {
+      a.receivedAtomic += match.amountAtomic;
+      a.outputs += 1;
+    }
+    if (match.hash && !a.txids.includes(match.hash)) a.txids.push(match.hash);
+    if (a.bestHeight === null || match.height > a.bestHeight) a.bestHeight = match.height;
+  }
   const missing = [...new Set(missingHeights)].sort((a, b) => a - b);
+  const ambiguous = [...new Set(ambiguousHeights)].sort((a, b) => a - b);
   return {
     fromHeight: from,
     toHeight: to,
     results: Array.from(acc.values()),
     complete: missing.length === 0,
     missingHeights: missing,
-    ...(missing.length ? { incompleteReason: "blocks-unreadable" } : {}),
+    ...(duplicateOutputKeys.length ? { duplicateOutputKeys } : {}),
+    ...(ambiguous.length ? { ambiguousHeights: ambiguous, incompleteReason: "blocks-ambiguous" } : {}),
+    ...(missing.length && !ambiguous.length ? { incompleteReason: "blocks-unreadable" } : {}),
   };
 }
 

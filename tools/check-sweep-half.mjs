@@ -5,7 +5,7 @@
 // This guard calls the parser with the exact chain word, calls `sweep.plan` on a real recovery file and asserts the plan
 // carries the whole word, and breaks the parser in a temporary copy to prove the case reddens.
 import assert from "node:assert/strict";
-import { copyFileSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";

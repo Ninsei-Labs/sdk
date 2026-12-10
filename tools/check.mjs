@@ -28,7 +28,8 @@ import { lineCoverage, mergeRanges } from "./coverage-merge.mjs";
 // pinned as a literal AND recomputed with THIS implementation, while the module under test computes it with
 // @noble/hashes - two implementations agreeing is a cross-check, one agreeing with itself is not.
 import keccakPkg from "keccak256";
-import { secp256k1 } from "../src/primitives.mjs";
+import { secp256k1, ed25519, keccak256 } from "../src/primitives.mjs";
+import { addressFromKeys } from "../engine/monero/address.js";
 // THE RECOVERY KEY CHECK: one key, its backup file and the salt-based on-chain search.
 import { recoveryKeyCheck } from "./check-recovery-key.mjs";
 import { recoveryHeightCheck } from "./check-recovery-height.mjs";
@@ -504,7 +505,7 @@ const COW_TEST_ADDRESS = "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a";
 export const cowCheck = async () => {
   const problems = [];
   const notes = [];
-  const legs = await loadFresh(p("src", "legs", "cow.mjs"));
+  const _legs = await loadFresh(p("src", "legs", "cow.mjs"));
   const spec = await loadFresh(COW_SRC());
   const shape = await loadFresh(p("src", "legs", "shape.mjs"));
   const evm = await loadFresh(p("src", "legs", "evm.mjs"));
@@ -867,7 +868,7 @@ const KYBER_TEST_ADDRESS = "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a";
 export const kyberCheck = async () => {
   const problems = [];
   const notes = [];
-  const routes = await loadFresh(p("src", "legs", "kyber.mjs"));
+  const _routes = await loadFresh(p("src", "legs", "kyber.mjs"));
   const spec = await loadFresh(KYBER_SDK_SPEC());
   const evm = await loadFresh(p("src", "legs", "evm.mjs"));
   const { keccak256 } = await import(pathToFileURL(p("src", "primitives.mjs")).href);
@@ -1017,7 +1018,7 @@ export const kyberRefusalCheck = async () => {
   const done = await kyber.kyberSettled({ id: 12, chainId: 137, maker: MAKER }, { fetchImpl: filled, now: () => 0, sleep: async () => {} });
   if (!(done.ok === true && done.done === true && done.settled === true && done.status === "filled")) problems.push(`settled: a filled order did not end as settled (${JSON.stringify(done)})`);
   else notes.push("settled: a filled order ends as done + settled with status filled");
-  const dead = await kyber.kyberSettled({ id: 13, chainId: 137, maker: MAKER }, { fetchImpl: async (u, i) => (String(u).includes("status=active") ? response(200, { code: 0, message: "ok", data: { orders: [] } }) : response(200, { code: 0, message: "ok", data: { orders: [{ id: 13, status: "cancelled" }] } })), now: () => 0, sleep: async () => {} });
+  const dead = await kyber.kyberSettled({ id: 13, chainId: 137, maker: MAKER }, { fetchImpl: async (u, _i) => (String(u).includes("status=active") ? response(200, { code: 0, message: "ok", data: { orders: [] } }) : response(200, { code: 0, message: "ok", data: { orders: [{ id: 13, status: "cancelled" }] } })), now: () => 0, sleep: async () => {} });
   if (!(dead.ok === true && dead.done === true && dead.settled === false && dead.status === "cancelled")) problems.push(`settled: a cancelled order did not end as done + not-settled (${JSON.stringify(dead)})`);
   else notes.push("settled: a cancelled order ends as done + not-settled with status cancelled");
 
@@ -2173,6 +2174,57 @@ export const declineCheck = async () => {
     problems.push(`the watch returned address ${JSON.stringify(chainOutcome && chainOutcome.address)} for escrow ${JSON.stringify(chainOutcome && chainOutcome.escrow)}, not the joint Monero address ${DECLINE_JOINT}`);
   }
 
+  // (d3) THE FIRST LOG ANSWER IS EMPTY; A LATER ANSWER CARRIES THE EVENT. The watch polls the escrow, so one empty
+  // answer must not be remembered as "no decline" for the whole wait.
+  {
+    const watchView = 11n;
+    const watchSpend = 13n;
+    const watchSpendPub = ed25519.Point.BASE.multiply(watchSpend).toHex();
+    const watchAddress = addressFromKeys({ network: "stagenet", kind: "primary", spendPub: watchSpendPub,
+      viewPub: ed25519.Point.BASE.multiply(watchView).toHex() }, { keccak256 });
+    const emptyHash = (height) => (height < 0 ? "00" : height.toString(16).padStart(2, "0")).repeat(32);
+    const emptyFetch = async (url, init) => {
+      const body = JSON.parse(init.body);
+      if (body.method === "get_info") return { ok: true, json: async () => ({ result: { height: 3, synchronized: true, nettype: "stagenet" } }) };
+      if (body.method === "get_block") {
+        const height = Number(body.params.height);
+        return { ok: true, json: async () => ({ result: { block_header: {
+          height, hash: emptyHash(height), prev_hash: emptyHash(height - 1), num_txes: 0 } , tx_hashes: [] } }) };
+      }
+      if (String(url).endsWith("/get_transaction_pool_hashes")) return { ok: true, json: async () => ({ tx_hashes: [] }) };
+      return { ok: false, status: 404 };
+    };
+    const emptyVerify = { ...verifyStub, address: watchAddress, viewSecret: watchView, spendPub: watchSpendPub,
+      nodes: [{ url: "https://one.example", operator: "one" }], fromHeight: 1, fetch: emptyFetch };
+    const lateRecord = declineRecord(engine, { escrow: DECLINE_ESCROW });
+    let declineReads = 0;
+    const lateFacade = declineFacade(swapsMod, {
+      logs: () => { declineReads += 1; return Promise.resolve(declineReads >= 2
+        ? [logFrom(DECLINE_ESCROW, decline.DECLINED_TOPIC0)] : []); },
+    });
+    const lateOutcome = await watchOutcome("the watch on a later Declined answer",
+      () => lateFacade.swaps.watch({ id: lateRecord.id, escrow: DECLINE_ESCROW, verify: emptyVerify, pollMs: 1, timeoutMs: 50,
+        readyWindow: { readyMinSeconds: 2400, readyMaxSeconds: 3000, side: "ask" } }));
+    if (!(lateOutcome && lateOutcome.declined === true && lateOutcome.source === "event" && declineReads >= 2)) {
+      problems.push(`a later Declined answer was not read: ${JSON.stringify({ outcome: lateOutcome, declineReads })}`);
+    }
+  }
+
+  // (d4) A FAILED ESCROW READ IS NOT A DECLINE. The wait continues and the failure is carried in `chain.error`.
+  {
+    const failedRecord = declineRecord(engine, { escrow: DECLINE_ESCROW });
+    const failedFacade = declineFacade(swapsMod, { logs: () => Promise.reject(new Error("logs unavailable")) });
+    let failed = null;
+    let failedOutcome = null;
+    try {
+      failedOutcome = await failedFacade.swaps.watch({ id: failedRecord.id, escrow: DECLINE_ESCROW, verify: verifyStub, pollMs: 1, timeoutMs: 10,
+        readyWindow: { readyMinSeconds: 2400, readyMaxSeconds: 3000, side: "ask" } });
+    } catch (error) { failed = error; }
+    if ((failed && failed.code === decline.DECLINED_CODE) || (failedOutcome && failedOutcome.declined === true)) {
+      problems.push("a failed escrow read became a decline");
+    }
+  }
+
   // (f) THE STATE, ONCE SEEN, IS WRITTEN INTO THE RECORD: every surface that reads the record reports the decline
   // without asking the chain again - and the app can no longer offer a manual refund for an order that is over.
   const stored = await swapsMod.toState(engine.swap.getSwap(eventRecord.id));
@@ -2215,6 +2267,24 @@ export const declineCheck = async () => {
   const liveState = await swapsMod.toState(engine.swap.getSwap(live.id));
   if (liveState.terminal !== null || liveState.settled !== false) {
     problems.push(`a live swap was given a terminal state: ${JSON.stringify({ terminal: liveState.terminal, settled: liveState.settled })}`);
+  }
+  if (liveState.source !== "record" || liveState.stale !== true) {
+    problems.push(`a stored live swap was not named as a stale record: ${JSON.stringify({ source: liveState.source, stale: liveState.stale })}`);
+  }
+  // A SIMULATOR RECORD ON A LIVE NETWORK MUST NAME ITS SOURCE. The record's chainMode, not the network's current
+  // setting, says whether its progress came from the simulator.
+  const simulated = engine.swap.createSwap({
+    side: "buy", chainMode: "mock", network: "local-anvil",
+    payToken: "eth", payAmount: 0.01, xmrAmount: 0.5, rate: 2_000, fee: 0.1,
+    makerId: "check-maker", makerName: "check-maker", receiveAddress: DECLINE_JOINT,
+  });
+  engine.swap.saveSwap(simulated);
+  const simulatedState = await swapsMod.toState(engine.swap.getSwap(simulated.id));
+  if (simulatedState.source !== "simulator" || simulatedState.stale !== false
+    || simulatedState.simulated.evm !== true) {
+    problems.push(`a simulator record was shown as live: ${JSON.stringify({
+      source: simulatedState.source, stale: simulatedState.stale, simulated: simulatedState.simulated,
+    })}`);
   }
 
   // UNKNOWN IS NOT ZERO. A record without an amount must make the state say null, not claim that nothing arrived or
@@ -2700,7 +2770,7 @@ const runScriptCheck = (tool, label, timeoutMs = 300_000) => {
     const out = execFileSync(process.execPath, [p("tools", tool)], {
       encoding: "utf8", timeout: timeoutMs, killSignal: "SIGKILL",
     });
-    const passed = (out.match(/^  ok    /gm) || []).length;
+    const passed = (out.match(/^ {2}ok {4}/gm) || []).length;
     // AN EXIT ZERO WITHOUT AN ASSERTION IS NOT EVIDENCE. The named scripts print one `ok` line per executed case;
     // a script that only imported a module and returned would otherwise be counted as a passing check.
     if (passed === 0) problems.push(`${tool} exited 0 without a single ok assertion`);
@@ -2744,18 +2814,18 @@ const backupConfirmationCheck = () => runScriptCheck("check-backup-confirmation.
 const keyViewCheck = () => runScriptCheck("check-key-view.mjs", "key view", 600_000);
 const orderReadCheck = () => runScriptCheck("check-order-read.mjs", "order read");
 const keyImageCheck = () => runScriptCheck("check-key-image.mjs", "key image");
-const keyImageMutationsCheck = () => runScriptCheck("check-key-image-teeth.mjs", "key image mutations");
+const keyImageMutationsCheck = () => runScriptCheck("check-key-image-mutations.mjs", "key image mutations");
 const recoveryReadCheck = () => runScriptCheck("check-recovery-read.mjs", "recovery read");
 const recoverySubkeyCheck = () => runScriptCheck("check-recovery-subkey.mjs", "recovery subkeys");
 const deliveryReceiptCheck = () => runScriptCheck("check-delivery-receipt.mjs", "delivery receipt");
-const recoveryReadTeethCheck = () => runScriptCheck("check-recovery-read-teeth.mjs", "recovery read teeth");
+const recoveryReadMutationsCheck = () => runScriptCheck("check-recovery-read-mutations.mjs", "recovery read mutations");
 const sweepReconcileCheck = () => runScriptCheck("check-sweep-reconcile.mjs", "sweep reconcile");
 const quoteFiguresCheck = () => runScriptCheck("check-quote-figures.mjs", "quote and money figures");
 const recoveryWitnessCheck = () => runScriptCheck("check-recovery-witness.mjs", "recovery witness");
 const witnessCheckpointCheck = () => runScriptCheck("check-witness-checkpoint.mjs", "witness checkpoint");
-const recoveryWitnessTeethCheck = () => runScriptCheck("check-recovery-witness-teeth.mjs", "recovery witness teeth");
-const pendingTeethCheck = () => runScriptCheck("check-pending-teeth.mjs", "pending funding teeth");
-const statusTeethCheck = () => runScriptCheck("check-status-teeth.mjs", "status answer teeth");
+const recoveryWitnessMutationsCheck = () => runScriptCheck("check-recovery-witness-mutations.mjs", "recovery witness mutations");
+const pendingMutationsCheck = () => runScriptCheck("check-pending-mutations.mjs", "pending funding mutations");
+const statusMutationsCheck = () => runScriptCheck("check-status-mutations.mjs", "status answer mutations");
 const relayViewCheck = () => runScriptCheck("check-relay-view.mjs", "relay view");
 const relayTermsCheck = () => runScriptCheck("check-relay-terms.mjs", "relay terms");
 const factoryPolicyCheck = () => runScriptCheck("check-factory-policy.mjs", "factory policy");
@@ -2774,7 +2844,7 @@ const sellStartCheck = () => runScriptCheck("check-sell-start.mjs", "sell start"
 const arrivalConsensusCheck = () => runScriptCheck("check-arrival-consensus.mjs", "arrival consensus");
 const arrivalPointsCheck = () => runScriptCheck("check-arrival-points.mjs", "arrival points");
 const arrivalShadowCheck = () => runScriptCheck("check-arrival-shadow.mjs", "arrival shadow");
-const arrivalTeethCheck = () => runScriptCheck("check-arrival-teeth.mjs", "arrival teeth");
+const arrivalMutationsCheck = () => runScriptCheck("check-arrival-mutations.mjs", "arrival mutations");
 const arrivalRealCheck = () => runScriptCheck("check-arrival-real.mjs", "real arrival");
 const arrivalExtraKeysCheck = () => runScriptCheck("check-arrival-extra-keys.mjs", "extra keys");
 const orderProofCheck = () => runScriptCheck("check-order-proof.mjs", "order proof");
@@ -2864,7 +2934,7 @@ const CHECKS = {
   "recovery-subkey": recoverySubkeyCheck,
   "delivery-receipt": deliveryReceiptCheck,
   "settlement-logs": () => runScriptCheck("check-settlement-logs.mjs", "settlement logs"),
-  "settlement-logs-mutations": () => runScriptCheck("check-settlement-logs-teeth.mjs", "settlement logs mutations"),
+  "settlement-logs-mutations": () => runScriptCheck("check-settlement-logs-mutations.mjs", "settlement logs mutations"),
   "monero-keys": moneroKeysCheck,
   "action-state": actionStateCheck,
   "vendor-bundles": vendorBundlesCheck,
@@ -2876,8 +2946,8 @@ const CHECKS = {
   "order-read": orderReadCheck,
   "key-image": keyImageCheck,
   "key-image-mutations": keyImageMutationsCheck,
-  "pending-teeth": pendingTeethCheck,
-  "status-teeth": statusTeethCheck,
+  "pending-mutations": pendingMutationsCheck,
+  "status-mutations": statusMutationsCheck,
   "relay-view": relayViewCheck,
   "relay-terms": relayTermsCheck,
   "factory-policy": factoryPolicyCheck,
@@ -2896,12 +2966,12 @@ const CHECKS = {
   "arrival-points": arrivalPointsCheck,
   "arrival-recovery": arrivalRecoveryCheck,
   "recovery-read": recoveryReadCheck,
-  "recovery-read-teeth": recoveryReadTeethCheck,
+  "recovery-read-mutations": recoveryReadMutationsCheck,
   "recovery-witness": recoveryWitnessCheck,
   "witness-checkpoint": witnessCheckpointCheck,
-  "recovery-witness-teeth": recoveryWitnessTeethCheck,
+  "recovery-witness-mutations": recoveryWitnessMutationsCheck,
   "arrival-shadow": arrivalShadowCheck,
-  "arrival-teeth": arrivalTeethCheck,
+  "arrival-mutations": arrivalMutationsCheck,
   "arrival-real": arrivalRealCheck,
   "arrival-extra-keys": arrivalExtraKeysCheck,
   "order-proof": orderProofCheck,

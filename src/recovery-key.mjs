@@ -461,7 +461,12 @@ async function readLogs(evmLogs, request) {
   let logs;
   try {
     logs = await evmLogs(request);
-  } catch {
+  } catch (error) {
+    // THE TRANSPORT'S NODE REPORT IS PART OF THE ANSWER. Wrapping every failure in a bare `logs` error would
+    // hide which providers were asked and how each answered, which is exactly what a recovery screen needs.
+    if (error instanceof SdkError && error.code === "recovery-failed" && error.params && error.params.stage === "logs") {
+      throw error;
+    }
     throw failed("logs");
   }
   if (!Array.isArray(logs)) throw failed("logs");
@@ -530,7 +535,7 @@ async function withEventBlockTimes(events, logs, evmBlockTimes) {
  * `evmBlockTimes` is an optional batch reader `(blocks) => Map<block, seconds>`; it is asked for every block in
  * the log answer, not only the events this call returns.
  */
-export async function readEscrowEvents({ escrows, evmLogs, evmBlockTimes = null, fromBlock = "earliest", toBlock = "latest" } = {}) {
+export async function readEscrowEvents({ escrows, evmLogs, evmBlockTimes = null, fromBlock = "earliest", toBlock = "latest", onSpan = null } = {}) {
   if (!Array.isArray(escrows) || !escrows.length) throw bad("escrows");
   for (const escrow of escrows) {
     if (typeof escrow !== "string" || !ADDRESS_RE.test(escrow)) throw bad("escrows");
@@ -540,6 +545,7 @@ export async function readEscrowEvents({ escrows, evmLogs, evmBlockTimes = null,
     topics: [[ESCROW_EVENT_TOPICS.halfRevealed, ESCROW_EVENT_TOPICS.ready, ESCROW_EVENT_TOPICS.declined]],
     fromBlock,
     toBlock,
+    ...(typeof onSpan === "function" ? { onSpan } : {}),
   });
   // The address filter is a request, not a guarantee. Keep only the escrows this call asked for.
   return withEventBlockTimes(decodeEscrowEvents(logs, new Set(escrows.map((escrow) => escrow.toLowerCase()))), logs, evmBlockTimes);
@@ -552,11 +558,12 @@ export async function readEscrowEvents({ escrows, evmLogs, evmBlockTimes = null,
  * visitor can ask for the topics over a block range and filter the returned events locally by `escrow`. The
  * decoder is the same one `readEscrowEvents` uses; this function only builds a request without an address filter.
  */
-export async function readEscrowEventsByTopic({ evmLogs, evmBlockTimes = null, fromBlock = "earliest", toBlock = "latest" } = {}) {
+export async function readEscrowEventsByTopic({ evmLogs, evmBlockTimes = null, fromBlock = "earliest", toBlock = "latest", onSpan = null } = {}) {
   const logs = await readLogs(evmLogs, {
     topics: [[ESCROW_EVENT_TOPICS.halfRevealed, ESCROW_EVENT_TOPICS.ready, ESCROW_EVENT_TOPICS.declined]],
     fromBlock,
     toBlock,
+    ...(typeof onSpan === "function" ? { onSpan } : {}),
   });
   return withEventBlockTimes(decodeEscrowEvents(logs), logs, evmBlockTimes);
 }
@@ -608,11 +615,10 @@ function escrowEventKey(event) {
 }
 
 const ORDER_TERMS_WORDS = 15;
-// A RESUMED HISTORY REPLAYS A SHORT WINDOW BELOW ITS CHECKPOINT. An RPC can answer logs only up to a block below
-// the head it just named; the checkpoint is at that head. Resuming exactly at checkpoint + 1 would lose an event
-// that was already on chain but not in the earlier answer. Twelve blocks cover the lag the reads are tested with;
-// the common keys deduplicate the replayed events, so a replay is not a duplicate row.
-const HISTORY_REPLAY_BLOCKS = 12;
+// A RESUMED HISTORY REPLAYS THE CALLER RANGE. An RPC can answer logs only up to a block below the head it just named,
+// and nothing in the checkpoint says how far behind that answer was. A fixed replay window therefore loses an event
+// for good once the lag is larger; replaying from `fromBlock` and deduplicating the previous events is the only
+// answer that keeps a resumed read equal to a full one for every lag.
 const searchStartBlock = (madeBlock, deploymentBlock) => {
   const made = Number(madeBlock);
   const deployment = Number(deploymentBlock);
@@ -717,12 +723,10 @@ export async function readEscrowHistory({ escrows, evmLogs, fromBlock = 0, toBlo
         const expected = String(checkpoint.hash).replace(/^0x/i, "").toLowerCase();
         const got = String(anchored && anchored.hash || "").replace(/^0x/i, "").toLowerCase();
         if (anchored && got && got === expected) {
-          // Replay below the checkpoint, not exactly above it: the previous answer may have lagged the block it
-          // anchored. A moved checkpoint still replays the whole caller range.
+          // Replay the whole caller range: the previous answer may have lagged the block it anchored by any
+          // distance. The previous rows are merged below and the event keys deduplicate the replay.
           const floor = Number(fromBlock);
-          effectiveFrom = Number.isSafeInteger(floor)
-            ? Math.max(floor, Number(checkpoint.number) - HISTORY_REPLAY_BLOCKS)
-            : Number(checkpoint.number) + 1;
+          effectiveFrom = Number.isSafeInteger(floor) ? Math.max(0, floor) : 0;
         } else replayed = true;
       } catch { replayed = true; }
     }
@@ -1007,14 +1011,15 @@ async function recoveredStartHeight(order, { evmBlockTime, moneroTip, moneroBloc
 /**
  * Find orders made with this key.
  *
- * `evmLogs` is the caller's read seam: ({ address, topics, fromBlock, toBlock }) -> logs. With an address, the
- * search asks for it as the locker and as the claimer (two queries; the RPC topic filter cannot say OR across two
- * positions) and merges the answers. Without one, every OrderCreated of the factory is read and matched locally.
+ * `evmLogs` is the caller's read seam: ({ address, topics, fromBlock, toBlock }) -> logs. With an address, each
+ * OrderCreated form is asked as the locker and as the claimer (four queries; the RPC topic filter cannot say OR
+ * across two positions). Without one, every OrderCreated of the factory is read and matched locally. The two forms
+ * are separate requests so a provider's one-topic span is not reduced to its two-topic span.
  */
 export async function findSwaps({ mnemonic, chainId, factory = null, factories = null, address = null, evmLogs,
   fromBlock = null, deploymentBlock = null, madeBlock = null, startAt = null, head = null, blockAt = null, toBlock = "latest",
   evmBlockTime = null, evmBlockTimes = null, evmCode = null, evmCall = null, moneroTip = null, moneroBlockTimestamp = null,
-  moneroHeader = null, moneroHeaderRange = null, storage = null,
+  moneroHeader = null, moneroHeaderRange = null, storage = null, onSpan = null,
   xmrNodes = null, moneroNetwork = null, fetchImpl = globalThis.fetch } = {}) {
   // FACTORY HISTORY IS PART OF THE SEARCH. A chain can have more than one factory after a contract change;
   // searching only the newest one hides every older order. Callers may pass `factories` as addresses or as
@@ -1036,8 +1041,37 @@ export async function findSwaps({ mnemonic, chainId, factory = null, factories =
     targets = [{ factory, deploymentBlock: deploymentBlock === null || deploymentBlock === undefined ? null : Number(deploymentBlock) }];
   }
   const chain = numberField(chainId, "chainId");
-  let orders = [];
+  const orders = [];
   const seenLogs = new Set();
+  // ONE BLOCK IS REPORTED ONCE, even when the two OrderCreated forms are read separately or when factories share
+  // part of their range. A screen that adds span lengths must not count an overlap twice.
+  let covered = [];
+  const reportSpan = typeof onSpan === "function" ? (from, at) => {
+    let pieces = [[from, at]];
+    for (const [coveredFrom, coveredTo] of covered) {
+      const next = [];
+      for (const [pieceFrom, pieceTo] of pieces) {
+        if (coveredTo < pieceFrom || coveredFrom > pieceTo) next.push([pieceFrom, pieceTo]);
+        else {
+          if (pieceFrom < coveredFrom) next.push([pieceFrom, coveredFrom - 1]);
+          if (coveredTo < pieceTo) next.push([coveredTo + 1, pieceTo]);
+        }
+      }
+      pieces = next;
+    }
+    covered.push([from, at]);
+    covered.sort((a, b) => a[0] - b[0]);
+    const merged = [];
+    for (const interval of covered) {
+      const last = merged[merged.length - 1];
+      if (last && interval[0] <= last[1] + 1) last[1] = Math.max(last[1], interval[1]);
+      else merged.push([interval[0], interval[1]]);
+    }
+    covered = merged;
+    for (const [pieceFrom, pieceTo] of pieces) {
+      try { onSpan(pieceFrom, pieceTo); } catch { /* progress is presentation, not correctness */ }
+    }
+  } : null;
   for (const target of targets) {
     // THE CHAIN SAYS WHERE ITS ORDERS CAN START. An explicit fromBlock wins; otherwise the factory's own
     // deployment block is used. Zero remains the last resort for a caller that knows the factory existed at genesis.
@@ -1045,17 +1079,22 @@ export async function findSwaps({ mnemonic, chainId, factory = null, factories =
       ? (await recoveryStartBlock({ madeBlock, deploymentBlock: target.deploymentBlock === null ? 0 : target.deploymentBlock,
         startAt, head, blockAt })).block
       : fromBlock;
-    const base = { address: target.factory, fromBlock: startBlock, toBlock };
+    const base = { address: target.factory, fromBlock: startBlock, toBlock, ...(reportSpan ? { onSpan: reportSpan } : {}) };
     let logs = [];
+    // TWO EVENT FORMS ARE TWO REQUEST SHAPES. A topic array with both forms in one position turns a provider's
+    // 10-million-block limit into its 100-thousand-block limit. Asking for one form at a time keeps the larger
+    // span and still returns the same orders.
     if (address) {
       const padded = topicAddress(address);
-      const [asLocker, asClaimer] = await Promise.all([
-        readLogs(evmLogs, { ...base, topics: [ORDER_CREATED_TOPICS, null, padded, null] }),
-        readLogs(evmLogs, { ...base, topics: [ORDER_CREATED_TOPICS, null, null, padded] }),
-      ]);
-      logs = asLocker.concat(asClaimer);
+      const reads = [];
+      for (const topic of ORDER_CREATED_TOPICS) {
+        reads.push(readLogs(evmLogs, { ...base, topics: [topic, null, padded, null] }));
+        reads.push(readLogs(evmLogs, { ...base, topics: [topic, null, null, padded] }));
+      }
+      logs = (await Promise.all(reads)).flat();
     } else {
-      logs = await readLogs(evmLogs, { ...base, topics: [ORDER_CREATED_TOPICS] });
+      const reads = ORDER_CREATED_TOPICS.map((topic) => readLogs(evmLogs, { ...base, topics: [topic] }));
+      logs = (await Promise.all(reads)).flat();
     }
     for (const log of logs) {
       if (!log || typeof log !== "object") continue;

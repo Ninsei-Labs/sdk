@@ -106,6 +106,21 @@ console.log("=== 3) BUY: SHORT OR LOCKED XMR OPENS THE EARLY REFUND ===");
   equal(lockedResult.reason, "arrival-locked", "the locked refund names the lock");
 }
 
+console.log("=== 3b) BUY: A SPLIT PAYOUT WAITS, IT IS NOT AN EARLY REFUND ===");
+{
+  const at = READY_BY - 700;
+  const split = { ...short(), state: "confirming", amountAtomic: "400", shortfallAtomic: "100",
+    countedAtomic: "400", seenAtomic: "500", confirmations: 2, needConfirmations: 10,
+    operators: ["a", "b"], outputs: [{ index: 0, key: "33".repeat(32), amountAtomic: "400", amountVerified: true, derivation: "44".repeat(32) }] };
+  const waiting = decide({ escrow: escrow({ block: { ...escrow().block, timestamp: at } }), arrival: split, deviceTimeSec: at });
+  equal(waiting.action, "later", "a split buy whose full amount is still confirming waits");
+  equal(waiting.reason, "confirmations", "the split buy names the confirmations, not the missing money");
+  const pool = decide({ escrow: escrow({ block: { ...escrow().block, timestamp: at } }),
+    arrival: { ...split, state: "pool", pool: true }, deviceTimeSec: at });
+  equal(pool.action, "later", "a split buy with the rest in the pool waits");
+  equal(pool.reason, "confirmations", "the pooled split buy names the confirmations");
+}
+
 console.log("=== 4) BUY: AN UNKNOWN OR ABSENT READ WAITS FOR THE REFUND WINDOW ===");
 {
   const early = READY_BY - 2_000;

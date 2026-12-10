@@ -30,7 +30,7 @@ daemon:
 
 ```sh
 docker run -d --name sdk-xmr-check -p 38081:38081 -p 38082:38082 \
-  ninsei-stand/monero:0.18.5.4 --testnet --offline --fixed-difficulty 1 \
+  ninsei-stand/monero:0.18.5.5 --testnet --offline --fixed-difficulty 1 \
   --rpc-bind-ip=0.0.0.0 --rpc-bind-port=38081 --confirm-external-bind --non-interactive \
   --no-igd --hide-my-port --data-dir /tmp/xmrdata
 KEY_IMAGE_STAND=1 node tools/check-key-image-stand.mjs

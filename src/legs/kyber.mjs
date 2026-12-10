@@ -52,7 +52,7 @@
 import { ASYNC } from "./shape.mjs";
 import {
   KYBER_LIMIT_ORDER_CONTRACT, KYBER_ORDER_FIELDS,
-  kyberOrderMissingFields, kyberOrderDigestHex, kyberOrderTypedData,
+  kyberOrderMissingFields, kyberOrderDigestHex,
 } from "./kyber-spec.mjs";
 import { createHttp } from "../http.mjs";
 import * as engine from "../engine.mjs";

@@ -33,7 +33,7 @@ Report suspected vulnerabilities through GitHub's private **Report a vulnerabili
 The supported versions, scope, response targets, safe-harbor rules and disclosure process are in
 [`SECURITY.md`](SECURITY.md).
 
-## State (0.65.2)
+## State (0.66.0)
 
 | Surface | State |
 |---|---|
@@ -84,7 +84,7 @@ EVERY PUBLISHED SUBPATH CARRIES ITS OWN DECLARATIONS: `.` (`index.d.ts`), `./xmr
 the same surface the runtime has, and nothing else.
 `tools/check.mjs --only=types` keeps the two sides equal (a subpath without a `types` target, a declarations
 file that does not read as declarations, or a symbol declared on one side only is red), and
-`tools/check-types-teeth.mjs` is its breaking run.
+`tools/check-types-mutations.mjs` is its breaking run.
 
 ```js
 import { createNinsei } from "@ninsei-labs/sdk";
@@ -398,12 +398,16 @@ an address filter: the caller receives every event in the block range and filter
 privacy-preserving path for a recovery page, because the RPC does not learn which escrows belong to the visitor.
 `readEscrowEvents` keeps only the escrows named in its request, and both readers drop logs marked `removed`.
 
-The transport is separate from the decoder. `createSettlementLogReader({ rpcs, fetchImpl?, timeoutMs?, maxWindow? })`
-returns the `evmLogs` seam: it tries the caller's RPCs in order, splits a refused numeric range down to one block, and
-for a single block that every RPC refuses it reads `eth_getBlockReceipts` by block number only and applies the address
-and topic filters locally. A tag range cannot be subdivided, so a refusal there is the named unknown. If the evidence
-cannot be completed the reader throws `recovery-failed` with `stage: "logs"`; an incomplete read is unknown, never an
-empty list. The caller owns the RPC list, so the SDK does not bake in public endpoints or a browser CORS policy.
+The transport is separate from the decoder. `createSettlementLogReader({ rpcs, fetchImpl?, timeoutMs?, maxWindow?, minWindow?, concurrency?, retries?, maxRequests?, pause? })`
+returns the `evmLogs` seam: it chooses the span from the filter shape (10 million blocks for one address and one
+topic, 100 thousand for one address and two topics or several addresses, 30 thousand without an address), asks
+spans in parallel, and learns a smaller span when a provider refuses one. It tries the caller's RPCs in order,
+splits a refused numeric range, and for a single block that every RPC refuses it reads `eth_getBlockReceipts` by
+block number only and applies the address and topic filters locally. A busy answer is retried. A tag range cannot
+be subdivided, so a refusal there is the named unknown. If the evidence cannot be completed the reader throws
+`recovery-failed` with `stage: "logs"` and the provider answers in `params.providers`; an incomplete read is
+unknown, never an empty list. `onSpan(fromBlock, toBlock)` reports every completed span for a progress bar. The
+caller owns the RPC list, so the SDK does not bake in public endpoints or a browser CORS policy.
 
 `sweep.relay` returns `outcome: "sent"` with the transaction ids. If the wallet throws or returns no transaction id,
 the answer is `sweep-relay-unknown`: the session token, the signed set and any known txids stay in the open session.
@@ -578,7 +582,8 @@ trigger where those exist; on another VM they simply do not appear, rather than 
 
 Open a pull request as a draft. The CI battery, license check, house-rules check and dependency scan stay skipped
 while the pull request is a draft, so an intermediate push does not spend runner minutes. Run the local checks
-while you work. Mark the pull request ready only when the branch is final; that starts the full battery. A push
+while you work; `pnpm run check:lint` is the static gate for `src` and `tools`, including `no-console` on the
+library. Mark the pull request ready only when the branch is final; that starts the full battery. A push
 after that runs it again, so keep the work in draft until the last commit.
 
 ## Rules

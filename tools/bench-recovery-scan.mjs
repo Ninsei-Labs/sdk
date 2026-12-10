@@ -38,7 +38,6 @@ const byHash = new Map();
 for (const block of fixture.blocks) {
   for (const tx of block.txs || []) byHash.set(String(tx.tx_hash || "").toLowerCase(), { block, tx });
 }
-const blocks = [...fixture.blocks].sort((a, b) => a.height - b.height);
 const fromHeight = Number(fixture.fromHeight);
 const toHeight = Number(fixture.toHeight);
 const node = { url: "https://recorded.invalid", operator: "recorded" };
