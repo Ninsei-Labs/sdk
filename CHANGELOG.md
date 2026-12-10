@@ -1,5 +1,6 @@
 ## Unreleased
 
+- A duplicate node URL in the arrival node list is refused instead of being counted as two operators, so one endpoint cannot satisfy the two-operator absence quorum and open a refund.
 - A closed-window recovery read re-reads the spent status at the later tip instead of returning `unknown`, because the new block can contain a spend; a tip that keeps moving remains unknown.
 - A stored arrival record counts a reused output key once, and a pool arrival is `pending`, not `unspent`.
 - The recent Monero height search uses the header range even when a recorded timestamp goes backwards; a start stays at or below and an end at or above the old search, within five round trips.

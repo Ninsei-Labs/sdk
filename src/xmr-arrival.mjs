@@ -90,10 +90,19 @@ const blankOperatorAnswer = (node) => ({
 export function normalizeNodes(nodes) {
   if (!Array.isArray(nodes)) throw new SdkError("bad-input", { field: "nodes" });
   const out = [];
+  const seen = new Set();
+  const add = (node) => {
+    // ONE URL IS ONE NODE. Two labels on one endpoint are one operator's opinion, not two witnesses;
+    // silently keeping both would let a single empty answer satisfy the two-operator quorum and open
+    // a refund. Refuse the configuration instead of guessing which label was intended.
+    if (seen.has(node.url)) throw new SdkError("bad-input", { field: "nodes", why: "duplicate-url" });
+    seen.add(node.url);
+    out.push(node);
+  };
   for (const raw of nodes) {
     if (isStr(raw)) {
       const url = raw.replace(/\/+$/, "");
-      out.push({ url, operator: hostOf(url) });
+      add({ url, operator: hostOf(url) });
     } else if (raw && typeof raw === "object" && isStr(raw.url)) {
       const url = raw.url.replace(/\/+$/, "");
       const node = { url, operator: isStr(raw.operator) ? raw.operator : hostOf(url) };
@@ -106,7 +115,7 @@ export function normalizeNodes(nodes) {
         if (!isStr(raw.protocol)) throw new SdkError("bad-input", { field: "nodes.protocol" });
         node.protocol = raw.protocol;
       }
-      out.push(node);
+      add(node);
     } else {
       throw new SdkError("bad-input", { field: "nodes", why: "each-node-is-url-or-url+operator" });
     }
