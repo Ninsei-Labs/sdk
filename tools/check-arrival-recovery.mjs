@@ -451,10 +451,8 @@ console.log("=== 1c3) ONE URL IS ONE OPERATOR, NOT A TWO-OPERATOR QUORUM ===");
     });
   } catch (caught) { error = caught; }
   const refused = error && error.code === "bad-input" && error.params && error.params.why === "duplicate-url";
-  const oneOperator = verdict && verdict.absent === false
-    && Array.isArray(verdict.completedOperators) && verdict.completedOperators.length <= 1;
-  if (refused || oneOperator) {
-    ok("one URL under two labels is refused or counts as one operator, never as absence");
+  if (refused) {
+    ok("one URL under two labels is refused, never as absence");
   } else {
     bad("duplicate URL quorum: " + JSON.stringify({
       code: error && error.code, params: error && error.params,
