@@ -133,39 +133,47 @@ export const recoveryHeightCheck = async () => {
   check(result.height === TOP && result.beyondTip === true, "a target beyond the tip did not return the tip");
 }
 
-// A NON-MONOTONIC HISTORY FALLS BACK TO THE EXACT SEARCH. The spike is deliberately placed where the range would
-// return a height above the exact answer: without the monotonic check this fixture is unsafe.
+// A NON-MONOTONIC HISTORY STILL USES THE RANGE WITH THE SAFE SIDE. The high spike before the target makes the
+// old binary search settle below the target; the low spike after it makes a naive "last header at or below" answer
+// unsafe. The first upward crossing keeps the start at or below the old answer.
 {
   const unsafe = (height) => {
-    const timestamp = height === 2_625 ? BASE + 4_000 * 120 : BASE + height * 120;
+    let timestamp = BASE + height * 120;
+    if (height === 2_625) timestamp = BASE + 4_000 * 120;
+    if (height === 2_950) timestamp = BASE + 2_800 * 120;
     return { height, timestamp, hash: HASH(height) };
   };
   const target = BASE + 2_900 * 120;
   const exact = await exactHeightAtOrBefore(target, {
     tip, headerTimestamp: async (height) => unsafe(height).timestamp,
   });
+  let rangeCalls = 0;
+  let headerCalls = 0;
   const ranged = await heightAtOrBefore(target, {
     tip,
-    header: async (height) => unsafe(height),
+    header: async (height) => { headerCalls += 1; return unsafe(height); },
     range: async (from, to) => {
+      rangeCalls += 1;
       const out = [];
       for (let height = from; height <= to; height += 1) out.push(unsafe(height));
       return out;
     },
   });
-  check(ranged.height === exact && ranged.height < 2_900,
-    `the non-monotonic fallback was ${ranged.height}, exact ${exact}`);
-  // THE BREAKING RUN MUST REDDEN THE SAME CHECK. A copy without `monotonic()` returns the late low block and would
-  // make a start above the exact answer; this is the guard's load-bearing proof.
+  check(ranged.height <= exact && ranged.height === 2_624,
+    `the non-monotonic start was ${ranged.height}, exact ${exact}`);
+  check(rangeCalls + headerCalls + 1 <= 5,
+    `the non-monotonic start made ${rangeCalls + headerCalls + 1} round trips`);
+  // THE BREAKING RUN MUST REDDEN THE SAME CHECK. A copy that takes the last header in the range returns 3,400
+  // and rises above the exact answer; this is the guard's load-bearing proof.
   const source = readFileSync(join(ROOT, "src", "monero-height.mjs"), "utf8");
-  const anchor = "if (!headers || !monotonic(headers)) return null;";
+  const anchor = "const found = headers[crossing - 1];";
   if (!source.includes(anchor)) {
-    check(false, "the monotonicity anchor is missing from the search module");
+    check(false, "the conservative start anchor is missing from the search module");
   } else {
     const dir = mkdtempSync(join(tmpdir(), "height-teeth-"));
     try {
       const copy = join(dir, "monero-height.mjs");
-      writeFileSync(copy, source.replace(anchor, "if (!headers) return null;"));
+      writeFileSync(copy, source.replace(anchor, "const found = headers[headers.length - 1];"));
       const mutant = await import(pathToFileURL(copy).href + "?run=" + Date.now());
       const broken = await mutant.heightAtOrBefore(target, {
         tip,
@@ -177,10 +185,126 @@ export const recoveryHeightCheck = async () => {
         },
       });
       check(broken.height > exact,
-        `removing the monotonicity check did not produce the unsafe height: ${broken.height} vs ${exact}`);
+        `the unsafe last-header start did not rise above the exact answer: ${broken.height} vs ${exact}`);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  }
+}
+
+// A HIGH SPIKE BEFORE THE TARGET DOES NOT LOWER THE END. The last downward crossing keeps the end at or above
+// the old answer even though the range contains a header at or after the target below the boundary.
+{
+  const endSpike = (height) => {
+    const timestamp = height === 2_800 ? BASE + 2_900 * 120 + 1 : BASE + height * 120;
+    return { height, timestamp, hash: HASH(height) };
+  };
+  const target = BASE + 2_900 * 120;
+  const exact = await heightAtOrAfter(target, {
+    top: TOP, topHeader: endSpike(TOP),
+    headerTimestamp: async (height) => endSpike(height).timestamp,
+  });
+  let rangeCalls = 0;
+  const ranged = await heightAtOrAfter(target, {
+    top: TOP, topHeader: endSpike(TOP),
+    header: async (height) => endSpike(height),
+    range: async (from, to) => {
+      rangeCalls += 1;
+      const out = [];
+      for (let height = from; height <= to; height += 1) out.push(endSpike(height));
+      return out;
+    },
+  });
+  check(ranged.height >= exact.height,
+    `the non-monotonic end ${ranged.height} fell below the exact ${exact.height}`);
+  check(rangeCalls <= 5, `the non-monotonic end made ${rangeCalls} range calls`);
+  // THE BREAKING RUN MUST REDDEN THE SAME CHECK. A copy that takes the first header in the range returns 2,400
+  // and falls below the exact answer; the last-downward-crossing bound is what keeps the end safe.
+  const source = readFileSync(join(ROOT, "src", "monero-height.mjs"), "utf8");
+  const anchor = "const found = headers[below + 1];";
+  if (!source.includes(anchor)) {
+    check(false, "the conservative end anchor is missing from the search module");
+  } else {
+    const dir = mkdtempSync(join(tmpdir(), "height-end-teeth-"));
+    try {
+      const copy = join(dir, "monero-height.mjs");
+      writeFileSync(copy, source.replace(anchor, "const found = headers[0];"));
+      const mutant = await import(pathToFileURL(copy).href + "?run=" + Date.now());
+      const broken = await mutant.heightAtOrAfter(target, {
+        top: TOP, topHeader: endSpike(TOP),
+        header: async (height) => endSpike(height),
+        range: async (from, to) => {
+          const out = [];
+          for (let height = from; height <= to; height += 1) out.push(endSpike(height));
+          return out;
+        },
+      });
+      check(broken.height < exact.height,
+        `the unsafe first-header end did not fall below the exact answer: ${broken.height} vs ${exact.height}`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+}
+
+// REAL HEADERS: THE MIDDLE 800 BLOCKS OF EACH RECORDED RANGE. Every target is a real timestamp, and the old search
+// is run on the same headers. The range path must stay within five round trips and keep the safe side for a start and
+// an end; a fallback shows up as more than five reads.
+{
+  const fixture = JSON.parse(readFileSync(new URL("./fixtures/height-ranges.json", import.meta.url), "utf8"));
+  for (const [network, recorded] of Object.entries(fixture.ranges)) {
+    const headers = recorded.headers.map(([height, timestamp]) => ({ height, timestamp, hash: HASH(height) }));
+    const byHeight = new Map(headers.map((entry) => [entry.height, entry]));
+    const first = headers[0];
+    const topHeader = headers[headers.length - 1];
+    const timestampAt = (height) => byHeight.get(height)?.timestamp
+      ?? first.timestamp - (first.height - height) * 120;
+    const headerAt = (height) => byHeight.get(height)
+      ?? { height, timestamp: timestampAt(height), hash: HASH(height) };
+    let maxStartReads = 0;
+    let maxEndReads = 0;
+    let unsafe = 0;
+    for (const targetHeader of headers.slice(100, 901)) {
+      let startReads = 0;
+      const start = await heightAtOrBefore(targetHeader.timestamp, {
+        tip: async () => { startReads += 1; return topHeader.height; },
+        header: async (height) => { startReads += 1; return headerAt(height); },
+        range: async (from, to) => {
+          startReads += 1;
+          const out = [];
+          for (let height = from; height <= to; height += 1) out.push(headerAt(height));
+          return out;
+        },
+      });
+      const exactStart = await exactHeightAtOrBefore(targetHeader.timestamp, {
+        tip: async () => topHeader.height,
+        headerTimestamp: async (height) => timestampAt(height),
+      });
+      if (start.height > exactStart) unsafe += 1;
+      maxStartReads = Math.max(maxStartReads, startReads);
+
+      let endReads = 0;
+      const end = await heightAtOrAfter(targetHeader.timestamp, {
+        top: topHeader.height, topHeader,
+        header: async (height) => { endReads += 1; return headerAt(height); },
+        range: async (from, to) => {
+          endReads += 1;
+          const out = [];
+          for (let height = from; height <= to; height += 1) out.push(headerAt(height));
+          return out;
+        },
+      });
+      const exactEnd = await heightAtOrAfter(targetHeader.timestamp, {
+        top: topHeader.height, topHeader,
+        headerTimestamp: async (height) => timestampAt(height),
+      });
+      if (end.height < exactEnd.height) unsafe += 1;
+      maxEndReads = Math.max(maxEndReads, endReads + 1);
+    }
+    check(maxStartReads <= 5, `${network}: a real-header start took ${maxStartReads} round trips`);
+    check(maxEndReads <= 5, `${network}: a real-header end took ${maxEndReads} round trips`);
+    check(unsafe === 0, `${network}: ${unsafe} real-header answers crossed the safe side`);
+    notes.push(`${network}: 801 targets, max start ${maxStartReads}, max end ${maxEndReads}`);
   }
 }
 
