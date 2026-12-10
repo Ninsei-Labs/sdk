@@ -43,7 +43,8 @@ function scalar(tag) { return BigInt("0x01" + tag.repeat(31)); }
 export function buildRelayAnswerFixture({ seed: seedOverride = null } = {}) {
   const seed = seedOverride ?? JSON.parse(readFileSync(SEED_FILE, "utf8"));
   const terms = seed.terms;
-  const context = orderContextString(terms.order);
+  const bid = terms.side === "bid";
+  const context = orderContextString(terms.order, bid ? { side: "bid", xmrAmount: terms.xmrAmount } : {});
   const builder = createOrderBuilder(deterministicPrimitives());
   const side = (tag) => {
     const half = scalar(tag + "1");
@@ -56,6 +57,10 @@ export function buildRelayAnswerFixture({ seed: seedOverride = null } = {}) {
   };
   const client = side("2");
   const node = side("3");
+  // A BID SWAPS THE LOCKER AND CLAIMER ROLES. The node deposits ETH and the client claims it; the signed quote must
+  // carry the node half in the locker fields so the answer can be checked before the escrow address is predicted.
+  const locker = bid ? node : client;
+  const claimer = bid ? client : node;
   const quoteKey = "0x" + Buffer.from(keccak256(secp256k1.Point.BASE.multiply(BigInt(seed.keys.quote)).toBytes(false).slice(1)).slice(12)).toString("hex");
   const relayKey = "0x" + Buffer.from(keccak256(secp256k1.Point.BASE.multiply(BigInt(seed.keys.relay)).toBytes(false).slice(1)).slice(12)).toString("hex");
   const quote = {
@@ -69,8 +74,8 @@ export function buildRelayAnswerFixture({ seed: seedOverride = null } = {}) {
     readyBy: terms.order.readyBy,
     t1: terms.order.t1,
     salt: terms.order.salt,
-    commitHalfClaimer: node.commitHalf,
-    edPointClaimer: node.pub.ed,
+    commitHalfClaimer: claimer.commitHalf,
+    edPointClaimer: claimer.pub.ed,
     chainId: terms.order.chainId,
     feeBps: seed.quote.feeBps,
     fee: (BigInt(terms.order.amount) * BigInt(seed.quote.feeBps) / 10000n).toString(),
@@ -79,9 +84,9 @@ export function buildRelayAnswerFixture({ seed: seedOverride = null } = {}) {
     nonce: seed.quote.nonce,
     xmrAmount: terms.xmrAmount,
     claimTip: terms.claimTip,
-    commitHalfLocker: client.commitHalf,
-    edPointLocker: client.pub.ed,
-    edViewPointLocker: client.view,
+    commitHalfLocker: locker.commitHalf,
+    edPointLocker: locker.pub.ed,
+    edViewPointLocker: locker.view,
     factory: terms.order.factory,
   };
   const payload = {
@@ -92,8 +97,8 @@ export function buildRelayAnswerFixture({ seed: seedOverride = null } = {}) {
     quote,
     quoteSignature: "",
     nodeHalf: { commitHalf: node.commitHalf, edPoint: node.pub.ed, proof: node.proof },
-    edViewPointLocker: client.view,
-    edViewPointClaimer: node.view,
+    edViewPointLocker: locker.view,
+    edViewPointClaimer: claimer.view,
   };
   const answer = {
     type: "quote",

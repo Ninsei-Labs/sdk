@@ -45,6 +45,14 @@ const highSSignature = (signature) => {
   const v = parseInt(body.slice(128, 130), 16) === 27 ? "1c" : "1b";
   return "0x" + body.slice(0, 64) + high + v;
 };
+// A PAYLOAD EDIT MUST CARRY ITS OWN OUTER SIGNATURE. `nodeHalf` lives in the outer payload, so the old signed
+// answer cannot be reused after the half changes; this helper signs the modified frame as the quote key.
+const signAnswer = (value, privateKey, relayKey) => {
+  const signature = secp256k1.sign(relayQuoteDigest(value, relayKey),
+    Buffer.from(String(privateKey).replace(/^0x/, ""), "hex"), { format: "recovered", prehash: false });
+  return "0x" + Buffer.from(signature.slice(1, 33)).toString("hex")
+    + Buffer.from(signature.slice(33, 65)).toString("hex") + (27 + signature[0]).toString(16);
+};
 
 console.log("=== 0) THE COMMITTED VECTOR IS REPRODUCIBLE ===");
 const committed = readFileSync(fixturePath, "utf8").replace(/\r\n/g, "\n");
@@ -131,6 +139,53 @@ console.log("=== 2b) AN ASK MAY SIGN MORE XMR; A BID MUST NAME THE EXACT AMOUNT 
     const got = xmrAmountVerdict({ side, requested, signed }).ok;
     if (got === want) ok(`${label}: ${got ? "accepted" : "refused"}`);
     else bad(`${label}: got ${got}, expected ${want}`);
+  }
+}
+
+console.log("=== 2c) A BID BINDS ITS nodeHalf TO THE SIGNED LOCKER FIELDS ===");
+{
+  const bidSeed = JSON.parse(readFileSync(seedPath, "utf8"));
+  bidSeed.terms.side = "bid";
+  bidSeed.quote.contextVersion = "ninsei-order-v4";
+  const bidFixture = JSON.parse(buildRelayAnswerFixture({ seed: bidSeed }));
+  const bidRequest = {
+    terms: bidFixture.request.terms,
+    edViewPointClient: bidFixture.request.edViewPointClient,
+    edViewPointNode: bidFixture.request.edViewPointNode,
+  };
+  const bidFeatures = { quoteKey, relayId: bidFixture.answer.relayId };
+  let bidVerified = null;
+  try {
+    bidVerified = verifyFirmAnswer({
+      answer: bidFixture.answer, features: bidFeatures, request: bidRequest,
+      now: bidFixture.now, relayKey: bidFixture.relayKey,
+    });
+    if (bidVerified && bidVerified.nodeHalf.commitHalf === bidVerified.quote.commitHalfLocker
+      && bidVerified.nodeHalf.edPoint === bidVerified.quote.edPointLocker) {
+      ok("a bid answer accepts a nodeHalf that matches its signed locker fields");
+    } else bad("a bid answer did not expose the signed locker fields");
+  } catch (error) {
+    bad("a valid bid answer refused: " + JSON.stringify(error && (error.code || error.params || error.message)));
+  }
+  const changed = JSON.parse(bidFixture.answer.payload);
+  changed.nodeHalf.commitHalf = bidFixture.request.clientHalf.commitHalf;
+  const changedAnswer = {
+    ...bidFixture.answer,
+    payload: JSON.stringify(changed),
+    signature: signAnswer({ ...bidFixture.answer, payload: JSON.stringify(changed) }, bidFixture.keys.quote, bidFixture.relayKey),
+  };
+  try {
+    verifyFirmAnswer({
+      answer: changedAnswer, features: bidFeatures, request: bidRequest,
+      now: bidFixture.now, relayKey: bidFixture.relayKey,
+    });
+    bad("a bid with a substituted nodeHalf passed the answer check");
+  } catch (error) {
+    if (error && error.code === "quote-refused" && error.params && error.params.why === "node-half") {
+      ok("a substituted nodeHalf is refused with quote-refused/node-half");
+    } else {
+      bad("a substituted nodeHalf was refused for the wrong reason: " + JSON.stringify(error && (error.code || error.params || error.message)));
+    }
   }
 }
 
