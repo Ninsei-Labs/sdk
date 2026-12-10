@@ -293,6 +293,20 @@ const cases = [
     wants: "unrelated refused output",
   },
   {
+    check: "arrival-recovery", source: "src/xmr-arrival.mjs",
+    name: "the arrived answer is cut at the signed amount",
+    from: 'const laterAnswer = arrivalOuter.state === "over";',
+    to: "const laterAnswer = true;",
+    wants: "sale-105: the output after the signed amount is counted, available and partly withdrawn when spent",
+  },
+  {
+    check: "arrival-recovery", source: "src/xmr-arrival.mjs",
+    name: "a later over answer is not cut at the signed amount",
+    from: 'const laterAnswer = arrivalOuter.state === "over";',
+    to: "const laterAnswer = false;",
+    wants: "a payment that arrived after the arrival read is not part of this check",
+  },
+  {
     check: "action-decision", source: "src/action-decision.mjs",
     name: "the split-sale confirmation rule is removed",
     from: "try { return BigInt(arrival.seenAtomic) >= BigInt(arrival.amountAtomic) + BigInt(arrival.shortfallAtomic); }",
