@@ -387,7 +387,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Ninsei-Labs/witness-node
-          ref: 1a2c96a8c644dd8bfe55d3075f70e98b24d46484 # witness-node#74: the fixture carries its real view tag
+          ref: fc32f8ab8258eb19edad1c77d5f78ee6327aec82 # witness-node#74: real view tag and distinct exact nodes
           path: witness-node
 
       - name: Run the SDK/witness interop check
