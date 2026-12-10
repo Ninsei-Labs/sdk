@@ -146,7 +146,6 @@ console.log("=== 2c) A BID BINDS ITS nodeHalf TO THE SIGNED LOCKER FIELDS ===");
 {
   const bidSeed = JSON.parse(readFileSync(seedPath, "utf8"));
   bidSeed.terms.side = "bid";
-  bidSeed.quote.contextVersion = "ninsei-order-v4";
   const bidFixture = JSON.parse(buildRelayAnswerFixture({ seed: bidSeed }));
   const bidRequest = {
     terms: bidFixture.request.terms,
@@ -167,24 +166,29 @@ console.log("=== 2c) A BID BINDS ITS nodeHalf TO THE SIGNED LOCKER FIELDS ===");
   } catch (error) {
     bad("a valid bid answer refused: " + JSON.stringify(error && (error.code || error.params || error.message)));
   }
-  const changed = JSON.parse(bidFixture.answer.payload);
-  changed.nodeHalf.commitHalf = bidFixture.request.clientHalf.commitHalf;
-  const changedAnswer = {
-    ...bidFixture.answer,
-    payload: JSON.stringify(changed),
-    signature: signAnswer({ ...bidFixture.answer, payload: JSON.stringify(changed) }, bidFixture.keys.quote, bidFixture.relayKey),
-  };
-  try {
-    verifyFirmAnswer({
-      answer: changedAnswer, features: bidFeatures, request: bidRequest,
-      now: bidFixture.now, relayKey: bidFixture.relayKey,
-    });
-    bad("a bid with a substituted nodeHalf passed the answer check");
-  } catch (error) {
-    if (error && error.code === "quote-refused" && error.params && error.params.why === "node-half") {
-      ok("a substituted nodeHalf is refused with quote-refused/node-half");
-    } else {
-      bad("a substituted nodeHalf was refused for the wrong reason: " + JSON.stringify(error && (error.code || error.params || error.message)));
+  for (const [field, replacement] of [
+    ["commitHalf", bidFixture.request.clientHalf.commitHalf],
+    ["edPoint", bidFixture.request.clientHalf.edPoint],
+  ]) {
+    const changed = JSON.parse(bidFixture.answer.payload);
+    changed.nodeHalf[field] = replacement;
+    const changedAnswer = {
+      ...bidFixture.answer,
+      payload: JSON.stringify(changed),
+      signature: signAnswer({ ...bidFixture.answer, payload: JSON.stringify(changed) }, bidFixture.keys.quote, bidFixture.relayKey),
+    };
+    try {
+      verifyFirmAnswer({
+        answer: changedAnswer, features: bidFeatures, request: bidRequest,
+        now: bidFixture.now, relayKey: bidFixture.relayKey,
+      });
+      bad(`a bid with a substituted nodeHalf ${field} passed the answer check`);
+    } catch (error) {
+      if (error && error.code === "quote-refused" && error.params && error.params.why === "node-half") {
+        ok(`a substituted nodeHalf ${field} is refused with quote-refused/node-half`);
+      } else {
+        bad(`a substituted nodeHalf ${field} was refused for the wrong reason: ` + JSON.stringify(error && (error.code || error.params || error.message)));
+      }
     }
   }
 }

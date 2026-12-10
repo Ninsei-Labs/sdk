@@ -92,7 +92,7 @@ export function buildRelayAnswerFixture({ seed: seedOverride = null } = {}) {
   const payload = {
     factory: terms.order.factory,
     quoteVersion: seed.quote.quoteVersion,
-    contextVersion: seed.quote.contextVersion,
+    contextVersion: bid ? "ninsei-order-v4" : seed.quote.contextVersion,
     context,
     quote,
     quoteSignature: "",
