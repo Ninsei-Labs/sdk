@@ -512,6 +512,8 @@ export interface SettlementLogReaderOptions {
   readonly concurrency?: number;
   /** Retries for a busy or timed-out provider. Defaults to two. */
   readonly retries?: number;
+  /** A hard cap on the `eth_getLogs` requests one read may send. By default it follows the initial span. */
+  readonly maxRequests?: number;
   /** The pause between busy retries; an injected clock keeps tests deterministic. */
   readonly pause?: (ms: number) => Promise<void>;
 }

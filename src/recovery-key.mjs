@@ -1043,14 +1043,34 @@ export async function findSwaps({ mnemonic, chainId, factory = null, factories =
   const chain = numberField(chainId, "chainId");
   let orders = [];
   const seenLogs = new Set();
-  // ONE RANGE IS REPORTED ONCE, even when the two OrderCreated forms are read separately. The screen counts the
-  // search, not the shape of the request that carries it.
-  const reported = new Set();
+  // ONE BLOCK IS REPORTED ONCE, even when the two OrderCreated forms are read separately or when factories share
+  // part of their range. A screen that adds span lengths must not count an overlap twice.
+  let covered = [];
   const reportSpan = typeof onSpan === "function" ? (from, at) => {
-    const key = `${from}:${at}`;
-    if (reported.has(key)) return;
-    reported.add(key);
-    try { onSpan(from, at); } catch { /* progress is presentation, not correctness */ }
+    let pieces = [[from, at]];
+    for (const [coveredFrom, coveredTo] of covered) {
+      const next = [];
+      for (const [pieceFrom, pieceTo] of pieces) {
+        if (coveredTo < pieceFrom || coveredFrom > pieceTo) next.push([pieceFrom, pieceTo]);
+        else {
+          if (pieceFrom < coveredFrom) next.push([pieceFrom, coveredFrom - 1]);
+          if (coveredTo < pieceTo) next.push([coveredTo + 1, pieceTo]);
+        }
+      }
+      pieces = next;
+    }
+    covered.push([from, at]);
+    covered.sort((a, b) => a[0] - b[0]);
+    const merged = [];
+    for (const interval of covered) {
+      const last = merged[merged.length - 1];
+      if (last && interval[0] <= last[1] + 1) last[1] = Math.max(last[1], interval[1]);
+      else merged.push([interval[0], interval[1]]);
+    }
+    covered = merged;
+    for (const [pieceFrom, pieceTo] of pieces) {
+      try { onSpan(pieceFrom, pieceTo); } catch { /* progress is presentation, not correctness */ }
+    }
   } : null;
   for (const target of targets) {
     // THE CHAIN SAYS WHERE ITS ORDERS CAN START. An explicit fromBlock wins; otherwise the factory's own

@@ -278,6 +278,7 @@ const log = (address, topic, data = "0x") => ({
   const reader = createSettlementLogReader({
     rpcs: [RPCS[0]],
     pause: async () => {},
+    minWindow: 1,
     fetchImpl: async () => {
       calls += 1;
       if (calls === 1) return response({ jsonrpc: "2.0", id: 1, error: { code: -32005,
@@ -288,6 +289,62 @@ const log = (address, topic, data = "0x") => ({
   await reader({ topics: [[TOPIC]], fromBlock: 0, toBlock: 9 });
   assert.equal(calls, 3, "the reader did not use the provider's named limit");
   ok("a named provider limit is applied without halving");
+}
+
+// A NAMED LIMIT BELOW THE MINIMUM SPAN IS A REFUSAL, NOT A REASON TO ASK 180,000 TIMES.
+{
+  let calls = 0;
+  const reader = createSettlementLogReader({
+    rpcs: [RPCS[0]],
+    pause: async () => {},
+    fetchImpl: async () => {
+      calls += 1;
+      return response({ jsonrpc: "2.0", id: 1, error: { code: -32005,
+        message: "only 100 are allowed for this request; narrow the block range" } });
+    },
+  });
+  let error = null;
+  try { await reader({ topics: [[TOPIC]], fromBlock: 0, toBlock: 9_999 }); } catch (caught) { error = caught; }
+  assert.ok(error instanceof SdkError && error.code === "recovery-failed");
+  assert.equal(calls, 1, "a provider below the minimum span was asked more than once");
+  ok("a sub-minimum provider limit fails instead of exploding the request count");
+}
+
+// SPANS ARE ASKED IN PARALLEL. With 1M blocks and the 30k topic-only shape, more than one request is in flight.
+{
+  let active = 0;
+  let maxActive = 0;
+  const reader = createSettlementLogReader({
+    rpcs: [RPCS[0]],
+    pause: async () => {},
+    fetchImpl: async () => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      active -= 1;
+      return response({ jsonrpc: "2.0", id: 1, result: [] });
+    },
+  });
+  await reader({ topics: [[TOPIC]], fromBlock: 0, toBlock: 999_999 });
+  assert.ok(maxActive > 1, `only ${maxActive} request was in flight`);
+  ok("spans are read in parallel");
+}
+
+// HTTP 503 IS A BUSY ANSWER. It is retried, not treated as a permanent provider failure.
+{
+  let calls = 0;
+  const reader = createSettlementLogReader({
+    rpcs: [RPCS[0]],
+    pause: async () => {},
+    fetchImpl: async () => {
+      calls += 1;
+      if (calls === 1) return response({ jsonrpc: "2.0", id: 1, error: { code: -32000, message: "backend unavailable" } }, 503);
+      return response({ jsonrpc: "2.0", id: 1, result: [] });
+    },
+  });
+  await reader({ topics: [[TOPIC]], fromBlock: 0, toBlock: 1 });
+  assert.equal(calls, 2, "HTTP 503 was not retried");
+  ok("HTTP 503 is retried");
 }
 
 // THE ORDER SEARCH USES THE SAME SHAPE RULE. Both OrderCreated forms are queried one at a time, so the factory's
@@ -322,6 +379,24 @@ const log = (address, topic, data = "0x") => ({
   assert.equal(calls.length, 24, "the order search did not use one request per event form and span");
   assert.ok(calls.length <= 100, "the order search exceeded 100 requests");
   ok("the order search reads 115M blocks in 24 requests");
+}
+
+// TWO FACTORIES CAN START AT DIFFERENT BLOCKS. Their progress must count the shared part once.
+{
+  const spans = [];
+  await findSwaps({
+    mnemonic: "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    chainId: 421614,
+    factories: [{ address: ESCROW, deploymentBlock: 10 }, { address: OTHER_ESCROW, deploymentBlock: 20 }],
+    toBlock: 100,
+    onSpan: (from, to) => spans.push([from, to]),
+    evmLogs: async (request) => {
+      request.onSpan?.(Number(request.fromBlock), Number(request.toBlock));
+      return [];
+    },
+  });
+  assert.deepEqual(spans, [[10, 100]], "overlapping factory ranges were reported more than once");
+  ok("overlapping factory ranges are reported once");
 }
 
 console.log("");

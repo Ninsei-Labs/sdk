@@ -34,7 +34,7 @@ const SHAPE_LIMITS = Object.freeze({
 });
 const DEFAULT_CONCURRENCY = 6;
 const DEFAULT_RETRIES = 2;
-const DEFAULT_MIN_WINDOW = 1;
+const DEFAULT_MIN_WINDOW = 1_000;
 
 const bad = (field) => new SdkError("bad-input", { field });
 const failed = (why, providers = []) => new SdkError("recovery-failed", {
@@ -107,9 +107,10 @@ const failureOf = (url, method, outcome = {}) => ({
 });
 
 const rangeFailure = (failure) => {
-  if (Number(failure.code) === -32005 && !/rate|too many requests|busy/i.test(String(failure.message || ""))) return true;
+  const message = String(failure.message || "");
+  if (Number(failure.code) === -32005 && !/rate|too many requests|busy|retry|request limit|limit reached/i.test(message)) return true;
   return /(?:block\s*range|range\s+too|too\s+many\s+(?:blocks|results)|more\s+than\s+\d+\s+results|too\s+wide|maximum.*(?:block|range)|max\s*results|response\s+size|narrow the block range|exceed(?:s|ed)?\s+(?:the\s+)?(?:range|maximum|max))/i
-    .test(String(failure.message || ""));
+    .test(message);
 };
 
 /** The span a provider names in its refusal, when it names one. */
@@ -124,10 +125,11 @@ const namedLimit = (failure) => {
 };
 
 const busyFailure = (failure) => {
-  if (Number(failure.status) === 429) return true;
+  const status = Number(failure.status);
+  if (status === 408 || status === 429 || (status >= 500 && status <= 599)) return true;
   if (Number(failure.code) === 429) return true;
   if (Number(failure.code) === -32005) return true;
-  return /rate limit|too many requests|busy|timeout|timed out|temporarily unavailable/i
+  return /rate limit|too many requests|busy|timeout|timed out|temporarily unavailable|request limit|limit reached|retry/i
     .test(String(failure.message || ""));
 };
 
@@ -169,6 +171,7 @@ export function createSettlementLogReader(options = {}) {
   const minWindow = options.minWindow === undefined ? DEFAULT_MIN_WINDOW : options.minWindow;
   const concurrency = options.concurrency === undefined ? DEFAULT_CONCURRENCY : options.concurrency;
   const retries = options.retries === undefined ? DEFAULT_RETRIES : options.retries;
+  const configuredMaxRequests = options.maxRequests;
   const pause = options.pause === undefined ? wait : options.pause;
 
   if (!Array.isArray(rpcs) || rpcs.length === 0 || rpcs.some((url) => typeof url !== "string" || !url)) {
@@ -182,6 +185,9 @@ export function createSettlementLogReader(options = {}) {
   if (!Number.isSafeInteger(minWindow) || minWindow <= 0) throw bad("minWindow");
   if (!Number.isSafeInteger(concurrency) || concurrency <= 0) throw bad("concurrency");
   if (!Number.isSafeInteger(retries) || retries < 0) throw bad("retries");
+  if (configuredMaxRequests !== undefined && (!Number.isSafeInteger(configuredMaxRequests) || configuredMaxRequests <= 0)) {
+    throw bad("maxRequests");
+  }
   if (typeof pause !== "function") throw bad("pause");
 
   const requestProvider = async (url, method, params) => {
@@ -227,11 +233,17 @@ export function createSettlementLogReader(options = {}) {
     return { failure: last };
   };
 
-  const readFromProviders = async (filter) => {
+  const readFromProviders = async (filter, budget = null) => {
     const failures = [];
     let refusedWidth = false;
     let limit = null;
     for (const url of rpcs) {
+      if (budget) {
+        budget.requests += 1;
+        if (budget.requests > budget.max) {
+          throw failed("too-many-requests", [{ url, method: "eth_getLogs", message: "request cap" }]);
+        }
+      }
       const outcome = await askProvider(url, "eth_getLogs", [filter]);
       if (outcome.body !== undefined) {
         if (Array.isArray(outcome.body.result)) return outcome.body.result;
@@ -299,15 +311,35 @@ export function createSettlementLogReader(options = {}) {
       }
     }
     const onSpan = typeof request.onSpan === "function" ? request.onSpan : null;
-    const reported = new Set();
+    // REPORT EACH BLOCK ONCE. Two OrderCreated forms can cover the same range, and a split range can later be
+    // reported again as a larger successful read. A progress bar that adds `to - from + 1` must not exceed 100%.
+    let covered = [];
     const report = (fromBlock, toBlock) => {
       if (!onSpan) return;
-      const key = `${fromBlock}:${toBlock}`;
-      if (reported.has(key)) return;
-      reported.add(key);
-      // A progress callback is presentation, not correctness: a broken screen must not turn a complete read into
-      // a failed one.
-      try { onSpan(fromBlock, toBlock); } catch { /* the read already succeeded */ }
+      let pieces = [[fromBlock, toBlock]];
+      for (const [coveredFrom, coveredTo] of covered) {
+        const next = [];
+        for (const [pieceFrom, pieceTo] of pieces) {
+          if (coveredTo < pieceFrom || coveredFrom > pieceTo) next.push([pieceFrom, pieceTo]);
+          else {
+            if (pieceFrom < coveredFrom) next.push([pieceFrom, coveredFrom - 1]);
+            if (coveredTo < pieceTo) next.push([coveredTo + 1, pieceTo]);
+          }
+        }
+        pieces = next;
+      }
+      covered.push([fromBlock, toBlock]);
+      covered.sort((a, b) => a[0] - b[0]);
+      const merged = [];
+      for (const interval of covered) {
+        const last = merged[merged.length - 1];
+        if (last && interval[0] <= last[1] + 1) last[1] = Math.max(last[1], interval[1]);
+        else merged.push([interval[0], interval[1]]);
+      }
+      covered = merged;
+      for (const [pieceFrom, pieceTo] of pieces) {
+        try { onSpan(pieceFrom, pieceTo); } catch { /* progress is presentation, not correctness */ }
+      }
     };
 
     const from = blockTag(request.fromBlock, "earliest", "fromBlock");
@@ -332,64 +364,104 @@ export function createSettlementLogReader(options = {}) {
     }
     if (numericTo < numericFrom) throw bad("toBlock");
 
-    const span = Math.min(configuredWindow === undefined ? shapeLimit(filter) : configuredWindow, shapeLimit(filter));
-    const windows = [];
+    const initialSpan = Math.min(configuredWindow === undefined ? shapeLimit(filter) : configuredWindow, shapeLimit(filter));
+    let span = initialSpan;
+    const total = numericTo - numericFrom + 1;
+    // A CALLER CANNOT MAKE THE READ UNBOUNDED. The cap follows the work the initial span implies, with room for
+    // splitting and retries. A node with a 100-block limit therefore fails this cap instead of asking 180,000 times.
+    const budget = {
+      requests: 0,
+      max: configuredMaxRequests === undefined
+        ? Math.max(100, Math.ceil(total / initialSpan) * 2 + concurrency)
+        : configuredMaxRequests,
+    };
+    const waiting = [];
     for (let at = numericFrom; at <= numericTo; at += span) {
-      windows.push([at, Math.min(numericTo, at + span - 1)]);
+      waiting.push([at, Math.min(numericTo, at + span - 1)]);
     }
+    const chunks = [];
+    let active = 0;
+    let failure = null;
+    const waiters = [];
+    const wake = () => { while (waiters.length) waiters.shift()(); };
+    const enqueue = (start, end) => {
+      if (failure) return;
+      waiting.push([start, end]);
+      wake();
+    };
 
     const readRange = async (start, end) => {
+      if (failure) return;
+      // A limit learned from one provider applies to the ranges that were queued before it was known.
+      if (end - start + 1 > span) {
+        for (let at = start; at <= end; at += span) enqueue(at, Math.min(end, at + span - 1));
+        return;
+      }
       const providerFilter = { ...filter, fromBlock: blockTag(start, null, "fromBlock"), toBlock: blockTag(end, null, "toBlock") };
       try {
-        const logs = await readFromProviders(providerFilter);
+        const logs = await readFromProviders(providerFilter, budget);
         report(start, end);
-        return logs;
+        chunks.push({ start, logs });
       } catch (error) {
         if (error instanceof RangeTooWide) {
           if (start === end) {
             const logs = await readBlockReceipts({ block: providerFilter.fromBlock, filter });
             report(start, end);
-            return logs;
+            chunks.push({ start, logs });
+            return;
           }
+          const size = end - start + 1;
           // A provider that names its limit is cheaper to obey than to halve: ask exactly the spans it accepts.
-          if (error.limit !== null && error.limit < end - start + 1) {
+          if (error.limit !== null && error.limit < size) {
             if (error.limit < minWindow) throw failed("range-too-wide", error.providers);
-            const chunks = [];
+            span = Math.min(span, error.limit);
             for (let at = start; at <= end; at += error.limit) {
-              chunks.push(await readRange(at, Math.min(end, at + error.limit - 1)));
+              enqueue(at, Math.min(end, at + error.limit - 1));
             }
-            return chunks.flat();
+            return;
           }
-          if (end - start + 1 <= minWindow) throw failed("range-too-wide", error.providers);
+          if (size <= 1) throw failed("range-too-wide", error.providers);
           const middle = Math.floor((start + end) / 2);
-          const left = await readRange(start, middle);
-          const right = await readRange(middle + 1, end);
-          return [...left, ...right];
+          enqueue(start, middle);
+          enqueue(middle + 1, end);
+          return;
         }
         // A ONE-BLOCK READ THAT STILL FAILS IS THE HARD CASE. The receipts are a second, address-free view of the
         // same block; the caller's filters are applied locally after the provider answers.
         if (start === end) {
           const logs = await readBlockReceipts({ block: providerFilter.fromBlock, filter });
           report(start, end);
-          return logs;
+          chunks.push({ start, logs });
+          return;
         }
         if (error instanceof ProviderFailure) throw failed("providers", error.providers);
         throw error;
       }
     };
 
-    const chunks = new Array(windows.length);
-    let cursor = 0;
-    const workers = Array.from({ length: Math.min(concurrency, windows.length) }, async () => {
+    const worker = async () => {
       for (;;) {
-        const index = cursor++;
-        if (index >= windows.length) return;
-        const [start, end] = windows[index];
-        chunks[index] = await readRange(start, end);
+        while (!waiting.length && active > 0) {
+          await new Promise((resolve) => waiters.push(resolve));
+        }
+        if (!waiting.length && active === 0) return;
+        if (failure) return;
+        const [start, end] = waiting.shift();
+        active += 1;
+        try {
+          await readRange(start, end);
+        } catch (error) {
+          failure = failure || error;
+          waiting.length = 0;
+        } finally {
+          active -= 1;
+          wake();
+        }
       }
-    });
-    await Promise.all(workers);
-    return chunks.flat();
+    };
+    await Promise.all(Array.from({ length: Math.min(concurrency, waiting.length || 1) }, worker));
+    if (failure) throw failure;
+    return chunks.sort((a, b) => a.start - b.start).flatMap((chunk) => chunk.logs);
   };
 }
 

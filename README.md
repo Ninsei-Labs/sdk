@@ -398,7 +398,7 @@ an address filter: the caller receives every event in the block range and filter
 privacy-preserving path for a recovery page, because the RPC does not learn which escrows belong to the visitor.
 `readEscrowEvents` keeps only the escrows named in its request, and both readers drop logs marked `removed`.
 
-The transport is separate from the decoder. `createSettlementLogReader({ rpcs, fetchImpl?, timeoutMs?, maxWindow?, minWindow?, concurrency?, retries?, pause? })`
+The transport is separate from the decoder. `createSettlementLogReader({ rpcs, fetchImpl?, timeoutMs?, maxWindow?, minWindow?, concurrency?, retries?, maxRequests?, pause? })`
 returns the `evmLogs` seam: it chooses the span from the filter shape (10 million blocks for one address and one
 topic, 100 thousand for one address and two topics or several addresses, 30 thousand without an address), asks
 spans in parallel, and learns a smaller span when a provider refuses one. It tries the caller's RPCs in order,
