@@ -1,5 +1,6 @@
 ## Unreleased
 
+- `swaps.verifyArrivalFromRead` applies the configured `xmrConfirmations` default when the request omits a target; an explicit `minConfirmations` still wins.
 - The recent Monero height search uses the header range even when a recorded timestamp goes backwards; a start stays at or below and an end at or above the old search, within five round trips.
 - The toolchain is now Node.js 24.24.0 and pnpm 12.28.0; `engines`, CI, the Docker build and the support docs name the same Node line. Direct npm dependencies are exact pins: `@noble/curves` and `@noble/hashes` 2.5.0, `@scure/bip39` 2.5.0 and `keccak256` 1.0.6; the only release-age exception is `@scure/bip39@2.5.0`.
 - The test toolchains move to Go 1.27.5, Rust 1.100.1 and Foundry 1.10.1; the Monero nightly uses v0.18.5.5.
