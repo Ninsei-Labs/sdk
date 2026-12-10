@@ -1,5 +1,7 @@
 ## Unreleased
 
+- A bid relay answer checks `nodeHalf` against the signed locker half before the predicted escrow or joint address is built; a mismatch is refused as `quote-refused/node-half`.
+- A chain order with `side: "claimer"` selects the v4 bid context even when the caller omits an explicit side; the regression pins that implicit path.
 - A lagging tip no longer hides an earlier block at or after the target in the same header range; the range returns that closed end instead of `beyondTip`.
 - `swaps.verifyArrivalFromRead` applies the configured `xmrConfirmations` default when the request omits a target; an explicit `minConfirmations` still wins.
 - A duplicate node URL in the arrival node list is refused instead of being counted as two operators, so one endpoint cannot satisfy the two-operator absence quorum and open a refund.

@@ -295,6 +295,10 @@ export function verifyFirmAnswer({ answer, features, request, now = null, relayK
     if (!same(nodeHalf.commitHalf, quote.commitHalfClaimer) || !same(nodeHalf.edPoint, quote.edPointClaimer)) {
       throw new SdkError("quote-refused", { step: "answer", why: "node-half" });
     }
+  } else if (!same(nodeHalf.commitHalf, quote.commitHalfLocker) || !same(nodeHalf.edPoint, quote.edPointLocker)) {
+    // A BID'S NODE IS THE LOCKER. `quotes.firmRelay` builds the predicted escrow and joint address from these
+    // fields before `startSell` sees the slots, so a half that does not match the signed quote is refused here.
+    throw new SdkError("quote-refused", { step: "answer", why: "node-half" });
   }
   return {
     quote,

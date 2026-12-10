@@ -53,6 +53,8 @@ try { otherXmr = orderContextString(order, { side: "bid", xmrAmount: "5000000000
 check(otherXmr !== null && otherXmr !== bid, "another XMR changes the context");
 check(orderContextString({ ...order, side: undefined }).startsWith(ORDER_CONTEXT_VERSION + "|"),
   "the order with no explicit side defaults to v3");
+check(orderContextString(order) === bid,
+  "a chain order with side claimer selects the v4 bid context without an explicit side");
 check(orderContextString({ ...order, side: undefined }, { side: "ask" }).startsWith(ORDER_CONTEXT_VERSION + "|"),
   "an explicit ask stays on v3");
 {

@@ -146,9 +146,9 @@ function answerFor(payload, { tamperProof = false, cashierAddress = cashier, val
     nonce: "1",
     xmrAmount: payload.terms.xmrAmount,
     claimTip: payload.terms.claimTip,
-    commitHalfLocker: "0x" + "a1".repeat(32),
-    edPointLocker: "0x" + "a2".repeat(32),
-    edViewPointLocker: "0x" + "a3".repeat(32),
+    commitHalfLocker: ask ? "0x" + "a1".repeat(32) : nodeHalf.commitHalf,
+    edPointLocker: ask ? "0x" + "a2".repeat(32) : nodeHalf.edPoint,
+    edViewPointLocker: ask ? "0x" + "a3".repeat(32) : nodeSide.viewPoint,
     factory: orderTerm.factory,
   };
   quote.quoteSignature = signQuoteDigest({
