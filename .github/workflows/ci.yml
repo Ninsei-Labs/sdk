@@ -395,6 +395,12 @@ jobs:
           SDK_DIR: ${{ github.workspace }}
         run: node witness-node/tools/check-sdk-interop.mjs
 
+      # THE CPU WORK, NOT THE PHONE'S NETWORK WAIT. The fixture is recorded and the daemon is a local fake, so the
+      # report is comparable between the old and new SDK on the same host. This needs only Node, so it shares the
+      # integration job instead of paying for a separate runner.
+      - name: Replay the recorded recovery scan
+        run: pnpm run bench:recovery-scan -- --iterations=3
+
   # THE NON-ZERO FEE AGAINST THE DEPLOYED CONTRACTS IS AN EXTERNAL-RPC CHECK. It is deliberately separate and
   # non-blocking: an archive endpoint can be down, rate-limited or pruned, and that must be visible in this job's
   # log without turning the rest of CI red. The core checks do not depend on it.
@@ -517,30 +523,6 @@ jobs:
           DLEQ_REQUIRE_RUST=1 \
           pnpm run check:dleq-properties
 
-  recovery-scan:
-    name: Recovery scan benchmark
-    needs: preflight
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up pnpm (from packageManager)
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - name: Set up Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '24.24.0'
-          cache: pnpm
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-      # THE CPU WORK, NOT THE PHONE'S NETWORK WAIT. The fixture is recorded and the daemon is a local fake, so the
-      # report is comparable between the old and new SDK on the same host. The issue's 1.25x rule is checked by
-      # running this same command on both revisions; this job keeps the harness alive in CI.
-      - name: Replay the recorded recovery scan
-        run: pnpm run bench:recovery-scan -- --iterations=3
-
   # ONE REQUIRED CHECK FOR BRANCH PROTECTION. A repository can require this job instead of every leaf job; it
   # runs even when a dependency fails (`always()`), so a skipped or cancelled dependency cannot look like a pass.
   required:
@@ -548,7 +530,7 @@ jobs:
     # A draft run must not turn skipped dependencies into a red required check. On `ready_for_review` the draft
     # flag is false, and this job asserts the real results.
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
-    needs: [preflight, checks, integration, recovery-scan, dleq-oracle]
+    needs: [preflight, checks, integration, dleq-oracle]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -557,5 +539,4 @@ jobs:
           test "${{ needs.preflight.result }}" = "success"
           test "${{ needs.checks.result }}" = "success"
           test "${{ needs.integration.result }}" = "success"
-          test "${{ needs.recovery-scan.result }}" = "success"
           test "${{ needs.dleq-oracle.result }}" = "success"
