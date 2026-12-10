@@ -112,9 +112,9 @@ jobs:
           - block: coverage
             label: SDK coverage
           - block: quote-wire
-            label: SDK core: quote/wire
+            label: 'SDK core: quote/wire'
           - block: action-recovery
-            label: SDK core: action/recovery
+            label: 'SDK core: action/recovery'
           - block: claim
             label: SDK claim
     runs-on: ubuntu-latest
