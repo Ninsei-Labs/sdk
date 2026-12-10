@@ -30,7 +30,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -60,12 +60,12 @@ jobs:
           exit $fail
 
       - name: Set up pnpm (from packageManager)
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Set up Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24.23.0'
+          node-version: '24.24.0'
           cache: pnpm
 
       - name: Install dependencies
@@ -88,7 +88,7 @@ jobs:
 
       - name: Keep the rebuilt bundle when it is stale
         if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sdk-browser-rebuilt
           path: assets/vendors/sdk/sdk-browser.js
@@ -119,17 +119,17 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # pnpm comes from the `packageManager` field in package.json, not from a version pinned here: there is one
       # place that says which package manager this package uses.
       - name: Set up pnpm (from packageManager)
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Set up Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24.23.0'
+          node-version: '24.24.0'
           cache: pnpm
 
       - name: Install dependencies
@@ -298,15 +298,15 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up pnpm (from packageManager)
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Set up Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24.23.0'
+          node-version: '24.24.0'
           cache: pnpm
 
       # ANVIL AND CAST COME FROM THE SAME PINNED FOUNDRY THE CONTRACT REPOSITORY USES. The fork checks below need
@@ -316,9 +316,9 @@ jobs:
       # its published SHA-256 before anything from it runs.
       - name: Install the pinned Foundry release
         env:
-          FOUNDRY_VERSION: v1.10.0
-          FOUNDRY_ASSET_ID: 768285824
-          FOUNDRY_SHA256: 90729233bd9a683b872783ae2e3217fb56876fa2a3c37185f13e39dca8525041
+          FOUNDRY_VERSION: v1.10.1
+          FOUNDRY_ASSET_ID: 797388567
+          FOUNDRY_SHA256: 577ba5548f74748c7e75bd324a98084b8812b1a34001b5c9527c832975ad06bc
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
@@ -384,7 +384,7 @@ jobs:
       # THE SAME INTEROP FROM THE SDK SIDE. witness-node#13 already drives this SDK from its workflow; this step
       # closes the reverse direction. The witness commit is pinned so a passing run names both sides exactly.
       - name: Check out the witness node at the pinned commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Ninsei-Labs/witness-node
           ref: 1a2c96a8c644dd8bfe55d3075f70e98b24d46484 # witness-node#74: the fixture carries its real view tag
@@ -407,22 +407,22 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up pnpm (from packageManager)
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Set up Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24.23.0'
+          node-version: '24.24.0'
           cache: pnpm
 
       - name: Install the pinned Foundry release
         env:
-          FOUNDRY_VERSION: v1.10.0
-          FOUNDRY_ASSET_ID: 768285824
-          FOUNDRY_SHA256: 90729233bd9a683b872783ae2e3217fb56876fa2a3c37185f13e39dca8525041
+          FOUNDRY_VERSION: v1.10.1
+          FOUNDRY_ASSET_ID: 797388567
+          FOUNDRY_SHA256: 577ba5548f74748c7e75bd324a98084b8812b1a34001b5c9527c832975ad06bc
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
@@ -477,21 +477,23 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up pnpm (from packageManager)
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - name: Set up Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24.23.0'
+          node-version: '24.24.0'
           cache: pnpm
       - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.27.4'
+          go-version: '1.27.5'
           cache-dependency-path: test/dleq-oracle/go/go.sum
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable, toolchain 1.100.1
+        with:
+          toolchain: 1.100.1
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Test the Go oracle reduction
@@ -523,13 +525,13 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up pnpm (from packageManager)
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - name: Set up Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24.23.0'
+          node-version: '24.24.0'
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile

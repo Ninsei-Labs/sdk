@@ -8,6 +8,11 @@ packages:
 # version is usually caught and pulled before this window ends.
 minimumReleaseAge: 4320
 
+# The owner explicitly approved this one release before its three-day hold ended. Keep the exception on the exact
+# coordinate: a bare package name would exempt every future @scure/bip39 release.
+minimumReleaseAgeExclude:
+  - '@scure/bip39@2.5.0'
+
 # Flat node_modules, the way npm lays it out: bundlers and the checks expect it.
 nodeLinker: hoisted
 
