@@ -1276,7 +1276,9 @@ function withdrawalRecordOfArrival(arrivalOuter, request) {
  * arrived; it does not need to walk the swap window again to ask whether those outputs were spent. This read asks
  * the selected trusted node for the exact arrival transactions and their key images, and no block range. A verdict
  * that is not the arrived answer (a checkpoint, a partial, one-node or unrelated read, another address/network or an
- * unreadable one) falls back to the ordinary full read when the caller supplied its range.
+ * unreadable one) falls back to the ordinary full read when the caller supplied its range. `request.arrival` must be
+ * the first arrived answer the caller kept; a later `arrived` answer is outside this check, because the record has
+ * no first-arrival marker and the SDK cannot tell it apart from the first one.
  *
  * The live spent answer is authoritative per key image (#558): 1 is a confirmed spend, 2 is pending and 0 beside a
  * spend the record already carried is unknown, never unspent.

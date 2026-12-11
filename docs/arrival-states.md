@@ -61,11 +61,12 @@ Monero window again. The caller passes the first arrival verdict that found XMR 
 the verified outputs. A checkpoint, a partial read, a one-node verdict or an unrelated read is not that answer and is
 treated as nothing kept. The check counts every agreed output that answer accepted, including an output after the one
 that reached the signed amount, so a split payment is not understated. A later `over` answer is cut at the signed
-amount, so a payment mined after the arrival answer is not counted. The check asks the selected trusted node for the
-exact arrival transactions and the live `is_key_image_spent` status; it sends no block or block-range request. It
-reports the same `transfers`, totals and `withdrawalState` fields as the recovery read, and `through: null` because no
-block range was read. An unusable verdict falls back to the full recovery read when `fromHeight` and the address are
-supplied.
+amount, so a payment mined after the arrival answer is not counted. A later `arrived` answer is outside this check:
+the record has no first-arrival marker, so the caller must keep the first arrived answer. The check asks the selected
+trusted node for the exact arrival transactions and the live `is_key_image_spent` status; it sends no block or
+block-range request. It reports the same `transfers`, totals and `withdrawalState` fields as the recovery read, and
+`through: null` because no block range was read. An unusable verdict falls back to the full recovery read when
+`fromHeight` and the address are supplied.
 
 The live spent answer is authoritative: status 1 is a confirmed spend, status 2 is pending, and status 0 beside a
 block-derived spend makes the withdrawal unknown rather than unspent. A trusted spend kept from an earlier

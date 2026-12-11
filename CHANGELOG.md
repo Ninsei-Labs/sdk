@@ -1,6 +1,6 @@
 ## Unreleased — 2026-12-11
 
-- The pre-withdrawal check keeps every agreed output of the arrival answer that found XMR arrived, including an output accepted after the one that reached the signed amount; a later `over` answer is still cut at the signed amount.
+- The pre-withdrawal check keeps every agreed output of the arrival answer that found XMR arrived, including an output accepted after the one that reached the signed amount; a later `over` answer is still cut at the signed amount. The caller keeps the first arrived answer; a later `arrived` answer is outside this check.
 
 ## 0.66.0 — 2026-12-10
 

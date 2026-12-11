@@ -829,7 +829,8 @@ export interface SwapsApi {
   /**
    * THE CHECK BEFORE A WITHDRAWAL, WITH NO BLOCK WALK. It answers from the arrival record's exact outputs and the
    * selected node's live transaction and key-image answers. An unusable record falls back to `readRecovery` when the
-   * caller supplies the range.
+   * caller supplies the range. `request.arrival` must be the first arrived answer the caller kept; a later arrived
+   * answer is outside this check, because the record has no first-arrival marker.
    */
   readWithdrawalCheck(request: XmrWithdrawalCheckRequest): Promise<XmrWithdrawalCheckVerdict>;
   /**
@@ -1131,7 +1132,7 @@ export interface XmrRecoveryReadVerdict extends XmrRecoveryTotals {
 export interface XmrWithdrawalCheckRequest {
   /** The trusted node selected for this check; no other node receives key images. */
   readonly node: XmrNode | string;
-  /** The arrival verdict that found XMR arrived. A checkpoint, a partial read or a one-node verdict is not that answer; keep the first arrived answer so every accepted output is counted. */
+  /** The arrival verdict that found XMR arrived. A checkpoint, a partial read or a one-node verdict is not that answer. Keep the first arrived answer so every accepted output is counted; a later arrived answer is outside this check. */
   readonly arrival?: XmrArrivalVerdict | null;
   readonly keyImages: readonly (string | XmrRecoveryKeyImage)[];
   readonly address?: string;
