@@ -2574,7 +2574,15 @@ export interface OrderApi {
     readonly xmrAmount?: string | number | bigint;
   }): string;
   /** The counterparty's side: the proof in the context of THIS order and the proven ed25519 point matching. */
-  verifyCounterparty(request: { readonly side: unknown; readonly order: Readonly<Record<string, unknown>>; readonly sealed?: unknown; readonly ownEncPriv?: unknown }): unknown;
+  verifyCounterparty(request: {
+    readonly side: unknown;
+    readonly order: Readonly<Record<string, unknown>>;
+    readonly sealed?: unknown;
+    readonly ownEncPriv?: unknown;
+    /** The bid-only v4 context is explicit when the order has no chain role. `xmrAmount` is the exact XMR the proof
+     * was made for; without it `side: "bid"` is refused. */
+    readonly contextOptions?: { readonly side?: "ask" | "bid"; readonly xmrAmount?: string | number | bigint };
+  }): unknown;
   /** The joint Monero address from your own spend half and the other's point. */
   jointAddress(request: { readonly ownSpendHalf: string; readonly ownViewHalf: string; readonly otherSpendPoint: string; readonly otherViewPoint: string; readonly network?: string }): unknown;
   /**

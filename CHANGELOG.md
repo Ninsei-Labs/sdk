@@ -1,5 +1,8 @@
 ## Unreleased — 2026-12-11
 
+- The arrival node list canonicalises each endpoint before the two-operator quorum: a host in another case and an explicit default port are one operator, never two.
+- A bid relay answer checks the envelope's locker view point against the signed quote before the escrow or joint address is predicted; a mismatch is refused as `quote-refused/view-points`.
+- `order.verifyCounterparty` exposes the explicit `contextOptions` (`side`, `xmrAmount`) in `index.d.ts`, so a firm bid without a chain role can select the v4 context before verification.
 - Recovery reads now always carry `confirmed`, `agreed`, `operators`, `agreedBy` and `disagreements`; `confirmed` follows the requested target, and a failed read keeps `availableAtomic: null`.
 - A fully paid buy whose transfer is still confirming is read before the confirmation-deadline refusal; an unpaid address keeps `xmr-too-late`.
 - `swaps.readWithdrawalCheck` treats an unsynchronized selected node as unknown and sends no key images when `spentStatus: false`; without the live status the check stays unknown, including its block fallback. An arrival verdict is bound by its address, network and closed range, and a differing record is not used.

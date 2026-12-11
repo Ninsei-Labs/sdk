@@ -94,3 +94,12 @@ export function verifyReceipt(typedData: DeliveryReceiptTypedData): DeliveryRece
   const signature: string = signDeliveryReceipt({ typedData, privateKey: "0x" + "11".repeat(32) });
   return verifyDeliveryReceipt({ typedData, signature });
 }
+
+// A firm bid can carry no chain role; the explicit v4 context is part of the public type.
+export function verifyFirmBid(side: unknown, order: Readonly<Record<string, unknown>>) {
+  return sdk.order.verifyCounterparty({
+    side,
+    order,
+    contextOptions: { side: "bid", xmrAmount: "1000000000000" },
+  });
+}

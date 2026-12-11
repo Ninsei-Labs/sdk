@@ -9,7 +9,7 @@ import { randomBytes } from "node:crypto";
 import { ORDER_CONTEXT_VERSION, ORDER_CONTEXT_VERSION_BID, orderContextString } from "../engine/atomic/orderContext.js";
 import { createOrderBuilder } from "../engine/atomic/order.js";
 import { ed25519, secp256k1, keccak256, sha3_512 } from "../src/primitives.mjs";
-import { acceptCounterparty } from "../src/order.mjs";
+import { acceptCounterparty, verifyCounterparty } from "../src/order.mjs";
 import { checkOrderQuote } from "../src/relayQuote.mjs";
 import { createNinsei } from "../src/index.mjs";
 
@@ -141,6 +141,20 @@ console.log("=== 5) A PROOF FROM THE OTHER CONTEXT IS REFUSED ===");
     counterparty: counterpartyOf(bidSide) }));
   check(!sameBid, "a v4 sale proof is accepted by its own context"
     + (sameBid ? ": " + JSON.stringify({ code: sameBid.code, params: sameBid.params }) : ""));
+  // A FIRM BID WITHOUT A CHAIN ROLE NEEDS THE EXPLICIT CONTEXT. The order stub has no `side`, so the default context
+  // is v3; `contextOptions` must select v4 and the same proof then passes.
+  const noChainRole = { ...order, side: undefined };
+  const explicitV4 = refusal(() => verifyCounterparty({
+    side: counterpartyOf(bidSide), order: noChainRole,
+    contextOptions: { side: "bid", xmrAmount: order.xmrAmount },
+  }));
+  check(!explicitV4, "verifyCounterparty accepts an explicit v4 bid context without a chain role"
+    + (explicitV4 ? ": " + JSON.stringify({ code: explicitV4.code, params: explicitV4.params }) : ""));
+  const implicitV3 = refusal(() => verifyCounterparty({
+    side: counterpartyOf(bidSide), order: noChainRole,
+  }));
+  check(implicitV3 && implicitV3.code === "quote-refused" && implicitV3.params && implicitV3.params.step === "proof",
+    "the same proof without the v4 context is refused as a v3 proof");
   const sameAsk = refusal(() => acceptCounterparty({ context: askContext, side: "ask",
     counterparty: counterpartyOf(askSide) }));
   check(!sameAsk, "a v3 ask proof is accepted by its own context"

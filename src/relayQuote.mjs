@@ -287,6 +287,12 @@ export function verifyFirmAnswer({ answer, features, request, now = null, relayK
   if (!same(payload.edViewPointLocker, lockerPoint) || !same(payload.edViewPointClaimer, claimerPoint)) {
     throw new SdkError("quote-refused", { step: "answer", why: "view-points" });
   }
+  // A BID'S LOCKER VIEW POINT IS SIGNED TOO. The escrow and joint address are predicted from
+  // `payload.edViewPointLocker`; accepting an unsigned value there would let the answer name a different view point
+  // than the one the maker signed, before `startSell` ever sees the slots.
+  if (side === "bid" && !same(payload.edViewPointLocker, quote.edViewPointLocker)) {
+    throw new SdkError("quote-refused", { step: "answer", why: "view-points" });
+  }
   const nodeHalf = payload.nodeHalf;
   if (!nodeHalf || typeof nodeHalf !== "object" || !nodeHalf.proof) {
     throw new SdkError("quote-refused", { step: "answer", why: "node-half" });

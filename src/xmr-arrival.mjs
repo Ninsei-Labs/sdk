@@ -36,6 +36,12 @@ import {
 const isStr = (v) => typeof v === "string" && v.length > 0;
 const intOf = (v) => { const n = Number(v); return Number.isFinite(n) ? Math.trunc(n) : null; };
 const txidOf = (v) => (isStr(v) ? v.trim().replace(/^0x/, "").toLowerCase() : null);
+const canonicalUrl = (value) => {
+  let parsed;
+  try { parsed = new URL(value); }
+  catch { throw new SdkError("bad-input", { field: "nodes.url", unknown: value }); }
+  return parsed.toString().replace(/\/+$/, "");
+};
 const hostOf = (url) => { try { return new URL(url).host; } catch { throw new SdkError("bad-input", { field: "nodes.url", unknown: url }); } };
 // A TOP IS A PROPAGATION FACT, NOT A VERSION. A node one or two blocks from the primary is still synchronized; three
 // blocks is a lagging node. The distance is measured on the same `get_info.height` the top is derived from.
@@ -101,10 +107,10 @@ export function normalizeNodes(nodes) {
   };
   for (const raw of nodes) {
     if (isStr(raw)) {
-      const url = raw.replace(/\/+$/, "");
+      const url = canonicalUrl(raw);
       add({ url, operator: hostOf(url) });
     } else if (raw && typeof raw === "object" && isStr(raw.url)) {
-      const url = raw.url.replace(/\/+$/, "");
+      const url = canonicalUrl(raw.url);
       const node = { url, operator: isStr(raw.operator) ? raw.operator : hostOf(url) };
       if (raw.operatorKey !== undefined && raw.operatorKey !== null) {
         const key = String(raw.operatorKey).replace(/^0x/, "").toLowerCase();
