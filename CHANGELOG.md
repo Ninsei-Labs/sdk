@@ -1,4 +1,4 @@
-## Unreleased — 2026-12-11
+## 0.66.1 — 2026-12-11
 
 - The arrival node list canonicalises each endpoint before the two-operator quorum: a host in another case and an explicit default port are one operator, never two.
 - A bid relay answer checks the envelope's locker view point against the signed quote before the escrow or joint address is predicted; a mismatch is refused as `quote-refused/view-points`.
