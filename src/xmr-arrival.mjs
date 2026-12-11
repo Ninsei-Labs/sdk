@@ -1557,7 +1557,9 @@ export async function recoveryEndHeight(request = {}) {
  * The checkpoint object is `{ read(), save(record), discard() }` or omitted. `onProgress` receives
  * `{ phase, through, blocksVerified, blocksTotal, bytes, operator }`. `signal` cancels the read; `idleTimeoutMs`
  * bounds a request, not the whole walk, so a long range may take as long as it keeps advancing. A failed body,
- * a short transaction list, a moved anchor or a broken parent link makes the answer incomplete, never empty.
+ * a short transaction list, a moved anchor or a broken parent link makes the answer incomplete, never empty. When
+ * the node's chain only grew, the read continues through the new tip; a replaced block or an unreadable new block
+ * still leaves it incomplete.
  */
 export async function readRecovery(request) {
   if (!request || typeof request !== "object") throw new SdkError("bad-input", { field: "request" });
@@ -1603,6 +1605,9 @@ export async function readRecovery(request) {
   const boundWatched = engine.xmrScan.bindWatched([watched]);
   const tracked = normalizeKeyImages(request.keyImages);
   const spentStatus = request.spentStatus !== false;
+  // An arrival verdict keeps its stricter rule: a primary whose top moves during its read is not promoted to an
+  // arrived or absent sale. The public recovery read, by contrast, can finish a chain that only grew.
+  const strictTop = request.strictTop === true;
   const targetTxid = request.txid === undefined || request.txid === null ? null : normalizedHash(request.txid);
   if (targetTxid !== null && !hash64(targetTxid)) throw new SdkError("bad-input", { field: "txid" });
   const pointRefusals = [];
@@ -1718,6 +1723,9 @@ export async function readRecovery(request) {
     let blocksVerified = 0;
     let previousHash = null;
     let observedTip = Number(info.height);
+    let topAdvanced = false;
+    let emptyBeforeMove = false;
+    const readBlocks = new Map();
     if (startRecord) {
       transfers = startRecord.transfers.slice();
       spends = startRecord.spends.slice();
@@ -1737,6 +1745,7 @@ export async function readRecovery(request) {
           checkpoint: checkpointRecord({ ...identity, through, transfers, spends: [...spendMap.values()] }), blocked: false, failed: [failure] };
       }
       if (!anchor.hash || normalizedHash(anchor.hash) !== through.hash) throw new Error("reorg");
+      readBlocks.set(through.height, through.hash);
     }
     const total = top - fromHeight + 1;
     const emit = () => {
@@ -1789,6 +1798,7 @@ export async function readRecovery(request) {
       through = { height, hash: normalizedHash(block.hash) };
       previousHash = through.hash;
       blocksVerified += 1;
+      readBlocks.set(through.height, through.hash);
       if (checkpoint && typeof checkpoint.save === "function") {
         try { checkpoint.save(checkpointRecord({ ...identity, through, transfers, spends: [...spendMap.values()] })); }
         catch (error) { throw callerFailure("checkpoint.save", error); }
@@ -1830,17 +1840,35 @@ export async function readRecovery(request) {
         if (after.height > info.height) {
           const moved = Number(after.height) - Number(info.height);
           const covered = transfers.filter((transfer) => transfer.pool !== true && Number.isSafeInteger(transfer.height));
-          let coveredStable = covered.length > 0;
-          // A LATER TOP CAN ALSO BE A REORGANISATION. Re-read each covered payment block before accepting the
-          // movement; a changed hash keeps the read unknown even when the new height is within tolerance.
-          for (const transfer of covered) {
-            try {
-              const anchor = await getBlock(node, transfer.height, fetchImpl, timeoutMs, { signal });
-              if (normalizedHash(anchor.hash) !== normalizedHash(transfer.blockHash)) { coveredStable = false; break; }
-            } catch { coveredStable = false; break; }
+          let chainStable = true;
+          if (strictTop) {
+            chainStable = covered.length > 0;
+            // A LATER TOP CAN ALSO BE A REORGANISATION. Re-read each covered payment block before accepting the
+            // movement; a changed hash keeps the read unknown even when the new height is within tolerance.
+            for (const transfer of covered) {
+              try {
+                const anchor = await getBlock(node, transfer.height, fetchImpl, timeoutMs, { signal });
+                if (normalizedHash(anchor.hash) !== normalizedHash(transfer.blockHash)) { chainStable = false; break; }
+              } catch { chainStable = false; break; }
+            }
+          } else {
+            // A CHAIN THAT ONLY GREW IS NOT A REORG. Every block already read must still be the block at its height;
+            // otherwise a replacement in the prefix makes the whole answer incomplete. The same loop also proves
+            // the older payment blocks, so a later block with a payment can be appended safely.
+            for (const [height, hash] of readBlocks) {
+              try {
+                const anchor = await getBlock(node, height, fetchImpl, timeoutMs, { signal });
+                if (normalizedHash(anchor.hash) !== normalizedHash(hash)) { chainStable = false; break; }
+              } catch { chainStable = false; break; }
+            }
           }
-          if (moved <= TOP_TOLERANCE && coveredStable) observedTip = Number(after.height);
-          else {
+          if (strictTop ? (moved <= TOP_TOLERANCE && chainStable) : chainStable) {
+            observedTip = Number(after.height);
+            if (!strictTop) {
+              topAdvanced = true;
+              emptyBeforeMove = covered.length === 0;
+            }
+          } else {
             poolFailure = { url: node.url, operator: node.operator, code: "stale", why: "height-moved", height: after.height };
             failures = [poolFailure];
           }
@@ -1901,6 +1929,7 @@ export async function readRecovery(request) {
         through = { height, hash: normalizedHash(block.hash) };
         previousHash = through.hash;
         blocksVerified += 1;
+        readBlocks.set(through.height, through.hash);
         if (checkpoint && typeof checkpoint.save === "function") {
           try {
             checkpoint.save(checkpointRecord({
@@ -1911,6 +1940,13 @@ export async function readRecovery(request) {
           } catch (error) { throw callerFailure("checkpoint.save", error); }
         }
       }
+    }
+    // AN EMPTY RANGE THAT GREW IS STILL AN UNKNOWN ANSWER. The old rule never called an empty read settled when its
+    // top moved; a payment found in the new blocks below makes it complete, but nothing found there keeps the
+    // conservative empty answer.
+    if (topAdvanced && emptyBeforeMove && transfers.length === 0) {
+      poolFailure = { url: node.url, operator: node.operator, code: "stale", why: "height-moved", height: observedTip };
+      failures = [poolFailure];
     }
     if (spentStatus && tracked.provided && tracked.byImage.size) {
       let status = await readSpentStatus(node, tracked, fetchImpl, timeoutMs, { signal });
@@ -2738,7 +2774,7 @@ export async function verifyRecovery(request) {
       // THE WITNESS NEVER GETS KEY IMAGES. Its job is agreement on the block data; spent status belongs to the
       // trusted primary node. `spentStatus: false` reaches this read too, so a caller that opted out sends none.
       read = isPrimary
-        ? await readRecovery({ ...common, node, keyImages: request.keyImages, checkpoint, onProgress, signal })
+        ? await readRecovery({ ...common, node, keyImages: request.keyImages, checkpoint, onProgress, signal, strictTop: true })
         : await readRecoveryWitness({ ...common, node, tipHeight: nodeTop, onProgress, signal });
     } catch (error) {
       if (signal && signal.aborted) throw error;

@@ -356,6 +356,13 @@ const cases = [
     wants: "a cold read transfer carries confirmed",
   },
   {
+    check: "arrival-recovery", source: "src/xmr-arrival.mjs",
+    name: "a grown open read stops at the old top",
+    from: "if (strictTop ? (moved <= TOP_TOLERANCE && chainStable) : chainStable) {",
+    to: "if (moved <= TOP_TOLERANCE && chainStable) {",
+    wants: "an open read follows a node that grew",
+  },
+  {
     check: "recovery-read", source: "src/xmr-arrival.mjs",
     name: "a failed pool read above the tip drops availableAtomic",
     from: "? { availableAtomic: null, failed: failures }",

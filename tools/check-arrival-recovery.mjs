@@ -1554,8 +1554,8 @@ console.log("=== 9) A ONE- OR TWO-BLOCK TOP DIFFERENCE IS PROPAGATION, NOT A FAI
       const rewrite = (source) => source.replace(/from\s+"(\.[^"]+)"/g,
         (whole, rel) => `from "${pathToFileURL(join(root, "src", rel)).href}"`);
       const movedMutant = original.replace(
-        "if (moved <= TOP_TOLERANCE && coveredStable) observedTip = Number(after.height);",
-        "if (false) observedTip = Number(after.height);");
+        "if (strictTop ? (moved <= TOP_TOLERANCE && chainStable) : chainStable) {",
+        "if (false) {");
       if (movedMutant === original) bad("the primary-movement anchor was not found");
       const first = join(dir, "arrival-height-moved.mjs");
       writeFileSync(first, rewrite(movedMutant), "utf8");
@@ -2342,6 +2342,81 @@ console.log("=== 14) EVERY OUTPUT ACCEPTED BY THE ARRIVAL ANSWER IS COUNTED ==="
     } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
   }
 }
+  // A NODE THAT ONLY GROWS FINISHES THE OPEN READ. A withdrawal recovered on another device sees the payment and the
+  // spend in the blocks mined while the walk was running; a replaced block still leaves the answer incomplete.
+  {
+    const paymentTx = fixture(ATOMIC_QUOTE, 0, R + 9n);
+    const paymentKey = paymentTx.vout[0].target.tagged_key.key;
+    const unspentImage = "78".repeat(32);
+    const spendImage = "79".repeat(32);
+    const spendHash = "7a".repeat(32);
+    const spendTx = { version: 2, unlock_time: 0, extra: [], vin: [{ key: { k_image: spendImage } }], vout: [] };
+    const grown = (base) => {
+      let calls = 0;
+      return async (url, init) => {
+        const body = JSON.parse(init.body);
+        if (body.method === "get_info") {
+          calls += 1;
+          return { ok: true, json: async () => ({ result: {
+            height: calls === 1 ? 1156 : 1159, synchronized: true, nettype: "stagenet",
+          } }) };
+        }
+        return base(url, init);
+      };
+    };
+    const base = rpc({ blocks: { 1150: [T2] }, txs: { [T2]: paymentTx }, infoHeight: 1156 });
+    const paymentRead = await readRecovery(request(grown(base), undefined, { fromHeight: 1149 }));
+    okIf(paymentRead.complete === true && paymentRead.tip === 1159 && paymentRead.through
+      && paymentRead.through.height === 1158 && paymentRead.transfers.length === 1
+      && paymentRead.transfers[0].txid === T2,
+      "an open read follows a node that grew from 1156 to 1159 and returns the payment through 1158: "
+        + JSON.stringify({ complete: paymentRead.complete, tip: paymentRead.tip,
+          through: paymentRead.through, transfers: paymentRead.transfers.map((transfer) => transfer.txid),
+          failed: paymentRead.failed }));
+
+    const unspentRead = await readRecovery(request(grown(rpc({ blocks: { 1150: [T2] },
+      txs: { [T2]: paymentTx }, infoHeight: 1156 })), undefined,
+    { fromHeight: 1149, keyImages: [{ keyImage: unspentImage, outputKey: paymentKey }] }));
+    okIf(unspentRead.complete === true && unspentRead.withdrawalState === "unspent"
+      && unspentRead.unspentAtomic === ATOMIC_QUOTE.toString(),
+      "the grown read with key images reports the full amount unspent: "
+        + JSON.stringify({ complete: unspentRead.complete, state: unspentRead.withdrawalState,
+          unspent: unspentRead.unspentAtomic, failed: unspentRead.failed }));
+
+    const spendBase = rpc({ blocks: { 1150: [T2], 1158: [spendHash] },
+      txs: { [T2]: paymentTx, [spendHash]: spendTx }, spent: { [spendImage]: 1 }, infoHeight: 1156 });
+    const withdrawnRead = await readRecovery(request(grown(spendBase), undefined,
+      { fromHeight: 1149, keyImages: [{ keyImage: spendImage, outputKey: paymentKey }] }));
+    okIf(withdrawnRead.complete === true && withdrawnRead.withdrawalState === "withdrawn"
+      && withdrawnRead.spentAtomic === ATOMIC_QUOTE.toString(),
+      "a spend mined in block 1158 is withdrawn on the grown read: "
+        + JSON.stringify({ complete: withdrawnRead.complete, state: withdrawnRead.withdrawalState,
+          spent: withdrawnRead.spentAtomic, failed: withdrawnRead.failed }));
+
+    const replacedBase = rpc({ blocks: { 1150: [T2] }, txs: { [T2]: paymentTx }, infoHeight: 1156 });
+    let replacedCalls = 0;
+    const replaced = async (url, init) => {
+      const body = JSON.parse(init.body);
+      if (body.method === "get_info") {
+        replacedCalls += 1;
+        return { ok: true, json: async () => ({ result: {
+          height: replacedCalls === 1 ? 1156 : 1159, synchronized: true, nettype: "stagenet",
+        } }) };
+      }
+      const response = await replacedBase(url, init);
+      if (body.method === "get_block" && Number(body.params.height) === 1150 && replacedCalls >= 2) {
+        const answer = await response.json();
+        return { ...response, json: async () => ({ ...answer, result: { ...answer.result,
+          block_header: { ...answer.result.block_header, hash: "7b".repeat(32) } } }) };
+      }
+      return response;
+    };
+    const replacedRead = await readRecovery(request(replaced, undefined, { fromHeight: 1149 }));
+    okIf(replacedRead.complete === false,
+      "a block replaced during the grown read leaves the answer incomplete: "
+        + JSON.stringify({ complete: replacedRead.complete, failed: replacedRead.failed }));
+  }
+
 return { note: "recovery reads every transfer without the quoted amount", problems: fails, notes: fails.length ? [] : ["short, over, split and pool transfers are returned"] };
 };
 
