@@ -207,6 +207,13 @@ const cases = [
     wants: "a different provider",
   },
   {
+    check: "relay-http", source: "src/relayQuote.mjs",
+    name: "the signed bid locker view point binding is removed",
+    from: "  if (side === \"bid\" && !same(payload.edViewPointLocker, quote.edViewPointLocker)) {\n    throw new SdkError(\"quote-refused\", { step: \"answer\", why: \"view-points\" });\n  }",
+    to: "",
+    wants: "another signed locker view point",
+  },
+  {
     check: "relay-adapter", source: "src/quotes.mjs",
     name: "the registry pin is removed",
     from: "if (pinnedRegistry && !sameText(registry, pinnedRegistry)) {", to: "if (false) {",

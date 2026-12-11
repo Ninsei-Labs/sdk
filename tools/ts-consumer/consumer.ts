@@ -28,7 +28,7 @@ import {
   type EvmWalletOptions,
   type MoneroWalletAdapterOptions,
 } from "@ninsei-labs/sdk/adapters";
-import type { Eip1193Provider, StorageAdapter, WalletAdapter } from "@ninsei-labs/sdk";
+import type { Eip1193Provider, OrderContextOptions, StorageAdapter, WalletAdapter } from "@ninsei-labs/sdk";
 
 const options: NinseiOptions = {
   settlement: { chain: "arbitrum-sepolia" },
@@ -96,10 +96,12 @@ export function verifyReceipt(typedData: DeliveryReceiptTypedData): DeliveryRece
 }
 
 // A firm bid can carry no chain role; the explicit v4 context is part of the public type.
+const firmBidContext: OrderContextOptions = { side: "bid", xmrAmount: "1000000000000" };
+
 export function verifyFirmBid(side: unknown, order: Readonly<Record<string, unknown>>) {
   return sdk.order.verifyCounterparty({
     side,
     order,
-    contextOptions: { side: "bid", xmrAmount: "1000000000000" },
+    contextOptions: firmBidContext,
   });
 }
