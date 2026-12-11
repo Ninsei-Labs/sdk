@@ -1,5 +1,7 @@
 ## Unreleased — 2026-12-11
 
+- Recovery reads now always carry `confirmed`, `agreed`, `operators`, `agreedBy` and `disagreements`; `confirmed` follows the requested target, and a failed read keeps `availableAtomic: null`.
+- A fully paid buy whose transfer is still confirming is read before the confirmation-deadline refusal; an unpaid address keeps `xmr-too-late`.
 - `swaps.readWithdrawalCheck` treats an unsynchronized selected node as unknown and sends no key images when `spentStatus: false`; without the live status the check stays unknown, including its block fallback. An arrival verdict is bound by its address, network and closed range, and a differing record is not used.
 - The pre-withdrawal check keeps every agreed output of the arrival answer that found XMR arrived, including an output accepted after the one that reached the signed amount; a later `over` answer is still cut at the signed amount. The caller keeps the first arrived answer; a later `arrived` answer is outside this check.
 

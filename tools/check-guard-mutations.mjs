@@ -334,6 +334,34 @@ const cases = [
     to: "if (false) {",
     wants: "a second reorg in readRecovery is named reorg, not network",
   },
+  {
+    check: "recovery-read", source: "src/swaps.mjs",
+    name: "a paid confirming buy takes the confirmation-deadline refusal",
+    from: 'const paidConfirming = verdict.state === "confirming";',
+    to: "const paidConfirming = false;",
+    wants: "a paid confirming buy was refused before its confirmations",
+  },
+  {
+    check: "recovery-read", source: "src/xmr-arrival.mjs",
+    name: "a cold transfer's confirmed ignores the requested target",
+    from: "confirmed: transfer.pool !== true && Number(transfer.confirmations) >= minConfirmations,",
+    to: "confirmed: transfer.pool !== true,",
+    wants: "a cold read transfer carries confirmed",
+  },
+  {
+    check: "recovery-read", source: "src/xmr-arrival.mjs",
+    name: "a failed pool read above the tip drops availableAtomic",
+    from: "? { availableAtomic: null, failed: failures }",
+    to: "? { failed: failures }",
+    wants: "a failed pool read above the tip still carries availableAtomic:null",
+  },
+  {
+    check: "recovery-read", source: "src/xmr-arrival.mjs",
+    name: "a second witness reorg drops availableAtomic",
+    from: "const failure = failureOf(error, node);\n      return { transfers: [], tip: info.height, fromHeight, toHeight, ...UNKNOWN_TOTALS, complete: false, through: null, checkpoint: null, blocked: false, availableAtomic: null, failed: [failure] };",
+    to: "const failure = failureOf(error, node);\n      return { transfers: [], tip: info.height, fromHeight, toHeight, ...UNKNOWN_TOTALS, complete: false, through: null, checkpoint: null, blocked: false, failed: [failure] };",
+    wants: "a second reorg in readRecoveryWitness is named reorg, not network, with availableAtomic null",
+  },
 ];
 
 // TWO BALANCED CORE GROUPS. The split is by check, so a check's baseline is paid once per group and the two jobs

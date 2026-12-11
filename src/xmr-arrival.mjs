@@ -811,10 +811,21 @@ function dedupeRecoveryOutputs(transfers) {
 
 function finalizeRecoveryResult(result, tracked, minConfirmations) {
   const { transfers, duplicateOutputKeys } = dedupeRecoveryOutputs(result.transfers || []);
-  if (!duplicateOutputKeys.length) return result;
-  const totals = result.complete ? recoveryTotals(transfers, tracked, result.spends || []) : UNKNOWN_TOTALS;
-  return { ...result, transfers, ...totals, duplicateOutputKeys,
-    ...(result.complete ? { availableAtomic: availableAtomicOf(transfers, tracked, result.spends || [], minConfirmations) } : {}) };
+  const shaped = transfers.map((transfer) => ({
+    ...transfer,
+    confirmed: transfer.pool !== true && Number(transfer.confirmations) >= minConfirmations,
+    agreed: transfer.agreed === true,
+    operators: Array.isArray(transfer.operators) ? transfer.operators
+      : (isStr(transfer.operator) ? [transfer.operator] : []),
+    agreedBy: Array.isArray(transfer.agreedBy) ? transfer.agreedBy
+      : (isStr(transfer.operator) ? [{ url: String(transfer.url || ""), operator: transfer.operator,
+        confirmations: Number(transfer.confirmations) || 0 }] : []),
+    disagreements: Array.isArray(transfer.disagreements) ? transfer.disagreements : [],
+  }));
+  if (!duplicateOutputKeys.length) return { ...result, transfers: shaped };
+  const totals = result.complete ? recoveryTotals(shaped, tracked, result.spends || []) : UNKNOWN_TOTALS;
+  return { ...result, transfers: shaped, ...totals, duplicateOutputKeys,
+    ...(result.complete ? { availableAtomic: availableAtomicOf(shaped, tracked, result.spends || [], minConfirmations) } : {}) };
 }
 
 // THE WINDOW'S MONEY, IN ONE PLACE. A window whose received amount is known is "empty", "unspent", "withdrawn" or
@@ -1301,6 +1312,8 @@ export async function readWithdrawalCheck(request = {}) {
     throw new SdkError("bad-input", { field: "keyImages", why: "empty" });
   }
   const spentStatus = request.spentStatus !== false;
+  const minConfirmations = Number.isFinite(Number(request.minConfirmations))
+    ? Math.max(1, Math.trunc(Number(request.minConfirmations))) : 1;
   const arrivalOuter = request.arrival && typeof request.arrival === "object" ? request.arrival : null;
   let usable = withdrawalRecordOfArrival(arrivalOuter, request);
   if (usable) {
@@ -1414,7 +1427,8 @@ export async function readWithdrawalCheck(request = {}) {
     const answer = answers.byTxid.get(String(transfer.txid || "").toLowerCase());
     if (!answer) { complete = false; failures.push({ url: node.url, operator: node.operator, code: "stale", why: "transaction-missing" }); continue; }
     const next = { ...transfer, height: answer.pool ? null : answer.height, blockHash: null, pool: answer.pool,
-      confirmations: answer.pool ? 0 : answer.confirmations, confirmed: !answer.pool && answer.confirmations >= 1 };
+      confirmations: answer.pool ? 0 : answer.confirmations,
+      confirmed: !answer.pool && answer.confirmations >= minConfirmations };
     if (!answer.pool) refreshTransferState([next], { tipHeight: Math.max(0, answer.height + answer.confirmations - 1),
       nowSec: request.nowSec ?? Math.floor(Date.now() / 1000) });
     else {
@@ -1428,7 +1442,7 @@ export async function readWithdrawalCheck(request = {}) {
   const totals = complete ? recoveryTotals(refreshed, scopedTracked, spends) : { ...UNKNOWN_TOTALS };
   const outgoing = { transfers: refreshed, tip: null, fromHeight: usable.fromHeight, toHeight: usable.toHeight,
     ...totals, through: null, complete, checkpoint: null, spends, blocked: false, failed: failures, fromArrival: true,
-    availableAtomic: complete ? availableAtomicOf(refreshed, scopedTracked, spends, Number(request.minConfirmations) || 1) : null,
+    availableAtomic: complete ? availableAtomicOf(refreshed, scopedTracked, spends, minConfirmations) : null,
     availableSource: { url: node.url, operator: node.operator } };
   return outgoing;
 }
@@ -1594,7 +1608,8 @@ export async function readRecovery(request) {
       throw new SdkError("xmr-no-nodes", { node: node.url, name: "AbortError", why: "cancelled" });
     }
     return { transfers: [], tip: null, fromHeight, toHeight, minConfirmations, ...UNKNOWN_TOTALS,
-      target, complete: false, through: null, checkpoint: null, blocked: false, failed: [failureOf(error, node)] };
+      target, complete: false, through: null, checkpoint: null, blocked: false, availableAtomic: null,
+      failed: [failureOf(error, node)] };
   }
   const network = isStr(request.network) ? request.network : info.nettype;
   if (!isStr(network)) throw new SdkError("bad-input", { field: "network" });
@@ -1603,7 +1618,7 @@ export async function readRecovery(request) {
   }
   if (!info.synced) {
     return { transfers: [], tip: info.height, fromHeight, toHeight, minConfirmations, ...UNKNOWN_TOTALS,
-      target, complete: false, through: null, checkpoint: null, blocked: true,
+      target, complete: false, through: null, checkpoint: null, blocked: true, availableAtomic: null,
       failed: [{ url: node.url, operator: node.operator, code: "stale", why: "not-synchronized" }] };
   }
   const tipTop = Math.max(0, info.height - 1);
@@ -1665,7 +1680,7 @@ export async function readRecovery(request) {
     const result = { transfers, tip: info.height, fromHeight, toHeight, minConfirmations, target,
       complete: poolFailure === null, through: null, spends, ...totals, checkpoint: null, blocked: false,
       ...(poolFailure
-        ? { failed: failures }
+        ? { availableAtomic: null, failed: failures }
         : { availableAtomic: availableAtomicOf(transfers, tracked, spends, minConfirmations),
           availableSource: { url: node.url, operator: node.operator }, failed: [] }) };
     return finalizeRecoveryResult(result, tracked, minConfirmations);
@@ -1712,7 +1727,7 @@ export async function readRecovery(request) {
         const failure = failureOf(error, node);
         failure.height = through.height;
         return { transfers, tip: info.height, fromHeight, toHeight, minConfirmations, ...UNKNOWN_TOTALS, complete: false, through,
-          target, spends: [...spendMap.values()],
+          target, spends: [...spendMap.values()], availableAtomic: null,
           checkpoint: checkpointRecord({ ...identity, through, transfers, spends: [...spendMap.values()] }), blocked: false, failed: [failure] };
       }
       if (!anchor.hash || normalizedHash(anchor.hash) !== through.hash) throw new Error("reorg");
@@ -1745,7 +1760,7 @@ export async function readRecovery(request) {
         const failure = failureOf(error, node);
         failure.height = height;
         return { transfers, tip: info.height, fromHeight, toHeight, minConfirmations, ...UNKNOWN_TOTALS, complete: false, through,
-          target, spends: [...spendMap.values()],
+          target, spends: [...spendMap.values()], availableAtomic: null,
           checkpoint: through ? checkpointRecord({ ...identity, through, transfers, spends: [...spendMap.values()] }) : null, blocked: false, failed: [failure] };
       }
       for (const tx of txs) {
@@ -1935,7 +1950,7 @@ export async function readRecovery(request) {
     }
     if (poolFailure) {
       return { transfers, tip: info.height, fromHeight, toHeight, minConfirmations, ...UNKNOWN_TOTALS, complete: false, through,
-        target, spends, pointRefusals, ...totals,
+        target, spends, pointRefusals, ...totals, availableAtomic: null,
         checkpoint: through ? checkpointRecord({ ...identity, through, transfers: confirmedTransfers, spends: confirmedSpends }) : null,
         blocked: false, failed: failures };
     }
@@ -1963,7 +1978,7 @@ export async function readRecovery(request) {
       }
       const failure = failureOf(error, node);
       return { transfers: [], tip: info.height, fromHeight, toHeight, minConfirmations, ...UNKNOWN_TOTALS, complete: false, through: null,
-        target, checkpoint: null, blocked: false, failed: [failure] };
+        target, checkpoint: null, blocked: false, availableAtomic: null, failed: [failure] };
     }
   }
 }
@@ -2104,7 +2119,7 @@ export async function readRecoveryWitness(request) {
   let info;
   try { info = await getInfo(node, fetchImpl, timeoutMs, { signal }); }
   catch (error) {
-    return { transfers: [], tip: null, fromHeight, toHeight, ...UNKNOWN_TOTALS, through: null, complete: false, checkpoint: null, blocked: false, failed: [failureOf(error, node)] };
+    return { transfers: [], tip: null, fromHeight, toHeight, ...UNKNOWN_TOTALS, through: null, complete: false, checkpoint: null, blocked: false, availableAtomic: null, failed: [failureOf(error, node)] };
   }
   const network = isStr(request.network) ? request.network : info.nettype;
   if (!isStr(network)) throw new SdkError("bad-input", { field: "network" });
@@ -2112,13 +2127,13 @@ export async function readRecoveryWitness(request) {
     throw new SdkError("bad-input", { field: "node", why: "node-network-mismatch" });
   }
   if (!info.synced) {
-    return { transfers: [], tip: info.height, fromHeight, toHeight, ...UNKNOWN_TOTALS, through: null, complete: false, checkpoint: null, blocked: true,
+    return { transfers: [], tip: info.height, fromHeight, toHeight, ...UNKNOWN_TOTALS, through: null, complete: false, checkpoint: null, blocked: true, availableAtomic: null,
       failed: [{ url: node.url, operator: node.operator, code: "stale", why: "not-synchronized" }] };
   }
   const top = Math.max(0, info.height - 1);
   const wantedTop = toHeight === null ? tipHeightRaw : (tipHeightRaw === null ? toHeight : Math.min(tipHeightRaw, toHeight));
   if (wantedTop !== null && wantedTop > top) {
-    return { transfers: [], tip: info.height, fromHeight, toHeight, ...UNKNOWN_TOTALS, through: null, complete: false, checkpoint: null, blocked: false,
+    return { transfers: [], tip: info.height, fromHeight, toHeight, ...UNKNOWN_TOTALS, through: null, complete: false, checkpoint: null, blocked: false, availableAtomic: null,
       failed: [{ url: node.url, operator: node.operator, code: "stale", why: "witness-behind", height: top, wanted: wantedTop }] };
   }
   const targetTop = wantedTop === null ? top : Math.min(wantedTop, top);
@@ -2126,7 +2141,7 @@ export async function readRecoveryWitness(request) {
   // it must not lend the primary's top to a witness one or two blocks ahead or behind.
   const observedTip = top;
   if (targetTop < fromHeight) {
-    return { transfers: [], tip: info.height, fromHeight, toHeight, ...UNKNOWN_TOTALS, through: null, complete: true, checkpoint: null, blocked: false, failed: [] };
+    return { transfers: [], tip: info.height, fromHeight, toHeight, ...UNKNOWN_TOTALS, through: null, complete: true, checkpoint: null, blocked: false, availableAtomic: null, failed: [] };
   }
   const identity = { network, address: request.address, fromHeight, toHeight, keyImages: [] };
   let prior = null;
@@ -2145,7 +2160,7 @@ export async function readRecoveryWitness(request) {
     if (prior) refreshTransferState(prior.transfers, { tipHeight: observedTip, nowSec: request.nowSec ?? Math.floor(Date.now() / 1000) });
     return { transfers: prior ? prior.transfers : [], tip: info.height, fromHeight, toHeight, ...UNKNOWN_TOTALS, through: prior ? prior.through : null,
       complete: true, checkpoint: prior ? checkpointRecord({ ...identity, through: prior.through, transfers: prior.transfers, spends: prior.spends, kind: "witness" }) : null,
-      blocked: false, failed: [] };
+      blocked: false, availableAtomic: null, failed: [] };
   }
   let bytes = 0;
   const countBytes = (n) => { if (Number.isFinite(n) && n > 0) bytes += n; };
@@ -2303,7 +2318,7 @@ export async function readRecoveryWitness(request) {
         continue;
       }
       const failure = failureOf(error, node);
-      return { transfers: [], tip: info.height, fromHeight, toHeight, ...UNKNOWN_TOTALS, complete: false, through: null, checkpoint: null, blocked: false, failed: [failure] };
+      return { transfers: [], tip: info.height, fromHeight, toHeight, ...UNKNOWN_TOTALS, complete: false, through: null, checkpoint: null, blocked: false, availableAtomic: null, failed: [failure] };
     }
   }
 }
