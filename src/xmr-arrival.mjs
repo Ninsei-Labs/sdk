@@ -1225,8 +1225,9 @@ export async function readWithdrawalState(request = {}) {
  */
 function withdrawalRecordOfArrival(arrivalOuter, request) {
   // A LATER `exact` OR `sale-105` READ REPORTS `over`, NOT `arrived`. That answer is not the answer that found the
-  // arrival, so its extra transfers stop at the signed amount. An `arrived` answer is the first arrived answer: keep
-  // every agreed output it carries, including the accepted overage.
+  // arrival, so its extra transfers stop at the signed amount. An `arrived` answer is treated as the first arrived
+  // answer: keep every agreed output it carries, including the accepted overage. A later `arrived` answer is outside
+  // this check and the caller must not pass it.
   if (!arrivalOuter || (arrivalOuter.state !== "arrived" && arrivalOuter.state !== "over")) return null;
   if (!Array.isArray(arrivalOuter.transfers) || arrivalOuter.transfers.length === 0) return null;
   const laterAnswer = arrivalOuter.state === "over";
