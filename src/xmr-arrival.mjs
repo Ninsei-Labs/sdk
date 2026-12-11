@@ -1219,14 +1219,18 @@ export async function readWithdrawalState(request = {}) {
 
 /**
  * THE RECORD THE CHECK MAY USE: THE ARRIVAL ANSWER THAT FOUND XMR ARRIVED. A checkpoint, a partial read, an
- * unknown or one-node verdict is not proof. A later answer may carry a further payment; the selected transfers stop
- * at the signed amount, so the payment mined after the arrival answer is not counted.
+ * unknown or one-node verdict is not proof. The arrived answer carries every output it accepted, including an
+ * output after the one that reached the signed amount. A later `over` answer is cut at the signed amount, so a
+ * payment mined after the arrival answer is not counted.
  */
 function withdrawalRecordOfArrival(arrivalOuter, request) {
-  // A LATER `exact` OR `sale-105` READ REPORTS `over`, NOT `arrived`. The client stores that later answer, and the
-  // check must still stop at the signed amount: the outputs that met the arrival are the first ones in the record.
+  // A LATER `exact` OR `sale-105` READ REPORTS `over`, NOT `arrived`. That answer is not the answer that found the
+  // arrival, so its extra transfers stop at the signed amount. An `arrived` answer is treated as the first arrived
+  // answer: keep every agreed output it carries, including the accepted overage. A later `arrived` answer is outside
+  // this check and the caller must not pass it.
   if (!arrivalOuter || (arrivalOuter.state !== "arrived" && arrivalOuter.state !== "over")) return null;
   if (!Array.isArray(arrivalOuter.transfers) || arrivalOuter.transfers.length === 0) return null;
+  const laterAnswer = arrivalOuter.state === "over";
   const signed = (() => {
     try {
       if (arrivalOuter.signedAtomic === null || arrivalOuter.signedAtomic === undefined) return null;
@@ -1246,7 +1250,7 @@ function withdrawalRecordOfArrival(arrivalOuter, request) {
         ? String(output.key).replace(/^0x/i, "").toLowerCase()
         : String(transfer.txid) + ":" + String(output.index);
       if (selectedOutputs.has(id)) continue;
-      if (signed !== null && signed > 0n && total >= signed) break;
+      if (laterAnswer && signed !== null && signed > 0n && total >= signed) break;
       let amount;
       try { amount = BigInt(output.amountAtomic); } catch { continue; }
       if (amount < 0n) continue;
@@ -1255,7 +1259,7 @@ function withdrawalRecordOfArrival(arrivalOuter, request) {
       total += amount;
     }
     if (outputs.length) transfers.push({ ...transfer, outputs });
-    if (signed !== null && signed > 0n && total >= signed) break;
+    if (laterAnswer && signed !== null && signed > 0n && total >= signed) break;
   }
   // A PARTIAL AGREED SUM IS NOT THE ARRIVAL ANSWER. If the agreed outputs do not reach the signed amount, the
   // client's record is not the answer that opened the swap; let the ordinary full read decide.
@@ -1273,7 +1277,9 @@ function withdrawalRecordOfArrival(arrivalOuter, request) {
  * arrived; it does not need to walk the swap window again to ask whether those outputs were spent. This read asks
  * the selected trusted node for the exact arrival transactions and their key images, and no block range. A verdict
  * that is not the arrived answer (a checkpoint, a partial, one-node or unrelated read, another address/network or an
- * unreadable one) falls back to the ordinary full read when the caller supplied its range.
+ * unreadable one) falls back to the ordinary full read when the caller supplied its range. `request.arrival` must be
+ * the first arrived answer the caller kept; a later `arrived` answer is outside this check, because the record has
+ * no first-arrival marker and the SDK cannot tell it apart from the first one.
  *
  * The live spent answer is authoritative per key image (#558): 1 is a confirmed spend, 2 is pending and 0 beside a
  * spend the record already carried is unknown, never unspent.
