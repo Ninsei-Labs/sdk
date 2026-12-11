@@ -1132,21 +1132,26 @@ export interface XmrRecoveryReadVerdict extends XmrRecoveryTotals {
 export interface XmrWithdrawalCheckRequest {
   /** The trusted node selected for this check; no other node receives key images. */
   readonly node: XmrNode | string;
-  /** The arrival verdict that found XMR arrived. A checkpoint, a partial read or a one-node verdict is not that answer. Keep the first arrived answer so every accepted output is counted; a later arrived answer is outside this check. */
+  /** The arrival verdict that found XMR arrived. It carries the address, network and range it was read for; a verdict differing from the request's fields is not used. A checkpoint, a partial read or a one-node verdict is not that answer. Keep the first arrived answer so every accepted output is counted; a later arrived answer is outside this check. */
   readonly arrival?: XmrArrivalVerdict | null;
   readonly keyImages: readonly (string | XmrRecoveryKeyImage)[];
+  /** The watched address the arrival verdict must match. */
   readonly address?: string;
+  /** The network the arrival verdict must match. */
   readonly network?: string;
   /** Needed only for the full-read fallback. */
   readonly viewSecret?: string | bigint;
   readonly spendPub?: string;
+  /** The first height the arrival verdict must match. */
   readonly fromHeight?: number;
+  /** The closed end the arrival verdict must match; null means the open window. */
   readonly toHeight?: number | null;
   /** Omitted: the facade uses `config.limits.xmrConfirmations` (10 by default); an explicit value wins. */
   readonly minConfirmations?: number;
   readonly nowSec?: number;
   readonly timeoutMs?: number;
   readonly fetch?: FetchLike;
+  /** When false, no key images are sent and the check answers unknown: without the live spent status neither the arrival record nor a closed block range can prove availability. */
   readonly spentStatus?: boolean;
   readonly checkpoint?: XmrRecoveryCheckpointStore;
   readonly signal?: AbortSignal;
@@ -1410,6 +1415,14 @@ export interface XmrOperatorAnswer {
 
 /** The XMR state the watch hands to the interface: the fact, the waiting state, or a refusal with a code. */
 export interface XmrArrivalVerdict {
+  /** The address this read was bound to. A withdrawal check compares it with its own address. */
+  readonly address?: string;
+  /** The network this read was bound to. A withdrawal check compares it with its own network. */
+  readonly network?: string;
+  /** The first height of the read. A withdrawal check compares it with its own start. */
+  readonly fromHeight?: number;
+  /** The closed end of the read; null while the window was open. A withdrawal check compares it with its own end. */
+  readonly toHeight?: number | null;
   /** True when the amount rule is met: `at-least` may settle on the required operator quorum; `exact` needs the complete read and no unagreed transfer. */
   readonly seen: boolean;
   readonly state: "arrived" | "pending" | "one-node" | "pool" | "confirming" | "locked" | "short" | "over" | "unknown";
