@@ -1615,15 +1615,18 @@ console.log("=== 10) THE PRE-WITHDRAWAL CHECK STAYS ON THE ARRIVAL RECORD ===");
   const images = transfer ? await createSweep().keyImages({ keys, arrival: transfer }) : [];
   const arrived = await readRecovery({ ...request(source), toHeight: 105, keyImages: images, spentStatus: false });
   let seenImages = [];
-  const status = (values, confirmations = 10, extra = {}) => async (url, init) => {
+  let statusCalls = 0;
+  const status = (values, confirmations = 10, extra = {}, options = {}) => async (url, init) => {
     const body = JSON.parse(init.body);
-    if (url.endsWith("/json_rpc")) return { ok: true, json: async () => ({ result: { height: 106, synchronized: true } }) };
+    if (url.endsWith("/json_rpc")) return { ok: true, json: async () => ({ result: { height: 106,
+      synchronized: options.synchronized !== false } }) };
     if (url.endsWith("/get_transactions")) {
       const hashes = body.txs_hashes || [];
       return { ok: true, json: async () => ({ status: "OK", txs: hashes.map((txid) => ({ tx_hash: txid, block_height: 105,
         confirmations, in_pool: false })) }) };
     }
     if (url.endsWith("/is_key_image_spent")) {
+      statusCalls += 1;
       seenImages = body.key_images || [];
       return { ok: true, json: async () => ({ status: "OK", ...extra, spent_status: values }) };
     }
@@ -1636,6 +1639,32 @@ console.log("=== 10) THE PRE-WITHDRAWAL CHECK STAYS ON THE ARRIVAL RECORD ===");
   okIf(unspent.complete === true && unspent.withdrawalState === "unspent" && unspent.transfers.length === 1
     && unspent.transfers[0].confirmations === 10 && unspent.receivedAtomic === ATOMIC_QUOTE.toString(),
     "the arrival record answers unspent with no block request: " + JSON.stringify(unspent.failed));
+  const verdict = await verifyArrival({ ...request(source), expectedAtomic: ATOMIC_QUOTE, amountRule: "exact", toHeight: 105 });
+  okIf(verdict.state === "arrived" && verdict.address === ADDRESS && verdict.network === "stagenet"
+    && verdict.fromHeight === 100 && verdict.toHeight === 105,
+    "the arrival verdict carries the address, network and closed range it was read for: "
+      + JSON.stringify({ address: verdict.address, network: verdict.network, fromHeight: verdict.fromHeight,
+        toHeight: verdict.toHeight }));
+  const beforeUnsynced = statusCalls;
+  const unsynced = await readWithdrawalCheck({ node: { url: "https://a.example", operator: "A" },
+    arrival: arrivalRecordOf(arrived, ATOMIC_QUOTE), keyImages: images, address: ADDRESS, network: "stagenet",
+    minConfirmations: 10, fetch: status([0], 10, {}, { synchronized: false }) });
+  okIf(unsynced.complete === false && unsynced.withdrawalState === "unknown" && unsynced.blocked === true
+    && unsynced.failed.some((failure) => failure.why === "not-synchronized") && statusCalls === beforeUnsynced,
+    "an unsynchronized node is unknown and receives no key images: " + JSON.stringify(unsynced.failed));
+  const beforeOff = statusCalls;
+  const off = await readWithdrawalCheck({ node: { url: "https://a.example", operator: "A" },
+    arrival: arrivalRecordOf(arrived, ATOMIC_QUOTE), keyImages: images, address: ADDRESS, network: "stagenet",
+    minConfirmations: 10, spentStatus: false, fetch: status([0]) });
+  okIf(off.complete === false && off.withdrawalState === "unknown" && off.availableAtomic === null
+    && statusCalls === beforeOff,
+    "spentStatus:false keeps the arrival check unknown and sends no key images: " + JSON.stringify(off.failed));
+  const wrongHeight = await readWithdrawalCheck({ ...request(source), node: { url: "https://a.example", operator: "A" },
+    arrival: { ...arrivalRecordOf(arrived, ATOMIC_QUOTE), toHeight: 106 }, keyImages: images,
+    address: ADDRESS, network: "stagenet", fromHeight: 100, toHeight: 105, minConfirmations: 10, fetch: source });
+  okIf(wrongHeight.fromArrival === false && wrongHeight.complete === true,
+    "an arrival record with another range is not used: " + JSON.stringify({ fromArrival: wrongHeight.fromArrival,
+      complete: wrongHeight.complete, failed: wrongHeight.failed }));
 
   // A STORED RECORD CAN REUSE ONE OUTPUT KEY IN TWO TRANSACTIONS. One key image cannot fund two outputs; the
   // selection must count the key once, not once per amount.

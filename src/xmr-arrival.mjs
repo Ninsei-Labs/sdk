@@ -1268,7 +1268,7 @@ function withdrawalRecordOfArrival(arrivalOuter, request) {
   const address = arrivalOuter.address ?? request.address;
   const network = arrivalOuter.network ?? request.network;
   const fromHeight = arrivalOuter.fromHeight ?? request.fromHeight;
-  const toHeight = arrivalOuter.toHeight ?? request.toHeight ?? null;
+  const toHeight = arrivalOuter.toHeight !== undefined ? arrivalOuter.toHeight : (request.toHeight ?? null);
   return { transfers, address, network, fromHeight, toHeight };
 }
 
@@ -1279,7 +1279,9 @@ function withdrawalRecordOfArrival(arrivalOuter, request) {
  * that is not the arrived answer (a checkpoint, a partial, one-node or unrelated read, another address/network or an
  * unreadable one) falls back to the ordinary full read when the caller supplied its range. `request.arrival` must be
  * the first arrived answer the caller kept; a later `arrived` answer is outside this check, because the record has
- * no first-arrival marker and the SDK cannot tell it apart from the first one.
+ * no first-arrival marker and the SDK cannot tell it apart from the first one. The verdict is bound by its address,
+ * network and closed range; a differing value is not used. The selected node must be synchronized, and
+ * `spentStatus: false` leaves an arrival-record answer unknown because no live spend was read.
  *
  * The live spent answer is authoritative per key image (#558): 1 is a confirmed spend, 2 is pending and 0 beside a
  * spend the record already carried is unknown, never unspent.
@@ -1297,6 +1299,7 @@ export async function readWithdrawalCheck(request = {}) {
   if (!tracked.provided || tracked.byImage.size === 0) {
     throw new SdkError("bad-input", { field: "keyImages", why: "empty" });
   }
+  const spentStatus = request.spentStatus !== false;
   const arrivalOuter = request.arrival && typeof request.arrival === "object" ? request.arrival : null;
   let usable = withdrawalRecordOfArrival(arrivalOuter, request);
   if (usable) {
@@ -1304,6 +1307,13 @@ export async function readWithdrawalCheck(request = {}) {
     if (usable && request.network !== undefined && String(request.network) !== String(usable.network)) usable = null;
     if (usable && request.fromHeight !== undefined && usable.fromHeight !== null
       && Number(request.fromHeight) !== Number(usable.fromHeight)) usable = null;
+    if (usable && request.toHeight !== undefined) {
+      const recorded = usable.toHeight;
+      const sameRange = request.toHeight === null
+        ? recorded === null || recorded === undefined
+        : recorded !== null && recorded !== undefined && Number(request.toHeight) === Number(recorded);
+      if (!sameRange) usable = null;
+    }
   }
   const unknownAnswer = (failed, fromArrival) => ({
     transfers: [], tip: null, fromHeight: usable.fromHeight, toHeight: usable.toHeight,
@@ -1325,6 +1335,11 @@ export async function readWithdrawalCheck(request = {}) {
     });
   };
   if (!usable) return { ...(await fallback()), fromArrival: false };
+  // A CHECK WITHOUT THE LIVE SPENT ANSWER CANNOT SAY WHAT IS AVAILABLE. The arrival record has no spend proof;
+  // answering "unspent" from a range that ends below a later spend is exactly the bug this flag must close.
+  if (!spentStatus) {
+    return unknownAnswer([{ url: node.url, operator: node.operator, code: "stale", why: "spent-status-disabled" }], true);
+  }
 
   const transfers = Array.isArray(usable.transfers) ? usable.transfers : [];
   const txids = [...new Set(transfers.map((transfer) => String(transfer.txid || "").toLowerCase()))];
@@ -1358,10 +1373,16 @@ export async function readWithdrawalCheck(request = {}) {
   let status;
   try {
     // THE TIP IS READ BEFORE THE SPENT-STATUS CALL. The status is a point-in-time answer; a block mined while it
-    // was asked can change what the outputs mean, so the same tip must still stand after it.
-    let tipBefore;
-    try { tipBefore = Number((await getInfo(node, fetchImpl, timeoutMs, { signal })).height); }
+    // was asked can change what the outputs mean, so the same tip must still stand after it. The same read also
+    // carries the node's sync state: an unsynchronized node has not seen the whole chain and cannot answer "unspent".
+    let infoBefore;
+    try { infoBefore = await getInfo(node, fetchImpl, timeoutMs, { signal }); }
     catch (error) { return unknownAnswer([failureOf(error, node)], true); }
+    if (!infoBefore.synced) {
+      return { ...unknownAnswer([{ url: node.url, operator: node.operator, code: "stale", why: "not-synchronized" }], true),
+        tip: infoBefore.height, blocked: true };
+    }
+    const tipBefore = Number(infoBefore.height);
     status = await readSpentStatus(node, scopedTracked, fetchImpl, timeoutMs, { signal });
     let tipAfter;
     try { tipAfter = Number((await getInfo(node, fetchImpl, timeoutMs, { signal })).height); }
@@ -2488,9 +2509,16 @@ export async function verifyArrivalFromRead(request) {
   // figures must not contradict it with an amount or a shortfall from a read that did not finish.
   const figuresKnown = signedOk && state !== "unknown"
     && (recovery.complete === true || (rule === "at-least" && quorate));
+  const boundToHeight = recovery.toHeight === undefined ? (request.toHeight ?? null) : recovery.toHeight;
   return {
     seen, state,
     absent,
+    // A VERDICT IS BOUND TO THE SWAP IT WAS READ FOR. The withdrawal check refuses a record whose address, network
+    // or closed range differs from its own request; keeping the fields here is what makes that comparison possible.
+    address: request.address,
+    network: recovery.network ?? request.network ?? null,
+    fromHeight: recovery.fromHeight ?? fromHeight,
+    toHeight: boundToHeight,
     completedOperators: absent ? completedOperators : undefined,
     txid: figuresKnown && first ? first.txid : null,
     height: figuresKnown && first ? first.height : null,
