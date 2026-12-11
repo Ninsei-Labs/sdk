@@ -1151,7 +1151,7 @@ export interface XmrWithdrawalCheckRequest {
   readonly nowSec?: number;
   readonly timeoutMs?: number;
   readonly fetch?: FetchLike;
-  /** When false, no key images are sent and an arrival record answers unknown: without the live spent status the check cannot prove availability. A full-read fallback still derives spends from blocks. */
+  /** When false, no key images are sent and the check answers unknown: without the live spent status neither the arrival record nor a closed block range can prove availability. */
   readonly spentStatus?: boolean;
   readonly checkpoint?: XmrRecoveryCheckpointStore;
   readonly signal?: AbortSignal;

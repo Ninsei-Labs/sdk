@@ -2119,7 +2119,7 @@ console.log("=== 13) PRE-WITHDRAWAL CHECK ACCEPTANCE ===");
     "the same kept record answers pending after another client's pool spend");
 
   const full = await readRecovery({ ...request(fullSource), fromHeight: 995, toHeight: 997,
-    keyImages: allImages, spentStatus: false, minConfirmations: 10 });
+    keyImages: allImages, spentStatus: true, minConfirmations: 10 });
   const transfersView = (verdict) => JSON.stringify(verdict.transfers.map((transfer) => ({
     txid: transfer.txid, height: transfer.height, blockHash: transfer.blockHash,
     confirmations: transfer.confirmations, pool: transfer.pool, locked: transfer.locked,
@@ -2136,7 +2136,7 @@ console.log("=== 13) PRE-WITHDRAWAL CHECK ACCEPTANCE ===");
   for (const [name, record] of fallbackRecords) {
     const fallback = await readWithdrawalCheck({ ...request(fullSource), node, arrival: record,
       keyImages: allImages, address: ADDRESS, network: "stagenet", fromHeight: 995, toHeight: 997,
-      spentStatus: false, minConfirmations: 10 });
+      spentStatus: true, minConfirmations: 10 });
     okIf(fallback.fromArrival === false && fallback.complete === full.complete
       && fallback.receivedAtomic === full.receivedAtomic && fallback.spentAtomic === full.spentAtomic
       && fallback.unspentAtomic === full.unspentAtomic && fallback.availableAtomic === full.availableAtomic
@@ -2144,6 +2144,13 @@ console.log("=== 13) PRE-WITHDRAWAL CHECK ACCEPTANCE ===");
       && transfersView(fallback) === transfersView(full),
       `${name} falls back to the full read over the same range and transfers`);
   }
+  const disabledFallback = await readWithdrawalCheck({ ...request(fullSource), node, arrival: null,
+    keyImages: allImages, address: ADDRESS, network: "stagenet", fromHeight: 995, toHeight: 997,
+    spentStatus: false, minConfirmations: 10 });
+  okIf(disabledFallback.complete === false && disabledFallback.withdrawalState === "unknown"
+    && disabledFallback.fromArrival === false
+    && disabledFallback.failed.some((failure) => failure.why === "spent-status-disabled"),
+    "spentStatus:false keeps the block fallback unknown: " + JSON.stringify(disabledFallback.failed));
   // AN OUTPUT ONLY ONE OPERATOR REPORTED IS NOT ON THE FAST PATH. The 7 is unagreed here; counting it would make the
   // check answer 10 from the arrival verdict instead of reading the chain, which sees the real 15.
   const unagreedRecord = { ...arrival, transfers: arrival.transfers.map((transfer, index) => ({
@@ -2151,7 +2158,7 @@ console.log("=== 13) PRE-WITHDRAWAL CHECK ACCEPTANCE ===");
   })) };
   const unagreedCheck = await readWithdrawalCheck({ ...request(fullSource), node, arrival: unagreedRecord,
     keyImages: allImages, address: ADDRESS, network: "stagenet", fromHeight: 995, toHeight: 997,
-    spentStatus: false, minConfirmations: 10 });
+    spentStatus: true, minConfirmations: 10 });
   okIf(unagreedCheck.fromArrival === false && unagreedCheck.receivedAtomic === full.receivedAtomic,
     `an unagreed arrival output fell through to the full read: ${JSON.stringify({ fromArrival: unagreedCheck.fromArrival,
       received: unagreedCheck.receivedAtomic })}`);

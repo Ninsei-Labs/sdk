@@ -1281,7 +1281,8 @@ function withdrawalRecordOfArrival(arrivalOuter, request) {
  * the first arrived answer the caller kept; a later `arrived` answer is outside this check, because the record has
  * no first-arrival marker and the SDK cannot tell it apart from the first one. The verdict is bound by its address,
  * network and closed range; a differing value is not used. The selected node must be synchronized, and
- * `spentStatus: false` leaves an arrival-record answer unknown because no live spend was read.
+ * `spentStatus: false` leaves the check unknown because no live spend was read; the block fallback cannot see a
+ * spend above its closed range.
  *
  * The live spent answer is authoritative per key image (#558): 1 is a confirmed spend, 2 is pending and 0 beside a
  * spend the record already carried is unknown, never unspent.
@@ -1334,12 +1335,20 @@ export async function readWithdrawalCheck(request = {}) {
       checkpoint: request.checkpoint, fetch: fetchImpl, timeoutMs, signal,
     });
   };
+  // A CHECK WITHOUT THE LIVE SPENT ANSWER CANNOT SAY WHAT IS AVAILABLE. Even the block-derived fallback reads only
+  // the closed range; a spend above that range is invisible there. The caller asked for no live status, so the
+  // answer stays unknown instead of turning the missing spend into "unspent".
+  const disabledAnswer = () => ({
+    transfers: [], tip: null,
+    fromHeight: usable ? usable.fromHeight : (request.fromHeight ?? null),
+    toHeight: usable ? usable.toHeight : (request.toHeight ?? null),
+    ...UNKNOWN_TOTALS, through: null, complete: false, checkpoint: null, blocked: false,
+    availableAtomic: null, spends: [],
+    failed: [{ url: node.url, operator: node.operator, code: "stale", why: "spent-status-disabled" }],
+    fromArrival: usable !== null,
+  });
+  if (!spentStatus) return disabledAnswer();
   if (!usable) return { ...(await fallback()), fromArrival: false };
-  // A CHECK WITHOUT THE LIVE SPENT ANSWER CANNOT SAY WHAT IS AVAILABLE. The arrival record has no spend proof;
-  // answering "unspent" from a range that ends below a later spend is exactly the bug this flag must close.
-  if (!spentStatus) {
-    return unknownAnswer([{ url: node.url, operator: node.operator, code: "stale", why: "spent-status-disabled" }], true);
-  }
 
   const transfers = Array.isArray(usable.transfers) ? usable.transfers : [];
   const txids = [...new Set(transfers.map((transfer) => String(transfer.txid || "").toLowerCase()))];
