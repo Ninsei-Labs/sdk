@@ -87,7 +87,7 @@ const signedPubs = signedPairs.map(publicHex);
 function signedCheckpoint(slice, pair) {
   const root = witnessSliceRoot(slice.blocks);
   return { ...slice, checkpoint: {
-    version: 1, network: slice.network, grid: slice.grid, slice: slice.slice, root,
+    version: 2, network: slice.network, grid: slice.grid, slice: slice.slice, root,
     tip: slice.tip, operatorKey: publicHex(pair),
     signature: sign(null, Buffer.from(witnessCheckpointMessage(slice), "utf8"), pair.privateKey).toString("hex"),
   } };

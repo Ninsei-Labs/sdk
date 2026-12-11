@@ -5,8 +5,8 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { SdkError } from "./errors.mjs";
 
 export const WITNESS_SLICE_BLOCKS = 20;
-export const WITNESS_CHECKPOINT_VERSION = 1;
-export const WITNESS_CHECKPOINT_DOMAIN = "ninsei-witness-checkpoint-v1";
+export const WITNESS_CHECKPOINT_VERSION = 2;
+export const WITNESS_CHECKPOINT_DOMAIN = "ninsei-witness-checkpoint-v2";
 
 export function witnessSliceIndex(height) {
   const value = Number(height);
@@ -40,11 +40,19 @@ const bytesOfHex = (value) => {
   return out;
 };
 
-/** The Merkle root over `(height, block hash)` leaves. The odd leaf is promoted unchanged. */
+/** The Merkle root over `(height, block hash, tx count, txids)` leaves. The odd leaf is promoted unchanged. */
 export function witnessSliceRoot(blocks) {
   if (!Array.isArray(blocks) || !blocks.length) throw checkpointFailure("witness-checkpoint-blocks");
-  let level = blocks.map((block) => sha256(new TextEncoder().encode(
-    WITNESS_CHECKPOINT_DOMAIN + ":leaf\n" + Number(block.height) + "\n" + String(block.hash).toLowerCase())));
+  let level = blocks.map((block) => {
+    const txids = Array.isArray(block.txids)
+      ? block.txids.map((txid) => String(txid).replace(/^0x/, "").toLowerCase())
+      : [];
+    const numTxes = block.num_txes === undefined || block.num_txes === null ? txids.length : Number(block.num_txes);
+    if (!Number.isSafeInteger(numTxes) || numTxes < 0) throw checkpointFailure("witness-checkpoint-block");
+    return sha256(new TextEncoder().encode(
+      WITNESS_CHECKPOINT_DOMAIN + ":leaf\n" + Number(block.height) + "\n" + String(block.hash).toLowerCase()
+        + "\n" + numTxes + "\n" + txids.join("\n")));
+  });
   while (level.length > 1) {
     const next = [];
     for (let i = 0; i < level.length; i += 2) {

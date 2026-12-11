@@ -390,6 +390,20 @@ const cases = [
     to: "const failure = failureOf(error, node);\n      return { transfers: [], tip: info.height, fromHeight, toHeight, ...UNKNOWN_TOTALS, complete: false, through: null, checkpoint: null, blocked: false, failed: [failure] };",
     wants: "a second reorg in readRecoveryWitness is named reorg, not network, with availableAtomic null",
   },
+  {
+    check: "witness-checkpoint", source: "src/witness-slice.mjs",
+    name: "the checkpoint version guard is removed",
+    from: 'if (Number(checkpoint.version) !== WITNESS_CHECKPOINT_VERSION) throw checkpointFailure("witness-checkpoint-version");',
+    to: "if (false) { /* version guard removed */ }",
+    wants: "FAILED: 1",
+  },
+  {
+    check: "witness-checkpoint", source: "src/witness-slice.mjs",
+    name: "the txid list is removed from the checkpoint root",
+    from: '        + "\\n" + numTxes + "\\n" + txids.join("\\n")));',
+    to: '        + "\\n"));',
+    wants: "witness-checkpoint-root",
+  },
 ];
 
 // TWO BALANCED CORE GROUPS. The split is by check, so a check's baseline is paid once per group and the two jobs
@@ -404,6 +418,7 @@ const groups = {
     "fees",
     "arrival-consensus",
     "recovery-key",
+    "witness-checkpoint",
   ]),
   "action-recovery": new Set([
     "action-state",

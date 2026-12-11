@@ -10,7 +10,8 @@ const problems = [];
 const check = (condition, message) => { if (condition) console.log("  ok    " + message); else problems.push(message); };
 const hash = (height) => String(height).padStart(64, "0");
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest();
-const leaf = (block) => sha256(Buffer.from("ninsei-witness-checkpoint-v1:leaf\n" + block.height + "\n" + block.hash));
+const leaf = (block) => sha256(Buffer.from("ninsei-witness-checkpoint-v2:leaf\n" + block.height + "\n" + block.hash
+  + "\n" + block.num_txes + "\n" + block.txids.join("\n")));
 const rootOf = (blocks) => {
   let level = blocks.map(leaf);
   while (level.length > 1) {
@@ -21,17 +22,20 @@ const rootOf = (blocks) => {
   return level[0].toString("hex");
 };
 const messageOf = (slice, root) => [
-  "ninsei-witness-checkpoint-v1", slice.network, slice.grid, slice.slice, slice.from, slice.to,
+  "ninsei-witness-checkpoint-v2", slice.network, slice.grid, slice.slice, slice.from, slice.to,
   slice.complete ? "1" : "0", root, slice.tip === null ? "none" : slice.tip.height + ":" + slice.tip.hash,
 ].join("\n");
 const keyPair = generateKeyPairSync("ed25519");
 const publicKey = createPublicKey(keyPair.privateKey);
 const publicHex = Buffer.from(publicKey.export({ type: "spki", format: "der" }).subarray(-32)).toString("hex");
-const blocks = Array.from({ length: 20 }, (_, i) => ({ height: 100 + i, hash: hash(100 + i), txids: [] }));
+const blocks = Array.from({ length: 20 }, (_, i) => ({
+  height: 100 + i, hash: hash(100 + i), num_txes: i === 0 ? 1 : 0,
+  txids: i === 0 ? ["ab".repeat(32)] : [],
+}));
 const slice = { version: 1, network: "stagenet", grid: 20, slice: 5, from: 100, to: 119, complete: true, tip: null, blocks };
 const root = rootOf(blocks);
 const signature = sign(null, Buffer.from(messageOf(slice, root), "utf8"), keyPair.privateKey).toString("hex");
-const checkpoint = { version: 1, network: "stagenet", grid: 20, slice: 5, root, tip: null,
+const checkpoint = { version: 2, network: "stagenet", grid: 20, slice: 5, root, tip: null,
   operatorKey: publicHex, signature };
 const signed = { ...slice, checkpoint };
 
@@ -53,6 +57,9 @@ console.log("=== 2) A PIN IS A KEY, NOT A HINT FROM THE ANSWER ===");
   const carried = { ...signed, checkpoint: { ...checkpoint, operatorKey: "22".repeat(32) } };
   check(refusal(() => verifyWitnessCheckpoint(carried, { operatorKey: publicHex })) === "witness-checkpoint-key",
     "a checkpoint naming another key is refused");
+  const v1 = { ...signed, checkpoint: { ...checkpoint, version: 1 } };
+  check(refusal(() => verifyWitnessCheckpoint(v1, { operatorKey: publicHex })) === "witness-checkpoint-version",
+    "a version-1 checkpoint is refused");
 }
 
 console.log("=== 3) THE ROOT, TIP, SCOPE AND SIGNATURE ARE ALL BOUND ===");
@@ -82,6 +89,9 @@ console.log("=== 4) A CHANGED BLOCK IS NOT THE SIGNED SLICE ===");
   const changed = { ...signed, blocks: blocks.map((block, i) => i === 0 ? { ...block, hash: hash(999) } : block) };
   check(refusal(() => verifyWitnessCheckpoint(changed, { operatorKey: publicHex })) === "witness-checkpoint-root",
     "a changed block is refused as a root mismatch");
+  const changedTxid = { ...signed, blocks: blocks.map((block, i) => i === 0 ? { ...block, txids: ["cd".repeat(32)] } : block) };
+  check(refusal(() => verifyWitnessCheckpoint(changedTxid, { operatorKey: publicHex })) === "witness-checkpoint-root",
+    "a changed txid is refused as a root mismatch");
   const partial = { ...slice, to: 115, complete: false, tip: { height: 115, hash: hash(115) }, blocks: blocks.slice(0, 16) };
   const partialRoot = rootOf(partial.blocks);
   const partialSignature = sign(null, Buffer.from(messageOf(partial, partialRoot), "utf8"), keyPair.privateKey).toString("hex");
