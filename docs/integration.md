@@ -238,11 +238,12 @@ const shadow = await sdk.swaps.verifyArrivalShadow({
 });
 ```
 
-`operatorKey` is the pin. When it is present, every slice must carry a checkpoint signed by exactly that key; the SDK
-recomputes the Merkle root of `(height, block hash)`, checks the signed network, slice, range, completion and tip, and
-refuses an unsigned slice, a different key, a changed root or a forged signature by name. Two pinned operators must
-also agree on the root of a shared fixed slice before `shadow.witness.quorum.ok` is true. The key is published in
-`/info`; do not trust the key carried in the answer as a substitute for the pin.
+`operatorKey` is the pin. When it is present, every slice must carry a version-2 checkpoint signed by exactly that key;
+the SDK recomputes the Merkle root of `(height, block hash, num_txes, txids)`, checks the signed network, slice,
+range, completion and tip, and refuses an unsigned slice, a version-1 checkpoint, a different key, a changed root
+or a forged signature by name. Two pinned operators must also agree on the root of a shared fixed slice before
+`shadow.witness.quorum.ok` is true. The key is published in `/info`; do not trust the key carried in the answer as a
+substitute for the pin.
 
 A mixed pair (one pinned operator and one unpinned operator) is **not** a signed quorum, even when their observations
 agree: the unpinned slice has no verified root and cannot supply the second root opinion. Pin both operators before

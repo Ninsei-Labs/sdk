@@ -103,7 +103,7 @@ const sliceDaemon = ({ height = 11, headers = true, pair = null, tamperHeight = 
       }
       const publicKey = Buffer.from(createPublicKey(pair.privateKey).export({ type: "spki", format: "der" }).subarray(-32)).toString("hex");
       const root = witnessSliceRoot(answer.blocks);
-      const checkpoint = { version: 1, network: answer.network, grid: answer.grid, slice: answer.slice, root,
+      const checkpoint = { version: 2, network: answer.network, grid: answer.grid, slice: answer.slice, root,
         tip: answer.tip, operatorKey: publicKey,
         signature: sign(null, Buffer.from(witnessCheckpointMessage(answer), "utf8"), pair.privateKey).toString("hex") };
       return { ok: true, json: async () => ({ ...answer, checkpoint }) };
