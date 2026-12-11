@@ -2415,6 +2415,31 @@ console.log("=== 14) EVERY OUTPUT ACCEPTED BY THE ARRIVAL ANSWER IS COUNTED ==="
     okIf(replacedRead.complete === false,
       "a block replaced during the grown read leaves the answer incomplete: "
         + JSON.stringify({ complete: replacedRead.complete, failed: replacedRead.failed }));
+
+    // THE THROUGH ANCHOR, WITHOUT A COVERED PAYMENT. A pool-only window has no payment block to re-read, so the
+    // replaced block at `through` is the only reorg evidence; accepting it would make the grown read complete.
+    const poolBase = rpc({ poolHashes: [T2], poolTxs: { [T2]: paymentTx }, infoHeight: 1156 });
+    let poolCalls = 0;
+    const poolReplaced = async (url, init) => {
+      const body = JSON.parse(init.body);
+      if (body.method === "get_info") {
+        poolCalls += 1;
+        return { ok: true, json: async () => ({ result: {
+          height: poolCalls === 1 ? 1156 : 1159, synchronized: true, nettype: "stagenet",
+        } }) };
+      }
+      const response = await poolBase(url, init);
+      if (body.method === "get_block" && Number(body.params.height) === 1155 && poolCalls >= 2) {
+        const answer = await response.json();
+        return { ...response, json: async () => ({ ...answer, result: { ...answer.result,
+          block_header: { ...answer.result.block_header, hash: "7c".repeat(32) } } }) };
+      }
+      return response;
+    };
+    const poolRead = await readRecovery(request(poolReplaced, undefined, { fromHeight: 1149 }));
+    okIf(poolRead.complete === false,
+      "a replaced through block leaves a pool-only grown read incomplete: "
+        + JSON.stringify({ complete: poolRead.complete, failed: poolRead.failed }));
   }
 
 return { note: "recovery reads every transfer without the quoted amount", problems: fails, notes: fails.length ? [] : ["short, over, split and pool transfers are returned"] };

@@ -1562,7 +1562,8 @@ export async function recoveryEndHeight(request = {}) {
  * bounds a request, not the whole walk, so a long range may take as long as it keeps advancing. A failed body,
  * a short transaction list, a moved anchor or a broken parent link makes the answer incomplete, never empty. When
  * the node's chain only grew, the read continues through the new tip; a replaced block or an unreadable new block
- * still leaves it incomplete.
+ * still leaves it incomplete. A tip that moves during the spent-status read is followed for at most two retries on
+ * an open window; `strictTop` keeps the stricter arrival behavior and does not retry.
  */
 export async function readRecovery(request) {
   if (!request || typeof request !== "object") throw new SdkError("bad-input", { field: "request" });
