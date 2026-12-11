@@ -75,6 +75,32 @@ function fixture(amount, index = 0, r = R) {
     rct_signatures: { type: 6, ecdhInfo: [{ amount: bytesToHex(amountCipher) }], outPk: [outPk] },
   };
 }
+// The other shape in #627: several outputs paid to the watched address by ONE transaction. Each output has its own
+// derivation scalar and amount cipher, so this cannot be assembled by repeating a one-output fixture.
+function fixtureOutputs(amounts, r = R) {
+  const txPublicKey = G.multiply(r).toHex();
+  const derivation = keyDerivation(txPublicKey, VIEW);
+  const vout = [];
+  const ecdhInfo = [];
+  const outPk = [];
+  amounts.forEach((amount, index) => {
+    const scalarLE = scalarToBytesLE(hashToScalar(derivation, varint(index)));
+    const amountCipher = xorBytes(le8(amount), factor("amount", scalarLE));
+    const mask = hashToScalar(new TextEncoder().encode("commitment_mask"), scalarLE);
+    vout.push({ amount: 0, target: { tagged_key: {
+      key: derivedOutputKey(derivation, index, SPEND_PUB), view_tag: viewTagOf(derivation, index),
+    } } });
+    ecdhInfo.push({ amount: bytesToHex(amountCipher) });
+    outPk.push(amountMaskCommitment(amount, mask));
+  });
+  return {
+    version: 2,
+    unlock_time: 0,
+    extra: [1, ...hexToBytes(txPublicKey)],
+    vout,
+    rct_signatures: { type: 6, ecdhInfo, outPk },
+  };
+}
 
 const ATOMIC_SHORT = 150_000_000_000n; // 0.15 XMR
 const ATOMIC_QUOTE = 300_000_000_000n; // 0.3 XMR
@@ -2179,7 +2205,7 @@ console.log("=== 14) EVERY OUTPUT ACCEPTED BY THE ARRIVAL ANSWER IS COUNTED ==="
     if (url.endsWith("/get_transactions")) {
       const hashes = body.txs_hashes || [];
       return { ok: true, json: async () => ({ status: "OK", txs: hashes.map((txid) => ({ tx_hash: txid,
-        block_height: txid === T1 ? 995 : 996, confirmations: 10, in_pool: false })) }) };
+        block_height: txid === T1 || txid === T4 ? 995 : 996, confirmations: 10, in_pool: false })) }) };
     }
     if (url.endsWith("/is_key_image_spent")) {
       const values = (body.key_images || []).map((_, index) => statuses[index] ?? 0);
@@ -2187,11 +2213,11 @@ console.log("=== 14) EVERY OUTPUT ACCEPTED BY THE ARRIVAL ANSWER IS COUNTED ==="
     }
     throw new Error("block request in the accepted-output check: " + url);
   };
-  const check = async (amountRule, statuses) => {
+  const check = async (amountRule, statuses, arrivalRecord = arrived, keyImages = images) => {
     const requests = [];
     const verdict = await readWithdrawalCheck({ node: { url: "https://a.example", operator: "A" },
-      arrival: { ...arrivalRecordOf(arrived, amountA), amountRule, amountComparison: "over" },
-      keyImages: images, address: ADDRESS, network: "stagenet", minConfirmations: 10,
+      arrival: { ...arrivalRecordOf(arrivalRecord, amountA), amountRule, amountComparison: "over" },
+      keyImages, address: ADDRESS, network: "stagenet", minConfirmations: 10,
       fetch: fetchFor(statuses, requests) });
     return { verdict, requests };
   };
@@ -2208,6 +2234,32 @@ console.log("=== 14) EVERY OUTPUT ACCEPTED BY THE ARRIVAL ANSWER IS COUNTED ==="
       && after.verdict.unspentAtomic === amountB.toString() && after.verdict.availableAtomic === amountB.toString()
       && !hasBlock && before.requests.length <= 6 && after.requests.length <= 6,
       `${amountRule}: the output after the signed amount is counted, available and partly withdrawn when spent`);
+  }
+  // THE SAME SHAPE IN ONE TRANSACTION: two outputs to the watched address, 0.30 and 0.01. This exercises the inner
+  // output loop and the single-tx request budget, not only the outer transfer loop.
+  {
+    const oneTx = fixtureOutputs([amountA, amountB], R + 2n);
+    const oneSource = rpc({ blocks: { 995: [T4] }, txs: { [T4]: oneTx }, infoHeight: 1001 });
+    const oneDiscovery = await readRecovery({ ...request(oneSource), fromHeight: 995, toHeight: 995 });
+    const oneOutputs = oneDiscovery.transfers.flatMap((transfer) => transfer.outputs);
+    const oneImages = await createSweep().keyImages({ keys, arrival: { outputs: oneOutputs } });
+    const oneArrived = await readRecovery({ ...request(oneSource), fromHeight: 995, toHeight: 995,
+      keyImages: oneImages, spentStatus: false });
+    okIf(oneDiscovery.transfers.length === 1 && oneDiscovery.transfers[0].outputs.length === 2,
+      "one transaction carries two accepted outputs to the watched address");
+    for (const amountRule of ["sale-105", "at-least"]) {
+      const before = await check(amountRule, [0, 0], oneArrived, oneImages);
+      const after = await check(amountRule, [1, 0], oneArrived, oneImages);
+      const hasBlock = before.requests.some((request) => request.path.endsWith("/get_block")
+        || (request.path.endsWith("/json_rpc") && request.method === "get_block"));
+      okIf(before.verdict.complete === true && before.verdict.receivedAtomic === expected
+        && before.verdict.availableAtomic === expected && before.verdict.unspentAtomic === expected
+        && after.verdict.complete === true && after.verdict.withdrawalState === "partly-withdrawn"
+        && after.verdict.receivedAtomic === expected && after.verdict.spentAtomic === amountA.toString()
+        && after.verdict.unspentAtomic === amountB.toString() && after.verdict.availableAtomic === amountB.toString()
+        && !hasBlock && before.requests.length <= 6 && after.requests.length <= 6,
+        `${amountRule}: both outputs of one transaction are counted, available and partly withdrawn when the first is spent`);
+    }
   }
   // A BREAKING RUN: force the later-answer cutoff onto the first arrived answer and require the accepted output to
   // disappear. The mutation runs on a copy; the source under test is untouched.
