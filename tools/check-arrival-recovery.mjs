@@ -1711,8 +1711,8 @@ console.log("=== 10) THE PRE-WITHDRAWAL CHECK STAYS ON THE ARRIVAL RECORD ===");
     arrival: arrivalRecordOf(arrived, ATOMIC_QUOTE), keyImages: images, address: ADDRESS,
     network: "stagenet", minConfirmations: 10, fetch: status([0], 9) });
   okIf(low.complete === true && low.withdrawalState === "unspent" && low.availableAtomic === "0"
-    && low.unspentAtomic === ATOMIC_QUOTE.toString(),
-    "a nine-confirmation output is unspent but not available at ten");
+    && low.unspentAtomic === ATOMIC_QUOTE.toString() && low.transfers[0].confirmed === false,
+    "a nine-confirmation output is unspent but not confirmed or available at ten");
   const ambiguous = async (url, init) => {
     const body = JSON.parse(init.body);
     if (url.endsWith("/json_rpc")) return { ok: true, json: async () => ({ result: { height: 106, synchronized: true } }) };

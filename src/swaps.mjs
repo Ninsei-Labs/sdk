@@ -1858,9 +1858,12 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
           const verdict = await xmrArrival.verifyArrival(withDefaultFetch({ ...verifyRequest, nowSec: Math.floor(Date.now() / 1000) }));
           last.verify = verdict;
           if (!verdict.seen) {
-            // NO PAYMENT AND NOT ENOUGH TIME FOR ITS CONFIRMATIONS: refuse by name. A paid buy returns above and
-            // never reaches this check.
-            if (watchReadyBy) xmrArrival.assertTimeForConfirmations({
+            // A PAID TRANSFER THAT IS STILL CONFIRMING IS READ, NOT REFUSED. The payment is already on chain;
+            // `confirming` means it has not reached the target yet, not that the address is unpaid. The confirmation
+            // deadline refusal stays for an address with no payment. A paid transfer keeps polling until the
+            // caller's wait deadline, where the ordinary `xmr-timeout` names the remaining state.
+            const paidConfirming = verdict.state === "confirming";
+            if (watchReadyBy && !paidConfirming) xmrArrival.assertTimeForConfirmations({
               readyBySec: watchReadyBy, nowSec: Math.floor(Date.now() / 1000), minConfirmations,
               blockTimeSec: limitOf("xmrBlockTimeSec", 120),
               minLeadSec: readyLateSec(watchReadyWindow),

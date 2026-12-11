@@ -354,7 +354,9 @@ for (const [label, options] of [
 const interruptedDaemon = daemon({ failAt: 8 });
 const interruptedCheckpoint = memoryCheckpoint();
 const first = await readRecovery(request(interruptedDaemon.fetch, interruptedCheckpoint));
-check(first.complete === false && first.through.height === 7, "an interrupted read keeps the last complete prefix");
+check(first.complete === false && first.through.height === 7 && first.availableAtomic === null,
+  "an interrupted read keeps the last complete prefix and names availableAtomic null: "
+    + JSON.stringify({ complete: first.complete, through: first.through, availableAtomic: first.availableAtomic }));
 check(first.transfers.length === 1, "the prefix exports the transfer it already found");
 interruptedDaemon.setFailAt(null);
 const retryCalls = [];
@@ -775,10 +777,19 @@ check(cancelledError && cancelledError.code === "xmr-no-nodes"
   check(readAtNine.minConfirmations === 10 && readAtNine.receivedAtomic === "100000000000"
     && readAtNine.availableAtomic === "0",
     `swaps.readRecovery counted ${readAtNine.availableAtomic} available at 9 confirmations with target ${readAtNine.minConfirmations}`);
+  const nineTransfer = readAtNine.transfers[0];
+  check(nineTransfer && nineTransfer.confirmed === false && nineTransfer.agreed === false
+    && nineTransfer.operators.length === 1 && nineTransfer.agreedBy.length === 1
+    && nineTransfer.disagreements.length === 0,
+    "a cold read transfer carries confirmed, agreed, operators, agreedBy and disagreements: "
+      + JSON.stringify({ confirmed: nineTransfer && nineTransfer.confirmed, agreed: nineTransfer && nineTransfer.agreed,
+        operators: nineTransfer && nineTransfer.operators, agreedBy: nineTransfer && nineTransfer.agreedBy,
+        disagreements: nineTransfer && nineTransfer.disagreements }));
   const readAtTen = await facade.readRecovery({ ...recoveryRequest(16), nodes: undefined, node: { url: "https://one.example", operator: "one" } });
   check(readAtTen.minConfirmations === 10 && readAtTen.receivedAtomic === "100000000000"
     && readAtTen.availableAtomic === "100000000000",
     `swaps.readRecovery did not release the payment at 10 confirmations: ${readAtTen.availableAtomic}`);
+  check(readAtTen.transfers[0].confirmed === true, "a ten-confirmation transfer is confirmed at the requested target");
   // THE PRE-WITHDRAWAL CHECK IS THE SAME CONSUMER ENTRY: its available figure must use the configured count too.
   const withdrawalCheckpoint = memoryCheckpoint();
   const withdrawalArrival = await facade.readRecovery({
@@ -872,6 +883,22 @@ check(cancelledError && cancelledError.code === "xmr-no-nodes"
     check(unpaid && unpaid.code === "xmr-too-late",
       "an unpaid buy near the confirmation deadline did not keep xmr-too-late: "
         + JSON.stringify(unpaid && (unpaid.code || unpaid.message)));
+    // A PAID TRANSFER AT 9/10 IS READ, NOT REFUSED AS TOO LATE. The old check fired `xmr-too-late` while the
+    // transfer was already on chain and merely confirming; the wait must end in `xmr-timeout`, not the deadline code.
+    const confirmingFacade = createSwaps({
+      fetchImpl: daemon({ topHeight: 15 }).fetch,
+      logs: () => Promise.resolve([]),
+      config: { limits: { xmrConfirmations: 10 } },
+    });
+    let confirmingWatch = null;
+    try {
+      await confirmingFacade.watch({ ...watchBase, id: "watch-paid-confirming",
+        readyBySec: Math.floor(Date.now() / 1000) + 600,
+        verify: { ...watchBase.verify, minConfirmations: 10 }, minConfirmations: 10 });
+    } catch (error) { confirmingWatch = error; }
+    check(confirmingWatch && confirmingWatch.code === "xmr-timeout",
+      "a paid confirming buy was refused before its confirmations: "
+        + JSON.stringify(confirmingWatch && (confirmingWatch.code || confirmingWatch.message)));
   }
 }
 // AN OPEN WINDOW READ TO THE HEAD KEEPS A POOLED PAYMENT VISIBLE. `recoveryEndHeight` returns toHeight:null in this
