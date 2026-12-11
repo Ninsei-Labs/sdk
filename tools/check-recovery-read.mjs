@@ -937,6 +937,15 @@ check(cancelledError && cancelledError.code === "xmr-no-nodes"
   check(openRead.absent !== true && rawRead.absent !== true,
     "after one empty block both arrival entries kept the pooled payment visible");
 }
+{
+  const aboveTip = await readRecovery(request(daemon({ topHeight: 5, poolFails: true }).fetch, null,
+    { fromHeight: 10, toHeight: 10 }));
+  check(aboveTip.complete === false && aboveTip.availableAtomic === null
+    && aboveTip.failed.some((failure) => failure.why === "pool-read"),
+    "a failed pool read above the tip still carries availableAtomic:null: "
+      + JSON.stringify({ complete: aboveTip.complete, availableAtomic: aboveTip.availableAtomic,
+        failed: aboveTip.failed }));
+}
 // A SECOND REORG IS A NAMED INCOMPLETE READ, NOT A NODE FAILURE. The first reorg replays; a reorg during that
 // replay must still tell the caller the chain moved, so a client can show its chain-disagreement branch.
 function reorgDuringReplay() {
@@ -966,8 +975,9 @@ function reorgDuringReplay() {
     viewSecret: VIEW, spendPub: SPEND_PUB, fromHeight: 5, tipHeight: 10, fetch: witness.fetch,
   });
   check(witness.bumps() === 2 && witnessRead.complete === false
+    && witnessRead.availableAtomic === null
     && witnessRead.failed.some((failure) => failure.why === "reorg"),
-    "a second reorg in readRecoveryWitness is named reorg, not network");
+    "a second reorg in readRecoveryWitness is named reorg, not network, with availableAtomic null");
 }
 
 if (problems.length) {
