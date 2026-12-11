@@ -356,6 +356,27 @@ const cases = [
     wants: "a cold read transfer carries confirmed",
   },
   {
+    check: "arrival-recovery", source: "src/xmr-arrival.mjs",
+    name: "a grown open read stops at the old top",
+    from: "if (strictTop ? (moved <= TOP_TOLERANCE && chainStable) : chainStable) {",
+    to: "if (moved <= TOP_TOLERANCE && chainStable) {",
+    wants: "an open read follows a node that grew",
+  },
+  {
+    check: "arrival-recovery", source: "src/xmr-arrival.mjs",
+    name: "the through anchor is removed",
+    from: "if (!through) chainStable = false;\n            else {\n              try {\n                const anchor = await getBlock(node, through.height, fetchImpl, timeoutMs, { signal });\n                if (normalizedHash(anchor.hash) !== normalizedHash(through.hash)) chainStable = false;\n              } catch { chainStable = false; }\n            }",
+    to: "if (!through) chainStable = false;",
+    wants: "a replaced through block leaves a pool-only grown read incomplete",
+  },
+  {
+    check: "recovery-read", source: "src/xmr-arrival.mjs",
+    name: "the spent-status growth retry is removed",
+    from: "while (!strictTop && afterStatus && status.complete && !windowClosed",
+    to: "while (false && !strictTop && afterStatus && status.complete && !windowClosed",
+    wants: "a tip that moves during spent status is followed",
+  },
+  {
     check: "recovery-read", source: "src/xmr-arrival.mjs",
     name: "a failed pool read above the tip drops availableAtomic",
     from: "? { availableAtomic: null, failed: failures }",
