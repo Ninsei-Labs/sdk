@@ -46,6 +46,9 @@ const hostOf = (url) => { try { return new URL(url).host; } catch { throw new Sd
 // A TOP IS A PROPAGATION FACT, NOT A VERSION. A node one or two blocks from the primary is still synchronized; three
 // blocks is a lagging node. The distance is measured on the same `get_info.height` the top is derived from.
 const TOP_TOLERANCE = 2;
+// A node can mint once more between the block walk and the spent-status answer. Two extensions cover a burst
+// without turning a continuously moving tip into an unbounded read; a later move stays unknown.
+const MAX_STATUS_TIP_RETRIES = 2;
 
 // ONE FAILED REQUEST, IN THE SHAPE THE CALLER CAN SHOW. A node that did not answer is not evidence about the
 // transaction; it is a visible reason: a timeout, a transport failure, an HTTP status or a bad answer. The list
@@ -1725,7 +1728,6 @@ export async function readRecovery(request) {
     let observedTip = Number(info.height);
     let topAdvanced = false;
     let emptyBeforeMove = false;
-    const readBlocks = new Map();
     if (startRecord) {
       transfers = startRecord.transfers.slice();
       spends = startRecord.spends.slice();
@@ -1745,7 +1747,6 @@ export async function readRecovery(request) {
           checkpoint: checkpointRecord({ ...identity, through, transfers, spends: [...spendMap.values()] }), blocked: false, failed: [failure] };
       }
       if (!anchor.hash || normalizedHash(anchor.hash) !== through.hash) throw new Error("reorg");
-      readBlocks.set(through.height, through.hash);
     }
     const total = top - fromHeight + 1;
     const emit = () => {
@@ -1757,6 +1758,69 @@ export async function readRecovery(request) {
       } catch (error) { throw callerFailure("onProgress", error); }
     };
     emit();
+    // READ THE BLOCKS MINED AFTER THE WALK. This is shared by the post-pool growth and the spent-status retry: both
+    // start at the last block already verified and stop at the new tip, so a payment or spend in a newly mined block
+    // is folded into the same answer instead of being called absent or stale.
+    const extendTo = async (targetTip) => {
+      const extraTop = toHeight === null ? targetTip - 1 : Math.min(targetTip - 1, toHeight);
+      for (let height = through ? through.height + 1 : top + 1; height <= extraTop; height += 1) {
+        let block;
+        let txs = [];
+        try {
+          block = await getBlock(node, height, fetchImpl, timeoutMs, { signal, onBytes: countBytes });
+          if (!hash64(block.hash)) throw new SdkError("xmr-no-nodes", { node: node.url, why: "no-block", height });
+          if (block.numTxes !== null && block.txHashes.length !== block.numTxes) throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-incomplete", height });
+          if (previousHash && (!block.parent || normalizedHash(block.parent) !== previousHash)) throw new Error("reorg");
+          if (!block.txHashes.every((hash) => hash64(hash))) throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-incomplete", height });
+          if (block.txHashes.length) txs = await getBlockTxs(node, block.txHashes, fetchImpl, timeoutMs, { signal, onBytes: countBytes, height });
+          if (block.minerTx) txs.unshift(block.minerTx);
+        } catch (error) {
+          if (String(error && error.message) === "reorg") throw error;
+          if (signal && signal.aborted) throw error;
+          const failure = { ...failureOf(error, node), why: "height-block-read", height };
+          poolFailure = failure;
+          failures = [failure];
+          return false;
+        }
+        const tipHeight = Math.max(0, targetTip - 1);
+        for (const tx of txs) {
+          const txid = normalizedHash(tx.tx_hash);
+          const previous = transfers.find((transfer) => transfer.txid === txid);
+          // A PAYMENT THAT WAS IN THE POOL IS REPLACED BY ITS MINED COPY, not appended beside it. The pool read
+          // already ran before the new block; keeping both would count the same output twice in `recoveryTotals`.
+          if (previous && previous.pool !== true) continue;
+          if (targetTxid !== null && target === null && txid === targetTxid) {
+            target = { txid: targetTxid, height, blockHash: normalizedHash(block.hash), pool: false };
+          }
+          addSpends(spendMap, spendsOfTx(tx, tracked, node, { height, blockHash: block.hash }));
+          const hit = engine.xmrScan.matchTransaction(tx, [watched], { height, tipHeight, nowSec: request.nowSec, boundWatched });
+          if (!hit.length) {
+            for (const refusal of pointRefusalsOf(hit)) {
+              pointRefusals.push({ ...pointFailure(node, refusal, height), txid });
+            }
+            continue;
+          }
+          if (previous) transfers = transfers.filter((transfer) => transfer.txid !== txid);
+          transfers.push(recoveryObservation(tx, hit, node, {
+            height, blockHash: block.hash, confirmations: confirmationsOf(tx, height, tipHeight),
+          }));
+        }
+        through = { height, hash: normalizedHash(block.hash) };
+        previousHash = through.hash;
+        blocksVerified += 1;
+        if (checkpoint && typeof checkpoint.save === "function") {
+          try {
+            checkpoint.save(checkpointRecord({
+              ...identity, through,
+              transfers: transfers.filter((transfer) => transfer.pool !== true),
+              spends: [...spendMap.values()].filter((spend) => spend.pool !== true),
+            }));
+          } catch (error) { throw callerFailure("checkpoint.save", error); }
+        }
+      }
+      observedTip = targetTip;
+      return true;
+    };
     for (let height = through ? through.height + 1 : fromHeight; height <= top; height += 1) {
       if (signal && signal.aborted) throw new SdkError("xmr-no-nodes", { node: node.url, name: "AbortError", why: "cancelled" });
       let block;
@@ -1798,7 +1862,6 @@ export async function readRecovery(request) {
       through = { height, hash: normalizedHash(block.hash) };
       previousHash = through.hash;
       blocksVerified += 1;
-      readBlocks.set(through.height, through.hash);
       if (checkpoint && typeof checkpoint.save === "function") {
         try { checkpoint.save(checkpointRecord({ ...identity, through, transfers, spends: [...spendMap.values()] })); }
         catch (error) { throw callerFailure("checkpoint.save", error); }
@@ -1852,14 +1915,24 @@ export async function readRecovery(request) {
               } catch { chainStable = false; break; }
             }
           } else {
-            // A CHAIN THAT ONLY GREW IS NOT A REORG. Every block already read must still be the block at its height;
-            // otherwise a replacement in the prefix makes the whole answer incomplete. The same loop also proves
-            // the older payment blocks, so a later block with a payment can be appended safely.
-            for (const [height, hash] of readBlocks) {
+            // A CHAIN THAT ONLY GREW IS NOT A REORG. The last block already read is the anchor: a replacement
+            // anywhere below it changes its hash, while the block's parent link (checked for every new block above)
+            // proves the continuation. Re-reading the whole prefix would cost one request per block on an old window.
+            if (!through) chainStable = false;
+            else {
               try {
-                const anchor = await getBlock(node, height, fetchImpl, timeoutMs, { signal });
-                if (normalizedHash(anchor.hash) !== normalizedHash(hash)) { chainStable = false; break; }
-              } catch { chainStable = false; break; }
+                const anchor = await getBlock(node, through.height, fetchImpl, timeoutMs, { signal });
+                if (normalizedHash(anchor.hash) !== normalizedHash(through.hash)) chainStable = false;
+              } catch { chainStable = false; }
+            }
+            // A payment block is named in the answer; its own hash must still match even if the node returns an
+            // unchanged later anchor while replacing that block.
+            for (const transfer of covered) {
+              if (!chainStable) break;
+              try {
+                const anchor = await getBlock(node, transfer.height, fetchImpl, timeoutMs, { signal });
+                if (normalizedHash(anchor.hash) !== normalizedHash(transfer.blockHash)) chainStable = false;
+              } catch { chainStable = false; }
             }
           }
           if (strictTop ? (moved <= TOP_TOLERANCE && chainStable) : chainStable) {
@@ -1883,71 +1956,10 @@ export async function readRecovery(request) {
     // add their transfers. A witness that read only the old top keeps them unagreed, so the combined verdict stays
     // unknown; an empty block adds nothing and leaves the sale claim as before.
     if (poolFailure === null && observedTip > Number(info.height)) {
-      const extraTop = toHeight === null ? observedTip - 1 : Math.min(observedTip - 1, toHeight);
-      for (let height = top + 1; height <= extraTop; height += 1) {
-        let block;
-        let txs = [];
-        try {
-          block = await getBlock(node, height, fetchImpl, timeoutMs, { signal, onBytes: countBytes });
-          if (!hash64(block.hash)) throw new SdkError("xmr-no-nodes", { node: node.url, why: "no-block", height });
-          if (block.numTxes !== null && block.txHashes.length !== block.numTxes) throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-incomplete", height });
-          if (previousHash && (!block.parent || normalizedHash(block.parent) !== previousHash)) throw new Error("reorg");
-          if (!block.txHashes.every((hash) => hash64(hash))) throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-incomplete", height });
-          if (block.txHashes.length) txs = await getBlockTxs(node, block.txHashes, fetchImpl, timeoutMs, { signal, onBytes: countBytes, height });
-          if (block.minerTx) txs.unshift(block.minerTx);
-        } catch (error) {
-          if (String(error && error.message) === "reorg") throw error;
-          if (signal && signal.aborted) throw error;
-          const failure = { ...failureOf(error, node), why: "height-block-read", height };
-          poolFailure = failure;
-          failures = [failure];
-          break;
-        }
-        const tipHeight = Math.max(0, observedTip - 1);
-        for (const tx of txs) {
-          const txid = normalizedHash(tx.tx_hash);
-          const previous = transfers.find((transfer) => transfer.txid === txid);
-          // A PAYMENT THAT WAS IN THE POOL IS REPLACED BY ITS MINED COPY, not appended beside it. The pool read
-          // already ran before the new block; keeping both would count the same output twice in `recoveryTotals`.
-          if (previous && previous.pool !== true) continue;
-          if (targetTxid !== null && target === null && txid === targetTxid) {
-            target = { txid: targetTxid, height, blockHash: normalizedHash(block.hash), pool: false };
-          }
-          addSpends(spendMap, spendsOfTx(tx, tracked, node, { height, blockHash: block.hash }));
-          const hit = engine.xmrScan.matchTransaction(tx, [watched], { height, tipHeight, nowSec: request.nowSec, boundWatched });
-          if (!hit.length) {
-            for (const refusal of pointRefusalsOf(hit)) {
-              pointRefusals.push({ ...pointFailure(node, refusal, height), txid });
-            }
-            continue;
-          }
-          if (previous) transfers = transfers.filter((transfer) => transfer.txid !== txid);
-          transfers.push(recoveryObservation(tx, hit, node, {
-            height, blockHash: block.hash, confirmations: confirmationsOf(tx, height, tipHeight),
-          }));
-        }
-        through = { height, hash: normalizedHash(block.hash) };
-        previousHash = through.hash;
-        blocksVerified += 1;
-        readBlocks.set(through.height, through.hash);
-        if (checkpoint && typeof checkpoint.save === "function") {
-          try {
-            checkpoint.save(checkpointRecord({
-              ...identity, through,
-              transfers: transfers.filter((transfer) => transfer.pool !== true),
-              spends: [...spendMap.values()].filter((spend) => spend.pool !== true),
-            }));
-          } catch (error) { throw callerFailure("checkpoint.save", error); }
-        }
-      }
+      await extendTo(observedTip);
     }
-    // AN EMPTY RANGE THAT GREW IS STILL AN UNKNOWN ANSWER. The old rule never called an empty read settled when its
-    // top moved; a payment found in the new blocks below makes it complete, but nothing found there keeps the
-    // conservative empty answer.
-    if (topAdvanced && emptyBeforeMove && transfers.length === 0) {
-      poolFailure = { url: node.url, operator: node.operator, code: "stale", why: "height-moved", height: observedTip };
-      failures = [poolFailure];
-    }
+    // THE SPENT STATUS IS READ AT THE TIP THE BLOCK WALK REACHED, THEN RECHECKED. A block mined in between can
+    // make the status stale; an open window follows it, while a closed window retries the status at the new tip.
     if (spentStatus && tracked.provided && tracked.byImage.size) {
       let status = await readSpentStatus(node, tracked, fetchImpl, timeoutMs, { signal });
       let afterStatus = await rereadTipAfterStatus(observedTip);
@@ -1957,6 +1969,19 @@ export async function readRecovery(request) {
       if (afterStatus && windowClosed && status.complete
           && Number.isSafeInteger(Number(afterStatus.height)) && Number(afterStatus.height) > observedTip) {
         observedTip = Number(afterStatus.height);
+        status = await readSpentStatus(node, tracked, fetchImpl, timeoutMs, { signal });
+        afterStatus = await rereadTipAfterStatus(observedTip);
+      }
+      // AN OPEN WINDOW CAN GROW DURING THE SPENT STATUS TOO. Read the new blocks and ask again; the retry is bounded
+      // so a continuously moving tip remains unknown instead of keeping the caller in the read forever. An arrival
+      // verdict keeps its strict rule and does not take this path.
+      let statusRetries = 0;
+      while (!strictTop && afterStatus && status.complete && !windowClosed
+          && Number.isSafeInteger(Number(afterStatus.height)) && Number(afterStatus.height) > observedTip
+          && statusRetries < MAX_STATUS_TIP_RETRIES) {
+        statusRetries += 1;
+        const extended = await extendTo(Number(afterStatus.height));
+        if (!extended) break;
         status = await readSpentStatus(node, tracked, fetchImpl, timeoutMs, { signal });
         afterStatus = await rereadTipAfterStatus(observedTip);
       }
@@ -1976,6 +2001,13 @@ export async function readRecovery(request) {
         failures = [...failures, afterStatus];
         if (!poolFailure) poolFailure = afterStatus;
       }
+    }
+    // AN EMPTY RANGE THAT GREW IS STILL AN UNKNOWN ANSWER. The old rule never called an empty read settled when its
+    // top moved; a payment found in the new blocks below makes it complete, but nothing found there keeps the
+    // conservative empty answer.
+    if (topAdvanced && emptyBeforeMove && transfers.length === 0) {
+      poolFailure = { url: node.url, operator: node.operator, code: "stale", why: "height-moved", height: observedTip };
+      failures = [poolFailure];
     }
     spends = [...spendMap.values()];
     refreshTransferState(transfers, { tipHeight: Math.max(0, observedTip - 1), nowSec: request.nowSec ?? Math.floor(Date.now() / 1000) });

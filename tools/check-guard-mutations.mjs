@@ -364,6 +364,13 @@ const cases = [
   },
   {
     check: "recovery-read", source: "src/xmr-arrival.mjs",
+    name: "the spent-status growth retry is removed",
+    from: "while (!strictTop && afterStatus && status.complete && !windowClosed",
+    to: "while (false && !strictTop && afterStatus && status.complete && !windowClosed",
+    wants: "a tip that moves during spent status is followed",
+  },
+  {
+    check: "recovery-read", source: "src/xmr-arrival.mjs",
     name: "a failed pool read above the tip drops availableAtomic",
     from: "? { availableAtomic: null, failed: failures }",
     to: "? { failed: failures }",

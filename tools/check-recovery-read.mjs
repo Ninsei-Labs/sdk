@@ -534,9 +534,28 @@ check(badRead.complete === true && badDaemon.calls.some((c) => c.method === "get
     return movingDaemon.fetch(url, init);
   };
   const moved = await readRecovery(request(movingFetch, null, { keyImages }));
-  check(moved.complete === false && moved.withdrawalState === "unknown"
-    && moved.failed.some((failure) => failure.why === "height-moved"),
-    "a tip that moves during spent status was accepted as a complete read");
+  check(moved.complete === true && moved.withdrawalState === "partly-withdrawn"
+    && moved.spentAtomic === "100000000000" && moved.unspentAtomic === "200000000000",
+    "a tip that moves during spent status is followed through the new block and the status is read again: "
+      + JSON.stringify({ complete: moved.complete, state: moved.withdrawalState,
+        spent: moved.spentAtomic, unspent: moved.unspentAtomic, failed: moved.failed }));
+
+  // A TIP THAT KEEPS MOVING IS NOT FOLLOWED FOREVER. Two extensions are allowed; a third movement remains unknown.
+  const burstDaemon = daemon({ topHeight: 11 });
+  let burstCalls = 0;
+  const burstFetch = async (url, init) => {
+    if (url.endsWith("/is_key_image_spent")) {
+      burstCalls += 1;
+      burstDaemon.setTopHeight(11 + burstCalls);
+      return { ok: true, json: async () => ({ status: "OK", spent_status: [1, 0] }) };
+    }
+    return burstDaemon.fetch(url, init);
+  };
+  const burst = await readRecovery(request(burstFetch, null, { keyImages }));
+  check(burst.complete === false && burst.failed.some((failure) => failure.why === "height-moved")
+    && burstCalls === 3,
+    "a tip that keeps moving during spent status is bounded and remains unknown: "
+      + JSON.stringify({ complete: burst.complete, statusCalls: burstCalls, failed: burst.failed }));
 
   // A CLOSED WINDOW DOES NOT BECOME UNKNOWN WHEN A LATER BLOCK IS MINED. The spent status is read again at the
   // new tip, because that block can contain a spend; the closed range itself is unchanged.
