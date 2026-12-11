@@ -57,6 +57,9 @@ console.log("=== 2) A PIN IS A KEY, NOT A HINT FROM THE ANSWER ===");
   const carried = { ...signed, checkpoint: { ...checkpoint, operatorKey: "22".repeat(32) } };
   check(refusal(() => verifyWitnessCheckpoint(carried, { operatorKey: publicHex })) === "witness-checkpoint-key",
     "a checkpoint naming another key is refused");
+  const v1 = { ...signed, checkpoint: { ...checkpoint, version: 1 } };
+  check(refusal(() => verifyWitnessCheckpoint(v1, { operatorKey: publicHex })) === "witness-checkpoint-version",
+    "a version-1 checkpoint is refused");
 }
 
 console.log("=== 3) THE ROOT, TIP, SCOPE AND SIGNATURE ARE ALL BOUND ===");
