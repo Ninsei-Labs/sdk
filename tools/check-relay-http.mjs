@@ -162,6 +162,7 @@ function makeAnswer(source, {
   fee = "0",
   relayId = "test-relay",
   viewPointLocker = null,
+  quoteViewPointLocker = null,
   viewPointClaimer = null,
   contextVersion = null,
 } = {}) {
@@ -194,7 +195,8 @@ function makeAnswer(source, {
     claimTip: source.terms.claimTip,
     commitHalfLocker: ask ? "0x" + "a1".repeat(32) : nodeHalf.commitHalf,
     edPointLocker: ask ? "0x" + "a2".repeat(32) : nodeHalf.edPoint,
-    edViewPointLocker: "0x" + "a3".repeat(32),
+    edViewPointLocker: quoteViewPointLocker
+      || (ask ? "0x" + "a3".repeat(32) : (viewPointLocker || source.edViewPointNode)),
     factory,
   };
   quote.quoteSignature = signQuoteDigest({
@@ -376,6 +378,26 @@ try {
     ok("the bid is verified with the node as locker and the client as claimer");
   } else bad("the bid roles changed: " + JSON.stringify({ locker: result.quote.locker, claimer: result.quote.claimer }));
 } catch (error) { bad("valid bid answer refused: " + JSON.stringify(error && (error.code || error.message))); }
+
+// THE SIGNED LOCKER VIEW POINT IS THE ONE THE ESCROW IS PREDICTED FROM. An envelope that carries a different
+// view point than the signed quote must be refused before the prediction, not at `startSell`.
+{
+  const mismatched = fakeFetch({ body: relayBody(makeAnswer(bidBuilt,
+    { quoteViewPointLocker: "0x" + "00".repeat(32) })) });
+  try {
+    await requestFirmQuote({
+      relayUrl: "https://relay.example", fetchImpl: mismatched.fetchImpl, features, terms: bidTerms,
+      clientHalf: bidSide.clientHalf, edViewPointClient: bidSide.side.viewPub,
+      edViewPointNode: halves.makerViewPoint, nodeViewScalar: halves.makerViewHalf,
+      clientViewScalar: bidSide.side.viewHalf.toString(), side: "bid",
+    });
+    bad("a bid answer with another signed locker view point passed");
+  } catch (error) {
+    if (error && error.code === "quote-refused" && error.params && error.params.why === "view-points") {
+      ok("a bid answer with another signed locker view point is refused");
+    } else bad("wrong bid locker-view refusal: " + JSON.stringify(error && (error.code || error.params || error.message)));
+  }
+}
 
 console.log("=== 1b2) THE CONTEXT VERSION FOLLOWS THE SIDE ===");
 {

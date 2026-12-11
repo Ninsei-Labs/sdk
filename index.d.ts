@@ -2566,15 +2566,26 @@ export type EscrowNativeAmount =
   | { readonly ok: true; readonly wei: string; readonly source: "native" }
   | { readonly ok: false; readonly code: "native-amount-unread"; readonly reason: string };
 
+/** Which order context to build: `side` selects v3/v4 and `xmrAmount` is the exact XMR a bid binds. */
+export interface OrderContextOptions {
+  readonly side?: "ask" | "bid";
+  readonly xmrAmount?: string | number | bigint;
+}
+
 export interface OrderApi {
   /** The order context string the proof and the quote signature are bound to. `side` and `xmrAmount` select the
    * bid-only v4 context; an omitted side keeps the ask/v3 behavior unless the order names `claimer`. */
-  context(terms: Readonly<Record<string, unknown>>, options?: {
-    readonly side?: "ask" | "bid";
-    readonly xmrAmount?: string | number | bigint;
-  }): string;
+  context(terms: Readonly<Record<string, unknown>>, options?: OrderContextOptions): string;
   /** The counterparty's side: the proof in the context of THIS order and the proven ed25519 point matching. */
-  verifyCounterparty(request: { readonly side: unknown; readonly order: Readonly<Record<string, unknown>>; readonly sealed?: unknown; readonly ownEncPriv?: unknown }): unknown;
+  verifyCounterparty(request: {
+    readonly side: unknown;
+    readonly order: Readonly<Record<string, unknown>>;
+    readonly sealed?: unknown;
+    readonly ownEncPriv?: unknown;
+    /** The bid-only v4 context is explicit when the order has no chain role. `xmrAmount` is the exact XMR the proof
+     * was made for; without it `side: "bid"` is refused. */
+    readonly contextOptions?: OrderContextOptions;
+  }): unknown;
   /** The joint Monero address from your own spend half and the other's point. */
   jointAddress(request: { readonly ownSpendHalf: string; readonly ownViewHalf: string; readonly otherSpendPoint: string; readonly otherViewPoint: string; readonly network?: string }): unknown;
   /**

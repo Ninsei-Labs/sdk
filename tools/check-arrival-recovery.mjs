@@ -483,6 +483,20 @@ console.log("=== 1c3) ONE URL IS ONE OPERATOR, NOT A TWO-OPERATOR QUORUM ===");
       absent: verdict && verdict.absent, operators: verdict && verdict.completedOperators,
     }));
   }
+  const spelled = [
+    { url: "https://A.Example:443", operator: "A" },
+    { url: "https://a.example", operator: "B" },
+  ];
+  let spelledError = null;
+  try {
+    await verifyArrival({
+      ...request(rpc(), spelled, { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE }),
+    });
+  } catch (caught) { spelledError = caught; }
+  okIf(spelledError && spelledError.code === "bad-input" && spelledError.params
+    && spelledError.params.why === "duplicate-url",
+    "one endpoint in two spellings is refused before the two-operator quorum: "
+      + JSON.stringify(spelledError && (spelledError.params || spelledError.code)));
 
   const distinct = await verifyArrival({
     ...request(rpc(), [{ url: "https://a.example", operator: "A" }, { url: "https://b.example", operator: "B" }],
