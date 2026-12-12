@@ -1713,7 +1713,7 @@ export async function readRecovery(request) {
     }); }
     catch (error) { throw callerFailure("checkpoint.read", error); }
     if (!prior && typeof checkpoint.discard === "function") {
-      try { checkpoint.discard(); }
+      try { await checkpoint.discard(); }
       catch (error) { throw callerFailure("checkpoint.discard", error); }
     }
   }
@@ -1750,15 +1750,15 @@ export async function readRecovery(request) {
       if (!anchor.hash || normalizedHash(anchor.hash) !== through.hash) throw new Error("reorg");
     }
     const total = top - fromHeight + 1;
-    const emit = () => {
+    const emit = async () => {
       try {
-        onProgress({
+        await onProgress({
           phase: "blocks", through: through ? through.height : null, blocksVerified, blocksTotal: total,
           bytes, operator: node.operator,
         });
       } catch (error) { throw callerFailure("onProgress", error); }
     };
-    emit();
+    await emit();
     // READ THE BLOCKS MINED AFTER THE WALK. This is shared by the post-pool growth and the spent-status retry: both
     // start at the last block already verified and stop at the new tip, so a payment or spend in a newly mined block
     // is folded into the same answer instead of being called absent or stale.
@@ -1811,7 +1811,7 @@ export async function readRecovery(request) {
         blocksVerified += 1;
         if (checkpoint && typeof checkpoint.save === "function") {
           try {
-            checkpoint.save(checkpointRecord({
+            await checkpoint.save(checkpointRecord({
               ...identity, through,
               transfers: transfers.filter((transfer) => transfer.pool !== true),
               spends: [...spendMap.values()].filter((spend) => spend.pool !== true),
@@ -1864,10 +1864,10 @@ export async function readRecovery(request) {
       previousHash = through.hash;
       blocksVerified += 1;
       if (checkpoint && typeof checkpoint.save === "function") {
-        try { checkpoint.save(checkpointRecord({ ...identity, through, transfers, spends: [...spendMap.values()] })); }
+        try { await checkpoint.save(checkpointRecord({ ...identity, through, transfers, spends: [...spendMap.values()] })); }
         catch (error) { throw callerFailure("checkpoint.save", error); }
       }
-      emit();
+      await emit();
     }
     let poolFailure = null;
     let failures = [];
@@ -2020,7 +2020,7 @@ export async function readRecovery(request) {
     // THE SPENT ANSWER IS PART OF THE PREFIX ONLY AFTER THE BLOCK LOOP. Saving only inside the loop drops the
     // trusted spend from the checkpoint, and a later block-derived read would resume past every block without it.
     if (through && checkpoint && typeof checkpoint.save === "function") {
-      try { checkpoint.save(checkpointRecord({ ...identity, through, transfers: confirmedTransfers, spends: confirmedSpends })); }
+      try { await checkpoint.save(checkpointRecord({ ...identity, through, transfers: confirmedTransfers, spends: confirmedSpends })); }
       catch (error) { throw callerFailure("checkpoint.save", error); }
     }
     if (poolFailure) {
@@ -2046,7 +2046,7 @@ export async function readRecovery(request) {
         replay += 1;
         prior = null;
         if (checkpoint && typeof checkpoint.discard === "function") {
-          try { checkpoint.discard(); }
+          try { await checkpoint.discard(); }
           catch (discardError) { throw callerFailure("checkpoint.discard", discardError); }
         }
         continue;
@@ -2224,7 +2224,7 @@ export async function readRecoveryWitness(request) {
     try { prior = validWitnessCheckpoint(checkpoint.read(), identity); }
     catch (error) { throw callerFailure("checkpoint.read", error); }
     if (!prior && typeof checkpoint.discard === "function") {
-      try { checkpoint.discard(); }
+      try { await checkpoint.discard(); }
       catch (error) { throw callerFailure("checkpoint.discard", error); }
     }
   }
@@ -2265,13 +2265,13 @@ export async function readRecoveryWitness(request) {
     let servedAhead = false;
     const rootMissing = [];
     const priorThrough = startRecord ? startRecord.through : null;
-    const emit = () => {
+    const emit = async () => {
       try {
-        onProgress({ phase: "witness", through: through ? through.height : null, blocksVerified, blocksTotal: total,
+        await onProgress({ phase: "witness", through: through ? through.height : null, blocksVerified, blocksTotal: total,
           bytes, operator: node.operator, window: through ? witnessSliceIndex(through.height) : fromWindow });
       } catch (error) { throw callerFailure("onProgress", error); }
     };
-    emit();
+    await emit();
     const sliceWitness = node.protocol === "witness-v1";
     for (let window = fromWindow; window <= lastWindow; window += 1) {
       const start = witnessSliceStart(window);
@@ -2360,10 +2360,10 @@ export async function readRecoveryWitness(request) {
         previousHash = through.hash;
         blocksVerified += 1;
         if (checkpoint && typeof checkpoint.save === "function") {
-          try { checkpoint.save(checkpointRecord({ ...identity, through, transfers, spends: [...spendMap.values()], kind: "witness" })); }
+          try { await checkpoint.save(checkpointRecord({ ...identity, through, transfers, spends: [...spendMap.values()], kind: "witness" })); }
           catch (error) { throw callerFailure("checkpoint.save", error); }
         }
-        emit();
+        await emit();
       }
     }
     spends = [...spendMap.values()];
@@ -2387,7 +2387,7 @@ export async function readRecoveryWitness(request) {
         replay += 1;
         prior = null;
         if (checkpoint && typeof checkpoint.discard === "function") {
-          try { checkpoint.discard(); }
+          try { await checkpoint.discard(); }
           catch (discardError) { throw callerFailure("checkpoint.discard", discardError); }
         }
         continue;

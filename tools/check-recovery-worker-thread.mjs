@@ -9,21 +9,38 @@ import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
+import { readRecovery } from "../src/xmr-arrival.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const fixture = JSON.parse(gunzipSync(readFileSync(join(ROOT, "tools/fixtures/recovery-scan-151.json.gz"))));
 const byHeight = new Map(fixture.blocks.map((block) => [Number(block.height), block]));
 const byHash = new Map();
 for (const block of fixture.blocks) for (const tx of block.txs || []) byHash.set(String(tx.tx_hash || "").toLowerCase(), { block, tx });
+let slowInfo = false;
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, "http://127.0.0.1");
   const send = (status, body) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
+  // ONE SLOW, HEALTHY ANSWER. The body keeps arriving, so the SDK's idle bound must reset on each chunk; the
+  // worker bridge must carry the stream instead of buffering it. The 1 s timeout is below this 2 s response.
+  const sendSlow = async (body) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    const text = JSON.stringify(body), step = Math.ceil(text.length / 8);
+    for (let at = 0; at < text.length; at += step) {
+      res.write(text.slice(at, at + step));
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    res.end();
+  };
   if (url.pathname === "/json_rpc") {
     let body = "";
     for await (const chunk of req) body += chunk;
     const call = JSON.parse(body || "{}");
-    if (call.method === "get_info") return send(200, { result: { height: Number(fixture.toHeight) + 1, synchronized: true, nettype: fixture.network } });
+    if (call.method === "get_info") {
+      const answer = { result: { height: Number(fixture.toHeight) + 1, synchronized: true, nettype: fixture.network } };
+      if (slowInfo) { slowInfo = false; return sendSlow(answer); }
+      return send(200, answer);
+    }
     if (call.method === "get_block") {
       const height = Number(call.params && call.params.height);
       const block = byHeight.get(height);
@@ -50,11 +67,21 @@ const server = createServer(async (req, res) => {
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
-const worker = new Worker(new URL("./recovery-worker-thread.mjs", import.meta.url), { type: "module" });
+let worker;
 const controllers = new Map();
 let progress = 0;
 
 try {
+  slowInfo = true;
+  const direct = await readRecovery({
+    node: { url: origin, operator: "recorded" }, address: fixture.address, viewSecret: fixture.viewSecret,
+    spendPub: fixture.spendPub, fromHeight: Number(fixture.fromHeight), toHeight: Number(fixture.toHeight),
+    timeoutMs: 1000,
+  });
+  assert.equal(direct.complete, true);
+  assert.equal(direct.transfers.length, 0);
+  slowInfo = true;
+  worker = new Worker(new URL("./recovery-worker-thread.mjs", import.meta.url), { type: "module" });
   const result = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("worker thread timed out")), 30000);
     const stop = (error, value) => { clearTimeout(timer); if (error) reject(error); else resolve(value); };
@@ -63,6 +90,7 @@ try {
         worker.postMessage({ type: "read", requestId: "thread-check", request: {
           node: { url: origin, operator: "recorded" }, address: fixture.address, viewSecret: fixture.viewSecret,
           spendPub: fixture.spendPub, fromHeight: Number(fixture.fromHeight), toHeight: Number(fixture.toHeight),
+          timeoutMs: 1000,
         }, hasCheckpoint: false, checkpoint: null, hasSignal: false, signalAborted: false });
         return;
       }
@@ -72,10 +100,17 @@ try {
         controllers.set(message.fetchId, controller);
         try {
           const response = await fetch(message.url, { ...message.init, signal: controller.signal });
-          const body = await response.arrayBuffer();
-          worker.postMessage({ type: "fetch-result", requestId: message.requestId, fetchId: message.fetchId,
+          const sendResult = (body, transfer = []) => worker.postMessage({ type: "fetch-result", requestId: message.requestId, fetchId: message.fetchId,
             ok: response.ok, status: response.status, statusText: response.statusText,
-            headers: [...response.headers.entries()], body }, [body]);
+            headers: [...response.headers.entries()], body }, transfer);
+          if (response.body && typeof response.body.getReader === "function") {
+            try {
+              sendResult(response.body, [response.body]);
+              return;
+            } catch { /* fall back to a buffer when a stream cannot cross */ }
+          }
+          const body = await response.arrayBuffer();
+          sendResult(body, [body]);
         } catch (error) {
           worker.postMessage({ type: "fetch-error", requestId: message.requestId, fetchId: message.fetchId,
             name: String(error && error.name || "Error"), message: String(error && error.message || error) });

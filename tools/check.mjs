@@ -1735,7 +1735,7 @@ export const entriesCheck = async () => {
  * subpath that carries an import/default target and carries no `types` is a problem unless it is named here, so
  * a new entry cannot slip in untyped.
  */
-export const NO_TYPES = {};
+export const NO_TYPES = { "./sdk-recovery-worker.js": "a worker asset, imported as a URL by the bundler; it has no module surface" };
 
 /** The NAMED re-exports of a barrel, plus what cannot be enumerated: a star re-export and a default export. */
 export const barrelExports = (source) => {

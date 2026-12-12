@@ -166,6 +166,27 @@ const check = (condition, message) => { checks += 1; if (condition) console.log(
   check(saveError && saveError.code === "bad-input" && saveError.params.field === "checkpoint.save",
     "a throwing checkpoint.save rejects the read as a caller error");
 }
+// THE ASYNC SHAPE IS THE SAME CONTRACT. A rejected callback is awaited on the direct path too, not left as an
+// unhandled rejection while the read carries on.
+{
+  let progressError = null;
+  try {
+    await readRecovery(request(daemon().fetch, null, { onProgress: async () => { throw new Error("ui bug async"); } }));
+  } catch (error) { progressError = error; }
+  check(progressError && progressError.code === "bad-input" && progressError.params.field === "onProgress"
+    && progressError.cause?.message === "ui bug async",
+    "a rejected async onProgress rejects the read as a caller error");
+}
+{
+  let saveError = null;
+  const badCheckpoint = { read: () => null, save: async () => { throw new Error("store bug async"); } };
+  try {
+    await readRecovery(request(daemon().fetch, badCheckpoint));
+  } catch (error) { saveError = error; }
+  check(saveError && saveError.code === "bad-input" && saveError.params.field === "checkpoint.save"
+    && saveError.cause?.message === "store bug async",
+    "a rejected async checkpoint.save rejects the read as a caller error");
+}
 // AN INTERRUPTED WRITE IS STILL A RESUMABLE BOUNDARY. The store received block 7 and then the callback failed; the
 // read rejects, but the caller's checkpoint holds the last complete prefix. A retry must continue after it and return
 // the same answer as a cold read.

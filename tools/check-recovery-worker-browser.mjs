@@ -1,0 +1,188 @@
+// A REAL BROWSER ACCEPTANCE HARNESS FOR THE RECOVERY WORKER.
+//
+// It bundles the SDK's recovery reads, serves the recorded 151-block fixture as a local Monero RPC, and runs the
+// direct read and the worker read through the same page. The page queues a task every 100 ms and records its
+// lateness and long tasks; both reads use the same inputs. A second pair streams the first `get_info` body in
+// chunks for 2 s with a 1 s idle bound, so the worker must forward the stream instead of buffering it.
+//
+// Playwright is not an SDK dependency. Run it where the test environment already has Playwright:
+//
+//   PLAYWRIGHT_MODULE=playwright CHROME_BIN=/path/to/chrome node tools/check-recovery-worker-browser.mjs
+//
+// Without Playwright the harness prints a skip and exits 0, so the normal Node battery is unaffected.
+import { build } from "esbuild";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const fixture = JSON.parse(gunzipSync(readFileSync(join(ROOT, "tools/fixtures/recovery-scan-151.json.gz"))));
+const byHeight = new Map(fixture.blocks.map((block) => [Number(block.height), block]));
+const byHash = new Map();
+for (const block of fixture.blocks) for (const tx of block.txs || []) byHash.set(String(tx.tx_hash || "").toLowerCase(), { block, tx });
+const work = mkdtempSync(join(tmpdir(), "ninsei-worker-browser-"));
+
+let chromium;
+try {
+  ({ chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright"));
+} catch {
+  console.log("skip: Playwright is unavailable; set PLAYWRIGHT_MODULE to run the browser acceptance harness");
+  rmSync(work, { recursive: true, force: true });
+  process.exit(0);
+}
+
+await build({
+  entryPoints: [join(ROOT, "tools", "recovery-worker-browser-entry.mjs")],
+  outfile: join(work, "sdk-test-bundle.js"),
+  bundle: true,
+  format: "esm",
+  platform: "browser",
+  target: "es2022",
+  logLevel: "silent",
+});
+
+const html = `<!doctype html><meta charset="utf-8"><script type="module">
+import { readRecovery, readRecoveryWithWorker } from "/sdk-test-bundle.js";
+
+globalThis.run = async (mode) => {
+  const slow = mode.endsWith("-slow");
+  await fetch("/stats/reset");
+  const origin = location.origin;
+  const longTasks = [];
+  const observer = new PerformanceObserver((list) => {
+    for (const entry of list.getEntries()) longTasks.push({ start: entry.startTime, duration: entry.duration });
+  });
+  observer.observe({ type: "longtask" });
+  let queueMax = 0, queueMaxAt = 0, ticks = 0, expected = performance.now() + 100;
+  const timer = setInterval(() => {
+    ticks += 1;
+    const now = performance.now();
+    if (now - expected > queueMax) { queueMax = now - expected; queueMaxAt = now - started; }
+    expected = now + 100;
+  }, 100);
+  const started = performance.now();
+  let result;
+  try {
+    const request = { node: { url: origin + (slow ? "/slow" : ""), operator: "recorded" }, address: ${JSON.stringify(fixture.address)},
+      viewSecret: ${JSON.stringify(fixture.viewSecret)}, spendPub: ${JSON.stringify(fixture.spendPub)},
+      fromHeight: ${Number(fixture.fromHeight)}, toHeight: ${Number(fixture.toHeight)}, timeoutMs: slow ? 1000 : 20000 };
+    result = mode.startsWith("worker")
+      ? await readRecoveryWithWorker(request)
+      : await readRecovery(request);
+  } finally {
+    // LET THE FIRST QUEUED TICK OBSERVE A BLOCKED READ. Clearing at once would hide the direct path's 70 s gap.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    clearInterval(timer);
+    observer.disconnect();
+  }
+  const elapsed = performance.now() - started;
+  const stats = await (await fetch("/stats")).json();
+  return { mode, elapsed, queueMax, queueMaxAt, ticks, requests: stats.requests, longTasks,
+    complete: result.complete, transfers: result.transfers.length, failed: result.failed || [] };
+};
+</script>`;
+
+let requests = 0, slowUsed = false;
+const send = (res, status, body) => {
+  res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+  res.end(JSON.stringify(body));
+};
+const sendSlow = async (res, body) => {
+  res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+  const text = JSON.stringify(body), step = Math.ceil(text.length / 8);
+  for (let at = 0; at < text.length; at += step) {
+    res.write(text.slice(at, at + step));
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  res.end();
+};
+const server = createServer(async (req, res) => {
+  const url = new URL(req.url, "http://127.0.0.1");
+  if (url.pathname === "/stats/reset") { requests = 0; slowUsed = false; send(res, 200, { ok: true }); return; }
+  if (url.pathname === "/stats") { send(res, 200, { requests }); return; }
+  if (url.pathname === "/sdk-test-bundle.js") {
+    res.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store" });
+    res.end(readFileSync(join(work, "sdk-test-bundle.js")));
+    return;
+  }
+  if (url.pathname === "/sdk-recovery-worker.js") {
+    res.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store" });
+    res.end(readFileSync(join(ROOT, "assets", "vendors", "sdk", "sdk-recovery-worker.js")));
+    return;
+  }
+  const slow = url.pathname === "/slow" || url.pathname.startsWith("/slow/");
+  const path = slow ? url.pathname.slice(5) : url.pathname;
+  if (path === "/json_rpc" || path === "/get_transactions" || path === "/get_transaction_pool_hashes" || path === "/is_key_image_spent") {
+    requests += 1;
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const call = body ? JSON.parse(body) : {};
+    if (path === "/json_rpc" && call.method === "get_info") {
+      const value = { result: { height: Number(fixture.toHeight) + 1, synchronized: true, nettype: fixture.network } };
+      if (slow && !slowUsed) { slowUsed = true; return sendSlow(res, value); }
+      return send(res, 200, value);
+    }
+    if (path === "/json_rpc" && call.method === "get_block") {
+      const height = Number(call.params && call.params.height), block = byHeight.get(height);
+      if (!block) return send(res, 404, {});
+      return send(res, 200, { result: { block_header: { height, hash: block.hash, prev_hash: block.prev_hash, num_txes: block.num_txes }, tx_hashes: block.tx_hashes } });
+    }
+    if (path === "/get_transactions") {
+      const hashes = (call.txs_hashes || []).map((hash) => String(hash).toLowerCase());
+      const txs = [], txsAsJson = [];
+      for (const hash of hashes) {
+        const entry = byHash.get(hash);
+        if (!entry) continue;
+        txs.push({ tx_hash: hash, block_height: entry.block.height, confirmations: 1 });
+        txsAsJson.push(JSON.stringify(entry.tx));
+      }
+      return send(res, 200, { txs, txs_as_json: txsAsJson });
+    }
+    if (path === "/get_transaction_pool_hashes") return send(res, 200, { tx_hashes: [] });
+    if (path === "/is_key_image_spent") return send(res, 200, { status: "OK", spent_status: [] });
+  }
+  res.writeHead(200, { "content-type": "text/html", "cache-control": "no-store" });
+  res.end(html);
+});
+await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+const origin = `http://127.0.0.1:${server.address().port}`;
+let browser;
+try {
+  browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_BIN || undefined });
+  const runs = [];
+  for (const mode of ["direct", "worker", "direct-slow", "worker-slow"]) {
+    // A FRESH PAGE PER PASS. A direct read leaves the page's heap and timer history behind; the worker pass must not
+    // inherit either when the acceptance compares the two paths.
+    const page = await browser.newPage();
+    page.setDefaultTimeout(240000);
+    await page.goto(origin + "/");
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+    runs.push(await page.evaluate((m) => globalThis.run(m), mode));
+    await page.close();
+  }
+  const trimmed = runs.map((run) => ({
+    mode: run.mode, elapsed: Math.round(run.elapsed * 10) / 10, queueMax: Math.round(run.queueMax * 10) / 10,
+    queueMaxAt: Math.round(run.queueMaxAt * 10) / 10,
+    ticks: run.ticks, requests: run.requests, complete: run.complete, transfers: run.transfers,
+    longTasks: run.longTasks.length, longest: Math.round(Math.max(0, ...run.longTasks.map((x) => x.duration)) * 10) / 10,
+    over200: run.longTasks.filter((x) => x.duration > 200).length, failed: run.failed,
+  }));
+  console.log(JSON.stringify(trimmed, null, 2));
+  const direct = runs.find((run) => run.mode === "direct"), worker = runs.find((run) => run.mode === "worker");
+  const directSlow = runs.find((run) => run.mode === "direct-slow"), workerSlow = runs.find((run) => run.mode === "worker-slow");
+  if (!direct?.complete || !worker?.complete || direct.transfers !== worker.transfers) {
+    throw new Error(`direct/worker answers differ: ${JSON.stringify({ direct: direct && { complete: direct.complete, transfers: direct.transfers }, worker: worker && { complete: worker.complete, transfers: worker.transfers } })}`);
+  }
+  if (!directSlow?.complete || !workerSlow?.complete) {
+    throw new Error("the slow stream did not complete on both paths");
+  }
+  console.log("ok: both paths completed the recorded answer and the slow stream under 6x CPU");
+} finally {
+  await browser?.close();
+  server.close();
+  rmSync(work, { recursive: true, force: true });
+}

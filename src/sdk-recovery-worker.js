@@ -29,6 +29,9 @@ let activeRequestId = null;
 const responseOf = (data) => {
   const bytes = data.body instanceof ArrayBuffer ? new Uint8Array(data.body)
     : data.body instanceof Uint8Array ? data.body : new Uint8Array(0);
+  // A TRANSFERRED STREAM KEEPS THE PAGE'S IDLE BOUND HONEST. `call` reads this body chunk by chunk and re-arms
+  // its timer after each one, exactly as it does for a native fetch response.
+  const stream = data.body && typeof data.body.getReader === "function" ? data.body : null;
   const make = () => {
     let sent = false;
     return {
@@ -36,7 +39,7 @@ const responseOf = (data) => {
       status: Number(data.status || 0),
       statusText: String(data.statusText || ""),
       headers: new Headers(Array.isArray(data.headers) ? data.headers : []),
-      body: {
+      body: stream || {
         getReader: () => ({
           read: async () => {
             if (sent) return { done: true, value: undefined };

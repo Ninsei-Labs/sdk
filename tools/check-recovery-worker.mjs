@@ -57,9 +57,15 @@ assert.equal(FakeWorker.last.message.hasCheckpoint, true);
 assert.equal(typeof FakeWorker.last.message.request.fetch, "undefined");
 assert.equal(typeof FakeWorker.last.message.request.onProgress, "undefined");
 assert.equal(typeof FakeWorker.last.message.request.checkpoint, "undefined");
+assert.equal(typeof FakeWorker.last.message.request.workerUrl, "undefined");
 assert.deepEqual(progress, [{ phase: "blocks", through: 7 }]);
 assert.deepEqual(saved, [{ through: { height: 7 } }]);
 assert.equal(FakeWorker.last.terminated, true);
+
+// A CALLER THAT SHIPS THE WORKER ITSELF OWNS THE URL; it is never forwarded as read data.
+FakeWorker.last = null;
+await readRecoveryWithWorker({ ...request, workerUrl: "https://assets.example/sdk-recovery-worker.abc123.js" });
+assert.equal(FakeWorker.last.url, "https://assets.example/sdk-recovery-worker.abc123.js");
 
 FakeWorker.mode = "error";
 await assert.rejects(() => readRecoveryWithWorker({ ...request, onProgress: undefined }),

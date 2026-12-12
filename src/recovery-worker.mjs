@@ -3,7 +3,7 @@
 // The scan is the only part that is moved: the worker owns the block walk and its JSON parsing. The page keeps
 // the node transport, the caller's progress callback and the caller's checkpoint storage. The request that crosses
 // the boundary is data plus a fetch/signal bridge; a caller-supplied fetch is never cloned, it is called here.
-/* global Worker, importScripts */
+/* global Worker, importScripts, __SDK_WORKER_VERSION__ */
 import { SdkError } from "./errors.mjs";
 import { readRecovery } from "./xmr-arrival.mjs";
 
@@ -43,7 +43,7 @@ export function readRecoveryWithWorker(request) {
     try { checkpointRecord = checkpoint.read(); }
     catch { return readRecovery(request); }
   }
-  const { fetch: fetchImpl, checkpoint: _checkpoint, onProgress, signal, ...wire } = request;
+  const { fetch: fetchImpl, checkpoint: _checkpoint, onProgress, signal, workerUrl, ...wire } = request;
   const requestId = `recovery-${++requestSequence}`;
   let settled = false;
   let ready = false;
@@ -52,9 +52,22 @@ export function readRecoveryWithWorker(request) {
   const pendingCallbacks = new Set();
   let worker;
   try {
-    // THE URL IS INLINE ON PURPOSE. Vite/Astro recognise `new Worker(new URL(...))`; assigning the URL to a
-    // variable first makes the bundler treat the worker file as a plain asset and copy its unbundled imports.
-    worker = new Worker(new URL("./sdk-recovery-worker.js?v=641", import.meta.url), { type: "module" });
+    // THE DEFAULT IS THE SIBLING ASSET OF THE BUILT BUNDLE. A bundler that does not copy `new URL` assets
+    // (esbuild, webpack, Rollup, Bun) needs its own copy of the worker; the caller then passes `workerUrl`,
+    // preferably a content-addressed URL. The URL is deliberately not given a fixed cache key: a stale worker
+    // outliving its SDK is worse than one extra request after a deploy.
+    const href = workerUrl === undefined || workerUrl === null || workerUrl === ""
+      ? (() => {
+        const fallback = new URL("./sdk-recovery-worker.js", import.meta.url);
+        // THE VERSION IS THE WORKER'S OWN CONTENT HASH when the bundle was built here. A fixed cache key would keep
+        // an old worker alive after an SDK update; an unversioned URL lets the server do its normal validation.
+        if (typeof __SDK_WORKER_VERSION__ === "string" && __SDK_WORKER_VERSION__) {
+          fallback.search = `v=${__SDK_WORKER_VERSION__}`;
+        }
+        return fallback;
+      })()
+      : (workerUrl instanceof URL ? workerUrl : String(workerUrl));
+    worker = new Worker(href, { type: "module" });
   } catch {
     return readRecovery(request);
   }
@@ -119,14 +132,27 @@ export function readRecoveryWithWorker(request) {
         const fetchFn = typeof fetchImpl === "function" ? fetchImpl : globalThis.fetch;
         if (typeof fetchFn !== "function") throw new Error("fetch is not available");
         const response = await fetchFn(data.url, { ...data.init, signal: controller.signal });
+        const message = (body) => ({ type: "fetch-result", requestId, fetchId: data.fetchId,
+          ok: response.ok === true, status: Number(response.status || 0), statusText: String(response.statusText || ""),
+          headers: [...(response.headers && typeof response.headers.entries === "function" ? response.headers.entries() : [])],
+          body });
+        // THE BODY IS A STREAM, NOT A BUFFER. The worker's idle bound resets on every chunk; buffering here would
+        // make it count the whole download and turn a slow but healthy response into a timeout. A ReadableStream is
+        // transferable in every browser that runs a module worker; the buffer below is only for a transport that
+        // cannot hand one over.
+        if (response.body && typeof response.body.getReader === "function") {
+          try {
+            // Transfer the original stream. Cloning it first tees every response on the page, which is avoidable
+            // work on the thread this change exists to keep free.
+            worker.postMessage(message(response.body), [response.body]);
+            return;
+          } catch { /* the stream did not cross; use the buffered fallback */ }
+        }
         const body = typeof response.arrayBuffer === "function"
           ? await response.arrayBuffer()
           : new TextEncoder().encode(await response.text()).buffer;
         if (settled) return;
-        worker.postMessage({ type: "fetch-result", requestId, fetchId: data.fetchId,
-          ok: response.ok === true, status: Number(response.status || 0), statusText: String(response.statusText || ""),
-          headers: [...(response.headers && typeof response.headers.entries === "function" ? response.headers.entries() : [])],
-          body }, [body]);
+        worker.postMessage(message(body), [body]);
       } catch (error) {
         if (settled) return;
         worker.postMessage({ type: "fetch-error", requestId, fetchId: data.fetchId,

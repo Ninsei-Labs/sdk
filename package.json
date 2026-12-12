@@ -84,6 +84,7 @@
     "check:recovery-read": "node tools/check.mjs --only=recovery-read",
     "check:recovery-worker": "node tools/check-recovery-worker.mjs",
     "check:recovery-worker-thread": "node tools/check-recovery-worker-thread.mjs",
+    "check:recovery-worker-browser": "node tools/check-recovery-worker-browser.mjs",
     "bench:recovery-scan": "node tools/bench-recovery-scan.mjs",
     "check:settlement-logs": "node tools/check-settlement-logs.mjs",
     "check:settlement-logs-mutations": "node tools/check-settlement-logs-mutations.mjs",
@@ -165,6 +166,7 @@
       "types": "./src/public/recovery.d.ts",
       "default": "./src/public/recovery.mjs"
     },
+    "./sdk-recovery-worker.js": "./assets/vendors/sdk/sdk-recovery-worker.js",
     "./provider": {
       "types": "./src/public/provider.d.ts",
       "default": "./src/public/provider.mjs"

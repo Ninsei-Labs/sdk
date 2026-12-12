@@ -229,9 +229,15 @@ an open window returns `toHeight: null` with `beyondTip: true`, so the caller re
 next block as the window's end.
 
 In a browser, `swaps.readRecovery` runs its block walk in a module worker when the request is data-only: the worker
-covers the node requests and JSON parsing, while progress and checkpoint callbacks stay on the page. The built bundle
-carries the sibling `sdk-recovery-worker.js`; a strict CSP needs `worker-src 'self'`. A caller-supplied `fetch` runs
-on the page and the worker asks for its responses over the bridge; a caller's abort signal is forwarded to the
+covers the node requests and JSON parsing, while progress and checkpoint callbacks stay on the page. The page forwards
+the response body as a stream, so `timeoutMs` is the same idle bound on both paths and a slow but moving download is
+not a timeout. The callbacks are awaited on both paths: a thrown or rejected `onProgress`/`checkpoint.save` fails the
+read with `bad-input`.
+The built bundle carries the sibling `sdk-recovery-worker.js`; a strict CSP needs `worker-src 'self'`. Vite and Astro
+copy that sibling automatically. esbuild, Bun, webpack and Rollup do not copy `new URL` assets: serve
+`@ninsei-labs/sdk/sdk-recovery-worker.js` from your own asset directory and pass its URL as `workerUrl`. Give that URL a
+content hash (or another value that changes with the file); do not use a fixed cache query. A caller-supplied `fetch`
+runs on the page and the worker asks for its responses over the bridge; a caller's abort signal is forwarded to the
 worker, so the page transport and its cancellation still apply.
 Before slice-only verification is enabled, `swaps.verifyArrivalShadow` runs that exact check and a
 `witness-v1` slice check side by side:
