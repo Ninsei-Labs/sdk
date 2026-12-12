@@ -303,6 +303,11 @@ plain-daemon `get_block` path.
 An HTTP timeout means the request outcome is unknown. It does not mean the service did nothing. Preserve the same
 bytes on an idempotent retry where the SDK provides one, and never turn a timeout into an empty success.
 
+`sweep.restore` accepts `onProgress({ from, to, at, ratio })`: `from` is the scan height, `to` the node's top, `at`
+the height reached and `ratio` the share done. It is called at the start, when the whole percent moves and once at the
+top. The callback is presentation only: a throwing listener does not change the balances, `scanComplete` or
+`scanIncompleteReason`, and a caller that omits it gets the same restore result.
+
 ## 9. Timeouts, cancellation and unknown outcomes
 
 - A local timeout or `AbortSignal` stops waiting; it does not cancel an on-chain transaction that was already sent. The

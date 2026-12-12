@@ -33,7 +33,7 @@ import { height as nodeHeightValue } from "../monero/node.js";
 
 // The built bundle shipped with the package. A relative URL resolves in the published engine tree and in the page.
 // The version query keeps the cache fresh.
-const SDK_BUNDLE = new URL("../../assets/vendors/sdk/sdk-browser.js?v=5391c1c5", import.meta.url).href;
+const SDK_BUNDLE = new URL("../../assets/vendors/sdk/sdk-browser.js?v=03c01b86", import.meta.url).href;
 
 // A named seam for checks. A check can replace the funding step while it drives a stand-in order book. Production
 // never calls it, so the real funding path ships.
