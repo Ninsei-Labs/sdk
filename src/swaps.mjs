@@ -5,6 +5,7 @@
 // order and halves -> server -> watching the Monero address. A lock without a recovery file is a lock with nothing
 // to open it with if the browser is lost, so the confirmation stands BEFORE anything that locks funds.
 import { SdkError } from "./errors.mjs";
+import { prepareRecoveryWorker, readRecoveryWithWorker } from "./recovery-worker.mjs";
 import { checkAddressOrThrow } from "./addressGuard.mjs";
 import { quoteLifeVerdict } from "./quotePolicy.mjs";
 import * as engine from "./engine.mjs";
@@ -1013,7 +1014,9 @@ export function createSwaps({ preflight, createRecord, mode = null, xmrNetwork =
     verifyArrival: (request) => xmrArrival.verifyArrival(withDefaultFetch(withClientConfirmations(request))),
     verifyArrivalFromRead: (request) => xmrArrival.verifyArrivalFromRead(withDefaultFetch(withClientConfirmations(request))),
     verifyRecovery: (request) => xmrArrival.verifyRecovery(withDefaultFetch(withClientConfirmations(request))),
-    readRecovery: (request) => xmrArrival.readRecovery(withDefaultFetch(withClientConfirmations(request))),
+    readRecovery: (request) => readRecoveryWithWorker(withDefaultFetch(withClientConfirmations(request))),
+    /** Start the recovery worker while the recovery screen is idle; the next read reuses it. `false` - no worker. */
+    prepareRecoveryWorker: (options = {}) => prepareRecoveryWorker(options),
     readWithdrawalCheck: (request) => xmrArrival.readWithdrawalCheck(withDefaultFetch(withClientConfirmations(request))),
     readRecoveryWitness: (request) => xmrArrival.readRecoveryWitness(withDefaultFetch(request)),
     recoveryEndHeight: (request) => xmrArrival.recoveryEndHeight(withDefaultFetch(request)),
