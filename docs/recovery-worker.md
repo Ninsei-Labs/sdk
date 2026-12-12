@@ -43,11 +43,10 @@ that wants to pay the worker start while the connection is slow. It is not part 
 Both paths returned `complete: true` and zero transfers, the same answer as the recording. The slow-answer pair shows
 that the worker's idle bound is per chunk: buffering the response on the page would have hit the 1 s bound.
 
-The worker still exceeds #632's 200 ms queue-lateness ceiling in this run (431.8 ms) even though no long task over
-200 ms was reported. The gap is at the worker start; the page-side fetch and progress work was removed for the
-default path (the worker uses its own fetch and sends no progress when the caller passed no callback). It needs one
-more pass before this evidence can be called #632 acceptance. The direct path blocks the page for the whole read, so
-its queued task does not run until the read returns.
+The queued-timer number is recorded for information. #632's acceptance is the main-thread bound: no task on the
+page's thread over 200 ms, which the trace above meets. The worker's queued task can be late here under the 6x
+headless throttle without a corresponding task; the owner decided on 12 December 2026 that this does not block.
+The direct path blocks the page for the whole read, so its queued task does not run until the read returns.
 
 ## Concurrent reads
 
