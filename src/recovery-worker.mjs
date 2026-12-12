@@ -3,7 +3,7 @@
 // The scan is the only part that is moved: the worker owns the block walk, its JSON parsing and, by default, the
 // node requests. A caller-supplied fetch stays on the page and is called through a bridge; the worker's native
 // fetch is used when there is none. The page keeps the caller's progress callback and checkpoint storage.
-/* global Worker, importScripts, __SDK_WORKER_VERSION__ */
+/* global Worker, importScripts */
 import { SdkError } from "./errors.mjs";
 import { readRecovery } from "./xmr-arrival.mjs";
 
@@ -16,17 +16,14 @@ let preparingWorker = null;
 // A page has `Worker` and no `importScripts`; a worker has `importScripts`. This keeps the core free of DOM names.
 const browserWorker = () => typeof Worker === "function" && typeof importScripts === "undefined";
 
-const workerHref = (workerUrl) => {
+const createWorker = (workerUrl) => {
   if (workerUrl !== undefined && workerUrl !== null && workerUrl !== "") {
-    return workerUrl instanceof URL ? workerUrl : String(workerUrl);
+    return new Worker(workerUrl instanceof URL ? workerUrl : String(workerUrl));
   }
-  const fallback = new URL("./sdk-recovery-worker.js", import.meta.url);
-  // THE VERSION IS THE WORKER'S OWN CONTENT HASH when the bundle was built here. A fixed cache key would keep
-  // an old worker alive after an SDK update; an unversioned URL lets the server do its normal validation.
-  if (typeof __SDK_WORKER_VERSION__ === "string" && __SDK_WORKER_VERSION__) {
-    fallback.search = `v=${__SDK_WORKER_VERSION__}`;
-  }
-  return fallback;
+  // KEEP THE LITERAL INLINE. Vite/Astro recognise this exact `new Worker(new URL(...))` shape and bundle the worker;
+  // hoisting the URL into a variable makes them copy the unbundled source as a plain asset. esbuild/other exporters
+  // that do not understand it use the explicit `workerUrl` option instead.
+  return new Worker(new URL("./sdk-recovery-worker.js", import.meta.url));
 };
 
 /**
@@ -43,7 +40,7 @@ export async function prepareRecoveryWorker(options = {}) {
   const settings = options && typeof options === "object" ? options : {};
   preparingWorker = (async () => {
     let worker;
-    try { worker = new Worker(workerHref(settings.workerUrl)); }
+    try { worker = createWorker(settings.workerUrl); }
     catch { return false; }
     const ready = await new Promise((resolve) => {
       let timer = null;
@@ -112,7 +109,7 @@ export function readRecoveryWithWorker(request) {
     ready = true;
   } else {
     try {
-      worker = new Worker(workerHref(workerUrl));
+      worker = createWorker(workerUrl);
     } catch {
       return readRecovery(request);
     }

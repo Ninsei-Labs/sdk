@@ -4,7 +4,13 @@
 // then returns a result. The real worker is exercised by the browser run; this check keeps the boundary honest in
 // the normal SDK battery.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { prepareRecoveryWorker, readRecoveryWithWorker } from "../src/recovery-worker.mjs";
+
+// VITE/ASTRO ONLY BUNDLE THE LITERAL `new Worker(new URL(...))` SHAPE. Hoisting the URL into a variable copies the
+// unbundled source as a plain asset and the worker cannot load. Keep this source invariant red when that changes.
+const pageSource = readFileSync(new URL("../src/recovery-worker.mjs", import.meta.url), "utf8");
+assert.match(pageSource, /new Worker\(new URL\("\.\/sdk-recovery-worker\.js", import\.meta\.url\)\)/);
 
 class FakeWorker {
   static last = null;

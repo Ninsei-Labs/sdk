@@ -235,7 +235,10 @@ stream, so `timeoutMs` is the same idle bound on both paths and a slow but movin
 callbacks are awaited on both paths: a thrown or rejected `onProgress`/`checkpoint.save` fails the read with
 `bad-input`.
 The built bundle carries the sibling `sdk-recovery-worker.js`; a strict CSP needs `worker-src 'self'`. Vite and Astro
-copy that sibling automatically. esbuild, Bun, webpack and Rollup do not copy `new URL` assets: serve
+bundle the inline `new Worker(new URL("./sdk-recovery-worker.js", import.meta.url))` shape; keep that literal, because
+hoisting the URL into a variable makes them copy the unbundled source as an asset. The worker source check enforces the
+shape. A Vite build of the packed source emits the self-contained worker (`sdk-recovery-worker-*.js`, 83.48 kB in the
+checked build). esbuild, Bun, webpack and Rollup do not copy `new URL` assets: serve
 `@ninsei-labs/sdk/sdk-recovery-worker.js` from your own asset directory and pass its URL as `workerUrl`. Give that URL a
 content hash (or another value that changes with the file); do not use a fixed cache query. A caller-supplied `fetch`
 runs on the page and the worker asks for its responses over the bridge; a caller's abort signal is forwarded to the
