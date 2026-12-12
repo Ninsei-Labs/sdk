@@ -51,13 +51,14 @@ const request = { node: { url: "https://node.invalid", operator: "fake" }, addre
 const answer = await readRecoveryWithWorker(request);
 assert.deepEqual(answer, { complete: true, transfers: [] });
 assert.equal(FakeWorker.last.url.includes("/sdk-recovery-worker.js"), true);
-assert.equal(FakeWorker.last.options.type, "module");
+assert.equal(FakeWorker.last.options, undefined);
 assert.equal(FakeWorker.last.message.checkpoint, record);
 assert.equal(FakeWorker.last.message.hasCheckpoint, true);
 assert.equal(typeof FakeWorker.last.message.request.fetch, "undefined");
 assert.equal(typeof FakeWorker.last.message.request.onProgress, "undefined");
 assert.equal(typeof FakeWorker.last.message.request.checkpoint, "undefined");
 assert.equal(typeof FakeWorker.last.message.request.workerUrl, "undefined");
+assert.equal(FakeWorker.last.message.usePageFetch, false);
 assert.deepEqual(progress, [{ phase: "blocks", through: 7 }]);
 assert.deepEqual(saved, [{ through: { height: 7 } }]);
 assert.equal(FakeWorker.last.terminated, true);
@@ -66,6 +67,10 @@ assert.equal(FakeWorker.last.terminated, true);
 FakeWorker.last = null;
 await readRecoveryWithWorker({ ...request, workerUrl: "https://assets.example/sdk-recovery-worker.abc123.js" });
 assert.equal(FakeWorker.last.url, "https://assets.example/sdk-recovery-worker.abc123.js");
+
+// A CALLER-SUPPLIED FETCH KEEPS THE PAGE BRIDGE.
+await readRecoveryWithWorker({ ...request, fetch: async () => ({}) });
+assert.equal(FakeWorker.last.message.usePageFetch, true);
 
 FakeWorker.mode = "error";
 await assert.rejects(() => readRecoveryWithWorker({ ...request, onProgress: undefined }),

@@ -91,7 +91,7 @@ try {
           node: { url: origin, operator: "recorded" }, address: fixture.address, viewSecret: fixture.viewSecret,
           spendPub: fixture.spendPub, fromHeight: Number(fixture.fromHeight), toHeight: Number(fixture.toHeight),
           timeoutMs: 1000,
-        }, hasCheckpoint: false, checkpoint: null, hasSignal: false, signalAborted: false });
+        }, usePageFetch: true, hasProgress: true, hasCheckpoint: false, checkpoint: null, hasSignal: false, signalAborted: false });
         return;
       }
       if (message.type === "progress") { progress += 1; return; }

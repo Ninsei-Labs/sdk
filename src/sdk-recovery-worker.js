@@ -1,10 +1,10 @@
-// THE RECOVERY SCAN IN A MODULE WORKER.
+// THE RECOVERY SCAN IN A WORKER.
 //
 // The page keeps its timer, UI and event handlers; this file owns the block walk. The request is data only:
-// the address, the view key, the public spend key, the height window and key images. Node requests go back to the
-// page through `fetch`, so the page's transport, headers and abort signal remain in force. A checkpoint record
-// crosses as data too; its callbacks are proxied to the page, which owns storage. No mnemonic and no private spend
-// key enters this worker.
+// the address, the view key, the public spend key, the height window and key images. Without a caller fetch the
+// worker uses its native fetch; with one, requests go back to the page through the bridge, so that transport,
+// its headers and abort signal remain in force. A checkpoint record crosses as data too; its callbacks are
+// proxied to the page, which owns storage. No mnemonic and no private spend key enters this worker.
 /* global self */
 import { readRecovery } from "./xmr-arrival.mjs";
 
@@ -99,7 +99,13 @@ const read = async (data) => {
     save: (record) => self.postMessage({ type: "checkpoint-save", requestId: data.requestId, record }),
     discard: () => self.postMessage({ type: "checkpoint-discard", requestId: data.requestId }),
   } : null;
-  const request = { ...data.request, fetch: fetchFromPage, onProgress: (value) => self.postMessage({ type: "progress", requestId: data.requestId, progress: value }),
+  const request = { ...data.request,
+    // THE CALLER'S TRANSPORT, WHEN THERE IS ONE. With no caller fetch the worker's own native fetch is used, so a
+    // standard client does not pay one page round-trip per node request.
+    ...(data.usePageFetch === true ? { fetch: fetchFromPage } : {}),
+    ...(data.hasProgress === true
+      ? { onProgress: (value) => self.postMessage({ type: "progress", requestId: data.requestId, progress: value }) }
+      : {}),
     ...(callerSignal ? { signal: callerSignal } : {}) };
   if (!data.hasSignal) delete request.signal;
   try {

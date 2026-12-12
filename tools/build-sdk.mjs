@@ -19,7 +19,9 @@ await build({
   entryPoints: [join(ROOT, "src", "sdk-recovery-worker.js")],
   outfile: WORKER_OUT,
   bundle: true,
-  format: "esm",
+  // A CLASSIC WORKER STARTS FASTER. The worker has no imports of its own after the bundle; an IIFE avoids module
+  // compilation on the page's startup path while keeping the source entry and its checks unchanged.
+  format: "iife",
   platform: "browser",
   target: "es2022",
   minify: true,

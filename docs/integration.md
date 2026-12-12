@@ -228,11 +228,12 @@ one-node match is `unknown`. `recoveryEndHeight` turns the order's `t1` into the
 an open window returns `toHeight: null` with `beyondTip: true`, so the caller reads to the head instead of treating the
 next block as the window's end.
 
-In a browser, `swaps.readRecovery` runs its block walk in a module worker when the request is data-only: the worker
-covers the node requests and JSON parsing, while progress and checkpoint callbacks stay on the page. The page forwards
-the response body as a stream, so `timeoutMs` is the same idle bound on both paths and a slow but moving download is
-not a timeout. The callbacks are awaited on both paths: a thrown or rejected `onProgress`/`checkpoint.save` fails the
-read with `bad-input`.
+In a browser, `swaps.readRecovery` runs its block walk in a worker when the request is data-only: the worker
+covers the node requests and JSON parsing, while progress and checkpoint callbacks stay on the page. Without a
+caller-supplied `fetch` the worker uses its own native fetch; with one, the page forwards the response body as a
+stream, so `timeoutMs` is the same idle bound on both paths and a slow but moving download is not a timeout. The
+callbacks are awaited on both paths: a thrown or rejected `onProgress`/`checkpoint.save` fails the read with
+`bad-input`.
 The built bundle carries the sibling `sdk-recovery-worker.js`; a strict CSP needs `worker-src 'self'`. Vite and Astro
 copy that sibling automatically. esbuild, Bun, webpack and Rollup do not copy `new URL` assets: serve
 `@ninsei-labs/sdk/sdk-recovery-worker.js` from your own asset directory and pass its URL as `workerUrl`. Give that URL a

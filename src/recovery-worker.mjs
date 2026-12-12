@@ -1,8 +1,8 @@
 // THE PAGE-SIDE HALF OF THE RECOVERY WORKER.
 //
-// The scan is the only part that is moved: the worker owns the block walk and its JSON parsing. The page keeps
-// the node transport, the caller's progress callback and the caller's checkpoint storage. The request that crosses
-// the boundary is data plus a fetch/signal bridge; a caller-supplied fetch is never cloned, it is called here.
+// The scan is the only part that is moved: the worker owns the block walk, its JSON parsing and, by default, the
+// node requests. A caller-supplied fetch stays on the page and is called through a bridge; the worker's native
+// fetch is used when there is none. The page keeps the caller's progress callback and checkpoint storage.
 /* global Worker, importScripts, __SDK_WORKER_VERSION__ */
 import { SdkError } from "./errors.mjs";
 import { readRecovery } from "./xmr-arrival.mjs";
@@ -31,9 +31,10 @@ const callbackFailure = (field, cause) => {
 /**
  * READ RECOVERY OFF THE EVENT LOOP WHEN THE HOST IS A BROWSER.
  *
- * The public surface and the answer are the same as `readRecovery`. The worker handles node requests through the
- * page's own fetch, so a configured transport and its headers still apply; a caller's abort signal is forwarded to
- * the worker as a signal-shaped message. If the worker cannot load, the direct read is used instead.
+ * The public surface and the answer are the same as `readRecovery`. Without a caller fetch the worker uses its
+ * native fetch; with one, requests go through the page's fetch so a configured transport and its headers still
+ * apply. A caller's abort signal is forwarded to the worker as a signal-shaped message. If the worker cannot load,
+ * the direct read is used instead.
  */
 export function readRecoveryWithWorker(request) {
   if (!browserWorker() || !request || typeof request !== "object") return readRecovery(request);
@@ -67,7 +68,7 @@ export function readRecoveryWithWorker(request) {
         return fallback;
       })()
       : (workerUrl instanceof URL ? workerUrl : String(workerUrl));
-    worker = new Worker(href, { type: "module" });
+    worker = new Worker(href);
   } catch {
     return readRecovery(request);
   }
@@ -112,6 +113,10 @@ export function readRecoveryWithWorker(request) {
       ready = true;
       try {
         worker.postMessage({ type: "read", requestId, request: wire,
+          // A PAGE FETCH IS ONLY NEEDED WHEN THE CALLER OWNS A TRANSPORT. Without one the worker uses its own
+          // native fetch, which keeps the 292 request round-trips off the page entirely.
+          usePageFetch: typeof fetchImpl === "function",
+          hasProgress: typeof onProgress === "function",
           hasCheckpoint: Boolean(checkpoint), checkpoint: checkpointRecord,
           hasSignal: Boolean(signal), signalAborted: Boolean(signal && signal.aborted) });
       } catch {
