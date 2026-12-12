@@ -1,3 +1,7 @@
+## Unreleased — 2026-12-12
+
+- `sweep.restore` accepts `onProgress` and reports the scan start, the node top, the height reached and the share done at the start, on each whole percent and once at the top. The callback is presentation only: a throwing listener does not change the balances, `scanComplete` or `scanIncompleteReason`; a restore without it uses the existing rescan path.
+
 ## 0.66.1 — 2026-12-11
 
 - The arrival node list canonicalises each endpoint before the two-operator quorum: a host in another case and an explicit default port are one operator, never two.

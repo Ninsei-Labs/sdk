@@ -2147,6 +2147,16 @@ export interface SweepApi {
   reconcile(request: SweepReconcileRequest): Promise<SweepReconcileResult>;
 }
 
+/** One block-scan report: `from` is the height the scan started at, `to` is the height it reads to, `at` is the
+ * height reached so far and `ratio` is the share done (0..1). The last report of a complete scan has `at === to`
+ * and `ratio === 1`. */
+export interface SweepRestoreProgress {
+  readonly from: number;
+  readonly to: number;
+  readonly at: number;
+  readonly ratio: number;
+}
+
 /** What `restore` needs: the withdrawal adapter and the height named by the file. */
 export interface SweepRestoreRequest {
   /** The withdrawal adapter: `sync`, `unlockedBalance`, `driver`. The wallet is built by the caller. */
@@ -2161,6 +2171,13 @@ export interface SweepRestoreRequest {
   readonly scanBack?: number;
   /** Run the second pass when coins exist but none is spendable. Default true. */
   readonly rescanWhenLocked?: boolean;
+  /**
+   * Called as the full scan reads blocks. The report names the start, the node top, the reached height and the share
+   * done; it is called at the start, when the whole percent changes and once at the top. A throwing callback does not
+   * change the scan, its balances or `scanComplete`.
+   */
+  readonly onProgress?: (event: SweepRestoreProgress) => void;
+
   /**
    * THE BLOCK WINDOW AROUND THE LOCK. When present, the wallet is set at the node tip and only these blocks are
    * scanned. An empty window falls back to the full scan unless `fallback` is false. A window read that fails
