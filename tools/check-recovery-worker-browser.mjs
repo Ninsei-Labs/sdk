@@ -45,10 +45,12 @@ await build({
 });
 
 const html = `<!doctype html><meta charset="utf-8"><script type="module">
-import { readRecovery, readRecoveryWithWorker } from "/sdk-test-bundle.js";
+import { prepareRecoveryWorker, readRecovery, readRecoveryWithWorker } from "/sdk-test-bundle.js";
 
 globalThis.run = async (mode) => {
   const slow = mode.endsWith("-slow");
+  const prewarm = mode.includes("prewarm");
+  if (prewarm) await prepareRecoveryWorker();
   await fetch("/stats/reset");
   const origin = location.origin;
   const longTasks = [];
@@ -153,7 +155,7 @@ let browser;
 try {
   browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_BIN || undefined });
   const runs = [];
-  for (const mode of ["direct", "worker", "direct-slow", "worker-slow"]) {
+  for (const mode of ["direct", "worker", "worker-prewarm", "direct-slow", "worker-slow", "worker-prewarm-slow"]) {
     // A FRESH PAGE PER PASS. A direct read leaves the page's heap and timer history behind; the worker pass must not
     // inherit either when the acceptance compares the two paths.
     const page = await browser.newPage();
@@ -173,9 +175,11 @@ try {
   }));
   console.log(JSON.stringify(trimmed, null, 2));
   const direct = runs.find((run) => run.mode === "direct"), worker = runs.find((run) => run.mode === "worker");
+  const prewarm = runs.find((run) => run.mode === "worker-prewarm");
   const directSlow = runs.find((run) => run.mode === "direct-slow"), workerSlow = runs.find((run) => run.mode === "worker-slow");
-  if (!direct?.complete || !worker?.complete || direct.transfers !== worker.transfers) {
-    throw new Error(`direct/worker answers differ: ${JSON.stringify({ direct: direct && { complete: direct.complete, transfers: direct.transfers }, worker: worker && { complete: worker.complete, transfers: worker.transfers } })}`);
+  if (!direct?.complete || !worker?.complete || !prewarm?.complete || direct.transfers !== worker.transfers
+    || direct.requests !== worker.requests || direct.requests !== prewarm.requests) {
+    throw new Error(`direct/worker/prewarm answers differ: ${JSON.stringify({ direct: direct && { complete: direct.complete, transfers: direct.transfers, requests: direct.requests }, worker: worker && { complete: worker.complete, transfers: worker.transfers, requests: worker.requests }, prewarm: prewarm && { complete: prewarm.complete, transfers: prewarm.transfers, requests: prewarm.requests } })}`);
   }
   if (!directSlow?.complete || !workerSlow?.complete) {
     throw new Error("the slow stream did not complete on both paths");

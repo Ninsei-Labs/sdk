@@ -8,9 +8,64 @@ import { SdkError } from "./errors.mjs";
 import { readRecovery } from "./xmr-arrival.mjs";
 
 let requestSequence = 0;
+// ONE PREPARED WORKER MAY WAIT BETWEEN CALLS. A recovery page can pay the worker's compile cost while the person
+// is still reading the page; the next read takes it instead of starting a new thread in the click handler.
+let preparedWorker = null;
+let preparingWorker = null;
 
 // A page has `Worker` and no `importScripts`; a worker has `importScripts`. This keeps the core free of DOM names.
 const browserWorker = () => typeof Worker === "function" && typeof importScripts === "undefined";
+
+const workerHref = (workerUrl) => {
+  if (workerUrl !== undefined && workerUrl !== null && workerUrl !== "") {
+    return workerUrl instanceof URL ? workerUrl : String(workerUrl);
+  }
+  const fallback = new URL("./sdk-recovery-worker.js", import.meta.url);
+  // THE VERSION IS THE WORKER'S OWN CONTENT HASH when the bundle was built here. A fixed cache key would keep
+  // an old worker alive after an SDK update; an unversioned URL lets the server do its normal validation.
+  if (typeof __SDK_WORKER_VERSION__ === "string" && __SDK_WORKER_VERSION__) {
+    fallback.search = `v=${__SDK_WORKER_VERSION__}`;
+  }
+  return fallback;
+};
+
+/**
+ * START THE RECOVERY WORKER BEFORE THE FIRST READ.
+ *
+ * The worker's compile cost is real but can be paid while a recovery screen is idle. This returns `true` when a
+ * worker is ready, `false` when the platform has no worker or the worker did not load; a later read falls back to
+ * the direct path. It is deliberately only one worker per page: a second call reuses the first.
+ */
+export async function prepareRecoveryWorker(options = {}) {
+  if (!browserWorker()) return false;
+  if (preparedWorker) return true;
+  if (preparingWorker) return preparingWorker;
+  const settings = options && typeof options === "object" ? options : {};
+  preparingWorker = (async () => {
+    let worker;
+    try { worker = new Worker(workerHref(settings.workerUrl)); }
+    catch { return false; }
+    const ready = await new Promise((resolve) => {
+      let timer = null;
+      const cleanup = () => {
+        if (timer !== null) clearTimeout(timer);
+        worker.onmessage = null;
+        worker.onerror = null;
+        worker.onmessageerror = null;
+      };
+      timer = setTimeout(() => { cleanup(); worker.terminate(); resolve(false); }, 15000);
+      worker.onmessage = ({ data }) => { if (data && data.type === "ready") { cleanup(); resolve(true); } };
+      worker.onerror = () => { cleanup(); worker.terminate(); resolve(false); };
+      worker.onmessageerror = () => { cleanup(); worker.terminate(); resolve(false); };
+    });
+    if (!ready) return false;
+    preparedWorker = worker;
+    return true;
+  })().finally(() => { preparingWorker = null; });
+  return preparingWorker;
+}
+
+const takePreparedWorker = () => { const worker = preparedWorker; preparedWorker = null; return worker; };
 
 const errorFrom = (error) => {
   if (error && typeof error === "object" && typeof error.code === "string") {
@@ -51,26 +106,16 @@ export function readRecoveryWithWorker(request) {
   let started = false;
   const fetchControllers = new Map();
   const pendingCallbacks = new Set();
-  let worker;
-  try {
-    // THE DEFAULT IS THE SIBLING ASSET OF THE BUILT BUNDLE. A bundler that does not copy `new URL` assets
-    // (esbuild, webpack, Rollup, Bun) needs its own copy of the worker; the caller then passes `workerUrl`,
-    // preferably a content-addressed URL. The URL is deliberately not given a fixed cache key: a stale worker
-    // outliving its SDK is worse than one extra request after a deploy.
-    const href = workerUrl === undefined || workerUrl === null || workerUrl === ""
-      ? (() => {
-        const fallback = new URL("./sdk-recovery-worker.js", import.meta.url);
-        // THE VERSION IS THE WORKER'S OWN CONTENT HASH when the bundle was built here. A fixed cache key would keep
-        // an old worker alive after an SDK update; an unversioned URL lets the server do its normal validation.
-        if (typeof __SDK_WORKER_VERSION__ === "string" && __SDK_WORKER_VERSION__) {
-          fallback.search = `v=${__SDK_WORKER_VERSION__}`;
-        }
-        return fallback;
-      })()
-      : (workerUrl instanceof URL ? workerUrl : String(workerUrl));
-    worker = new Worker(href);
-  } catch {
-    return readRecovery(request);
+  let worker = takePreparedWorker();
+  if (worker) {
+    // THE PREPARED WORKER ALREADY ANSWERED `ready`; no second handshake is needed.
+    ready = true;
+  } else {
+    try {
+      worker = new Worker(workerHref(workerUrl));
+    } catch {
+      return readRecovery(request);
+    }
   }
   return new Promise((resolve, reject) => {
     const clearCallerSignal = () => {
@@ -226,5 +271,6 @@ export function readRecoveryWithWorker(request) {
       if (signal.aborted) onCallerAbort();
       else signal.addEventListener("abort", onCallerAbort, { once: true });
     }
+    if (ready) sendRead();
   });
 }

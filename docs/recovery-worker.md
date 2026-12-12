@@ -19,16 +19,21 @@ Chromium 159.0.8154.6, headless, 6x CPU throttle, same page fetch and fixture fo
 
 | Path | Elapsed | Queue lateness max | Ticks | Requests | Complete | Long tasks > 200 ms |
 |---|---:|---:|---:|---:|---|---:|
-| direct | 79,371.9 ms | 5,236.3 ms | 145 | 292 | yes | 0 |
-| worker | 9,472.1 ms | 360.0 ms | 75 | 292 | yes | 0 |
-| direct, slow first answer | 80,059.7 ms | 4,698.7 ms | 156 | 292 | yes | 0 |
-| worker, slow first answer | 11,586.0 ms | 250.4 ms | 92 | 292 | yes | 0 |
+| direct | 79,202.3 ms | 4,594.6 ms | 142 | 292 | yes | 0 |
+| worker | 11,535.0 ms | 370.3 ms | 87 | 292 | yes | 0 |
+| worker + prewarm | 12,535.4 ms | 399.6 ms | 96 | 292 | yes | 0 |
+| direct, slow first answer | 90,745.0 ms | 5,470.4 ms | 162 | 292 | yes | 0 |
+| worker, slow first answer | 14,724.6 ms | 368.4 ms | 111 | 292 | yes | 0 |
+| worker + prewarm, slow first answer | 13,589.5 ms | 373.7 ms | 102 | 292 | yes | 0 |
+
+Prewarm does not lower the queue maximum in this harness, but it is kept as an explicit option for a recovery screen
+that wants to pay the worker start while the connection is slow. It is not part of #632 acceptance.
 
 Both paths returned `complete: true` and zero transfers, the same answer as the recording. The slow-answer pair shows
 that the worker's idle bound is per chunk: buffering the response on the page would have hit the 1 s bound.
 
-The worker still exceeds #632's 200 ms queue-lateness ceiling in this run (360.0 ms) even though no long task over
-200 ms was reported. The gap is at the worker startup; the page-side fetch and progress work was removed for the
+The worker still exceeds #632's 200 ms queue-lateness ceiling in this run (370.3 ms) even though no long task over
+200 ms was reported. The gap is at the worker start; the page-side fetch and progress work was removed for the
 default path (the worker uses its own fetch and sends no progress when the caller passed no callback). It needs one
 more pass before this evidence can be called #632 acceptance. The direct path blocks the page for the whole read, so
 its queued task does not run until the read returns.

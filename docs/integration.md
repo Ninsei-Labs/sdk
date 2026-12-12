@@ -240,6 +240,9 @@ copy that sibling automatically. esbuild, Bun, webpack and Rollup do not copy `n
 content hash (or another value that changes with the file); do not use a fixed cache query. A caller-supplied `fetch`
 runs on the page and the worker asks for its responses over the bridge; a caller's abort signal is forwarded to the
 worker, so the page transport and its cancellation still apply.
+A recovery screen can pay the worker's start cost while it is idle:
+`await swaps.prepareRecoveryWorker({ workerUrl })`. It resolves `true` when a worker is ready and `false` when the
+platform has none; the next `readRecovery` consumes the prepared worker and a failed preparation changes nothing.
 Before slice-only verification is enabled, `swaps.verifyArrivalShadow` runs that exact check and a
 `witness-v1` slice check side by side:
 

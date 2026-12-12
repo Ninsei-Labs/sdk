@@ -826,6 +826,8 @@ export interface SwapsApi {
    * A short body, a moved anchor or a broken parent link is `complete: false`, never an empty range.
    */
   readRecovery(request: XmrRecoveryReadRequest): Promise<XmrRecoveryReadVerdict>;
+  /** Start the recovery worker while the screen is idle; the next read reuses it. `false` means no worker. */
+  prepareRecoveryWorker(options?: { readonly workerUrl?: string | URL }): Promise<boolean>;
   /**
    * THE CHECK BEFORE A WITHDRAWAL, WITH NO BLOCK WALK. It answers from the arrival record's exact outputs and the
    * selected node's live transaction and key-image answers. An unusable record falls back to `readRecovery` when the

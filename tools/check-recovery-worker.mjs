@@ -4,7 +4,7 @@
 // then returns a result. The real worker is exercised by the browser run; this check keeps the boundary honest in
 // the normal SDK battery.
 import assert from "node:assert/strict";
-import { readRecoveryWithWorker } from "../src/recovery-worker.mjs";
+import { prepareRecoveryWorker, readRecoveryWithWorker } from "../src/recovery-worker.mjs";
 
 class FakeWorker {
   static last = null;
@@ -97,6 +97,16 @@ await assert.rejects(() => readRecoveryWithWorker({ ...request, onProgress: () =
 FakeWorker.last = null;
 await assert.rejects(() => readRecoveryWithWorker(null), (error) => error.code === "bad-input" && error.params.field === "request");
 assert.equal(FakeWorker.last, null);
+
+// A PREPARED WORKER IS USED BY THE NEXT READ, NOT STARTED AGAIN.
+FakeWorker.mode = "result";
+FakeWorker.last = null;
+assert.equal(await prepareRecoveryWorker(), true);
+const warmed = FakeWorker.last;
+const warmedAnswer = await readRecoveryWithWorker(request);
+assert.deepEqual(warmedAnswer, { complete: true, transfers: [] });
+assert.equal(FakeWorker.last, warmed, "the prepared worker served the read");
+assert.equal(warmed.terminated, true);
 
 if (typeof originalWorker === "undefined") delete globalThis.Worker; else globalThis.Worker = originalWorker;
 if (typeof originalImportScripts === "undefined") delete globalThis.importScripts; else globalThis.importScripts = originalImportScripts;
