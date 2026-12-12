@@ -20,6 +20,7 @@ import { gunzipSync } from "node:zlib";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const fixture = JSON.parse(gunzipSync(readFileSync(join(ROOT, "tools/fixtures/recovery-scan-151.json.gz"))));
+const profile = process.env.PROFILE === "1";
 const byHeight = new Map(fixture.blocks.map((block) => [Number(block.height), block]));
 const byHash = new Map();
 for (const block of fixture.blocks) for (const tx of block.txs || []) byHash.set(String(tx.tx_hash || "").toLowerCase(), { block, tx });
@@ -101,6 +102,31 @@ const sendSlow = async (res, body) => {
   }
   res.end();
 };
+const readTrace = async (cdp, complete) => {
+  await cdp.send("Tracing.end");
+  const { stream } = await complete;
+  let text = "";
+  for (;;) {
+    const chunk = await cdp.send("IO.read", { handle: stream });
+    text += chunk.base64Encoded ? Buffer.from(chunk.data, "base64").toString("utf8") : chunk.data;
+    if (chunk.eof) break;
+  }
+  await cdp.send("IO.close", { handle: stream });
+  return JSON.parse(text).traceEvents || [];
+};
+
+const printMainThread = (events) => {
+  const names = new Map();
+  for (const event of events) {
+    if (event.ph === "M" && event.name === "thread_name") names.set(`${event.pid}:${event.tid}`, event.args?.name);
+  }
+  const main = new Set([...names].filter(([, name]) => name === "CrRendererMain").map(([key]) => key));
+  const rows = events.filter((event) => event.ph === "X" && Number.isFinite(event.dur) && main.has(`${event.pid}:${event.tid}`))
+    .map((event) => ({ name: event.name, dur: event.dur, ts: event.ts, detail: event.args?.data?.functionName || event.args?.data?.url || "" }))
+    .sort((a, b) => b.dur - a.dur).slice(0, 20);
+  console.log("main-thread tasks:", JSON.stringify(rows, null, 2));
+};
+
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, "http://127.0.0.1");
   if (url.pathname === "/stats/reset") { requests = 0; slowUsed = false; send(res, 200, { ok: true }); return; }
@@ -155,7 +181,8 @@ let browser;
 try {
   browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_BIN || undefined });
   const runs = [];
-  for (const mode of ["direct", "worker", "worker-prewarm", "direct-slow", "worker-slow", "worker-prewarm-slow"]) {
+  const modes = profile ? ["worker"] : ["direct", "worker", "worker-prewarm", "direct-slow", "worker-slow", "worker-prewarm-slow"];
+  for (const mode of modes) {
     // A FRESH PAGE PER PASS. A direct read leaves the page's heap and timer history behind; the worker pass must not
     // inherit either when the acceptance compares the two paths.
     const page = await browser.newPage();
@@ -163,7 +190,16 @@ try {
     await page.goto(origin + "/");
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+    let traceComplete = null;
+    if (profile) {
+      traceComplete = new Promise((resolve) => cdp.once("Tracing.tracingComplete", resolve));
+      await cdp.send("Tracing.start", {
+        categories: "devtools.timeline,blink.user_timing,disabled-by-default-devtools.timeline",
+        transferMode: "ReturnAsStream",
+      });
+    }
     runs.push(await page.evaluate((m) => globalThis.run(m), mode));
+    if (profile) printMainThread(await readTrace(cdp, traceComplete));
     await page.close();
   }
   const trimmed = runs.map((run) => ({
@@ -174,17 +210,19 @@ try {
     over200: run.longTasks.filter((x) => x.duration > 200).length, failed: run.failed,
   }));
   console.log(JSON.stringify(trimmed, null, 2));
-  const direct = runs.find((run) => run.mode === "direct"), worker = runs.find((run) => run.mode === "worker");
-  const prewarm = runs.find((run) => run.mode === "worker-prewarm");
-  const directSlow = runs.find((run) => run.mode === "direct-slow"), workerSlow = runs.find((run) => run.mode === "worker-slow");
-  if (!direct?.complete || !worker?.complete || !prewarm?.complete || direct.transfers !== worker.transfers
-    || direct.requests !== worker.requests || direct.requests !== prewarm.requests) {
-    throw new Error(`direct/worker/prewarm answers differ: ${JSON.stringify({ direct: direct && { complete: direct.complete, transfers: direct.transfers, requests: direct.requests }, worker: worker && { complete: worker.complete, transfers: worker.transfers, requests: worker.requests }, prewarm: prewarm && { complete: prewarm.complete, transfers: prewarm.transfers, requests: prewarm.requests } })}`);
+  if (!profile) {
+    const direct = runs.find((run) => run.mode === "direct"), worker = runs.find((run) => run.mode === "worker");
+    const prewarm = runs.find((run) => run.mode === "worker-prewarm");
+    const directSlow = runs.find((run) => run.mode === "direct-slow"), workerSlow = runs.find((run) => run.mode === "worker-slow");
+    if (!direct?.complete || !worker?.complete || !prewarm?.complete || direct.transfers !== worker.transfers
+      || direct.requests !== worker.requests || direct.requests !== prewarm.requests) {
+      throw new Error(`direct/worker/prewarm answers differ: ${JSON.stringify({ direct: direct && { complete: direct.complete, transfers: direct.transfers, requests: direct.requests }, worker: worker && { complete: worker.complete, transfers: worker.transfers, requests: worker.requests }, prewarm: prewarm && { complete: prewarm.complete, transfers: prewarm.transfers, requests: prewarm.requests } })}`);
+    }
+    if (!directSlow?.complete || !workerSlow?.complete) {
+      throw new Error("the slow stream did not complete on both paths");
+    }
+    console.log("ok: both paths completed the recorded answer and the slow stream under 6x CPU");
   }
-  if (!directSlow?.complete || !workerSlow?.complete) {
-    throw new Error("the slow stream did not complete on both paths");
-  }
-  console.log("ok: both paths completed the recorded answer and the slow stream under 6x CPU");
 } finally {
   await browser?.close();
   server.close();

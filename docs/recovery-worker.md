@@ -38,3 +38,12 @@ default path (the worker uses its own fetch and sends no progress when the calle
 more pass before this evidence can be called #632 acceptance. The direct path blocks the page for the whole read, so
 its queued task does not run until the read returns.
 
+## Main-thread trace
+
+`PROFILE=1` adds a CDP trace to the worker pass and prints the longest `CrRendererMain` tasks. In that pass the
+largest tasks were 19.4 ms, 19.0 ms and 14.5 ms (`RunTask`), with `HandlePostMessage` at 6.4 ms and
+`worker.onmessage` at 5.4 ms; no main-thread task reached 200 ms. The queue lateness of 326.5 ms in that same pass is
+therefore timer scheduling under the 6x throttle and headless Chromium, not a blocked SDK task. This is why the
+queue number cannot be used alone as #632 acceptance without naming what is being measured.
+
+
