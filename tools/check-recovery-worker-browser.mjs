@@ -67,14 +67,22 @@ globalThis.run = async (mode) => {
     expected = now + 100;
   }, 100);
   const started = performance.now();
+  const parallel = mode.startsWith("concurrent-") ? Number(mode.slice("concurrent-".length)) : 1;
   let result;
   try {
     const request = { node: { url: origin + (slow ? "/slow" : ""), operator: "recorded" }, address: ${JSON.stringify(fixture.address)},
       viewSecret: ${JSON.stringify(fixture.viewSecret)}, spendPub: ${JSON.stringify(fixture.spendPub)},
       fromHeight: ${Number(fixture.fromHeight)}, toHeight: ${Number(fixture.toHeight)}, timeoutMs: slow ? 1000 : 20000 };
-    result = mode.startsWith("worker")
-      ? await readRecoveryWithWorker(request)
-      : await readRecovery(request);
+    if (parallel > 1) {
+      const answers = await Promise.all(Array.from({ length: parallel }, () => readRecoveryWithWorker(request)));
+      result = { complete: answers.every((answer) => answer.complete === true),
+        transfers: answers.reduce((sum, answer) => sum + answer.transfers.length, 0),
+        failed: answers.flatMap((answer) => answer.failed || []) };
+    } else {
+      result = mode.startsWith("worker")
+        ? await readRecoveryWithWorker(request)
+        : await readRecovery(request);
+    }
   } finally {
     // LET THE FIRST QUEUED TICK OBSERVE A BLOCKED READ. Clearing at once would hide the direct path's 70 s gap.
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -181,7 +189,7 @@ let browser;
 try {
   browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_BIN || undefined });
   const runs = [];
-  const modes = profile ? ["worker"] : ["direct", "worker", "worker-prewarm", "direct-slow", "worker-slow", "worker-prewarm-slow"];
+  const modes = profile ? ["worker"] : ["direct", "worker", "worker-prewarm", "concurrent-2", "concurrent-3", "concurrent-4", "direct-slow", "worker-slow", "worker-prewarm-slow"];
   for (const mode of modes) {
     // A FRESH PAGE PER PASS. A direct read leaves the page's heap and timer history behind; the worker pass must not
     // inherit either when the acceptance compares the two paths.
@@ -217,6 +225,12 @@ try {
     if (!direct?.complete || !worker?.complete || !prewarm?.complete || direct.transfers !== worker.transfers
       || direct.requests !== worker.requests || direct.requests !== prewarm.requests) {
       throw new Error(`direct/worker/prewarm answers differ: ${JSON.stringify({ direct: direct && { complete: direct.complete, transfers: direct.transfers, requests: direct.requests }, worker: worker && { complete: worker.complete, transfers: worker.transfers, requests: worker.requests }, prewarm: prewarm && { complete: prewarm.complete, transfers: prewarm.transfers, requests: prewarm.requests } })}`);
+    }
+    for (const count of [2, 3, 4]) {
+      const concurrent = runs.find((run) => run.mode === `concurrent-${count}`);
+      if (!concurrent?.complete || concurrent.requests !== direct.requests * count) {
+        throw new Error(`concurrent-${count} did not complete its ${count} reads: ${JSON.stringify(concurrent && { complete: concurrent.complete, requests: concurrent.requests })}`);
+      }
     }
     if (!directSlow?.complete || !workerSlow?.complete) {
       throw new Error("the slow stream did not complete on both paths");

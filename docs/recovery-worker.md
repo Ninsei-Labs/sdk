@@ -48,6 +48,20 @@ default path (the worker uses its own fetch and sends no progress when the calle
 more pass before this evidence can be called #632 acceptance. The direct path blocks the page for the whole read, so
 its queued task does not run until the read returns.
 
+## Concurrent reads
+
+The same harness can start 2, 3 or 4 reads at once. Each read uses its own worker; no pool is involved.
+
+| Reads | Elapsed | Queue max | Requests | Complete |
+|---:|---:|---:|---:|---|
+| 2 | 10,673.7 ms | 333.1 ms | 584 | yes |
+| 3 | 11,635.8 ms | 376.4 ms | 876 | yes |
+| 4 | 11,778.2 ms | 376.8 ms | 1,168 | yes |
+
+One read in the same run took 9,908.9 ms. Four independent reads therefore complete in about 1.2x the time of one,
+with the same per-read answer and request count. A single persistent worker would serialize those reads; a pool
+would have to beat this already-flat scaling to be worth its coordination cost.
+
 ## Main-thread trace
 
 `PROFILE=1` adds a CDP trace to the worker pass and prints the longest `CrRendererMain` tasks. In that pass the
