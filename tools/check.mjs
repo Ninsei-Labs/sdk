@@ -2817,6 +2817,7 @@ const keyImageCheck = () => runScriptCheck("check-key-image.mjs", "key image");
 const keyImageMutationsCheck = () => runScriptCheck("check-key-image-mutations.mjs", "key image mutations");
 const recoveryReadCheck = () => runScriptCheck("check-recovery-read.mjs", "recovery read");
 const recoveryWorkerCheck = () => runScriptCheck("check-recovery-worker.mjs", "recovery worker");
+const recoveryWorkerThreadCheck = () => runScriptCheck("check-recovery-worker-thread.mjs", "recovery worker thread");
 const recoverySubkeyCheck = () => runScriptCheck("check-recovery-subkey.mjs", "recovery subkeys");
 const deliveryReceiptCheck = () => runScriptCheck("check-delivery-receipt.mjs", "delivery receipt");
 const recoveryReadMutationsCheck = () => runScriptCheck("check-recovery-read-mutations.mjs", "recovery read mutations");
@@ -2968,6 +2969,7 @@ const CHECKS = {
   "arrival-recovery": arrivalRecoveryCheck,
   "recovery-read": recoveryReadCheck,
   "recovery-worker": recoveryWorkerCheck,
+  "recovery-worker-thread": recoveryWorkerThreadCheck,
   "recovery-read-mutations": recoveryReadMutationsCheck,
   "recovery-witness": recoveryWitnessCheck,
   "witness-checkpoint": witnessCheckpointCheck,

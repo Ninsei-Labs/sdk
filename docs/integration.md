@@ -230,8 +230,9 @@ next block as the window's end.
 
 In a browser, `swaps.readRecovery` runs its block walk in a module worker when the request is data-only: the worker
 covers the node requests and JSON parsing, while progress and checkpoint callbacks stay on the page. The built bundle
-carries the sibling `sdk-recovery-worker.js`; a strict CSP needs `worker-src 'self'`. A request that brings its own
-`fetch` or `signal` keeps the direct path, because those behaviours are not guessed across a thread.
+carries the sibling `sdk-recovery-worker.js`; a strict CSP needs `worker-src 'self'`. A caller-supplied `fetch` runs
+on the page and the worker asks for its responses over the bridge; a caller's abort signal is forwarded to the
+worker, so the page transport and its cancellation still apply.
 Before slice-only verification is enabled, `swaps.verifyArrivalShadow` runs that exact check and a
 `witness-v1` slice check side by side:
 

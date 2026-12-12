@@ -1,9 +1,10 @@
 // THE RECOVERY SCAN IN A MODULE WORKER.
 //
 // The page keeps its timer, UI and event handlers; this file owns the block walk. The request is data only:
-// the address, the view key, the public spend key, the height window and key images. A checkpoint record crosses
-// as data too; its callbacks are proxied to the page, which owns storage. No mnemonic and no private spend key
-// enters this worker.
+// the address, the view key, the public spend key, the height window and key images. Node requests go back to the
+// page through `fetch`, so the page's transport, headers and abort signal remain in force. A checkpoint record
+// crosses as data too; its callbacks are proxied to the page, which owns storage. No mnemonic and no private spend
+// key enters this worker.
 /* global self */
 import { readRecovery } from "./xmr-arrival.mjs";
 
@@ -11,27 +12,122 @@ const errorOf = (error) => {
   if (error && typeof error === "object" && typeof error.code === "string") {
     return { name: String(error.name || "SdkError"), code: error.code, params: error.params || {}, message: String(error.message || "") };
   }
-  return { name: "Error", message: String(error && error.message || error) };
+  return { name: String(error && error.name || "Error"), message: String(error && error.message || error) };
 };
 
-const progress = (requestId, value) => self.postMessage({ type: "progress", requestId, progress: value });
+const abortError = () => {
+  const error = new Error("aborted");
+  error.name = "AbortError";
+  return error;
+};
 
-self.onmessage = async ({ data }) => {
-  if (!data || data.type !== "read") return;
-  const { requestId, request, hasCheckpoint, checkpoint } = data;
-  const checkpointBridge = hasCheckpoint ? {
-    // THE PAGE READ THE RECORD BEFORE STARTING THE WORKER. `read()` is called again by the scan; the same record
-    // is returned so the worker and the page agree on the anchor.
-    read: () => checkpoint,
-    // `save` is called inside the scan and must stay synchronous. The record is posted to the page, which writes it
-    // through the store it already owns. A later save carries a later record; message order is preserved.
-    save: (record) => self.postMessage({ type: "checkpoint-save", requestId, record }),
-    discard: () => self.postMessage({ type: "checkpoint-discard", requestId }),
+const fetchPending = new Map();
+let fetchSequence = 0;
+let callerSignal = null;
+let activeRequestId = null;
+
+const responseOf = (data) => {
+  const bytes = data.body instanceof ArrayBuffer ? new Uint8Array(data.body)
+    : data.body instanceof Uint8Array ? data.body : new Uint8Array(0);
+  const make = () => {
+    let sent = false;
+    return {
+      ok: data.ok === true,
+      status: Number(data.status || 0),
+      statusText: String(data.statusText || ""),
+      headers: new Headers(Array.isArray(data.headers) ? data.headers : []),
+      body: {
+        getReader: () => ({
+          read: async () => {
+            if (sent) return { done: true, value: undefined };
+            sent = true;
+            return { done: false, value: bytes };
+          },
+        }),
+      },
+      json: async () => JSON.parse(new TextDecoder().decode(bytes)),
+      text: async () => new TextDecoder().decode(bytes),
+      arrayBuffer: async () => bytes.slice().buffer,
+      clone: () => make(),
+    };
+  };
+  return make();
+};
+
+const fetchFromPage = (url, init = {}) => new Promise((resolve, reject) => {
+  const fetchId = ++fetchSequence;
+  fetchPending.set(fetchId, { resolve, reject });
+  if (init.signal) {
+    if (init.signal.aborted) {
+      fetchPending.delete(fetchId);
+      reject(abortError());
+      return;
+    }
+    init.signal.addEventListener("abort", () => self.postMessage({ type: "fetch-abort", requestId: activeRequestId, fetchId }), { once: true });
+  }
+  const body = typeof init.body === "string" ? init.body : null;
+  self.postMessage({ type: "fetch", requestId: activeRequestId, fetchId, url: String(url),
+    init: { method: init.method || "GET", headers: init.headers || null, body } });
+});
+
+const signalStub = () => {
+  const listeners = new Set();
+  const stub = {
+    aborted: false,
+    addEventListener(type, listener) { if (type === "abort" && typeof listener === "function") listeners.add(listener); },
+    removeEventListener(type, listener) { if (type === "abort") listeners.delete(listener); },
+  };
+  stub.abort = () => {
+    if (stub.aborted) return;
+    stub.aborted = true;
+    for (const listener of [...listeners]) listener();
+  };
+  return stub;
+};
+
+const read = async (data) => {
+  activeRequestId = data.requestId;
+  callerSignal = data.hasSignal ? signalStub() : null;
+  if (callerSignal && data.signalAborted) callerSignal.abort();
+  const checkpointBridge = data.hasCheckpoint ? {
+    // THE PAGE READ THE RECORD BEFORE STARTING THE WORKER. `read()` returns the same record so both sides agree
+    // on the anchor; a save carries the later record back to the page in message order.
+    read: () => data.checkpoint,
+    save: (record) => self.postMessage({ type: "checkpoint-save", requestId: data.requestId, record }),
+    discard: () => self.postMessage({ type: "checkpoint-discard", requestId: data.requestId }),
   } : null;
+  const request = { ...data.request, fetch: fetchFromPage, onProgress: (value) => self.postMessage({ type: "progress", requestId: data.requestId, progress: value }),
+    ...(callerSignal ? { signal: callerSignal } : {}) };
+  if (!data.hasSignal) delete request.signal;
   try {
-    const result = await readRecovery({ ...request, checkpoint: checkpointBridge, onProgress: (value) => progress(requestId, value) });
-    self.postMessage({ type: "result", requestId, result });
+    const result = await readRecovery({ ...request, checkpoint: checkpointBridge });
+    self.postMessage({ type: "result", requestId: data.requestId, result });
   } catch (error) {
-    self.postMessage({ type: "error", requestId, error: errorOf(error) });
+    self.postMessage({ type: "error", requestId: data.requestId, error: errorOf(error) });
   }
 };
+
+self.addEventListener("message", ({ data }) => {
+  if (!data) return;
+  if (data.type === "fetch-result") {
+    const pending = fetchPending.get(data.fetchId);
+    if (!pending) return;
+    fetchPending.delete(data.fetchId);
+    pending.resolve(responseOf(data));
+    return;
+  }
+  if (data.type === "fetch-error") {
+    const pending = fetchPending.get(data.fetchId);
+    if (!pending) return;
+    fetchPending.delete(data.fetchId);
+    const error = new Error(String(data.message || "fetch failed"));
+    error.name = String(data.name || "Error");
+    pending.reject(error);
+    return;
+  }
+  if (data.type === "caller-abort" && callerSignal) callerSignal.abort();
+});
+self.addEventListener("message", ({ data }) => {
+  if (data && data.type === "read") void read(data);
+});
+self.postMessage({ type: "ready" });

@@ -83,6 +83,7 @@
     "check:arrival-recovery": "node tools/check-arrival-recovery.mjs",
     "check:recovery-read": "node tools/check.mjs --only=recovery-read",
     "check:recovery-worker": "node tools/check-recovery-worker.mjs",
+    "check:recovery-worker-thread": "node tools/check-recovery-worker-thread.mjs",
     "bench:recovery-scan": "node tools/bench-recovery-scan.mjs",
     "check:settlement-logs": "node tools/check-settlement-logs.mjs",
     "check:settlement-logs-mutations": "node tools/check-settlement-logs-mutations.mjs",

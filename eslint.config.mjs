@@ -57,7 +57,7 @@ export default [
     },
   },
   {
-    files: ["src/**/*.mjs"],
+    files: ["src/**/*.mjs", "src/**/*.js"],
     rules: {
       // A LIBRARY WRITES TO ITS CALLER, NEVER TO THE CONSOLE. The browser app and the test tools have their own
       // output; the SDK source must keep the consumer's console clean.

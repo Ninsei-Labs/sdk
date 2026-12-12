@@ -1,18 +1,15 @@
 // THE PAGE-SIDE HALF OF THE RECOVERY WORKER.
 //
 // The scan is the only part that is moved: the worker owns the block walk and its JSON parsing. The page keeps
-// the node request policy, the caller's progress callback and the caller's checkpoint storage. The request that
-// crosses the boundary is data, not a function graph; a request that needs a caller-supplied fetch or an abort
-// signal stays on the page, where its behaviour is already defined.
+// the node transport, the caller's progress callback and the caller's checkpoint storage. The request that crosses
+// the boundary is data plus a fetch/signal bridge; a caller-supplied fetch is never cloned, it is called here.
 /* global Worker, importScripts */
 import { SdkError } from "./errors.mjs";
 import { readRecovery } from "./xmr-arrival.mjs";
 
-const WORKER_URL = new URL("./sdk-recovery-worker.js", import.meta.url);
 let requestSequence = 0;
 
-// A PAGE HAS `Worker` AND ITS GLOBAL HAS NO `importScripts`; A WORKER HAS `importScripts`. This keeps the core
-// free of DOM names: the decision is about the host shape, not about reading a document.
+// A page has `Worker` and no `importScripts`; a worker has `importScripts`. This keeps the core free of DOM names.
 const browserWorker = () => typeof Worker === "function" && typeof importScripts === "undefined";
 
 const errorFrom = (error) => {
@@ -22,80 +19,181 @@ const errorFrom = (error) => {
   return new Error(String(error && error.message || error || "recovery worker failed"));
 };
 
+// A CALLER BUG IS A BAD INPUT, NOT A NODE FAILURE. The direct path wraps a throwing progress or checkpoint
+// callback this way; the bridge keeps the same shape when the callback runs on this side of the thread.
+const callbackFailure = (field, cause) => {
+  const error = new SdkError("bad-input", { field, why: "callback-failed" });
+  error.caller = true;
+  error.cause = cause;
+  return error;
+};
+
 /**
  * READ RECOVERY OFF THE EVENT LOOP WHEN THE HOST IS A BROWSER.
  *
- * The public surface and the answer are the same as `readRecovery`. The worker is created only when the request
- * can cross as data: no custom fetch and no abort signal. Callers that bring those keep the direct path, so their
- * cancellation and request policy are unchanged.
+ * The public surface and the answer are the same as `readRecovery`. The worker handles node requests through the
+ * page's own fetch, so a configured transport and its headers still apply; a caller's abort signal is forwarded to
+ * the worker as a signal-shaped message. If the worker cannot load, the direct read is used instead.
  */
 export function readRecoveryWithWorker(request) {
-  if (!browserWorker() || !request || typeof request !== "object"
-    || typeof request.fetch === "function" || request.signal) {
-    return readRecovery(request);
-  }
+  if (!browserWorker() || !request || typeof request !== "object") return readRecovery(request);
   const checkpoint = request.checkpoint && typeof request.checkpoint === "object" ? request.checkpoint : null;
   let checkpointRecord = null;
   if (checkpoint && typeof checkpoint.read === "function") {
     try { checkpointRecord = checkpoint.read(); }
     catch { return readRecovery(request); }
   }
-  const { fetch: _fetch, checkpoint: _checkpoint, onProgress, signal: _signal, ...wire } = request;
+  const { fetch: fetchImpl, checkpoint: _checkpoint, onProgress, signal, ...wire } = request;
   const requestId = `recovery-${++requestSequence}`;
   let settled = false;
+  let ready = false;
+  let started = false;
+  const fetchControllers = new Map();
+  const pendingCallbacks = new Set();
   let worker;
   try {
-    worker = new Worker(WORKER_URL, { type: "module" });
+    // THE URL IS INLINE ON PURPOSE. Vite/Astro recognise `new Worker(new URL(...))`; assigning the URL to a
+    // variable first makes the bundler treat the worker file as a plain asset and copy its unbundled imports.
+    worker = new Worker(new URL("./sdk-recovery-worker.js?v=641", import.meta.url), { type: "module" });
   } catch {
     return readRecovery(request);
   }
   return new Promise((resolve, reject) => {
+    const clearCallerSignal = () => {
+      if (signal && typeof signal.removeEventListener === "function") signal.removeEventListener("abort", onCallerAbort);
+    };
     const finish = (fn, value) => {
       if (settled) return;
       settled = true;
+      clearCallerSignal();
+      for (const controller of fetchControllers.values()) controller.abort();
+      fetchControllers.clear();
       worker.terminate();
       fn(value);
     };
-    const callbackError = (error) => finish(reject, error);
+    const callbackError = (field, error) => finish(reject, callbackFailure(field, error));
+    const track = (field, value) => {
+      if (!value || typeof value.then !== "function") return;
+      const pending = Promise.resolve(value).catch((error) => callbackError(field, error));
+      pendingCallbacks.add(pending);
+      pending.finally(() => pendingCallbacks.delete(pending));
+    };
+    const onCallerAbort = () => {
+      for (const controller of fetchControllers.values()) controller.abort();
+      if (ready) {
+        try { worker.postMessage({ type: "caller-abort", requestId }); }
+        catch { fallbackDirect(); }
+      }
+    };
+    const fallbackDirect = () => {
+      if (settled) return;
+      settled = true;
+      clearCallerSignal();
+      for (const controller of fetchControllers.values()) controller.abort();
+      fetchControllers.clear();
+      worker.terminate();
+      readRecovery(request).then(resolve, reject);
+    };
+    const sendRead = () => {
+      if (settled) return;
+      ready = true;
+      try {
+        worker.postMessage({ type: "read", requestId, request: wire,
+          hasCheckpoint: Boolean(checkpoint), checkpoint: checkpointRecord,
+          hasSignal: Boolean(signal), signalAborted: Boolean(signal && signal.aborted) });
+      } catch {
+        // A REQUEST THAT CANNOT CROSS IS NOT A READ FAILURE. The direct path still has the original functions.
+        fallbackDirect();
+      }
+    };
+    const fetchFromPage = async (data) => {
+      started = true;
+      const controller = new AbortController();
+      fetchControllers.set(data.fetchId, controller);
+      const abort = () => controller.abort();
+      if (signal) {
+        if (signal.aborted) controller.abort();
+        else signal.addEventListener("abort", abort, { once: true });
+      }
+      try {
+        const fetchFn = typeof fetchImpl === "function" ? fetchImpl : globalThis.fetch;
+        if (typeof fetchFn !== "function") throw new Error("fetch is not available");
+        const response = await fetchFn(data.url, { ...data.init, signal: controller.signal });
+        const body = typeof response.arrayBuffer === "function"
+          ? await response.arrayBuffer()
+          : new TextEncoder().encode(await response.text()).buffer;
+        if (settled) return;
+        worker.postMessage({ type: "fetch-result", requestId, fetchId: data.fetchId,
+          ok: response.ok === true, status: Number(response.status || 0), statusText: String(response.statusText || ""),
+          headers: [...(response.headers && typeof response.headers.entries === "function" ? response.headers.entries() : [])],
+          body }, [body]);
+      } catch (error) {
+        if (settled) return;
+        worker.postMessage({ type: "fetch-error", requestId, fetchId: data.fetchId,
+          name: String(error && error.name || "Error"), message: String(error && error.message || error) });
+      } finally {
+        fetchControllers.delete(data.fetchId);
+        if (signal && typeof signal.removeEventListener === "function") signal.removeEventListener("abort", abort);
+      }
+    };
     worker.onmessage = async ({ data }) => {
-      if (!data || data.requestId !== requestId) return;
+      if (!data) return;
+      if (data.type === "ready") { sendRead(); return; }
+      if (data.requestId !== requestId) return;
+      if (data.type === "fetch") { void fetchFromPage(data); return; }
+      if (data.type === "fetch-abort") {
+        const controller = fetchControllers.get(data.fetchId);
+        if (controller) controller.abort();
+        return;
+      }
       if (data.type === "progress") {
+        started = true;
         if (typeof onProgress !== "function") return;
-        try {
-          const out = onProgress(data.progress);
-          if (out && typeof out.then === "function") out.catch(callbackError);
-        } catch (error) { callbackError(error); }
+        try { track("onProgress", onProgress(data.progress)); }
+        catch (error) { callbackError("onProgress", error); }
         return;
       }
       if (data.type === "checkpoint-save") {
+        started = true;
         if (!checkpoint || typeof checkpoint.save !== "function") return;
-        try {
-          const out = checkpoint.save(data.record);
-          if (out && typeof out.then === "function") out.catch(callbackError);
-        } catch (error) { callbackError(error); }
+        try { track("checkpoint.save", checkpoint.save(data.record)); }
+        catch (error) { callbackError("checkpoint.save", error); }
         return;
       }
       if (data.type === "checkpoint-discard") {
+        started = true;
         if (!checkpoint || typeof checkpoint.discard !== "function") return;
-        try {
-          const out = checkpoint.discard();
-          if (out && typeof out.then === "function") out.catch(callbackError);
-        } catch (error) { callbackError(error); }
+        try { track("checkpoint.discard", checkpoint.discard()); }
+        catch (error) { callbackError("checkpoint.discard", error); }
         return;
       }
-      if (data.type === "result") { finish(resolve, data.result); return; }
+      if (data.type === "result") {
+        // AN ASYNC SAVE IS STILL PART OF THE READ. A result cannot resolve before the page has finished writing
+        // the checkpoint records it was handed.
+        Promise.allSettled([...pendingCallbacks]).then(() => finish(resolve, data.result));
+        return;
+      }
       if (data.type === "error") finish(reject, errorFrom(data.error));
     };
-    worker.onerror = (event) => finish(reject, new Error(String(event && event.message || "recovery worker failed")));
-    worker.onmessageerror = () => finish(reject, new Error("recovery worker message could not be read"));
-    try {
-      worker.postMessage({ type: "read", requestId, request: wire,
-        hasCheckpoint: Boolean(checkpoint), checkpoint: checkpointRecord });
-    } catch (error) {
-      worker.terminate();
-      settled = true;
-      // THE REQUEST DID NOT CROSS. The direct path still has the caller's functions and can run it unchanged.
-      readRecovery(request).then(resolve, reject);
+    worker.onerror = (event) => {
+      // A 404, a CSP refusal or a syntax error arrives here asynchronously, not from the constructor. If the
+      // worker never started, the page can still run the read it already knows how to run.
+      if (!started && !ready) {
+        fallbackDirect();
+        return;
+      }
+      finish(reject, new Error(String(event && event.message || "recovery worker failed")));
+    };
+    worker.onmessageerror = () => {
+      if (!started) {
+        fallbackDirect();
+        return;
+      }
+      finish(reject, new Error("recovery worker message could not be read"));
+    };
+    if (signal) {
+      if (signal.aborted) onCallerAbort();
+      else signal.addEventListener("abort", onCallerAbort, { once: true });
     }
   });
 }

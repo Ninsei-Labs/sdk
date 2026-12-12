@@ -14,9 +14,15 @@ class FakeWorker {
     this.options = options;
     this.terminated = false;
     FakeWorker.last = this;
+    queueMicrotask(() => {
+      if (FakeWorker.mode === "load-error") this.onerror?.({ message: "worker did not load" });
+      else this.onmessage?.({ data: { type: "ready" } });
+    });
   }
   postMessage(message) {
-    this.message = message;
+    if (FakeWorker.mode === "clone-error" && message.type === "read") throw new Error("DataCloneError");
+    if (message.type === "read") this.message = message;
+    if (message.type !== "read") return;
     queueMicrotask(() => {
       if (FakeWorker.mode === "error") {
         this.onmessage?.({ data: { type: "error", requestId: message.requestId, error: { code: "xmr-no-nodes", params: { why: "fake" } } } });
@@ -44,7 +50,7 @@ const request = { node: { url: "https://node.invalid", operator: "fake" }, addre
   onProgress: (value) => progress.push(value) };
 const answer = await readRecoveryWithWorker(request);
 assert.deepEqual(answer, { complete: true, transfers: [] });
-assert.equal(FakeWorker.last.url.endsWith("/sdk-recovery-worker.js"), true);
+assert.equal(FakeWorker.last.url.includes("/sdk-recovery-worker.js"), true);
 assert.equal(FakeWorker.last.options.type, "module");
 assert.equal(FakeWorker.last.message.checkpoint, record);
 assert.equal(FakeWorker.last.message.hasCheckpoint, true);
@@ -59,6 +65,22 @@ FakeWorker.mode = "error";
 await assert.rejects(() => readRecoveryWithWorker({ ...request, onProgress: undefined }),
   (error) => error.code === "xmr-no-nodes" && error.params.why === "fake");
 assert.equal(FakeWorker.last.terminated, true);
+
+// A WORKER THAT FAILS TO LOAD DOES NOT TAKE THE READ DOWN WITH IT. The direct path is used before the worker
+// has started, so the caller sees the same bad-input refusal it would see from a direct read.
+FakeWorker.mode = "load-error";
+FakeWorker.last = null;
+await assert.rejects(() => readRecoveryWithWorker({}), (error) => error.code === "bad-input");
+assert.notEqual(FakeWorker.last, null);
+
+// A REQUEST THAT CANNOT BE CLONED TAKES THE DIRECT PATH, NOT A DEADLOCK.
+FakeWorker.mode = "clone-error";
+await assert.rejects(() => readRecoveryWithWorker({}), (error) => error.code === "bad-input");
+
+// A THROWING CALLBACK KEEPS THE DIRECT PATH'S ERROR SHAPE.
+FakeWorker.mode = "result";
+await assert.rejects(() => readRecoveryWithWorker({ ...request, onProgress: () => { throw new Error("caller boom"); } }),
+  (error) => error.code === "bad-input" && error.params.field === "onProgress" && error.caller === true && error.cause?.message === "caller boom");
 
 // A request with no data object keeps the direct path: its cancellation semantics are not guessed across a thread.
 FakeWorker.last = null;
