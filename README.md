@@ -433,7 +433,6 @@ the height reached and `ratio` the share done. It is called at the start, when t
 top. The callback is presentation only: a throwing listener does not change the balances, `scanComplete` or
 `scanIncompleteReason`, and a caller that omits it gets the same restore result.
 
-
 `sweep.sign` also requires the verified unspent `keyImages` (strings or records from `sweep.keyImages`). It reads the
 signed transaction's inputs from the wallet library and refuses `sweep-inputs-changed` unless that set is exactly the
 verified one; an opaque signed transaction that cannot expose its inputs is `sweep-inputs-unknown`. `sweep.relay`

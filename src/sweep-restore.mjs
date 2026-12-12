@@ -167,7 +167,7 @@ function retryAfterMs(response) {
 const scanReporter = (onProgress, from, to) => {
   let lastPercent = -1;
   let lastAt = from;
-  const report = (height, fraction = null, force = false) => {
+  const report = (height, fraction = null, force = false, final = false) => {
     let at = Number(height);
     const ratio = Number(fraction);
     // SOME LIBRARIES REPORT A WALLET-WIDE HEIGHT, NOT THE HEIGHT WITHIN THE REQUESTED RANGE. Use the block height
@@ -180,7 +180,7 @@ const scanReporter = (onProgress, from, to) => {
     }
     at = Math.max(from, Math.min(to, Math.floor(at)));
     if (!force && at <= lastAt) return;
-    const done = to > from ? (at - from) / (to - from) : 1;
+    const done = final ? 1 : (to > from ? (at - from) / (to - from) : 0);
     const percent = Math.floor(done * 100);
     if (!force && percent === lastPercent) return;
     lastPercent = percent;
@@ -190,7 +190,7 @@ const scanReporter = (onProgress, from, to) => {
       if (pending && typeof pending.catch === "function") pending.catch(() => {});
     } catch { /* progress is presentation, not correctness */ }
   };
-  report(from, 0, true);
+  report(from, 0, true, false);
   return report;
 };
 
@@ -469,7 +469,7 @@ export async function restoreWallet(request = {}) {
       await step("sync", () => driver.sync(scanHeight));
       // The library's last notification can be the block below the top; the caller still needs the top as the
       // final height, or a bar would stop at 99%.
-      report(progressTop, true);
+      report(progressTop, 1, true, true);
       progressScan = true;
     } catch {
       // A PROGRESS ATTEMPT IS NOT THE VERDICT. If the library cannot sync from this height, the rescan path below

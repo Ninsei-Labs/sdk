@@ -196,17 +196,17 @@ function mutated(mutate, name) {
 const importFresh = (file) => import(pathToFileURL(file).href + "?run=" + Math.random().toString(16).slice(2));
 
 console.log("=== 4b) THE CALLER CAN FOLLOW THE SCAN ===");
-function progressStandIn({ fromHeight = 990, toHeight = 1000, steps = null } = {}) {
-  const calls = { rescan: 0, driverSync: [], walletSync: [], added: 0, removed: 0, emitted: 0 };
+function progressStandIn({ fromHeight = 990, toHeight = 1290, steps = null, heightAtStart = 1, syncThrows = false } = {}) {
+  const calls = { rescan: 0, driverSync: [], walletSync: [], added: 0, removed: 0, emitted: 0, syncThrows: 0 };
   const listeners = new Set();
-  let height = 1;
-  const points = steps || Array.from({ length: 11 }, (_, i) => fromHeight + i);
+  let height = heightAtStart;
+  const points = steps || Array.from({ length: toHeight - fromHeight + 1 }, (_, i) => fromHeight + i);
   const emit = async (listener = null) => {
     const targets = listener ? [listener] : [...listeners];
     for (const target of targets) {
       for (const at of points) {
         calls.emitted += 1;
-        await target.onSyncProgress(at, fromHeight, toHeight, (at - fromHeight) / (toHeight - fromHeight));
+        await target.onSyncProgress(at, fromHeight, toHeight, toHeight > fromHeight ? (at - fromHeight) / (toHeight - fromHeight) : 1);
       }
     }
   };
@@ -220,6 +220,10 @@ function progressStandIn({ fromHeight = 990, toHeight = 1000, steps = null } = {
     async rescanBlockchain() { calls.rescan += 1; height = toHeight; },
     async sync(listener) {
       calls.driverSync.push(listener);
+      if (syncThrows) {
+        calls.syncThrows += 1;
+        throw new Error("sync refused");
+      }
       height = toHeight;
       if (listener && typeof listener === "object") await emit(listener);
       else await emit();
@@ -251,12 +255,14 @@ function progressStandIn({ fromHeight = 990, toHeight = 1000, steps = null } = {
   } else bad("progress restore refused: " + JSON.stringify({ withProgress: codeOf(withProgress), withoutProgress: codeOf(withoutProgress) }));
   if (events.length >= 10) ok("the scan reports at least ten progress events");
   else bad("the scan reported " + events.length + " progress events");
+  if (events.length <= 110) ok("the scan does not report every one of its 301 blocks");
+  else bad("the scan reported " + events.length + " events for 301 blocks");
   const first = events[0];
   const last = events.at(-1);
-  if (first && first.from === 990 && first.to === 1000 && first.at === 990 && first.ratio === 0) {
+  if (first && first.from === 990 && first.to === 1290 && first.at === 990 && first.ratio === 0) {
     ok("the first report starts at the scan height");
   } else bad("first progress event: " + JSON.stringify(first));
-  if (last && last.from === 990 && last.to === 1000 && last.at === 1000 && last.ratio === 1) {
+  if (last && last.from === 990 && last.to === 1290 && last.at === 1290 && last.ratio === 1) {
     ok("the last report reaches the node's top");
   } else bad("last progress event: " + JSON.stringify(last));
   if (events.every((event, i) => i === 0 || event.at >= events[i - 1].at)) ok("reported heights never go backwards");
@@ -274,6 +280,39 @@ function progressStandIn({ fromHeight = 990, toHeight = 1000, steps = null } = {
   } catch (e) { error = e; }
   if (result && result.scanComplete === true && error === null) ok("a throwing progress callback does not change the restore");
   else bad("a throwing progress callback changed the restore: " + JSON.stringify({ error: error && (error.code || error.message), scanComplete: result && result.scanComplete }));
+}
+{
+  const { wallet } = progressStandIn();
+  let result = null, error = null;
+  try {
+    result = await restoreWallet({ wallet, fromHeight: 1000, onProgress: async () => { throw new Error("screen went away"); } });
+  } catch (e) { error = e; }
+  if (result && result.scanComplete === true && error === null) ok("a rejected progress Promise does not change the restore");
+  else bad("a rejected progress Promise changed the restore: " + JSON.stringify({ error: error && (error.code || error.message), scanComplete: result && result.scanComplete }));
+}
+{
+  const a = progressStandIn({ fromHeight: 1000, toHeight: 1000, steps: [1000] });
+  const events = [];
+  const result = await restoreWallet({ wallet: a.wallet, fromHeight: 1010, onProgress: (event) => events.push(event) });
+  if (result.scanComplete === true && events[0]?.ratio === 0 && events.at(-1)?.at === 1000 && events.at(-1)?.ratio === 1) {
+    ok("a one-block range starts at zero and ends at the top");
+  } else bad("one-block progress: " + JSON.stringify({ scanComplete: result.scanComplete, events }));
+}
+{
+  const a = progressStandIn({ syncThrows: true });
+  const events = [];
+  const result = await restoreWallet({ wallet: a.wallet, fromHeight: 1000, onProgress: (event) => events.push(event) });
+  if (result.scanComplete === true && result.scanHeight === 990 && a.calls.rescan === 1 && a.calls.walletSync.length === 1) {
+    ok("a failed progress sync falls back to the rescan and the wallet sync");
+  } else bad("progress fallback: " + JSON.stringify({ result, rescan: a.calls.rescan, walletSync: a.calls.walletSync, events }));
+}
+{
+  const a = progressStandIn({ heightAtStart: 1290 });
+  const events = [];
+  const result = await restoreWallet({ wallet: a.wallet, fromHeight: 1000, onProgress: (event) => events.push(event) });
+  if (result.scanComplete === true && a.calls.rescan === 1 && events.length === 0) {
+    ok("a wallet already above the scan start keeps the full rescan path");
+  } else bad("already-scanned wallet: " + JSON.stringify({ scanComplete: result.scanComplete, rescan: a.calls.rescan, events }));
 }
 
 console.log("=== 5) BREAKING RUN A: no scan-back -> the height assertion reddens ===");
@@ -328,6 +367,25 @@ console.log("=== 7) BREAKING RUN C: a fatal sync -> the balance case reddens ===
     try { result = await mod.restoreWallet({ wallet, fromHeight: 2_232_000 }); } catch (e) { error = e; }
     if (!result && error) ok("breaking run C REDDENS: a failing sync pre-empts the balance (code " + (error.code || "null") + ")");
     else bad("breaking run C does not redden: the balance was still reported");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+console.log("=== 8) BREAKING RUN D: no progress path -> the progress checks redden ===");
+{
+  const { file, dir } = mutated((src) => {
+    const before = src;
+    src = src.replace("const canWatchProgress = onProgress !== null", "const canWatchProgress = false && onProgress !== null");
+    if (src === before) throw new Error("mutation D did not apply");
+    return src;
+  }, "d");
+  try {
+    const mod = await importFresh(file);
+    const a = progressStandIn();
+    const events = [];
+    const result = await mod.restoreWallet({ wallet: a.wallet, fromHeight: 1000, onProgress: (event) => events.push(event) });
+    if (result && result.scanComplete === true && events.length === 0 && a.calls.rescan === 1) {
+      ok("breaking run D REDDENS: the progress path is load-bearing");
+    } else bad("breaking run D does not redden: " + JSON.stringify({ scanComplete: result && result.scanComplete, events: events.length, rescan: a.calls.rescan }));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
