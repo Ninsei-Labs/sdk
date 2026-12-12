@@ -227,6 +227,11 @@ quorum; `at-least` may settle on that quorum when another node failed, while `ex
 one-node match is `unknown`. `recoveryEndHeight` turns the order's `t1` into the first block past it, for `toHeight`;
 an open window returns `toHeight: null` with `beyondTip: true`, so the caller reads to the head instead of treating the
 next block as the window's end.
+
+In a browser, `swaps.readRecovery` runs its block walk in a module worker when the request is data-only: the worker
+covers the node requests and JSON parsing, while progress and checkpoint callbacks stay on the page. The built bundle
+carries the sibling `sdk-recovery-worker.js`; a strict CSP needs `worker-src 'self'`. A request that brings its own
+`fetch` or `signal` keeps the direct path, because those behaviours are not guessed across a thread.
 Before slice-only verification is enabled, `swaps.verifyArrivalShadow` runs that exact check and a
 `witness-v1` slice check side by side:
 

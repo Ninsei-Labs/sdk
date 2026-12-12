@@ -27,7 +27,7 @@ export default [
     ],
   },
   {
-    files: ["src/**/*.mjs", "tools/**/*.mjs"],
+    files: ["src/**/*.mjs", "src/**/*.js", "tools/**/*.mjs"],
     languageOptions: {
       ecmaVersion: "latest",
       sourceType: "module",
