@@ -185,7 +185,10 @@ const scanReporter = (onProgress, from, to) => {
     if (!force && percent === lastPercent) return;
     lastPercent = percent;
     lastAt = at;
-    try { onProgress({ from, to, at, ratio: done }); } catch { /* progress is presentation, not correctness */ }
+    try {
+      const pending = onProgress({ from, to, at, ratio: done });
+      if (pending && typeof pending.catch === "function") pending.catch(() => {});
+    } catch { /* progress is presentation, not correctness */ }
   };
   report(from, 0, true);
   return report;
@@ -196,7 +199,7 @@ const scanReporter = (onProgress, from, to) => {
 // and the numeric start height is passed to `sync` separately. The other methods are no-ops: the SDK subscribes
 // only to block progress.
 const syncProgressListener = (report) => ({
-  onSyncProgress(height, start, end, percent) { report(height, percent); },
+  onSyncProgress(height, _start, _end, percent) { report(height, percent); },
   async onNewBlock() {},
   async onBalancesChanged() {},
   async onOutputReceived() {},
