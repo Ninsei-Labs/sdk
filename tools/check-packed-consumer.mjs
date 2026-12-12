@@ -59,7 +59,9 @@ try {
     let suffixes = [];
     try {
       const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
-      suffixes = Object.keys(pkg.exports || {});
+      // The worker is an asset, not an importable module: it defines `self` and is loaded by `new Worker`. Its
+      // export is checked by path below, not by importing it in Node.
+      suffixes = Object.keys(pkg.exports || {}).filter((suffix) => suffix !== "./sdk-recovery-worker.js");
     } catch (error) {
       bad("package.json exports: " + String(error.message || error));
     }
@@ -124,7 +126,7 @@ try {
 
     console.log("=== 4) THE RELATIVE ASSETS THE ENGINE IMPORTS ARE IN THE TARBALL ===");
     const installed = join(consumer, "node_modules", "@ninsei-labs", "sdk");
-    for (const rel of ["engine/atomic/order.js", "index.d.ts"]) {
+    for (const rel of ["engine/atomic/order.js", "index.d.ts", "assets/vendors/sdk/sdk-recovery-worker.js"]) {
       if (existsSync(join(installed, rel))) ok(rel + " is present");
       else bad(rel + " is missing from the installed package");
     }

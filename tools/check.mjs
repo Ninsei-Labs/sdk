@@ -1735,7 +1735,7 @@ export const entriesCheck = async () => {
  * subpath that carries an import/default target and carries no `types` is a problem unless it is named here, so
  * a new entry cannot slip in untyped.
  */
-export const NO_TYPES = {};
+export const NO_TYPES = { "./sdk-recovery-worker.js": "a worker asset, imported as a URL by the bundler; it has no module surface" };
 
 /** The NAMED re-exports of a barrel, plus what cannot be enumerated: a star re-export and a default export. */
 export const barrelExports = (source) => {
@@ -2816,6 +2816,8 @@ const orderReadCheck = () => runScriptCheck("check-order-read.mjs", "order read"
 const keyImageCheck = () => runScriptCheck("check-key-image.mjs", "key image");
 const keyImageMutationsCheck = () => runScriptCheck("check-key-image-mutations.mjs", "key image mutations");
 const recoveryReadCheck = () => runScriptCheck("check-recovery-read.mjs", "recovery read");
+const recoveryWorkerCheck = () => runScriptCheck("check-recovery-worker.mjs", "recovery worker");
+const recoveryWorkerThreadCheck = () => runScriptCheck("check-recovery-worker-thread.mjs", "recovery worker thread");
 const recoverySubkeyCheck = () => runScriptCheck("check-recovery-subkey.mjs", "recovery subkeys");
 const deliveryReceiptCheck = () => runScriptCheck("check-delivery-receipt.mjs", "delivery receipt");
 const recoveryReadMutationsCheck = () => runScriptCheck("check-recovery-read-mutations.mjs", "recovery read mutations");
@@ -2966,6 +2968,8 @@ const CHECKS = {
   "arrival-points": arrivalPointsCheck,
   "arrival-recovery": arrivalRecoveryCheck,
   "recovery-read": recoveryReadCheck,
+  "recovery-worker": recoveryWorkerCheck,
+  "recovery-worker-thread": recoveryWorkerThreadCheck,
   "recovery-read-mutations": recoveryReadMutationsCheck,
   "recovery-witness": recoveryWitnessCheck,
   "witness-checkpoint": witnessCheckpointCheck,

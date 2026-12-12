@@ -826,6 +826,8 @@ export interface SwapsApi {
    * A short body, a moved anchor or a broken parent link is `complete: false`, never an empty range.
    */
   readRecovery(request: XmrRecoveryReadRequest): Promise<XmrRecoveryReadVerdict>;
+  /** Start the recovery worker while the screen is idle; the next read reuses it. `false` means no worker. */
+  prepareRecoveryWorker(options?: { readonly workerUrl?: string | URL }): Promise<boolean>;
   /**
    * THE CHECK BEFORE A WITHDRAWAL, WITH NO BLOCK WALK. It answers from the arrival record's exact outputs and the
    * selected node's live transaction and key-image answers. An unusable record falls back to `readRecovery` when the
@@ -978,7 +980,7 @@ export interface XmrArrivalRequest {
   readonly network?: string;
   readonly keyImages?: readonly (string | XmrRecoveryKeyImage)[];
   readonly checkpoint?: XmrRecoveryCheckpointStore;
-  readonly onProgress?: (event: XmrRecoveryProgress) => void;
+  readonly onProgress?: (event: XmrRecoveryProgress) => void | Promise<void>;
   readonly signal?: AbortSignal;
   /** The transport for node and witness reads; absent - the client's `fetch`, otherwise the global fetch. */
   readonly fetch?: FetchLike;
@@ -1007,7 +1009,7 @@ export interface XmrRecoveryRequest {
   /** Ask the selected primary node for `/is_key_image_spent`; default true when key images are supplied. */
   readonly spentStatus?: boolean;
   readonly checkpoint?: XmrRecoveryCheckpointStore;
-  readonly onProgress?: (event: XmrRecoveryProgress) => void;
+  readonly onProgress?: (event: XmrRecoveryProgress) => void | Promise<void>;
   readonly signal?: AbortSignal;
 }
 
@@ -1033,8 +1035,8 @@ export interface XmrRecoveryCheckpoint {
 
 export interface XmrRecoveryCheckpointStore {
   read(): XmrRecoveryCheckpoint | null | undefined;
-  save(record: XmrRecoveryCheckpoint): void;
-  discard?(): void;
+  save(record: XmrRecoveryCheckpoint): void | Promise<void>;
+  discard?(): void | Promise<void>;
 }
 
 export interface XmrRecoveryProgress {
@@ -1094,7 +1096,9 @@ export interface XmrRecoveryReadRequest {
   /** The signed withdrawal hash to note if this walk meets it in a block or in the pool. */
   readonly txid?: string;
   readonly checkpoint?: XmrRecoveryCheckpointStore;
-  readonly onProgress?: (event: XmrRecoveryProgress) => void;
+  /** Optional URL of the built recovery worker. Bundlers that do not copy `new URL` assets must serve a copy. */
+  readonly workerUrl?: string | URL;
+  readonly onProgress?: (event: XmrRecoveryProgress) => void | Promise<void>;
   readonly signal?: AbortSignal;
 }
 
