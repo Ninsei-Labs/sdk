@@ -428,6 +428,12 @@ the optional `rescanSpent` pass no longer fails the restore: the full scan is ke
 split silently. Both `sweep.sign` and `swaps.start` check the destination with `checkAddress`, so a bad checksum or an
 address for another Monero network is refused before a wallet or a funding send.
 
+`sweep.restore` accepts `onProgress({ from, to, at, ratio })`: `from` is the scan height, `to` the node's top, `at`
+the height reached and `ratio` the share done. It is called at the start, when the whole percent moves and once at the
+top. The callback is presentation only: a throwing listener does not change the balances, `scanComplete` or
+`scanIncompleteReason`, and a caller that omits it gets the same restore result.
+
+
 `sweep.sign` also requires the verified unspent `keyImages` (strings or records from `sweep.keyImages`). It reads the
 signed transaction's inputs from the wallet library and refuses `sweep-inputs-changed` unless that set is exactly the
 verified one; an opaque signed transaction that cannot expose its inputs is `sweep-inputs-unknown`. `sweep.relay`

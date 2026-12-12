@@ -195,7 +195,89 @@ function mutated(mutate, name) {
 }
 const importFresh = (file) => import(pathToFileURL(file).href + "?run=" + Math.random().toString(16).slice(2));
 
+console.log("=== 4b) THE CALLER CAN FOLLOW THE SCAN ===");
+function progressStandIn({ fromHeight = 990, toHeight = 1000, steps = null } = {}) {
+  const calls = { rescan: 0, driverSync: [], walletSync: [], added: 0, removed: 0, emitted: 0 };
+  const listeners = new Set();
+  let height = 1;
+  const points = steps || Array.from({ length: 11 }, (_, i) => fromHeight + i);
+  const emit = async (listener = null) => {
+    const targets = listener ? [listener] : [...listeners];
+    for (const target of targets) {
+      for (const at of points) {
+        calls.emitted += 1;
+        await target.onSyncProgress(at, fromHeight, toHeight, (at - fromHeight) / (toHeight - fromHeight));
+      }
+    }
+  };
+  const driver = {
+    async setRestoreHeight() {},
+    async getBalance() { return 0n; },
+    async getHeight() { return height; },
+    async getDaemonHeight() { return toHeight; },
+    async addListener(listener) { listeners.add(listener); calls.added += 1; },
+    async removeListener(listener) { listeners.delete(listener); calls.removed += 1; },
+    async rescanBlockchain() { calls.rescan += 1; height = toHeight; },
+    async sync(listener) {
+      calls.driverSync.push(listener);
+      height = toHeight;
+      if (listener && typeof listener === "object") await emit(listener);
+      else await emit();
+    },
+  };
+  const wallet = {
+    driver: () => driver,
+    async sync(start) {
+      calls.walletSync.push(start);
+      height = toHeight;
+      await emit();
+    },
+    async unlockedBalance() { return 0n; },
+  };
+  return { wallet, calls };
+}
+
+{
+  const a = progressStandIn();
+  const events = [];
+  const withProgress = await outcome({ wallet: a.wallet, fromHeight: 1000, onProgress: (event) => events.push(event) });
+  const b = progressStandIn();
+  const withoutProgress = await outcome({ wallet: b.wallet, fromHeight: 1000 });
+  if (withProgress.kind === "ok" && withoutProgress.kind === "ok") {
+    const same = ["total", "unlocked", "scanComplete", "scanIncompleteReason", "scanHeight"]
+      .every((key) => withProgress.result[key] === withoutProgress.result[key]);
+    if (same) ok("a listening caller gets the same result as one that does not listen");
+    else bad("progress changed the result: " + JSON.stringify({ withProgress: withProgress.result, withoutProgress: withoutProgress.result }));
+  } else bad("progress restore refused: " + JSON.stringify({ withProgress: codeOf(withProgress), withoutProgress: codeOf(withoutProgress) }));
+  if (events.length >= 10) ok("the scan reports at least ten progress events");
+  else bad("the scan reported " + events.length + " progress events");
+  const first = events[0];
+  const last = events.at(-1);
+  if (first && first.from === 990 && first.to === 1000 && first.at === 990 && first.ratio === 0) {
+    ok("the first report starts at the scan height");
+  } else bad("first progress event: " + JSON.stringify(first));
+  if (last && last.from === 990 && last.to === 1000 && last.at === 1000 && last.ratio === 1) {
+    ok("the last report reaches the node's top");
+  } else bad("last progress event: " + JSON.stringify(last));
+  if (events.every((event, i) => i === 0 || event.at >= events[i - 1].at)) ok("reported heights never go backwards");
+  else bad("reported heights went backwards: " + JSON.stringify(events.map((event) => event.at)));
+  if (a.calls.rescan === 0) ok("a progress scan does not rescan the same range twice");
+  else bad("a progress scan ran rescanBlockchain " + a.calls.rescan + " time(s)");
+  if (a.calls.added === 1 && a.calls.removed === 1) ok("the progress listener is removed when the scan ends");
+  else bad("progress listener was added " + a.calls.added + " time(s) and removed " + a.calls.removed + " time(s)");
+}
+{
+  const { wallet } = progressStandIn();
+  let result = null, error = null;
+  try {
+    result = await restoreWallet({ wallet, fromHeight: 1000, onProgress: () => { throw new Error("screen went away"); } });
+  } catch (e) { error = e; }
+  if (result && result.scanComplete === true && error === null) ok("a throwing progress callback does not change the restore");
+  else bad("a throwing progress callback changed the restore: " + JSON.stringify({ error: error && (error.code || error.message), scanComplete: result && result.scanComplete }));
+}
+
 console.log("=== 5) BREAKING RUN A: no scan-back -> the height assertion reddens ===");
+
 {
   const { file, dir } = mutated((src) => {
     const before = src;
