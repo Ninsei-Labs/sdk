@@ -13,7 +13,17 @@ worker reads from `src/`, and runs both on one page under `Emulation.setCPUThrot
 every 100 ms, records its lateness and observes long tasks. A second pair makes the first `get_info` answer arrive in
 eight chunks over 2 s with a 1 s idle bound; both paths must still complete.
 
-## Recorded run, 12 December 2026
+## The two measurements
+
+The evidence is deliberately two separate numbers:
+
+1. **Main-thread work.** A CDP trace of a worker pass found no task above 200 ms; the largest `CrRendererMain`
+   tasks were 19.4 ms, 19.0 ms and 14.5 ms. This is the measurement that answers whether the SDK blocks the page.
+2. **Queued-timer lateness.** A task queued every 100 ms was up to 370.3 ms late in the latest run (326.5 ms in the
+   traced pass). That is a user-visible timer result, but it is not a blocked SDK task: the trace shows the
+   scheduler, not a long task, produced the gap. It must be read together with the first number, not instead of it.
+
+## Recorded run
 
 Chromium 159.0.8154.6, headless, 6x CPU throttle, same page fetch and fixture for both paths.
 
