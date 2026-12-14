@@ -829,10 +829,11 @@ export interface SwapsApi {
   /** Start the recovery worker while the screen is idle; the next read reuses it. `false` means no worker. */
   prepareRecoveryWorker(options?: { readonly workerUrl?: string | URL }): Promise<boolean>;
   /**
-   * THE CHECK BEFORE A WITHDRAWAL, WITH NO BLOCK WALK. It answers from the arrival record's exact outputs and the
-   * selected node's live transaction and key-image answers. An unusable record falls back to `readRecovery` when the
-   * caller supplies the range. `request.arrival` must be the first arrived answer the caller kept; a later arrived
-   * answer is outside this check, because the record has no first-arrival marker.
+   * THE CHECK BEFORE A WITHDRAWAL, WITH NO BLOCK WALK. It answers from the kept arrival verdict's exact outputs and
+   * the selected node's live transaction and key-image answers. An unusable record falls back to `readRecovery` when the
+   * caller supplies the range. `request.arrival` must be the latest answer marked `keep: true`, or the first arrived
+   * answer; a later arrived answer is outside this check. A kept transaction that the node names as missed falls back
+   * to the block read, not to `unknown`; that fallback needs `viewSecret` and `fromHeight`.
    */
   readWithdrawalCheck(request: XmrWithdrawalCheckRequest): Promise<XmrWithdrawalCheckVerdict>;
   /**
@@ -1136,17 +1137,17 @@ export interface XmrRecoveryReadVerdict extends XmrRecoveryTotals {
 export interface XmrWithdrawalCheckRequest {
   /** The trusted node selected for this check; no other node receives key images. */
   readonly node: XmrNode | string;
-  /** The arrival verdict that found XMR arrived. It carries the address, network and range it was read for; a verdict differing from the request's fields is not used. A checkpoint, a partial read or a one-node verdict is not that answer. Keep the first arrived answer so every accepted output is counted; a later arrived answer is outside this check. */
+  /** The latest arrival verdict marked `keep: true`, or the first arrived answer. It carries the address, network and range it was read for; a verdict differing from the request's fields is not used. A checkpoint, a partial read or a one-node verdict is not that answer. Keep the first arrived answer or the last kept sighting so every accepted output is counted; a later arrived answer is outside this check. */
   readonly arrival?: XmrArrivalVerdict | null;
   readonly keyImages: readonly (string | XmrRecoveryKeyImage)[];
   /** The watched address the arrival verdict must match. */
   readonly address?: string;
   /** The network the arrival verdict must match. */
   readonly network?: string;
-  /** Needed only for the full-read fallback. */
+  /** Needed for the full-read fallback and for a named `missed_tx` block fallback; without it that fallback refuses `bad-input`. */
   readonly viewSecret?: string | bigint;
   readonly spendPub?: string;
-  /** The first height the arrival verdict must match. */
+  /** The first height the arrival verdict must match; also required for the full-read fallback. */
   readonly fromHeight?: number;
   /** The closed end the arrival verdict must match; null means the open window. */
   readonly toHeight?: number | null;
@@ -1429,6 +1430,8 @@ export interface XmrArrivalVerdict {
   readonly toHeight?: number | null;
   /** True when the amount rule is met: `at-least` may settle on the required operator quorum; `exact` needs the complete read and no unagreed transfer. */
   readonly seen: boolean;
+  /** True only on an early sighting (pool or confirming): the whole agreed payment is verified and unlocked, so it may be kept for the withdrawal check before the confirmation count. Arrived and over answers keep their existing path. */
+  readonly keep?: boolean;
   readonly state: "arrived" | "pending" | "one-node" | "pool" | "confirming" | "locked" | "short" | "over" | "unknown";
   /** True only when every configured operator's complete read found no matching transaction, in a block or the pool. */
   readonly absent?: boolean;
