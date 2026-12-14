@@ -52,6 +52,11 @@ try {
       from: "if (!blocks || !txsList || !hashes || !minerHashes || blocks.length !== heights.length\n      || txsList.length !== heights.length || hashes.length !== heights.length || minerHashes.length !== heights.length) {",
       to: "if (!blocks || !txsList || !hashes || !minerHashes) {",
     },
+    {
+      name: "the per-block height check",
+      from: "|| !Number.isSafeInteger(minerHeight) || minerHeight !== height) {",
+      to: "|| false) {",
+    },
   ];
 
   try {
@@ -78,7 +83,7 @@ try {
     console.error("FAILED: " + problems.join("; "));
     process.exitCode = 1;
   } else {
-    console.log("recovery-batch mutations: baseline green and both breaking cases red");
+    console.log("recovery-batch mutations: baseline green and all breaking cases red");
   }
 } finally {
   rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
