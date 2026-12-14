@@ -1,6 +1,8 @@
 ## 0.67.0 — 2026-12-14
 
-- Monero recovery and arrival reads now use the binary 20-block batch endpoint `/get_blocks_by_height.bin` by default, with a pure-JavaScript parser and an explicit `blockRead: "single"` legacy option. Partial, malformed or parent-link-broken batches stay incomplete reads with no legacy fallback; witness reads request whole grid windows; the miner transaction is checked and scanned with every decoded block bound to the block hash.
+- Monero recovery and arrival reads now use the binary 20-block batch endpoint `/get_blocks_by_height.bin` by default, with a pure-JavaScript parser and an explicit `blockRead: "single"` legacy option. Partial, malformed or parent-link-broken batches stay incomplete reads with no legacy fallback; witness reads request whole grid windows; the miner transaction is checked and scanned with every decoded block bound to the block hash and to its requested height (the miner transaction's genesis height must match, so a linked range shifted to another height is a failed read).
+
+- A caller-supplied `fetch` for arrival or recovery reads must return the raw body as bytes through `arrayBuffer()` or a readable `body` stream: the default block read requests binary blocks. `FetchLike`/`HttpResponse` and the parser documentation state this; a JSON/text-only transport fails with `bad-answer` unless the caller explicitly keeps `blockRead: "single"`.
 
 - The recovery worker's caller-supplied fetch bridge now forwards binary request bodies (`ArrayBuffer` and typed arrays), so batch reads through a page transport keep their bytes.
 
