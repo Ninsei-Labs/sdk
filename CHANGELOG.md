@@ -1,3 +1,9 @@
+## Unreleased — 2026-12-12
+
+- The arrival answer now marks `keep: true` on an early pool or confirming sighting whose agreed payment is verified and unlocked; `outputs` carries the whole payment across pool and chain, and `swaps.readWithdrawalCheck` accepts that kept sighting without a block walk. A node that names a kept transaction in `missed_tx` falls back to the block read instead of `unknown`; arrived and over answers keep their existing path.
+
+- `sweep.restore` accepts `onProgress` and reports the scan start, the node top, the height reached and the share done at the start, on each whole percent and once at the top. The callback is presentation only: a throwing listener does not change the balances, `scanComplete` or `scanIncompleteReason`; a restore without it uses the existing rescan path.
+
 ## 0.66.1 — 2026-12-11
 
 - The arrival node list canonicalises each endpoint before the two-operator quorum: a host in another case and an explicit default port are one operator, never two.

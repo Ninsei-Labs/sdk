@@ -85,18 +85,20 @@ jobs:
       - name: Build the browser bundle and check it is current
         run: |
           pnpm run build:sdk
-          if ! git diff --quiet -- assets/vendors/sdk/sdk-browser.js; then
-            echo "::error::assets/vendors/sdk/sdk-browser.js is stale; rebuild it with pnpm run build:sdk:docker"
-            git diff --stat -- assets/vendors/sdk/sdk-browser.js
+          if ! git diff --quiet -- assets/vendors/sdk/sdk-browser.js assets/vendors/sdk/sdk-recovery-worker.js; then
+            echo "::error::the browser artifacts are stale; rebuild them with pnpm run build:sdk:docker"
+            git diff --stat -- assets/vendors/sdk/sdk-browser.js assets/vendors/sdk/sdk-recovery-worker.js
             exit 1
           fi
 
-      - name: Keep the rebuilt bundle when it is stale
+      - name: Keep the rebuilt bundles when they are stale
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sdk-browser-rebuilt
-          path: assets/vendors/sdk/sdk-browser.js
+          path: |
+            assets/vendors/sdk/sdk-browser.js
+            assets/vendors/sdk/sdk-recovery-worker.js
           if-no-files-found: ignore
           retention-days: 3
 

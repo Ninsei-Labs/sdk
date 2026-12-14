@@ -1248,8 +1248,15 @@ function withdrawalRecordOfArrival(arrivalOuter, request) {
   // arrival, so its extra transfers stop at the signed amount. An `arrived` answer is treated as the first arrived
   // answer: keep every agreed output it carries, including the accepted overage. A later `arrived` answer is outside
   // this check and the caller must not pass it.
-  if (!arrivalOuter || (arrivalOuter.state !== "arrived" && arrivalOuter.state !== "over")) return null;
+  const keptBySdk = Boolean(arrivalOuter && arrivalOuter.keep === true);
+  const legacyArrived = arrivalOuter && (arrivalOuter.state === "arrived" || arrivalOuter.state === "over");
+  if (!arrivalOuter || (!keptBySdk && !legacyArrived)) return null;
   if (!Array.isArray(arrivalOuter.transfers) || arrivalOuter.transfers.length === 0) return null;
+  if (keptBySdk && !arrivalOuter.transfers.every((transfer) => transfer && transfer.agreed === true
+    && transfer.locked !== true && !(transfer.unlock && transfer.unlock.locked === true)
+    && Array.isArray(transfer.outputs) && transfer.outputs.length > 0
+    && transfer.outputs.every((output) => output && output.amountVerified === true
+      && output.amountAtomic !== null && output.amountAtomic !== undefined))) return null;
   const laterAnswer = arrivalOuter.state === "over";
   const signed = (() => {
     try {
@@ -1258,6 +1265,7 @@ function withdrawalRecordOfArrival(arrivalOuter, request) {
     } catch { return null; }
   })();
   if (signed !== null && signed < 0n) return null;
+  if (keptBySdk && (signed === null || signed <= 0n)) return null;
   const transfers = [];
   const selectedOutputs = new Set();
   let total = 0n;
@@ -1293,16 +1301,18 @@ function withdrawalRecordOfArrival(arrivalOuter, request) {
 }
 
 /**
- * THE CHECK BEFORE A WITHDRAWAL, FROM THE ARRIVAL VERDICT. A returning client has the verdict that found the XMR
- * arrived; it does not need to walk the swap window again to ask whether those outputs were spent. This read asks
+ * THE CHECK BEFORE A WITHDRAWAL, FROM THE KEPT ARRIVAL VERDICT. A returning client has the latest answer marked
+ * `keep: true` (a sighting whose operators agreed on the whole verified, unlocked payment) or the first arrived
+ * answer; it does not need to walk the swap window again to ask whether those outputs were spent. This read asks
  * the selected trusted node for the exact arrival transactions and their key images, and no block range. A verdict
- * that is not the arrived answer (a checkpoint, a partial, one-node or unrelated read, another address/network or an
- * unreadable one) falls back to the ordinary full read when the caller supplied its range. `request.arrival` must be
- * the first arrived answer the caller kept; a later `arrived` answer is outside this check, because the record has
- * no first-arrival marker and the SDK cannot tell it apart from the first one. The verdict is bound by its address,
+ * that is not kept or arrived (a checkpoint, a partial, one-node or unrelated read, another address/network or an
+ * unreadable one) falls back to the ordinary full read when the caller supplied its range. A later arrived answer
+ * is outside this check because the record has no first-arrival marker. The verdict is bound by its address,
  * network and closed range; a differing value is not used. The selected node must be synchronized, and
  * `spentStatus: false` leaves the check unknown because no live spend was read; the block fallback cannot see a
- * spend above its closed range.
+ * spend above its closed range. A kept transaction that the node names in `missed_tx` falls back to the block read
+ * as nothing kept; that fallback needs `viewSecret` and `fromHeight` (and `spendPub` when supplied); an unanswered
+ * node stays unknown.
  *
  * The live spent answer is authoritative per key image (#558): 1 is a confirmed spend, 2 is pending and 0 beside a
  * spend the record already carried is unknown, never unspent.
@@ -1399,6 +1409,10 @@ export async function readWithdrawalCheck(request = {}) {
     return unknownAnswer([failureOf(error, node)], true);
   }
   if (!answers.complete) {
+    // A NAMED MISS IS NOT "UNKNOWN" — IT IS THE CHAIN SAYING THE KEPT PAYMENT IS GONE. Read the blocks again from
+    // the request range, so the answer is exactly the one a client with nothing kept would get. A node that did not
+    // answer (or left an unnamed hole) remains unknown.
+    if (answers.namedMissing === true) return { ...(await fallback()), fromArrival: false };
     return unknownAnswer(answers.failed, true);
   }
   let status;
@@ -1461,12 +1475,21 @@ async function readArrivalTransactions(node, txids, fetchImpl, timeoutMs, option
     fetchImpl, timeoutMs, options);
   if (!body || body.status !== "OK") throw new SdkError("xmr-no-nodes", { node: node.url, why: "rpc-status" });
   if (body.untrusted === true) throw new SdkError("xmr-no-nodes", { node: node.url, why: "untrusted" });
+  const rawMissed = body.missed_tx === undefined || body.missed_tx === null ? [] : body.missed_tx;
+  if (!Array.isArray(rawMissed)) throw new SdkError("xmr-no-nodes", { node: node.url, why: "partial-answer" });
+  const missed = rawMissed.map(normalizedHash);
+  if (missed.some((txid) => !hash64(txid)) || new Set(missed).size !== missed.length
+    || missed.some((txid) => !txids.includes(txid))) {
+    throw new SdkError("xmr-no-nodes", { node: node.url, why: "partial-answer" });
+  }
   const wrappers = Array.isArray(body.txs) ? body.txs : null;
-  if (!wrappers) throw new SdkError("xmr-no-nodes", { node: node.url, why: "partial-answer" });
+  // A REAL RESTRICTED NODE OMITS `txs` WHEN EVERY HASH IS MISSING AND NAMES THEM IN `missed_tx`. No `txs`, no
+  // named miss is still an unreadable answer, not an absence.
+  if (!wrappers && missed.length !== txids.length) throw new SdkError("xmr-no-nodes", { node: node.url, why: "partial-answer" });
   const byTxid = new Map();
-  for (const wrapper of wrappers) {
+  for (const wrapper of wrappers || []) {
     const txid = normalizedHash(wrapper && wrapper.tx_hash);
-    if (!hash64(txid) || !txids.includes(txid) || byTxid.has(txid)) {
+    if (!hash64(txid) || !txids.includes(txid) || byTxid.has(txid) || missed.includes(txid)) {
       throw new SdkError("xmr-no-nodes", { node: node.url, why: "partial-answer" });
     }
     const rawHeight = wrapper.block_height;
@@ -1486,10 +1509,17 @@ async function readArrivalTransactions(node, txids, fetchImpl, timeoutMs, option
     }
     byTxid.set(txid, { txid, height, confirmations, pool: false });
   }
-  if (byTxid.size !== txids.length) {
+  const missing = txids.filter((txid) => !byTxid.has(txid));
+  if (missing.length) {
+    // A NAMED MISS IS THE NODE'S OWN ANSWER THAT THE KEPT TRANSACTION IS GONE. The caller falls back to the blocks
+    // instead of treating the kept record as absent; an unnamed hole is still an unreadable answer.
+    if (missing.every((txid) => missed.includes(txid)) && missed.length === missing.length) {
+      return { complete: false, byTxid, failed: [], namedMissing: true };
+    }
     return { complete: false, byTxid, failed: [{ url: node.url, operator: node.operator, code: "stale",
       why: "transaction-missing" }] };
   }
+  if (missed.length) throw new SdkError("xmr-no-nodes", { node: node.url, why: "partial-answer" });
   return { complete: true, byTxid, failed: [] };
 }
 /**
@@ -1713,7 +1743,7 @@ export async function readRecovery(request) {
     }); }
     catch (error) { throw callerFailure("checkpoint.read", error); }
     if (!prior && typeof checkpoint.discard === "function") {
-      try { checkpoint.discard(); }
+      try { await checkpoint.discard(); }
       catch (error) { throw callerFailure("checkpoint.discard", error); }
     }
   }
@@ -1750,15 +1780,15 @@ export async function readRecovery(request) {
       if (!anchor.hash || normalizedHash(anchor.hash) !== through.hash) throw new Error("reorg");
     }
     const total = top - fromHeight + 1;
-    const emit = () => {
+    const emit = async () => {
       try {
-        onProgress({
+        await onProgress({
           phase: "blocks", through: through ? through.height : null, blocksVerified, blocksTotal: total,
           bytes, operator: node.operator,
         });
       } catch (error) { throw callerFailure("onProgress", error); }
     };
-    emit();
+    await emit();
     // READ THE BLOCKS MINED AFTER THE WALK. This is shared by the post-pool growth and the spent-status retry: both
     // start at the last block already verified and stop at the new tip, so a payment or spend in a newly mined block
     // is folded into the same answer instead of being called absent or stale.
@@ -1811,7 +1841,7 @@ export async function readRecovery(request) {
         blocksVerified += 1;
         if (checkpoint && typeof checkpoint.save === "function") {
           try {
-            checkpoint.save(checkpointRecord({
+            await checkpoint.save(checkpointRecord({
               ...identity, through,
               transfers: transfers.filter((transfer) => transfer.pool !== true),
               spends: [...spendMap.values()].filter((spend) => spend.pool !== true),
@@ -1864,10 +1894,10 @@ export async function readRecovery(request) {
       previousHash = through.hash;
       blocksVerified += 1;
       if (checkpoint && typeof checkpoint.save === "function") {
-        try { checkpoint.save(checkpointRecord({ ...identity, through, transfers, spends: [...spendMap.values()] })); }
+        try { await checkpoint.save(checkpointRecord({ ...identity, through, transfers, spends: [...spendMap.values()] })); }
         catch (error) { throw callerFailure("checkpoint.save", error); }
       }
-      emit();
+      await emit();
     }
     let poolFailure = null;
     let failures = [];
@@ -2020,7 +2050,7 @@ export async function readRecovery(request) {
     // THE SPENT ANSWER IS PART OF THE PREFIX ONLY AFTER THE BLOCK LOOP. Saving only inside the loop drops the
     // trusted spend from the checkpoint, and a later block-derived read would resume past every block without it.
     if (through && checkpoint && typeof checkpoint.save === "function") {
-      try { checkpoint.save(checkpointRecord({ ...identity, through, transfers: confirmedTransfers, spends: confirmedSpends })); }
+      try { await checkpoint.save(checkpointRecord({ ...identity, through, transfers: confirmedTransfers, spends: confirmedSpends })); }
       catch (error) { throw callerFailure("checkpoint.save", error); }
     }
     if (poolFailure) {
@@ -2046,7 +2076,7 @@ export async function readRecovery(request) {
         replay += 1;
         prior = null;
         if (checkpoint && typeof checkpoint.discard === "function") {
-          try { checkpoint.discard(); }
+          try { await checkpoint.discard(); }
           catch (discardError) { throw callerFailure("checkpoint.discard", discardError); }
         }
         continue;
@@ -2224,7 +2254,7 @@ export async function readRecoveryWitness(request) {
     try { prior = validWitnessCheckpoint(checkpoint.read(), identity); }
     catch (error) { throw callerFailure("checkpoint.read", error); }
     if (!prior && typeof checkpoint.discard === "function") {
-      try { checkpoint.discard(); }
+      try { await checkpoint.discard(); }
       catch (error) { throw callerFailure("checkpoint.discard", error); }
     }
   }
@@ -2265,13 +2295,13 @@ export async function readRecoveryWitness(request) {
     let servedAhead = false;
     const rootMissing = [];
     const priorThrough = startRecord ? startRecord.through : null;
-    const emit = () => {
+    const emit = async () => {
       try {
-        onProgress({ phase: "witness", through: through ? through.height : null, blocksVerified, blocksTotal: total,
+        await onProgress({ phase: "witness", through: through ? through.height : null, blocksVerified, blocksTotal: total,
           bytes, operator: node.operator, window: through ? witnessSliceIndex(through.height) : fromWindow });
       } catch (error) { throw callerFailure("onProgress", error); }
     };
-    emit();
+    await emit();
     const sliceWitness = node.protocol === "witness-v1";
     for (let window = fromWindow; window <= lastWindow; window += 1) {
       const start = witnessSliceStart(window);
@@ -2360,10 +2390,10 @@ export async function readRecoveryWitness(request) {
         previousHash = through.hash;
         blocksVerified += 1;
         if (checkpoint && typeof checkpoint.save === "function") {
-          try { checkpoint.save(checkpointRecord({ ...identity, through, transfers, spends: [...spendMap.values()], kind: "witness" })); }
+          try { await checkpoint.save(checkpointRecord({ ...identity, through, transfers, spends: [...spendMap.values()], kind: "witness" })); }
           catch (error) { throw callerFailure("checkpoint.save", error); }
         }
-        emit();
+        await emit();
       }
     }
     spends = [...spendMap.values()];
@@ -2387,7 +2417,7 @@ export async function readRecoveryWitness(request) {
         replay += 1;
         prior = null;
         if (checkpoint && typeof checkpoint.discard === "function") {
-          try { checkpoint.discard(); }
+          try { await checkpoint.discard(); }
           catch (discardError) { throw callerFailure("checkpoint.discard", discardError); }
         }
         continue;
@@ -2589,13 +2619,31 @@ export async function verifyArrivalFromRead(request) {
   else if ((rule === "exact" && total > expectedAtomic)
     || (rule === SALE_AMOUNT_RULE && total > saleLimit)) state = "over";
   else state = "pending";
+  // A KEPT ANSWER IS THE WHOLE PAYMENT BEFORE THE CONFIRMATION COUNT IS MET. The operators must agree on every
+  // transfer, every output amount must be verified, no output may be locked, and the agreed sum must meet the same
+  // amount rule as an arrived answer. Confirmations are deliberately absent from this test: the withdrawal check
+  // reads the live chain later. Signed slices, when operators are pinned, still close the answer through `signedOk`.
+  const allAgreed = transfers.length > 0 && transfers.every((transfer) => transfer.agreed === true);
+  const allOutputsVerified = allAgreed && transfers.every((transfer) =>
+    Array.isArray(transfer.outputs) && transfer.outputs.length > 0
+    && transfer.outputs.every((output) => output && output.amountVerified === true
+      && output.amountAtomic !== null && output.amountAtomic !== undefined));
+  const anyLocked = transfers.some((transfer) => transfer.locked === true
+    || (transfer.unlock && transfer.unlock.locked === true));
+  const paymentAccepted = seenKnown && allOutputsVerified && (
+    rule === "at-least" ? seenTotal >= expectedAtomic
+      : rule === "exact" ? seenTotal === expectedAtomic
+        : seenTotal >= expectedAtomic && seenTotal <= saleLimit);
+  const keep = signedOk && !refusalUnknown && allAgreed && allOutputsVerified && !anyLocked
+    && (recovery.complete === true || (rule === "at-least" && quorate)) && paymentAccepted
+    && (state === "pool" || state === "confirming");
   const answer = chosen.length ? chosen : (displayed.length ? displayed : source);
   const answerTotal = chosen.length ? total : displayTotal;
   const comparison = seen && rule === "exact" ? "exact"
     : answerTotal === expectedAtomic ? "exact" : answerTotal < expectedAtomic ? "short" : "over";
   const outputs = [];
   const outputKeys = new Set();
-  for (const transfer of answer) {
+  for (const transfer of (keep ? agreed : answer)) {
     for (const output of transfer.outputs || []) {
       const id = output.key ? String(output.key) + ":" + String(output.amountAtomic) : transfer.txid + ":" + output.index;
       if (outputKeys.has(id)) continue;
@@ -2612,6 +2660,9 @@ export async function verifyArrivalFromRead(request) {
   return {
     seen, state,
     absent,
+    // True when this answer has the whole agreed payment, verified and unlocked, before the confirmation count is
+    // met. A client stores the latest answer with keep:true and passes it to readWithdrawalCheck.
+    keep,
     // A VERDICT IS BOUND TO THE SWAP IT WAS READ FOR. The withdrawal check refuses a record whose address, network
     // or closed range differs from its own request; keeping the fields here is what makes that comparison possible.
     address: request.address,
@@ -2629,8 +2680,8 @@ export async function verifyArrivalFromRead(request) {
     agreedAtomic: agreedKnown ? agreedTotal.toString() : null,
     countedAtomic: figuresKnown ? total.toString() : null,
     seenAtomic: figuresKnown && seenKnown ? seenTotal.toString() : null,
-    amountVerified: figuresKnown && answer.length > 0
-      && answer.every((transfer) => transfer.outputs.every((output) => output.amountVerified === true)),
+    amountVerified: figuresKnown && (keep ? allOutputsVerified : answer.length > 0
+      && answer.every((transfer) => transfer.outputs.every((output) => output.amountVerified === true))),
     amountRule: rule,
     amountComparison: figuresKnown ? comparison : null,
     shortfallAtomic: figuresKnown && answerTotal < expectedAtomic ? (expectedAtomic - answerTotal).toString() : null,

@@ -161,6 +161,51 @@ function retryAfterMs(response) {
   return null;
 }
 
+// A SCREEN FOLLOWS THE SCAN, THE SCAN DOES NOT FOLLOW THE SCREEN. The reporter is called at the start, when the
+// whole percent changes and once more at the top. A callback that throws is presentation failing, not the read
+// failing: its error never reaches `restoreWallet` or changes a balance.
+const scanReporter = (onProgress, from, to) => {
+  let lastPercent = -1;
+  let lastAt = from;
+  const report = (height, fraction = null, force = false, final = false) => {
+    let at = Number(height);
+    const ratio = Number(fraction);
+    // SOME LIBRARIES REPORT A WALLET-WIDE HEIGHT, NOT THE HEIGHT WITHIN THE REQUESTED RANGE. Use the block height
+    // when it is inside the range; otherwise derive the reached height from the library's share done. The caller
+    // still gets a height in the requested range, never a jump below its start.
+    if (!Number.isFinite(at) || at < from || at > to) {
+      at = Number.isFinite(ratio) && ratio >= 0 && ratio <= 1
+        ? from + Math.round(ratio * (to - from))
+        : from;
+    }
+    at = Math.max(from, Math.min(to, Math.floor(at)));
+    if (!force && at <= lastAt) return;
+    const done = final ? 1 : (to > from ? (at - from) / (to - from) : 0);
+    const percent = Math.floor(done * 100);
+    if (!force && percent === lastPercent) return;
+    lastPercent = percent;
+    lastAt = at;
+    try {
+      const pending = onProgress({ from, to, at, ratio: done });
+      if (pending && typeof pending.catch === "function") pending.catch(() => {});
+    } catch { /* progress is presentation, not correctness */ }
+  };
+  report(from, 0, true, false);
+  return report;
+};
+
+// THE LIBRARY'S LISTENER SHAPE. `monero-ts` decides whether its first `sync` argument is a listener by
+// `instanceof MoneroWalletListener`; this object is registered with `addListener`, which accepts the interface,
+// and the numeric start height is passed to `sync` separately. The other methods are no-ops: the SDK subscribes
+// only to block progress.
+const syncProgressListener = (report) => ({
+  onSyncProgress(height, _start, _end, percent) { report(height, percent); },
+  async onNewBlock() {},
+  async onBalancesChanged() {},
+  async onOutputReceived() {},
+  async onOutputSpent() {},
+});
+
 /**
  * Restore the wallet from a height and report what it holds.
  *
@@ -169,6 +214,7 @@ function retryAfterMs(response) {
  * @param {number} request.fromHeight the height the file names; the scan starts a little below it
  * @param {number} [request.scanBack] how far below, default 10
  * @param {boolean} [request.rescanWhenLocked] run the second pass, default true
+ * @param {function} [request.onProgress] receives `{ from, to, at, ratio }` as the scan reads blocks
  * @returns {Promise<{total: string, unlocked: string, scanHeight: number, walletHeight: number|null,
  *   nodeHeight: number|null, passes: number, lockedPass: boolean}>}
  */
@@ -389,21 +435,59 @@ export async function restoreWallet(request = {}) {
     windowReport.fallback = true;
     if (!windowReport.fallbackWhy) windowReport.fallbackWhy = "empty-window";
   }
+  // A PROGRESS-CAPABLE SCAN MUST START ON A WALLET THAT HAS NOT ALREADY SCANNED ABOVE IT. `sync(startHeight)` reads
+  // forward from the handed height; it is not a rescan of an existing higher wallet. When the wallet is already
+  // above the start, the old `rescanBlockchain()` path stays in charge so its history is not silently shortened.
+  const onProgress = typeof request.onProgress === "function" ? request.onProgress : null;
+  const walletHeightAtStart = onProgress ? await heightOf(driver, "getHeight") : null;
+  const progressTop = onProgress ? await heightOf(driver, "getDaemonHeight") : null;
   await step("setRestoreHeight", () => driver.setRestoreHeight(scanHeight));
-  // A RESCAN IS REQUIRED, NOT OPTIONAL: without it the height only applies to a wallet that has not scanned yet,
-  // and a wallet restored from a key has. A driver that cannot rescan is the caller's mistake, named here.
+  // A FULL-RANGE READ IS REQUIRED, AND THE FALLBACK IS A RESCAN. Without a read from the restore height the
+  // wallet-only height would look like a complete scan; the progress path below uses the library's sync from that
+  // height, while a driver without the progress surface falls back to `rescanBlockchain`. A driver that cannot
+  // rescan is the caller's mistake, named here.
   if (typeof driver.rescanBlockchain !== "function") throw new SdkError("bad-input", { field: "wallet.driver.rescanBlockchain" });
   // A RESCAN IS BEST-EFFORT, LIKE THE SYNC BELOW. A wallet built from keys already carries the height it was opened
   // with, and a library that cannot rescan a chain (monero-ts against a regtest node answers "failed to get hashes")
   // would otherwise stop a withdrawal the sync can still serve. The balance below is the verdict, not the rescan.
   let rescanError = null;
-  try { await step("rescanBlockchain", () => driver.rescanBlockchain()); } catch (error) { rescanError = error; }
-
-  // A FAILED SYNC IS BEST-EFFORT, exactly as in the signing step: what blocks a withdrawal is the spendable
-  // remainder, and it is read below. The library throws low-level while scanning a chain it cannot read; that must
-  // not pre-empt the verdict. The error is remembered and named in `scanIncompleteReason`.
   let syncError = null;
-  try { await wallet.sync(); } catch (error) { syncError = error; }
+  let progressScan = false;
+  const canWatchProgress = onProgress !== null
+    && Number.isSafeInteger(progressTop) && progressTop >= scanHeight
+    && (walletHeightAtStart === null || walletHeightAtStart <= scanHeight)
+    && typeof driver.addListener === "function"
+    && typeof driver.removeListener === "function"
+    && typeof driver.sync === "function";
+  if (canWatchProgress) {
+    const report = scanReporter(onProgress, scanHeight, progressTop);
+    const listener = syncProgressListener(report);
+    let listening = false;
+    try {
+      await step("addListener", () => driver.addListener(listener));
+      listening = true;
+      await step("sync", () => driver.sync(scanHeight));
+      // The library's last notification can be the block below the top; the caller still needs the top as the
+      // final height, or a bar would stop at 99%.
+      report(progressTop, 1, true, true);
+      progressScan = true;
+    } catch {
+      // A PROGRESS ATTEMPT IS NOT THE VERDICT. If the library cannot sync from this height, the rescan path below
+      // still reads the wallet; a listening caller only loses the bar, not the withdrawal.
+    } finally {
+      if (listening) {
+        try { await driver.removeListener(listener); } catch { /* the wallet may already be closing */ }
+      }
+    }
+  }
+  if (!progressScan) {
+    try { await step("rescanBlockchain", () => driver.rescanBlockchain()); } catch (error) { rescanError = error; }
+
+    // A FAILED SYNC IS BEST-EFFORT, exactly as in the signing step: what blocks a withdrawal is the spendable
+    // remainder, and it is read below. The library throws low-level while scanning a chain it cannot read; that must
+    // not pre-empt the verdict. The error is remembered and named in `scanIncompleteReason`.
+    try { await wallet.sync(); } catch (error) { syncError = error; }
+  }
 
   let total = asAmount(await step("getBalance", () => driver.getBalance()), "balance");
   let unlocked = asAmount(await step("unlockedBalance", () => wallet.unlockedBalance()), "unlockedBalance");

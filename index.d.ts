@@ -826,11 +826,14 @@ export interface SwapsApi {
    * A short body, a moved anchor or a broken parent link is `complete: false`, never an empty range.
    */
   readRecovery(request: XmrRecoveryReadRequest): Promise<XmrRecoveryReadVerdict>;
+  /** Start the recovery worker while the screen is idle; the next read reuses it. `false` means no worker. */
+  prepareRecoveryWorker(options?: { readonly workerUrl?: string | URL }): Promise<boolean>;
   /**
-   * THE CHECK BEFORE A WITHDRAWAL, WITH NO BLOCK WALK. It answers from the arrival record's exact outputs and the
-   * selected node's live transaction and key-image answers. An unusable record falls back to `readRecovery` when the
-   * caller supplies the range. `request.arrival` must be the first arrived answer the caller kept; a later arrived
-   * answer is outside this check, because the record has no first-arrival marker.
+   * THE CHECK BEFORE A WITHDRAWAL, WITH NO BLOCK WALK. It answers from the kept arrival verdict's exact outputs and
+   * the selected node's live transaction and key-image answers. An unusable record falls back to `readRecovery` when the
+   * caller supplies the range. `request.arrival` must be the latest answer marked `keep: true`, or the first arrived
+   * answer; a later arrived answer is outside this check. A kept transaction that the node names as missed falls back
+   * to the block read, not to `unknown`; that fallback needs `viewSecret` and `fromHeight`.
    */
   readWithdrawalCheck(request: XmrWithdrawalCheckRequest): Promise<XmrWithdrawalCheckVerdict>;
   /**
@@ -978,7 +981,7 @@ export interface XmrArrivalRequest {
   readonly network?: string;
   readonly keyImages?: readonly (string | XmrRecoveryKeyImage)[];
   readonly checkpoint?: XmrRecoveryCheckpointStore;
-  readonly onProgress?: (event: XmrRecoveryProgress) => void;
+  readonly onProgress?: (event: XmrRecoveryProgress) => void | Promise<void>;
   readonly signal?: AbortSignal;
   /** The transport for node and witness reads; absent - the client's `fetch`, otherwise the global fetch. */
   readonly fetch?: FetchLike;
@@ -1007,7 +1010,7 @@ export interface XmrRecoveryRequest {
   /** Ask the selected primary node for `/is_key_image_spent`; default true when key images are supplied. */
   readonly spentStatus?: boolean;
   readonly checkpoint?: XmrRecoveryCheckpointStore;
-  readonly onProgress?: (event: XmrRecoveryProgress) => void;
+  readonly onProgress?: (event: XmrRecoveryProgress) => void | Promise<void>;
   readonly signal?: AbortSignal;
 }
 
@@ -1033,8 +1036,8 @@ export interface XmrRecoveryCheckpoint {
 
 export interface XmrRecoveryCheckpointStore {
   read(): XmrRecoveryCheckpoint | null | undefined;
-  save(record: XmrRecoveryCheckpoint): void;
-  discard?(): void;
+  save(record: XmrRecoveryCheckpoint): void | Promise<void>;
+  discard?(): void | Promise<void>;
 }
 
 export interface XmrRecoveryProgress {
@@ -1094,7 +1097,9 @@ export interface XmrRecoveryReadRequest {
   /** The signed withdrawal hash to note if this walk meets it in a block or in the pool. */
   readonly txid?: string;
   readonly checkpoint?: XmrRecoveryCheckpointStore;
-  readonly onProgress?: (event: XmrRecoveryProgress) => void;
+  /** Optional URL of the built recovery worker. Bundlers that do not copy `new URL` assets must serve a copy. */
+  readonly workerUrl?: string | URL;
+  readonly onProgress?: (event: XmrRecoveryProgress) => void | Promise<void>;
   readonly signal?: AbortSignal;
 }
 
@@ -1132,17 +1137,17 @@ export interface XmrRecoveryReadVerdict extends XmrRecoveryTotals {
 export interface XmrWithdrawalCheckRequest {
   /** The trusted node selected for this check; no other node receives key images. */
   readonly node: XmrNode | string;
-  /** The arrival verdict that found XMR arrived. It carries the address, network and range it was read for; a verdict differing from the request's fields is not used. A checkpoint, a partial read or a one-node verdict is not that answer. Keep the first arrived answer so every accepted output is counted; a later arrived answer is outside this check. */
+  /** The latest arrival verdict marked `keep: true`, or the first arrived answer. It carries the address, network and range it was read for; a verdict differing from the request's fields is not used. A checkpoint, a partial read or a one-node verdict is not that answer. Keep the first arrived answer or the last kept sighting so every accepted output is counted; a later arrived answer is outside this check. */
   readonly arrival?: XmrArrivalVerdict | null;
   readonly keyImages: readonly (string | XmrRecoveryKeyImage)[];
   /** The watched address the arrival verdict must match. */
   readonly address?: string;
   /** The network the arrival verdict must match. */
   readonly network?: string;
-  /** Needed only for the full-read fallback. */
+  /** Needed for the full-read fallback and for a named `missed_tx` block fallback; without it that fallback refuses `bad-input`. */
   readonly viewSecret?: string | bigint;
   readonly spendPub?: string;
-  /** The first height the arrival verdict must match. */
+  /** The first height the arrival verdict must match; also required for the full-read fallback. */
   readonly fromHeight?: number;
   /** The closed end the arrival verdict must match; null means the open window. */
   readonly toHeight?: number | null;
@@ -1425,6 +1430,8 @@ export interface XmrArrivalVerdict {
   readonly toHeight?: number | null;
   /** True when the amount rule is met: `at-least` may settle on the required operator quorum; `exact` needs the complete read and no unagreed transfer. */
   readonly seen: boolean;
+  /** True only on an early sighting (pool or confirming): the whole agreed payment is verified and unlocked, so it may be kept for the withdrawal check before the confirmation count. Arrived and over answers keep their existing path. */
+  readonly keep?: boolean;
   readonly state: "arrived" | "pending" | "one-node" | "pool" | "confirming" | "locked" | "short" | "over" | "unknown";
   /** True only when every configured operator's complete read found no matching transaction, in a block or the pool. */
   readonly absent?: boolean;
@@ -2147,6 +2154,16 @@ export interface SweepApi {
   reconcile(request: SweepReconcileRequest): Promise<SweepReconcileResult>;
 }
 
+/** One block-scan report: `from` is the height the scan started at, `to` is the height it reads to, `at` is the
+ * height reached so far and `ratio` is the share done (0..1). The last report of a complete scan has `at === to`
+ * and `ratio === 1`. */
+export interface SweepRestoreProgress {
+  readonly from: number;
+  readonly to: number;
+  readonly at: number;
+  readonly ratio: number;
+}
+
 /** What `restore` needs: the withdrawal adapter and the height named by the file. */
 export interface SweepRestoreRequest {
   /** The withdrawal adapter: `sync`, `unlockedBalance`, `driver`. The wallet is built by the caller. */
@@ -2161,6 +2178,13 @@ export interface SweepRestoreRequest {
   readonly scanBack?: number;
   /** Run the second pass when coins exist but none is spendable. Default true. */
   readonly rescanWhenLocked?: boolean;
+  /**
+   * Called as the full scan reads blocks. The report names the start, the node top, the reached height and the share
+   * done; it is called at the start, when the whole percent changes and once at the top. A throwing callback does not
+   * change the scan, its balances or `scanComplete`.
+   */
+  readonly onProgress?: (event: SweepRestoreProgress) => void;
+
   /**
    * THE BLOCK WINDOW AROUND THE LOCK. When present, the wallet is set at the node tip and only these blocks are
    * scanned. An empty window falls back to the full scan unless `fallback` is false. A window read that fails
