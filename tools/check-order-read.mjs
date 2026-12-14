@@ -4,7 +4,7 @@
 import { createNinsei } from "../src/index.mjs";
 import { orderRead } from "../src/swap-flow.mjs";
 import { orderHistory, orderLookup, orderFunding } from "../src/order-read.mjs";
-import { ESCROW_EVENT_TOPICS, findSwaps, recoverySearchStart, recoveryStartBlock, takerHalvesV2 } from "../src/recovery-key.mjs";
+import { ESCROW_EVENT_TOPICS, findSwaps, factoryEscrow, recoverySearchStart, recoveryStartBlock, takerHalvesV2 } from "../src/recovery-key.mjs";
 import { ESCROW_METHODS, ORDER_TERMS_TOPIC } from "../engine/evm/escrow.js";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { ORDER_CREATED_TOPIC } from "../engine/evm/factory.js";
@@ -495,6 +495,14 @@ const createdLog = ({ removed = false, blockNumber = 100, salt = "0x" + "ab".rep
     evmBlock: async (tag) => ({ number: Number(tag), hash: H(Number(tag)), timestamp: 1000 }),
   });
   check(absent.found === false && absent.creationBlock === null, "a removed creation log was not an order");
+  const wrongAddress = { ...createdLog({ blockNumber: 100 }), address: "0x" + "ee".repeat(20) };
+  const foreign = await orderLookup(ESCROW, {
+    factory: FACTORY, toBlock: 200,
+    evmLogs: async () => [termsLog({ blockNumber: 7 }), wrongAddress],
+    evmBlock: async (tag) => ({ number: Number(tag), hash: H(Number(tag)), timestamp: 1000 }),
+  });
+  check(foreign.found === false && foreign.creationBlock === null,
+    "a lookup accepted a creation log from another factory address");
 }
 
 // --- funding: pending, expired at the signed deadline, landed when the escrow answered ---
@@ -555,6 +563,49 @@ const createdLog = ({ removed = false, blockNumber = 100, salt = "0x" + "ab".rep
   let missing = null;
   try { await orderFunding({ escrow: ESCROW, validUntil: 100, call, block: null }); } catch (error) { missing = error; }
   check(missing && missing.code === "bad-input" && missing.params.field === "block", "funding without a block read was refused");
+}
+
+// --- the factory bound read and a log from another address ---
+{
+  const wrongAddress = { ...createdLog({ blockNumber: 100 }), address: "0x" + "ee".repeat(20) };
+  const wrongFactory = await findSwaps({
+    mnemonic: WORDS, chainId: CHAIN, factory: FACTORY, fromBlock: 0, toBlock: 200,
+    evmLogs: async () => [wrongAddress],
+  });
+  check(wrongFactory.swaps.length === 0, "a log from another address was accepted as the factory's order");
+
+  const salt = "0x" + "ab".repeat(32);
+  const good = await factoryEscrow({
+    factory: FACTORY, salt,
+    evmCall: async ({ to, data }) => {
+      check(to === FACTORY.toLowerCase() && data === "0xacfa990d" + salt.slice(2),
+        "factoryEscrow asked the wrong selector or factory");
+      return "0x" + "00".repeat(12) + "ab".repeat(20);
+    },
+  });
+  check(good.ok === true && good.address === "0x" + "ab".repeat(20) && good.reason === null,
+    "factoryEscrow did not return the low 20 bytes of the factory answer");
+  const shape = await factoryEscrow({ factory: FACTORY, salt, evmCall: async () => "0x1234" });
+  check(shape.ok === false && shape.address === null && shape.reason === "shape",
+    "factoryEscrow accepted a non-word answer");
+  const unreadable = await factoryEscrow({ factory: FACTORY, salt, evmCall: async () => { throw new Error("rpc"); } });
+  check(unreadable.ok === false && unreadable.address === null && unreadable.reason === "unreadable",
+    "factoryEscrow turned an unreadable answer into an address");
+  let badInput = null;
+  try { await factoryEscrow({ factory: FACTORY, salt: "0x" + "12", evmCall: async () => "0x" + "00".repeat(32) }); }
+  catch (error) { badInput = error; }
+  check(badInput && badInput.code === "bad-input" && badInput.params.field === "salt",
+    "factoryEscrow accepted a malformed salt");
+  let badFactory = null;
+  try { await factoryEscrow({ factory: "0x" + "12", salt, evmCall: async () => "0x" + "00".repeat(32) }); }
+  catch (error) { badFactory = error; }
+  check(badFactory && badFactory.code === "bad-input" && badFactory.params.field === "factory",
+    "factoryEscrow accepted a malformed factory");
+  let badReader = null;
+  try { await factoryEscrow({ factory: FACTORY, salt, evmCall: null }); }
+  catch (error) { badReader = error; }
+  check(badReader && badReader.code === "bad-input" && badReader.params.field === "evmCall",
+    "factoryEscrow accepted a non-callable reader");
 }
 
 // --- one search start, and removed creation logs never become orders ---

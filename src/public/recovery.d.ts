@@ -532,6 +532,23 @@ export declare function createSettlementLogReader(
   options: SettlementLogReaderOptions,
 ): (request: SettlementLogRequest) => Promise<unknown[]>;
 
+export type FactoryEscrowResult =
+  | { readonly ok: true; readonly address: string; readonly reason: null }
+  | { readonly ok: false; readonly address: null; readonly reason: "unreadable" | "shape" };
+
+/**
+ * Read `escrowBySalt(bytes32)` from one factory through the caller's reader. The reader is the trust boundary: a
+ * public RPC that served the logs can forge both the log and this answer. A caller that needs an authenticated
+ * binding must pass a reader from a different trust root (for example the connected wallet provider) and compare
+ * the returned address with the found order. Malformed inputs reject with `bad-input`; a reader failure or a bad
+ * answer shape returns `{ ok: false, address: null, reason: "unreadable" | "shape" }`.
+ */
+export declare function factoryEscrow(request: {
+  factory: string;
+  salt: string;
+  evmCall: (request: { to: string; data: string }) => Promise<string>;
+}): Promise<FactoryEscrowResult>;
+
 /** Finds orders whose commitment was made from the key's halves. */
 export declare function findSwaps(request: {
   mnemonic: string;
