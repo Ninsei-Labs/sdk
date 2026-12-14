@@ -25,6 +25,15 @@ const VIEW_PUB = G.multiply(VIEW).toHex();
 const ADDRESS = addressFromKeys({ network: "stagenet", kind: "primary", spendPub: SPEND_PUB, viewPub: VIEW_PUB }, { keccak256 });
 const BLOCK_HASHES = decoded.block_hashes;
 const GENESIS_HASHES = genesisDecoded.block_hashes;
+const bytesOf = (hex) => Uint8Array.from(String(hex).toLowerCase().match(/../g).map((part) => parseInt(part, 16)));
+const findBytes = (haystack, needle) => {
+  for (let i = 0; i + needle.length <= haystack.length; i += 1) {
+    let found = true;
+    for (let j = 0; j < needle.length; j += 1) if (haystack[i + j] !== needle[j]) { found = false; break; }
+    if (found) return i;
+  }
+  return -1;
+};
 
 const check = (condition, message) => {
   if (!condition) { console.log("  FAIL  " + message); process.exit(1); }
@@ -151,6 +160,21 @@ const request = (d, extra = {}) => ({
   check(missing.complete === false && missing.through === null
     && missing.failed.some((failure) => failure.status === 404),
   "a node that does not answer the batch leaves the read incomplete, not empty");
+}
+
+// A broken parent link inside the batch is an incomplete read, not an empty range or a legacy fallback.
+{
+  const parentAt = findBytes(twenty, bytesOf(decoded.blocks[1].prev_id));
+  check(parentAt >= 0, "the tampered-batch fixture finds the second block parent link");
+  const tampered = twenty.slice();
+  tampered[parentAt] ^= 1;
+  const d = daemon({ binary: tampered });
+  const read = await readRecovery(request(d));
+  check(read.complete === false && read.through === null && read.transfers.length === 0
+    && read.failed.some((failure) => failure.why === "reorg"),
+  "a batch whose parent link is broken is an incomplete reorg read");
+  check(!d.calls.some((call) => call.method === "get_block"),
+    "a broken batch chain does not fall back to the legacy route");
 }
 
 console.log("monero block batch: all checks passed");

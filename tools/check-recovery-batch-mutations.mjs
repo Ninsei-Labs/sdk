@@ -1,0 +1,85 @@
+#!/usr/bin/env node
+// BREAKING RUN FOR THE BATCH RECOVERY GUARD.
+//
+// A guard nobody has seen fail is decoration. This script copies only the source, engine, guard and fixture into a
+// throwaway tree, removes one load-bearing check in src/xmr-arrival.mjs, runs tools/check-recovery-batch.mjs as its
+// own process, and requires the guard to turn red. The shipped baseline must be green first; the copy is removed
+// after every case and the working checkout is never modified.
+import { execFileSync } from "node:child_process";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const temp = mkdtempSync(join(tmpdir(), "sdk-recovery-batch-mutations-"));
+try {
+  for (const dir of ["src", "engine"]) {
+    cpSync(join(ROOT, dir), join(temp, dir), { recursive: true });
+  }
+  cpSync(join(ROOT, "tools", "check-recovery-batch.mjs"), join(temp, "tools", "check-recovery-batch.mjs"));
+  cpSync(join(ROOT, "tools", "fixtures", "monero-blocks-parser"), join(temp, "tools", "fixtures", "monero-blocks-parser"), { recursive: true });
+  cpSync(join(ROOT, "package.json"), join(temp, "package.json"));
+  const modules = join(ROOT, "node_modules");
+  if (existsSync(modules)) symlinkSync(modules, join(temp, "node_modules"), process.platform === "win32" ? "junction" : "dir");
+
+  const sourcePath = join(temp, "src", "xmr-arrival.mjs");
+  const guardPath = join(temp, "tools", "check-recovery-batch.mjs");
+  const source = readFileSync(sourcePath, "utf8").replace(/\r\n/g, "\n");
+  const runGuard = () => {
+    try {
+      const stdout = execFileSync(process.execPath, [guardPath], {
+        cwd: temp, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
+      });
+      return { code: 0, output: stdout };
+    } catch (error) {
+      return { code: error.status ?? 1, output: String(error.stdout || "") + String(error.stderr || "") };
+    }
+  };
+
+  const problems = [];
+  const baseline = runGuard();
+  if (baseline.code !== 0) problems.push("the unmutated guard is already red: " + baseline.output.slice(-300));
+
+  const CASES = [
+    {
+      name: "the cross-batch parent-link check",
+      from: "if (previousHash && (!block.parent || normalizedHash(block.parent) !== previousHash)) throw new Error(\"reorg\");",
+      to: "if (false) throw new Error(\"reorg\");",
+    },
+    {
+      name: "the partial-batch length check",
+      from: "if (!blocks || !txsList || !hashes || !minerHashes || blocks.length !== heights.length\n      || txsList.length !== heights.length || hashes.length !== heights.length || minerHashes.length !== heights.length) {",
+      to: "if (!blocks || !txsList || !hashes || !minerHashes) {",
+    },
+  ];
+
+  try {
+    for (const item of CASES) {
+      if (!source.includes(item.from)) {
+        problems.push(`${item.name}: the mutation anchor is missing`);
+        continue;
+      }
+      const mutated = source.split(item.from).join(item.to);
+      writeFileSync(sourcePath, mutated, "utf8");
+      try {
+        const red = runGuard();
+        if (red.code === 0) problems.push(`${item.name}: removing the check left the guard green`);
+        else console.log(`  ok    removing ${item.name} turns the batch guard red`);
+      } finally {
+        writeFileSync(sourcePath, source, "utf8");
+      }
+    }
+  } finally {
+    writeFileSync(sourcePath, source, "utf8");
+  }
+
+  if (problems.length) {
+    console.error("FAILED: " + problems.join("; "));
+    process.exitCode = 1;
+  } else {
+    console.log("recovery-batch mutations: baseline green and both breaking cases red");
+  }
+} finally {
+  rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+}
