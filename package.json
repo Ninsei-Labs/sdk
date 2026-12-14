@@ -230,7 +230,7 @@
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "esbuild": "0.28.2",
-    "eslint": "10.16.0",
+    "eslint": "10.17.0",
     "keccak256": "1.0.6",
     "monero-ts": "0.11.23",
     "typescript": "7.0.2"
