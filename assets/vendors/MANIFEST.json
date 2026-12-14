@@ -7,7 +7,7 @@
       "source": "sdk/src (facade, adapters, recovery)"
     },
     "sdk/sdk-recovery-worker.js": {
-      "sha256": "b8718a865369852f23aaf039cc5934290d82dee67a87c6761c41a8b0bf4057a5",
+      "sha256": "df26632d0c0b455d862964c0208f93e45174f19e4974e97893f07e3da89af7df",
       "source": "sdk/src (recovery block walk)"
     }
   }
