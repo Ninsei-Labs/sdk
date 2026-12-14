@@ -1257,7 +1257,7 @@ function withdrawalRecordOfArrival(arrivalOuter, request) {
     && Array.isArray(transfer.outputs) && transfer.outputs.length > 0
     && transfer.outputs.every((output) => output && output.amountVerified === true
       && output.amountAtomic !== null && output.amountAtomic !== undefined))) return null;
-  const laterAnswer = arrivalOuter.state === "over" && !keptBySdk;
+  const laterAnswer = arrivalOuter.state === "over";
   const signed = (() => {
     try {
       if (arrivalOuter.signedAtomic === null || arrivalOuter.signedAtomic === undefined) return null;
@@ -1311,7 +1311,8 @@ function withdrawalRecordOfArrival(arrivalOuter, request) {
  * network and closed range; a differing value is not used. The selected node must be synchronized, and
  * `spentStatus: false` leaves the check unknown because no live spend was read; the block fallback cannot see a
  * spend above its closed range. A kept transaction that the node names in `missed_tx` falls back to the block read
- * as nothing kept; an unanswered node stays unknown.
+ * as nothing kept; that fallback needs `viewSecret` and `fromHeight` (and `spendPub` when supplied); an unanswered
+ * node stays unknown.
  *
  * The live spent answer is authoritative per key image (#558): 1 is a confirmed spend, 2 is pending and 0 beside a
  * spend the record already carried is unknown, never unspent.
@@ -2635,7 +2636,7 @@ export async function verifyArrivalFromRead(request) {
         : seenTotal >= expectedAtomic && seenTotal <= saleLimit);
   const keep = signedOk && !refusalUnknown && allAgreed && allOutputsVerified && !anyLocked
     && (recovery.complete === true || (rule === "at-least" && quorate)) && paymentAccepted
-    && (state === "pool" || state === "confirming" || state === "arrived" || state === "over");
+    && (state === "pool" || state === "confirming");
   const answer = chosen.length ? chosen : (displayed.length ? displayed : source);
   const answerTotal = chosen.length ? total : displayTotal;
   const comparison = seen && rule === "exact" ? "exact"

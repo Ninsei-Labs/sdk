@@ -245,8 +245,8 @@ console.log("=== 1e) A SPLIT SALE LISTS EVERY TRANSFER AND BOTH TOTALS ===");
   });
   okIf((arrivedVerdict.transfers || []).length === 2 && arrivedVerdict.countedAtomic === "50000000000"
     && arrivedVerdict.seenAtomic === "50000000000" && arrivedVerdict.state === "arrived"
-    && arrivedVerdict.amountComparison === "exact",
-    "two confirmed transfers make the exact sale arrived");
+    && arrivedVerdict.keep === false && arrivedVerdict.amountComparison === "exact",
+    "two confirmed transfers make the exact sale arrived, without an early keep marker");
 
   const early = await verifyArrival({
     ...request(rpc({ blockTxids: [], blocks: { 114: [T5], 119: [T6] }, txs }), undefined, exact),
@@ -759,8 +759,9 @@ console.log("=== 6) THE AMOUNT RULES OVER THE SAME READ ===");
   const over = await verifyArrival({
     ...request(rpc({ blockTxids: [T1], txs: { [T1]: fixture(ATOMIC_OVER) } }), undefined, { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE }),
   });
-  okIf(over.state === "over" && over.seen === false && over.amountComparison === "over"
-    && over.overageAtomic === (ATOMIC_OVER - ATOMIC_QUOTE).toString(), "sale exact names an overpayment");
+  okIf(over.state === "over" && over.seen === false && over.keep === false
+    && over.amountComparison === "over"
+    && over.overageAtomic === (ATOMIC_OVER - ATOMIC_QUOTE).toString(), "sale exact names an overpayment, not a kept answer");
   const short = await verifyArrival({
     ...request(rpc({ blockTxids: [T1], txs: { [T1]: fixture(ATOMIC_SHORT) } }), undefined,
       { amountRule: "exact", expectedAtomic: ATOMIC_QUOTE }),
@@ -2319,7 +2320,7 @@ console.log("=== 14) EVERY OUTPUT ACCEPTED BY THE ARRIVAL ANSWER IS COUNTED ==="
     const dir = mkdtempSync(join(tmpdir(), "sdk-withdrawal-accepted-outputs-mutations-"));
     try {
       const mutant = original.replace(
-        'const laterAnswer = arrivalOuter.state === "over" && !keptBySdk;',
+        'const laterAnswer = arrivalOuter.state === "over";',
         "const laterAnswer = true;");
       if (mutant === original) bad("the accepted-output cutoff anchor was not found");
       else {
