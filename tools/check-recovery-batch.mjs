@@ -162,6 +162,17 @@ const request = (d, extra = {}) => ({
   "a node that does not answer the batch leaves the read incomplete, not empty");
 }
 
+// A linked range shifted to another height is a failed read, not a block at the position it was requested for.
+{
+  const d = daemon();
+  const shifted = await readRecovery(request(d, { fromHeight: 2271599, toHeight: 2271618 }));
+  check(shifted.complete === false && shifted.through === null && shifted.transfers.length === 0
+    && shifted.failed.some((failure) => failure.why === "block-ambiguous" && failure.height === 2271599),
+  "a batch block at another height is a failed read, not credited to the requested height");
+  check(!d.calls.some((call) => call.method === "get_block"),
+    "a height-shifted batch does not fall back to the legacy route");
+}
+
 // A broken parent link inside the batch is an incomplete read, not an empty range or a legacy fallback.
 {
   const parentAt = findBytes(twenty, bytesOf(decoded.blocks[1].prev_id));

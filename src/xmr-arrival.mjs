@@ -424,14 +424,18 @@ async function readBatchBlocks(node, heights, fetchImpl, timeoutMs, options = {}
     const hash = normalizedHash(hashes[i]);
     const minerHash = normalizedHash(minerHashes[i]);
     const parent = normalizedHash(json && json.prev_id);
+    const minerGen = json && json.miner_tx && Array.isArray(json.miner_tx.vin)
+      && json.miner_tx.vin[0] && json.miner_tx.vin[0].gen ? json.miner_tx.vin[0].gen : null;
+    const minerHeight = minerGen ? Number(minerGen.height) : null;
     const txHashes = json && Array.isArray(json.tx_hashes)
       ? json.tx_hashes.map((value) => normalizedHash(value)) : null;
     if (!hash64(hash) || !hash64(minerHash) || !hash64(parent) || !txHashes
         || !Array.isArray(txsJson) || txsJson.length !== txHashes.length
         || txHashes.some((value) => !hash64(value)) || new Set(txHashes).size !== txHashes.length
         || txHashes.includes(minerHash) || seenBlockHashes.has(hash)
-        || !json.miner_tx || typeof json.miner_tx !== "object") {
-      throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-ambiguous", height });
+        || !json.miner_tx || typeof json.miner_tx !== "object"
+        || !Number.isSafeInteger(minerHeight) || minerHeight !== height) {
+      throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-ambiguous", height, got: minerHeight });
     }
     seenBlockHashes.add(hash);
     const minerTx = { ...json.miner_tx, tx_hash: minerHash, block_height: height };
