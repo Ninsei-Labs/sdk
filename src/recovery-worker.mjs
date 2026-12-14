@@ -205,7 +205,9 @@ export function readRecoveryWithWorker(request) {
         worker.postMessage({ type: "fetch-error", requestId, fetchId: data.fetchId,
           name: String(error && error.name || "Error"), message: String(error && error.message || error) });
       } finally {
-        fetchControllers.delete(data.fetchId);
+        // THE CONTROLLER STAYS UNTIL THE READ FINISHES. After headers have crossed, the worker may still consume a
+        // transferred stream; a later fetch-abort must find this controller to abort the fetch and release its
+        // connection. The read's finish path clears the map.
         if (signal && typeof signal.removeEventListener === "function") signal.removeEventListener("abort", abort);
       }
     };

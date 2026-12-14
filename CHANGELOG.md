@@ -1,6 +1,8 @@
 ## Unreleased — 2026-12-14
 
-- A browser recovery read can run its block walk in a module worker. The worker owns the node requests and the transaction scan while progress and checkpoint callbacks stay on the page; a request with a caller-supplied fetch or abort signal keeps the direct path. The browser bundle and the sibling worker artifact are shipped with manifest hashes; the recorded 151-block browser run keeps no page task over 200 ms.
+- A browser recovery read can run its block walk in a module worker. The worker owns the node requests and the transaction scan while progress and checkpoint callbacks stay on the page; a request with a caller-supplied fetch runs in the worker through the page-fetch bridge, and the caller's abort signal is forwarded to the worker. The browser bundle and the sibling worker artifact are shipped with manifest hashes; the recorded 151-block browser run keeps no page task over 200 ms.
+
+- A worker read with a caller-supplied fetch now ends on its idle timeout or the caller's abort even after the response headers arrived: cancelling the body reader closes the pending stream read, and the page keeps the request controller until the read finishes. The browser suite covers a stalled body, an abort after the first chunk and a slow body that keeps completing.
 
 - A decoded `OrderCreated` log is bound to the factory address that emitted it: an answer from another factory is refused, and `factoryEscrow` validates the factory, salt and reader and names unreadable and malformed answers. `findSwaps` uses that reader for every distinct factory and salt.
 

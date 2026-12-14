@@ -16,6 +16,10 @@ worker reads from `src/`, and runs both on one page under `Emulation.setCPUThrot
 every 100 ms, records its lateness and observes long tasks. A second pair makes the first `get_info` answer arrive in
 eight chunks over 2 s with a 1 s idle bound; both paths must still complete.
 
+A caller-supplied fetch runs on the page through the worker's fetch bridge. The worker cancels its body reader on
+its idle timeout or the caller's abort, and the page keeps the request controller until the read finishes; the
+browser suite covers a stalled body, an abort after the first chunk and a slow body that keeps arriving.
+
 ## The two measurements
 
 The evidence is deliberately two separate numbers:

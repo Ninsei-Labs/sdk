@@ -88,7 +88,8 @@ const server = createServer(async (req, res) => {
   if (url.pathname === "/assets/vendors/sdk/sdk-recovery-worker.js") return send(res, 200, readFileSync(join(ROOT, "assets/vendors/sdk/sdk-recovery-worker.js")), "/assets/vendors/sdk/sdk-recovery-worker.js");
   const segments = url.pathname.split("/").filter(Boolean);
   const fixtureName = segments.shift();
-  const record = FIXTURES[fixtureName];
+  const streamMode = fixtureName === "stalled" || fixtureName === "slowbody" ? fixtureName : null;
+  const record = FIXTURES[fixtureName] || (streamMode ? FIXTURES.fixture20 : null);
   if (record) {
     const path = "/" + segments.join("/");
     const body = req.method === "POST" ? await new Promise((resolve) => {
@@ -99,6 +100,31 @@ const server = createServer(async (req, res) => {
     stats.bytes += body.length;
     if (path === "/get_blocks_by_height.bin") {
       stats.batchBodies.push({ fixture: fixtureName, hex: body.toString("hex") });
+      if (streamMode === "stalled") {
+        const binary = Buffer.from(record.binary);
+        stats.calls.push({ path: url.pathname, method: "stream", bytes: binary.length });
+        res.writeHead(200, { "content-type": "application/octet-stream", "cache-control": "no-store" });
+        res.write(binary.subarray(0, Math.min(64, binary.length)));
+        const timer = setTimeout(() => { try { res.destroy(); } catch { /* already closed */ } }, 4000);
+        res.on("close", () => clearTimeout(timer));
+        return;
+      }
+      if (streamMode === "slowbody") {
+        const binary = Buffer.from(record.binary);
+        stats.calls.push({ path: url.pathname, method: "stream", bytes: binary.length });
+        res.writeHead(200, { "content-type": "application/octet-stream", "cache-control": "no-store" });
+        let offset = 0;
+        const chunkSize = Math.ceil(binary.length / 8);
+        const tick = () => {
+          if (res.destroyed) return;
+          if (offset >= binary.length) { res.end(); return; }
+          res.write(binary.subarray(offset, offset + chunkSize));
+          offset += chunkSize;
+          setTimeout(tick, 80);
+        };
+        tick();
+        return;
+      }
       return send(res, 200, Buffer.from(record.binary), url.pathname);
     }
     if (path === "/json_rpc" || path === "/get_transactions" || path === "/get_transaction_pool_hashes" || path === "/is_key_image_spent") {
@@ -207,7 +233,30 @@ globalThis.run = async (name) => {
     const checkpoint = { read: () => null, save: () => { saved += 1; }, discard: () => {} };
     const read = await readRecoveryWithWorker(base("fixture20", { fetch: pageFetch, onProgress: () => { progress += 1; }, checkpoint }));
     result = { ...read, progress, saved };
-  } else if (name === "partial") result = await readRecovery(base("fixture20partial"));
+  } else if (name === "worker-stalled-timeout") {
+    let failure = null, outcome = null;
+    try {
+      const read = await readRecoveryWithWorker(base("stalled", { fetch: pageFetch, timeoutMs: 500 }));
+      outcome = { complete: read.complete, failed: read.failed || [] };
+    } catch (error) { failure = { code: error.code || null, why: error.params && error.params.why || null, name: error.name || null }; }
+    const elapsed = performance.now() - started;
+    const next = await readRecoveryWithWorker(base("fixture20", { fetch: pageFetch }));
+    return { error: failure, outcome, elapsed, nextComplete: next.complete === true, nextThrough: next.through || null, nextTransfers: next.transfers.length };
+  } else if (name === "worker-stalled-abort") {
+    const controller = new AbortController();
+    const abortFetch = async (...args) => {
+      const response = await fetch(...args);
+      if (String(args[0]).includes("/get_blocks_by_height.bin")) setTimeout(() => controller.abort(), 80);
+      return response;
+    };
+    let failure = null, outcome = null;
+    try {
+      const read = await readRecoveryWithWorker(base("stalled", { fetch: abortFetch, signal: controller.signal, timeoutMs: 4000 }));
+      outcome = { complete: read.complete, failed: read.failed || [] };
+    } catch (error) { failure = { code: error.code || null, why: error.params && error.params.why || null, name: error.name || null }; }
+    return { error: failure, outcome, elapsed: performance.now() - started };
+  } else if (name === "worker-slow-body") result = await readRecoveryWithWorker(base("slowbody", { fetch: pageFetch, timeoutMs: 700 }));
+  else if (name === "partial") result = await readRecovery(base("fixture20partial"));
   else throw new Error("unknown scenario: " + name);
   return { ...shape(result), ready: result.ready, elapsed: performance.now() - started };
 };
@@ -309,7 +358,8 @@ const batchCalls = (statsData, fixture) => statsData.batchBodies.filter((entry) 
 const rpcCalls = (statsData, fixture) => statsData.calls.filter((call) => call.path.startsWith(`/${fixture}/`));
 const SCENARIOS = [
   "bundle-smoke", "batch-direct", "batch-worker", "batch-worker-prewarm", "batch-single",
-  "witness", "two-nodes", "withdrawal", "worker-progress", "partial",
+  "witness", "two-nodes", "withdrawal", "worker-progress", "worker-stalled-timeout",
+  "worker-stalled-abort", "worker-slow-body", "partial",
 ];
 const PROFILES = {
   browser: { cpu: 0, phone: false },
@@ -351,6 +401,18 @@ try {
         check(codeBytes(statsData, "/assets/vendors/sdk/sdk-recovery-worker.js") > 0
           && codeBytes(statsData, "/assets/vendors/sdk/sdk-recovery-worker.js") <= 150000,
         `${profileName}: sdk-recovery-worker.js stays inside its size budget`);
+        continue;
+      }
+      if (scenario === "worker-stalled-timeout") {
+        const why = run.error && run.error.why || (run.outcome && run.outcome.failed || []).find((failure) => failure.why)?.why;
+        check(why === "timeout", `${profileName}: a stalled worker body stops with the timeout answer`);
+        check(run.nextComplete === true, `${profileName}: a following read on the same page completes`);
+        continue;
+      }
+      if (scenario === "worker-stalled-abort") {
+        const why = run.error && run.error.why || (run.outcome && run.outcome.failed || []).find((failure) => failure.why)?.why;
+        check(why === "cancelled", `${profileName}: an aborted worker body stops with the cancelled answer`);
+        check(elapsed < 2500, `${profileName}: the abort ends without waiting for the idle bound`);
         continue;
       }
       if (scenario !== "partial") check(run.complete === true, `${profileName}: ${scenario} completes`);
