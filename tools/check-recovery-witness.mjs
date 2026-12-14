@@ -70,7 +70,7 @@ function daemon({ failAt: initialFailAt = null, shortAt = null, hashShift: initi
 }
 
 const request = (fetch, checkpoint = null, extra = {}) => ({ node: { url: "https://witness.example", operator: "witness" },
-  address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB, fromHeight: 5, tipHeight: 10, fetch, checkpoint, ...extra });
+  address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB, fromHeight: 5, tipHeight: 10, blockRead: "single", fetch, checkpoint, ...extra });
 const memoryCheckpoint = () => { let saved = null; return { read: () => saved, save: (value) => { saved = structuredClone(value); }, discard: () => { saved = null; }, get value() { return saved; } }; };
 const sliceDaemon = ({ height = 11, headers = true, pair = null, tamperHeight = null, omitCheckpointSlice = null } = {}) => {
   const calls = [];
@@ -342,9 +342,9 @@ check(behind.complete === false && behind.failed.some((failure) => failure.why =
       })),
     ];
     const verdict = await verifyRecovery({ nodes, address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB,
-      fromHeight: 5, minConfirmations: 1, fetch });
+      fromHeight: 5, minConfirmations: 1, blockRead: "single", fetch });
     return { ...verdict, request: { nodes, address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB,
-      fromHeight: 5, minConfirmations: 1, fetch } };
+      fromHeight: 5, minConfirmations: 1, blockRead: "single", fetch } };
   };
 
   const agreeing = await recovery([{ pair: pairA }, { pair: pairB }]);

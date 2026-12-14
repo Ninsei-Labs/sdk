@@ -985,6 +985,8 @@ export interface XmrArrivalRequest {
   readonly signal?: AbortSignal;
   /** The transport for node and witness reads; absent - the client's `fetch`, otherwise the global fetch. */
   readonly fetch?: FetchLike;
+  /** Block-read strategy: `batch` (default, 20-block binary batches) or `single` (the legacy JSON path). */
+  readonly blockRead?: "batch" | "single";
 }
 
 /** Inputs for the recovery read: the same watch identity, but NO quoted amount. */
@@ -1012,6 +1014,8 @@ export interface XmrRecoveryRequest {
   readonly checkpoint?: XmrRecoveryCheckpointStore;
   readonly onProgress?: (event: XmrRecoveryProgress) => void | Promise<void>;
   readonly signal?: AbortSignal;
+  /** Block-read strategy: `batch` (default, 20-block binary batches) or `single` (the legacy JSON path). */
+  readonly blockRead?: "batch" | "single";
 }
 
 /** The caller-owned checkpoint of the primary or witness recovery read. */
@@ -1101,6 +1105,8 @@ export interface XmrRecoveryReadRequest {
   readonly workerUrl?: string | URL;
   readonly onProgress?: (event: XmrRecoveryProgress) => void | Promise<void>;
   readonly signal?: AbortSignal;
+  /** Block-read strategy: `batch` (default, 20-block binary batches) or `single` (the legacy JSON path). */
+  readonly blockRead?: "batch" | "single";
 }
 
 export interface XmrRecoveryTarget {
@@ -1160,6 +1166,8 @@ export interface XmrWithdrawalCheckRequest {
   readonly spentStatus?: boolean;
   readonly checkpoint?: XmrRecoveryCheckpointStore;
   readonly signal?: AbortSignal;
+  /** Block-read strategy for the full-read fallback: `batch` (default) or `single` (legacy JSON). */
+  readonly blockRead?: "batch" | "single";
 }
 
 export interface XmrWithdrawalCheckVerdict extends XmrRecoveryTotals {
@@ -1216,6 +1224,8 @@ export interface XmrRecoveryWitnessRequest {
   readonly checkpoint?: XmrRecoveryCheckpointStore;
   readonly onProgress?: (event: XmrRecoveryWitnessProgress) => void;
   readonly signal?: AbortSignal;
+  /** Block-read strategy: `batch` (default, one 20-block window per request) or `single` (legacy JSON). */
+  readonly blockRead?: "batch" | "single";
 }
 
 export interface XmrRecoveryWitnessVerdict extends XmrRecoveryTotals {

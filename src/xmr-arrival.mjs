@@ -18,9 +18,10 @@
 // SDK's engine (engine/monero/unlock.js) and is read through the engine seam. The block parser lives beside it
 // (engine/monero/scan.js) - a second copy would be a second truth about money.
 //
-// PRIVACY. Public nodes are asked for the WHOLE BLOCK (get_block plus /get_transactions over all of the block's
-// hashes), never for a single transaction: otherwise a node links the user's IP to the trade. Requests carry
-// `Content-Type: text/plain` (verified on every node in the default list - it avoids the CORS preflight).
+// PRIVACY. Public nodes are asked for WHOLE BLOCKS, never for a single transaction: the default 20-block binary
+// batch (/get_blocks_by_height.bin) and the legacy per-block get_block plus /get_transactions walk both ask for
+// every transaction of every requested block. Requests carry a content type without a JSON body on the legacy path
+// (verified on every node in the default list - it avoids the CORS preflight).
 //
 // WHAT THE MAKER GIVES IS ONLY A REPORTED HINT. The maker's node may name the payout txid; the backend may relay
 // it, but it does not narrow the walk and cannot hide another transfer. Every matching transfer is judged; the
@@ -69,13 +70,14 @@ const failureOf = (error, node) => {
   if (params.status !== undefined && params.status !== null) code = "http";
   else if (why === "cancelled") code = "cancelled";
   else if (/^(TimeoutError|AbortError)$/.test(name) || /timeout|abort/i.test(why) || /timeout|abort/i.test(name)) code = "timeout";
-  else if (why === "bad-json" || why === "no-height" || why === "no-block" || why === "busy"
+  else if (why === "bad-json" || why === "bad-answer" || why === "no-height" || why === "no-block" || why === "busy"
     || why === "partial-transactions" || why === "partial-answer" || why === "target-mismatch"
     || why === "spent-status" || why === "rpc-status" || why === "untrusted" || why === "ambiguous-answer"
     || why === "absence-unproven") code = "bad-answer";
   const out = { url: node.url, operator: node.operator, code };
   if (params.status !== undefined && params.status !== null) out.status = params.status;
   if (why) out.why = why;
+  if (params.parserCode) out.parserCode = params.parserCode;
   // A PARTIAL BATCH NAMES WHICH REQUEST FAILED. The outer failure list is what a caller sees; dropping the offset
   // here would make a multi-batch block look like one anonymous partial answer.
   for (const key of ["batchStart", "batchEnd", "total"]) {
@@ -258,6 +260,78 @@ async function getBlock(node, height, fetchImpl, timeoutMs, options = {}) {
     minerTx: minerBody ? { ...minerBody, tx_hash: minerHash, block_height: height } : null };
 }
 
+// THE BINARY BATCH REQUEST. The epee body is `{"heights":[...]}`; the response is the daemon's binary portable-storage answer.
+async function callBinary(node, path, body, fetchImpl, timeoutMs, options = {}) {
+  const controller = new AbortController();
+  const external = options.signal;
+  let idleTimer = null;
+  let timedOut = false;
+  const arm = () => {
+    if (idleTimer !== null) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
+  };
+  const onExternal = () => controller.abort();
+  if (external && typeof external.addEventListener === "function") {
+    if (external.aborted) controller.abort();
+    else external.addEventListener("abort", onExternal, { once: true });
+  }
+  const stop = () => {
+    if (idleTimer !== null) { clearTimeout(idleTimer); idleTimer = null; }
+    if (external && typeof external.removeEventListener === "function") external.removeEventListener("abort", onExternal);
+  };
+  const failure = (error) => {
+    if (error instanceof SdkError) return error;
+    if (external && external.aborted) return new SdkError("xmr-no-nodes", { node: node.url, name: "AbortError", why: "cancelled" });
+    if (timedOut) return new SdkError("xmr-no-nodes", { node: node.url, name: "TimeoutError", why: "timeout" });
+    return new SdkError("xmr-no-nodes", { node: node.url, name: String((error && error.name) || ""),
+      why: String((error && error.message) || error).slice(0, 120) });
+  };
+  arm();
+  let res;
+  try {
+    res = await fetchImpl(node.url + path, {
+      method: "POST",
+      headers: { "Content-Type": options.contentType || "application/octet-stream" },
+      body,
+      signal: controller.signal,
+    });
+  } catch (error) {
+    stop();
+    throw failure(error);
+  }
+  if (!res || res.ok !== true) { stop(); throw new SdkError("xmr-no-nodes", { node: node.url, status: res ? res.status : null }); }
+  try {
+    if (res.body && typeof res.body.getReader === "function") {
+      const reader = res.body.getReader();
+      const chunks = [];
+      let total = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        arm();
+        if (value && value.byteLength) {
+          total += value.byteLength;
+          if (typeof options.onBytes === "function") options.onBytes(value.byteLength);
+          chunks.push(value instanceof Uint8Array ? value : new Uint8Array(value));
+        }
+      }
+      const out = new Uint8Array(total);
+      let at = 0;
+      for (const chunk of chunks) { out.set(chunk, at); at += chunk.byteLength; }
+      return out;
+    }
+    const buffer = typeof res.arrayBuffer === "function" ? await res.arrayBuffer() : null;
+    if (!buffer) throw new SdkError("xmr-no-nodes", { node: node.url, why: "bad-answer" });
+    const bytes = new Uint8Array(buffer);
+    if (typeof options.onBytes === "function") options.onBytes(bytes.byteLength);
+    return bytes;
+  } catch (error) {
+    throw failure(error);
+  } finally {
+    stop();
+  }
+}
+
 // ALL THE BLOCK'S TRANSACTIONS in bounded requests. Public monerod runs restricted and refuses more than 100
 // hashes per `/get_transactions`; batching keeps the request shape legal without changing which txids are named.
 const RESTRICTED_TRANSACTIONS_COUNT = 100;
@@ -305,6 +379,95 @@ async function getBlockTxs(node, hashes, fetchImpl, timeoutMs, options = {}) {
   }
   return out;
 }
+
+// ONE BATCH OF 20 BLOCKS FROM /get_blocks_by_height.bin. The binary parser binds every transaction body to the
+// block's tx_hashes, computes the block id and returns the miner transaction. This adapter turns that answer into
+// the same block+txs shape the single-block reader uses, including the miner transaction and its hash.
+const BLOCK_BATCH_SIZE = 20;
+const normalizeBlockRead = (request) => {
+  const value = request && request.blockRead;
+  if (value === undefined || value === null) return "batch";
+  if (value === "batch" || value === "single") return value;
+  throw new SdkError("bad-input", { field: "blockRead" });
+};
+const batchFailure = (node, error) => {
+  const code = error && typeof error.code === "string" ? error.code : null;
+  if (code === "status-not-ok") return new SdkError("xmr-no-nodes", { node: node.url, why: "rpc-status", parserCode: code });
+  if (code === "untrusted") return new SdkError("xmr-no-nodes", { node: node.url, why: "untrusted", parserCode: code });
+  return new SdkError("xmr-no-nodes", { node: node.url, why: "bad-answer",
+    parserCode: code, name: String((error && error.name) || "ParserError"),
+    detail: String((error && error.message) || error).slice(0, 120) });
+};
+
+async function readBatchBlocks(node, heights, fetchImpl, timeoutMs, options = {}) {
+  const request = engine.blocksParser.encodeBlocksByHeightRequest(heights);
+  const raw = await callBinary(node, "/get_blocks_by_height.bin", request, fetchImpl, timeoutMs, options);
+  let decoded;
+  try { decoded = engine.blocksParser.decodeBlocksResponse(raw, { includeMinerHashes: true }); }
+  catch (error) { throw batchFailure(node, error); }
+  if (decoded.untrusted === true) throw new SdkError("xmr-no-nodes", { node: node.url, why: "untrusted" });
+  const blocks = Array.isArray(decoded.blocks) ? decoded.blocks : null;
+  const txsList = Array.isArray(decoded.txs) ? decoded.txs : null;
+  const hashes = Array.isArray(decoded.block_hashes) ? decoded.block_hashes : null;
+  const minerHashes = Array.isArray(decoded.miner_hashes) ? decoded.miner_hashes : null;
+  if (!blocks || !txsList || !hashes || !minerHashes || blocks.length !== heights.length
+      || txsList.length !== heights.length || hashes.length !== heights.length || minerHashes.length !== heights.length) {
+    throw new SdkError("xmr-no-nodes", { node: node.url, why: "partial-answer",
+      want: heights.length, got: blocks ? blocks.length : null, batchStart: 0, batchEnd: heights.length, total: heights.length });
+  }
+  const out = new Map();
+  const seenBlockHashes = new Set();
+  for (let i = 0; i < heights.length; i++) {
+    const height = heights[i];
+    const json = blocks[i];
+    const txsJson = txsList[i];
+    const hash = normalizedHash(hashes[i]);
+    const minerHash = normalizedHash(minerHashes[i]);
+    const parent = normalizedHash(json && json.prev_id);
+    const txHashes = json && Array.isArray(json.tx_hashes)
+      ? json.tx_hashes.map((value) => normalizedHash(value)) : null;
+    if (!hash64(hash) || !hash64(minerHash) || !hash64(parent) || !txHashes
+        || !Array.isArray(txsJson) || txsJson.length !== txHashes.length
+        || txHashes.some((value) => !hash64(value)) || new Set(txHashes).size !== txHashes.length
+        || txHashes.includes(minerHash) || seenBlockHashes.has(hash)
+        || !json.miner_tx || typeof json.miner_tx !== "object") {
+      throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-ambiguous", height });
+    }
+    seenBlockHashes.add(hash);
+    const minerTx = { ...json.miner_tx, tx_hash: minerHash, block_height: height };
+    const txs = txsJson.map((tx, j) => ({
+      ...tx, tx_hash: txHashes[j], block_height: height, confirmations: null,
+    }));
+    const block = { hash, parent, numTxes: txHashes.length, txHashes, minerHash, minerTx };
+    out.set(height, { height, block, txs: [minerTx, ...txs] });
+  }
+  return out;
+}
+
+// The block walk reads through this object. `single` keeps today's get_block + /get_transactions sequence; `batch`
+// asks /get_blocks_by_height.bin for the next 20 blocks and serves each height from that answer. Batch boundaries
+// are always the first requested height, so a witness window (20 blocks on its grid) is one complete batch.
+const makeBlockReader = (mode, node, fetchImpl, timeoutMs, options = {}) => {
+  const cache = new Map();
+  const readBlock = async (height, maxHeight = height) => {
+    if (mode === "single") {
+      const block = await getBlock(node, height, fetchImpl, timeoutMs, options);
+      let txs = [];
+      if (block.txHashes.length) txs = await getBlockTxs(node, block.txHashes, fetchImpl, timeoutMs, { ...options, height });
+      if (block.minerTx) txs.unshift(block.minerTx);
+      return { height, block, txs };
+    }
+    if (cache.has(height)) return cache.get(height);
+    const end = Math.min(height + BLOCK_BATCH_SIZE - 1, maxHeight);
+    const heights = [];
+    for (let h = height; h <= end; h += 1) heights.push(h);
+    const entries = await readBatchBlocks(node, heights, fetchImpl, timeoutMs, options);
+    cache.clear();
+    for (const [h, item] of entries) cache.set(h, item);
+    return cache.get(height);
+  };
+  return { readBlock };
+};
 
 // The amount of our own outputs in a matched transaction (a swap can be paid in several outputs). An output whose
 // amount did not match its Pedersen commitment is NOT money: it contributes zero, and the caller names it.
@@ -1364,7 +1527,7 @@ export async function readWithdrawalCheck(request = {}) {
       node: request.node, address: request.address, viewSecret: request.viewSecret, spendPub: request.spendPub,
       network: request.network, fromHeight: request.fromHeight, toHeight: request.toHeight,
       minConfirmations: request.minConfirmations, keyImages: request.keyImages, spentStatus: request.spentStatus,
-      checkpoint: request.checkpoint, fetch: fetchImpl, timeoutMs, signal,
+      checkpoint: request.checkpoint, fetch: fetchImpl, timeoutMs, signal, blockRead: request.blockRead,
     });
   };
   // A CHECK WITHOUT THE LIVE SPENT ANSWER CANNOT SAY WHAT IS AVAILABLE. Even the block-derived fallback reads only
@@ -1623,6 +1786,7 @@ export async function readRecovery(request) {
     : 1;
   const signal = request.signal && typeof request.signal.addEventListener === "function" ? request.signal : null;
   const checkpoint = request.checkpoint && typeof request.checkpoint === "object" ? request.checkpoint : null;
+  const blockRead = normalizeBlockRead(request);
   const onProgress = typeof request.onProgress === "function" ? request.onProgress : () => {};
   const bound = engine.xmrScan.watchedAddressVerdict({ address: request.address, viewSecret: request.viewSecret, spendPub: request.spendPub });
   if (!bound.ok) {
@@ -1749,6 +1913,7 @@ export async function readRecovery(request) {
   }
   let replay = 0;
   const run = async (startRecord) => {
+    const reader = makeBlockReader(blockRead, node, fetchImpl, timeoutMs, { signal, onBytes: countBytes });
     target = null;
     let transfers = [];
     let spends = [];
@@ -1769,7 +1934,7 @@ export async function readRecovery(request) {
       // A stored height is a claim. The block at that height must still carry the same hash, or the chain moved.
       let anchor;
       try {
-        anchor = await getBlock(node, through.height, fetchImpl, timeoutMs, { signal, onBytes: countBytes });
+        anchor = (await reader.readBlock(through.height, top)).block;
       } catch (error) {
         const failure = failureOf(error, node);
         failure.height = through.height;
@@ -1798,13 +1963,13 @@ export async function readRecovery(request) {
         let block;
         let txs = [];
         try {
-          block = await getBlock(node, height, fetchImpl, timeoutMs, { signal, onBytes: countBytes });
+          const read = await reader.readBlock(height, extraTop);
+          block = read.block;
+          txs = read.txs;
           if (!hash64(block.hash)) throw new SdkError("xmr-no-nodes", { node: node.url, why: "no-block", height });
           if (block.numTxes !== null && block.txHashes.length !== block.numTxes) throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-incomplete", height });
           if (previousHash && (!block.parent || normalizedHash(block.parent) !== previousHash)) throw new Error("reorg");
           if (!block.txHashes.every((hash) => hash64(hash))) throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-incomplete", height });
-          if (block.txHashes.length) txs = await getBlockTxs(node, block.txHashes, fetchImpl, timeoutMs, { signal, onBytes: countBytes, height });
-          if (block.minerTx) txs.unshift(block.minerTx);
         } catch (error) {
           if (String(error && error.message) === "reorg") throw error;
           if (signal && signal.aborted) throw error;
@@ -1857,13 +2022,13 @@ export async function readRecovery(request) {
       let block;
       let txs = [];
       try {
-        block = await getBlock(node, height, fetchImpl, timeoutMs, { signal, onBytes: countBytes });
+        const read = await reader.readBlock(height, top);
+        block = read.block;
+        txs = read.txs;
         if (!hash64(block.hash)) throw new SdkError("xmr-no-nodes", { node: node.url, why: "no-block", height });
         if (block.numTxes !== null && block.txHashes.length !== block.numTxes) throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-incomplete", height });
         if (previousHash && (!block.parent || normalizedHash(block.parent) !== previousHash)) throw new Error("reorg");
         if (!block.txHashes.every((hash) => hash64(hash))) throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-incomplete", height });
-        if (block.txHashes.length) txs = await getBlockTxs(node, block.txHashes, fetchImpl, timeoutMs, { signal, onBytes: countBytes, height });
-        if (block.minerTx) txs.unshift(block.minerTx);
       } catch (error) {
         if (String(error && error.message) === "reorg") throw error;
         if (signal && signal.aborted) throw error;
@@ -2206,6 +2371,7 @@ export async function readRecoveryWitness(request) {
     : (totalRaw !== null && Number.isFinite(totalRaw) && totalRaw > 0 ? totalRaw : 20000);
   const signal = request.signal && typeof request.signal.addEventListener === "function" ? request.signal : null;
   const checkpoint = request.checkpoint && typeof request.checkpoint === "object" ? request.checkpoint : null;
+  const blockRead = normalizeBlockRead(request);
   const onProgress = typeof request.onProgress === "function" ? request.onProgress : () => {};
   const bound = engine.xmrScan.watchedAddressVerdict({ address: request.address, viewSecret: request.viewSecret, spendPub: request.spendPub });
   if (!bound.ok) {
@@ -2272,6 +2438,7 @@ export async function readRecoveryWitness(request) {
   const total = targetTop - witnessSliceStart(firstWindow) + 1;
   let replay = 0;
   const run = async (startRecord) => {
+    const reader = makeBlockReader(blockRead, node, fetchImpl, timeoutMs, { signal, onBytes: countBytes });
     const fromWindow = startRecord ? witnessSliceIndex(startRecord.through.height) : firstWindow;
     const windowStart = witnessSliceStart(fromWindow);
     // A RECORD FROM BEFORE THIS FIX MAY HOLD A LATE TRANSFER. A resumed closed window must drop it too, not only
@@ -2348,9 +2515,9 @@ export async function readRecoveryWitness(request) {
               }
             }
           } else {
-            block = await getBlock(node, height, fetchImpl, timeoutMs, { signal, onBytes: countBytes });
-            if (block.txHashes.length) txs = await getBlockTxs(node, block.txHashes, fetchImpl, timeoutMs, { signal, onBytes: countBytes, height });
-            if (block.minerTx) txs.unshift(block.minerTx);
+            const read = await reader.readBlock(height, end);
+            block = read.block;
+            txs = read.txs;
           }
           if (!hash64(block.hash)) throw new SdkError("xmr-no-nodes", { node: node.url, why: "no-block", height });
           if (block.numTxes !== null && block.txHashes.length !== block.numTxes) throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-incomplete", height });
@@ -2487,6 +2654,7 @@ export async function verifyArrivalFromRead(request) {
     fromHeight, toHeight: request.toHeight, minConfirmations: request.minConfirmations, nowSec: request.nowSec,
     timeoutMs: request.timeoutMs, fetch: request.fetch, keyImages: request.keyImages, spentStatus: request.spentStatus,
     checkpoint: request.checkpoint, onProgress: request.onProgress, signal: request.signal,
+    blockRead: request.blockRead,
   });
   const transfers = recovery.transfers || [];
   const agreed = transfers.filter((transfer) => transfer.agreed === true);
@@ -2853,7 +3021,7 @@ export async function verifyRecovery(request) {
         address: request.address, viewSecret: request.viewSecret, spendPub,
         fromHeight, toHeight, minConfirmations, network,
         nowSec, timeoutMs, idleTimeoutMs: request.idleTimeoutMs ?? request.timeoutMs, fetch: fetchImpl,
-        spentStatus: request.spentStatus,
+        spentStatus: request.spentStatus, blockRead: request.blockRead,
       };
       // THE WITNESS NEVER GETS KEY IMAGES. Its job is agreement on the block data; spent status belongs to the
       // trusted primary node. `spentStatus: false` reaches this read too, so a caller that opted out sends none.

@@ -47,7 +47,7 @@ const fetchFor = ({ synchronized, tx = false, empty = false } = {}) => async (ur
 
 const request = (overrides = {}) => ({
   nodes: [{ url: "https://a.example", operator: "A" }, { url: "https://b.example", operator: "B" }],
-  address, viewSecret: VIEW, spendPub, expectedAtomic: "1", minConfirmations: 1,
+  address, viewSecret: VIEW, spendPub, expectedAtomic: "1", minConfirmations: 1, blockRead: "single",
   fromHeight: 120, txid: null, fetch: fetchFor({ synchronized: false }), ...overrides,
 });
 

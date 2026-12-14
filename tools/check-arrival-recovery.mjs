@@ -161,7 +161,7 @@ function rpc({ blockTxids = [], blocks = {}, poolHashes = [], poolFails = false,
 }
 
 const request = (fetch, nodes = [{ url: "https://a.example", operator: "A" }, { url: "https://b.example", operator: "B" }], extra = {}) => ({
-  nodes, address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB, fromHeight: 100, minConfirmations: 1, fetch, ...extra,
+  nodes, address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB, fromHeight: 100, minConfirmations: 1, blockRead: "single", fetch, ...extra,
 });
 
 export const arrivalRecoveryCheck = async () => {
@@ -1938,7 +1938,7 @@ console.log("=== 12) A REPLACED BLOCK CANNOT LEAVE A SPENT WITHDRAWAL ===");
     };
   };
   const read = (sourceImpl, checkpoint = undefined, toHeight = 7, spentStatus = true) => readRecovery({
-    node, address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB, fromHeight: 6, toHeight,
+    node, address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB, fromHeight: 6, toHeight, blockRead: "single",
     keyImages: images, checkpoint, spentStatus, fetch: sourceImpl,
   });
   const goneAtPool = store();
@@ -2001,7 +2001,7 @@ console.log("=== 12) A REPLACED BLOCK CANNOT LEAVE A SPENT WITHDRAWAL ===");
   });
   const twoSpendImage = twoImages[0].keyImage;
   const twoSpendTx = { version: 2, unlock_time: 0, extra: [], vin: [{ key: { k_image: twoSpendImage } }], vout: [] };
-  const two = await readRecovery({ node, address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB,
+  const two = await readRecovery({ node, address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB, blockRead: "single",
     fromHeight: 5, toHeight: 7, keyImages: twoImages,
     fetch: rpc({ blocks: { 5: [T1], 6: [T2], 7: [spendHash] },
       txs: { [T1]: funding, [T2]: secondFunding, [spendHash]: twoSpendTx },

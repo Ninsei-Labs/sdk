@@ -72,7 +72,8 @@ globalThis.run = async (mode) => {
   try {
     const request = { node: { url: origin + (slow ? "/slow" : ""), operator: "recorded" }, address: ${JSON.stringify(fixture.address)},
       viewSecret: ${JSON.stringify(fixture.viewSecret)}, spendPub: ${JSON.stringify(fixture.spendPub)},
-      fromHeight: ${Number(fixture.fromHeight)}, toHeight: ${Number(fixture.toHeight)}, timeoutMs: slow ? 1000 : 20000 };
+      fromHeight: ${Number(fixture.fromHeight)}, toHeight: ${Number(fixture.toHeight)}, timeoutMs: slow ? 1000 : 20000,
+      blockRead: "single" };
     if (parallel > 1) {
       const answers = await Promise.all(Array.from({ length: parallel }, () => readRecoveryWithWorker(request)));
       result = { complete: answers.every((answer) => answer.complete === true),

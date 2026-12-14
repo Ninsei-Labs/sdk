@@ -93,7 +93,7 @@ const daemon = ({ failAt: initialFailAt = null } = {}) => {
   return { fetch, stats, setFailAt: (value) => { failAt = value; }, reset: () => { stats.getBlock = 0; } };
 };
 const request = (fetch, checkpoint) => ({ node: { url: "https://one.example", operator: "one" },
-  address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB, fromHeight: 5, fetch, checkpoint });
+  address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB, fromHeight: 5, blockRead: "single", fetch, checkpoint });
 const memoryCheckpoint = () => { let saved = null; return { read: () => saved, save: (value) => { saved = structuredClone(value); }, get value() { return saved; } }; };
 
 // A real interrupted read gives a checkpoint with one transfer and `through` at block 7.

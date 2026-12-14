@@ -1,5 +1,8 @@
 # Recovery worker acceptance
 
+The binary block batch decoder and its benchmark are documented in
+[monero-blocks-parser.md](monero-blocks-parser.md).
+
 `tools/check-recovery-worker-browser.mjs` is the recorded browser run for the worker path. It is not part of the
 default Node battery because it needs a Chromium binary; Playwright is not an SDK dependency.
 
