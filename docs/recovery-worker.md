@@ -65,6 +65,20 @@ One read in the same run took 9,908.9 ms. Four independent reads therefore compl
 with the same per-read answer and request count. A single persistent worker would serialize those reads; a pool
 would have to beat this already-flat scaling to be worth its coordination cost.
 
+## Browser acceptance suite
+
+`tools/check-browser-suite.mjs` (`pnpm run check:browser-suite`) is the deterministic browser suite that runs on
+every PR. It uses a local Chrome/Chromium over CDP and local fixtures; no external node or Playwright is involved.
+Each scenario runs twice: the desktop profile and the phone profile (CPU 6x, 240 ms RTT, 1.6 Mbit/s, cache disabled
+through `Network.setCacheDisabled`). Chrome CDP applies those settings to the page target; a dedicated worker target
+rejects them. The worker scenarios therefore pass the page fetch bridge, so worker RPC runs over the throttled page
+network and binary request bodies cross the bridge; the worker's own CPU execution is not throttled by CDP. The suite
+covers bundle exports and worker readiness, size budgets, no `monero-ts` or WASM resource on recovery paths, batch
+direct/worker/prewarm and `blockRead: "single"` parity, the whole-window witness request, two-operator
+`verifyRecovery`, the `readWithdrawalCheck` block-walk fallback, worker progress/checkpoint callbacks, and a partial
+batch that stays an incomplete read without a legacy fallback. It prints elapsed time, request count and bytes for
+each scenario and profile.
+
 ## Main-thread trace
 
 `PROFILE=1` runs only the worker pass. The pure-CDP harness reports long tasks through the page's
