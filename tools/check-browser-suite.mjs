@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // BROWSER ACCEPTANCE SUITE. Records the browser-facing recovery paths on deterministic fixtures and runs every
 // scenario twice: a desktop browser profile and a phone profile (CPU 6x, 240 ms RTT, 1.6 Mbit/s, cache disabled).
+// Chrome CDP throttles the page target; worker targets do not accept those commands, so worker scenarios route
+// their RPC through the page fetch bridge and exercise binary body forwarding under the throttled page network.
 // The suite uses Node built-ins plus a local Chrome/Chromium over CDP; there is no Playwright dependency. It checks
 // bundle exports, worker readiness, batch/single parity, witness windows, two-operator recovery, withdrawal
 // fallback, worker progress/checkpoint, partial-batch failure, and the absence of monero-ts/WASM resources.
