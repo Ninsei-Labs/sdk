@@ -406,6 +406,7 @@ try {
       if (scenario === "worker-stalled-timeout") {
         const why = run.error && run.error.why || (run.outcome && run.outcome.failed || []).find((failure) => failure.why)?.why;
         check(why === "timeout", `${profileName}: a stalled worker body stops with the timeout answer`);
+        check(elapsed < 3000, `${profileName}: the timeout answer arrives without waiting for the server to close`);
         check(run.nextComplete === true, `${profileName}: a following read on the same page completes`);
         continue;
       }
