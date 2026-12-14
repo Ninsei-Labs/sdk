@@ -68,7 +68,8 @@ const fetchFromPage = (url, init = {}) => new Promise((resolve, reject) => {
     }
     init.signal.addEventListener("abort", () => self.postMessage({ type: "fetch-abort", requestId: activeRequestId, fetchId }), { once: true });
   }
-  const body = typeof init.body === "string" ? init.body : null;
+  const body = typeof init.body === "string" || init.body instanceof ArrayBuffer || ArrayBuffer.isView(init.body)
+    ? init.body : null;
   self.postMessage({ type: "fetch", requestId: activeRequestId, fetchId, url: String(url),
     init: { method: init.method || "GET", headers: init.headers || null, body } });
 });
