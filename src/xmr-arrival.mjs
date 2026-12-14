@@ -3421,7 +3421,12 @@ export async function verifyArrivalShadow(request) {
 
   let exact = null;
   let exactError = null;
-  try { exact = await verifyArrival(request); }
+  // THE SHADOW'S EXACT SIDE STAYS ON THE LEGACY JSON WALK BY DEFAULT. The staging interop harnesses serve
+  // get_block only; the production verifyArrival default is the binary batch. A caller testing the batch exact
+  // walk against the slice walk passes blockRead: "batch" explicitly.
+  const exactRequest = request.blockRead === undefined || request.blockRead === null
+    ? { ...request, blockRead: "single" } : request;
+  try { exact = await verifyArrival(exactRequest); }
   catch (error) { exactError = { code: error && error.code ? error.code : "unknown", params: (error && error.params) || {} }; }
 
   const checked = [];
