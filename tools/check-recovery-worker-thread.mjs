@@ -76,7 +76,7 @@ try {
   const direct = await readRecovery({
     node: { url: origin, operator: "recorded" }, address: fixture.address, viewSecret: fixture.viewSecret,
     spendPub: fixture.spendPub, fromHeight: Number(fixture.fromHeight), toHeight: Number(fixture.toHeight),
-    timeoutMs: 1000,
+    timeoutMs: 1000, blockRead: "single",
   });
   assert.equal(direct.complete, true);
   assert.equal(direct.transfers.length, 0);
@@ -90,7 +90,7 @@ try {
         worker.postMessage({ type: "read", requestId: "thread-check", request: {
           node: { url: origin, operator: "recorded" }, address: fixture.address, viewSecret: fixture.viewSecret,
           spendPub: fixture.spendPub, fromHeight: Number(fixture.fromHeight), toHeight: Number(fixture.toHeight),
-          timeoutMs: 1000,
+          timeoutMs: 1000, blockRead: "single",
         }, usePageFetch: true, hasProgress: true, hasCheckpoint: false, checkpoint: null, hasSignal: false, signalAborted: false });
         return;
       }

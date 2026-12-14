@@ -49,6 +49,9 @@ export * as xmrAddress from "../engine/monero/address.js";
 // (engine/monero/scan.js), and the SDK reads them through the engine seam. There is no external source to drift from.
 export * as xmrUnlock from "../engine/monero/unlock.js";
 export * as xmrScan from "../engine/monero/scan.js";
+// THE BINARY BLOCK BATCH DECODER. Pure JavaScript, no wallet library and no WASM; the SDK owns the transport
+// and validation, this module only turns the daemon's /get_blocks_by_height.bin answer into its documented shape.
+export * as blocksParser from "../engine/monero/blocks-parser/index.mjs";
 // THE ADDRESS AND ITS PUBLIC KEYS, for the arrival check: the view secret and spend key are bound to the address,
 // not merely used as labels.
 export * as xmrArrivalRead from "../engine/monero/arrivalRead.js";

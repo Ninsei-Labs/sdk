@@ -108,7 +108,7 @@ function daemon({ failAt: initialFailAt = null, shortAt = null, hashShift: initi
 }
 
 const request = (fetch, checkpoint = null, extra = {}) => ({ node: { url: "https://one.example", operator: "one" },
-  address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB, fromHeight: 5, fetch, checkpoint, ...extra });
+  address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB, fromHeight: 5, fetch, checkpoint, blockRead: "single", ...extra });
 const memoryCheckpoint = () => { let saved = null; return { read: () => saved, save: (value) => { saved = structuredClone(value); }, discard: () => { saved = null; }, get value() { return saved; } }; };
 const problems = [];
 let checks = 0;
@@ -141,7 +141,7 @@ const check = (condition, message) => { checks += 1; if (condition) console.log(
   const arrival = await verifyArrivalFromRead({
     nodes: [{ url: "https://one.example", operator: "one" }],
     address: ADDRESS, viewSecret: VIEW, amountRule: "at-least",
-    expectedAtomic: "100000000000", fromHeight: 5, fetch: daemon().fetch,
+    expectedAtomic: "100000000000", fromHeight: 5, blockRead: "single", fetch: daemon().fetch,
   });
   check(arrival && arrival.state === "one-node" && arrival.txid === TX[6],
     "the public arrival path needs no spend key");
@@ -772,28 +772,28 @@ check(cancelledError && cancelledError.code === "xmr-no-nodes"
   const verify = await facade.verifyArrival({
     nodes: [{ url: "https://one.example", operator: "one" }],
     address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB,
-    expectedAtomic: "100000000000", fromHeight: 5,
+    expectedAtomic: "100000000000", fromHeight: 5, blockRead: "single",
   });
   check(verify.state !== "arrived" && verify.needConfirmations === 10,
     `swaps.verifyArrival used ${verify.needConfirmations}, not the configured confirmation target`);
   const nullTarget = await facade.verifyArrival({
     nodes: [{ url: "https://one.example", operator: "one" }],
     address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB,
-    expectedAtomic: "100000000000", fromHeight: 5, minConfirmations: null,
+    expectedAtomic: "100000000000", fromHeight: 5, minConfirmations: null, blockRead: "single",
   });
   check(nullTarget.state !== "arrived" && nullTarget.needConfirmations === 10,
     `a null confirmation target used ${nullTarget.needConfirmations}, not the configured count`);
   const fromRead = await facade.verifyArrivalFromRead({
     nodes: [{ url: "https://one.example", operator: "one" }, { url: "https://two.example", operator: "two" }],
     address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB,
-    expectedAtomic: "100000000000", fromHeight: 5,
+    expectedAtomic: "100000000000", fromHeight: 5, blockRead: "single",
   });
   check(fromRead.state !== "arrived" && fromRead.needConfirmations === 10,
     `swaps.verifyArrivalFromRead used ${fromRead.needConfirmations}, not the configured confirmation target`);
   const fromReadExplicit = await facade.verifyArrivalFromRead({
     nodes: [{ url: "https://one.example", operator: "one" }, { url: "https://two.example", operator: "two" }],
     address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB,
-    expectedAtomic: "100000000000", fromHeight: 5, minConfirmations: 1,
+    expectedAtomic: "100000000000", fromHeight: 5, minConfirmations: 1, blockRead: "single",
   });
   check(fromReadExplicit.state === "arrived" && fromReadExplicit.needConfirmations === 1,
     `an explicit target did not win in swaps.verifyArrivalFromRead: ${fromReadExplicit.needConfirmations}`);
@@ -801,7 +801,7 @@ check(cancelledError && cancelledError.code === "xmr-no-nodes"
   // figures, not the pure read's one-confirmation default.
   const recoveryRequest = (topHeight, block = 6) => ({
     nodes: [{ url: "https://one.example", operator: "one" }, { url: "https://two.example", operator: "two" }],
-    address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB, fromHeight: block, toHeight: block,
+    address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB, fromHeight: block, toHeight: block, blockRead: "single",
     keyImages: [{ keyImage: UNSPENT_IMAGE, outputKey: block === 6 ? FUNDING_6_KEY : FUNDING_9_KEY }],
     fetch: daemon({ topHeight }).fetch,
   });
@@ -883,7 +883,7 @@ check(cancelledError && cancelledError.code === "xmr-no-nodes"
       verify: {
         nodes: [{ url: "https://one.example", operator: "one" }, { url: "https://two.example", operator: "two" }],
         address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB,
-        expectedAtomic: "50000000000", fromHeight: 5,
+        expectedAtomic: "50000000000", fromHeight: 5, blockRead: "single",
       },
       minConfirmations: 1,
       pollMs: 1, timeoutMs: 100,
@@ -908,7 +908,7 @@ check(cancelledError && cancelledError.code === "xmr-no-nodes"
       verify: {
         nodes: [{ url: "https://one.example", operator: "one" }, { url: "https://two.example", operator: "two" }],
         address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB,
-        expectedAtomic: "50000000000", fromHeight: 5,
+        expectedAtomic: "50000000000", fromHeight: 5, blockRead: "single",
       },
       minConfirmations: 1, pollMs: 1, timeoutMs: 100,
     };
@@ -970,7 +970,7 @@ check(cancelledError && cancelledError.code === "xmr-no-nodes"
     nodes: [{ url: "https://one.example", operator: "one" }, { url: "https://two.example", operator: "two" }],
     address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB,
     expectedAtomic: "50000000000000", amountRule: "at-least",
-    fromHeight: 100, toHeight: end.toHeight, minConfirmations: 1, fetch: openFetch,
+    fromHeight: 100, toHeight: end.toHeight, minConfirmations: 1, blockRead: "single", fetch: openFetch,
   };
   const openRead = await openFacade.verifyArrival(openRequest);
   const rawRead = await verifyArrival(openRequest);
@@ -1012,7 +1012,7 @@ function reorgDuringReplay() {
   const witness = reorgDuringReplay();
   const witnessRead = await readRecoveryWitness({
     node: { url: "https://one.example", operator: "one" }, address: ADDRESS,
-    viewSecret: VIEW, spendPub: SPEND_PUB, fromHeight: 5, tipHeight: 10, fetch: witness.fetch,
+    viewSecret: VIEW, spendPub: SPEND_PUB, fromHeight: 5, tipHeight: 10, blockRead: "single", fetch: witness.fetch,
   });
   check(witness.bumps() === 2 && witnessRead.complete === false
     && witnessRead.availableAtomic === null

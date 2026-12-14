@@ -1,0 +1,61 @@
+{
+  "captured_at": "2026-12-14",
+  "fixtures": [
+    {
+      "file": "stagenet-20.bin",
+      "network": "stagenet",
+      "heights": [2271600, 2271601, 2271602, 2271603, 2271604, 2271605, 2271606, 2271607, 2271608, 2271609, 2271610, 2271611, 2271612, 2271613, 2271614, 2271615, 2271616, 2271617, 2271618, 2271619],
+      "source": "https://stagenet.xmr.kernal.eu:38089",
+      "sha256": "9240a9c20a27db3529dd19fca95e8f4185b4208bb17d464d5e148cb18dd06f8d"
+    },
+    {
+      "file": "stagenet-genesis-3.bin",
+      "network": "stagenet",
+      "heights": [0, 1, 2],
+      "source": "https://stagenet.xmr.kernal.eu:38089",
+      "sha256": "b381da401cc7d32c473779e920e6f15860815ccea39f339050308bd73afa75c4"
+    },
+    {
+      "file": "stagenet-type5-10.bin",
+      "network": "stagenet",
+      "heights": [1100000, 1100001, 1100002, 1100003, 1100004, 1100005, 1100006, 1100007, 1100008, 1100009],
+      "source": "https://stagenet.xmr.kernal.eu:38089",
+      "sha256": "c898191b0b6c7b7ce303b1d7343af25d7ca6e63b0fad59397e40c8d726dc1860"
+    },
+    {
+      "file": "mainnet-v1-transfer.bin",
+      "network": "mainnet",
+      "heights": [1150008],
+      "source": "https://xmr-node.cakewallet.com:18081",
+      "sha256": "b615525116a56e738754d842fc6b33263618e0c9d6341e4eecbef31de3cb7fb1"
+    },
+    {
+      "file": "mainnet-type1-2.bin",
+      "network": "mainnet",
+      "heights": [1300000],
+      "source": "https://xmr-node.cakewallet.com:18081",
+      "sha256": "02acb640ed654921e878702bf33de85bba6badbe3234cbb62a08a2d684b8d78f"
+    },
+    {
+      "file": "mainnet-type3.bin",
+      "network": "mainnet",
+      "heights": [1700005],
+      "source": "https://xmr-node.cakewallet.com:18081",
+      "sha256": "0abe9f9dc73c362e7acd4cb535b9b43c4904d0e36e7706a8186239a7b4244367"
+    },
+    {
+      "file": "mainnet-type4.bin",
+      "network": "mainnet",
+      "heights": [1800000],
+      "source": "https://xmr-node.cakewallet.com:18081",
+      "sha256": "fd073974305b9fe36af06246556ed3b0f68403278cb2ec91bc681da9e959b52b"
+    },
+    {
+      "file": "mainnet-block-202612.bin",
+      "network": "mainnet",
+      "heights": [202612],
+      "source": "https://xmr-node.cakewallet.com:18081",
+      "sha256": "19ebc2f1c1706e8babb07d15c7982ec8729ca4c855734bfaa27bd19a1bb5f9f5"
+    }
+  ]
+}

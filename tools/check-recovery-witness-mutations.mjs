@@ -93,7 +93,7 @@ const daemon = ({ height = 11 } = {}) => {
   return { calls, fetch };
 };
 const request = (fetch, fromHeight) => ({ node: { url: "https://witness.example", operator: "witness" },
-  address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB, fromHeight, tipHeight: 10, fetch });
+  address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB, fromHeight, tipHeight: 10, blockRead: "single", fetch });
 const heights = (calls) => calls.filter((call) => call.method === "get_block").map((call) => call.height).join(",");
 
 const a = daemon(), b = daemon();

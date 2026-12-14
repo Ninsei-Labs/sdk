@@ -70,7 +70,9 @@ export interface NinseiOptions {
   mode?: "live" | "sim";
   /** An injected fetch function (SSR, tests, your own transport). It is the client default for relay quotes/claims,
    * Monero height probes and witness checks; per-call `fetchImpl` wins for relay quote/claim and `fetch` wins for
-   * arrival/witness checks. An arrival request may override it with its own `fetch`. */
+   * arrival/witness checks. An arrival request may override it with its own `fetch`. For arrival and recovery
+   * reads the transport must return the raw body as bytes (`arrayBuffer()` or a readable `body` stream), because
+   * the default block batch is binary. */
   fetch?: FetchLike;
   /** The clock. In "sim" the SDK uses it to accelerate time. */
   now?: () => number;
@@ -234,10 +236,24 @@ export interface HttpResponse {
   ok: boolean;
   status: number;
   headers?: { get(name: string): string | null };
+  /**
+   * The raw response body stream, when the transport exposes one. Binary block batch reads
+   * (`/get_blocks_by_height.bin`) consume this stream or `arrayBuffer()`.
+   */
+  body?: ReadableStream<Uint8Array> | null;
   json(): Promise<unknown>;
   text(): Promise<string>;
+  /**
+   * The raw response body as bytes. Required for a `fetch` used by arrival and recovery reads: the default batch
+   * block reader requests binary blocks. A JSON-only response fails those reads with `bad-answer`.
+   */
+  arrayBuffer(): Promise<ArrayBuffer>;
 }
 
+/**
+ * The injected fetch transport. A transport passed to arrival/recovery reads must return the raw body as bytes
+ * through `arrayBuffer()` (or a readable `body` stream) in addition to `json()`/`text()`.
+ */
 export type FetchLike = (url: string, init?: unknown) => Promise<HttpResponse>;
 
 /** EIP-1193: the minimum the SDK requires of a wallet. */
@@ -985,6 +1001,8 @@ export interface XmrArrivalRequest {
   readonly signal?: AbortSignal;
   /** The transport for node and witness reads; absent - the client's `fetch`, otherwise the global fetch. */
   readonly fetch?: FetchLike;
+  /** Block-read strategy: `batch` (default, 20-block binary batches) or `single` (the legacy JSON path). */
+  readonly blockRead?: "batch" | "single";
 }
 
 /** Inputs for the recovery read: the same watch identity, but NO quoted amount. */
@@ -1012,6 +1030,8 @@ export interface XmrRecoveryRequest {
   readonly checkpoint?: XmrRecoveryCheckpointStore;
   readonly onProgress?: (event: XmrRecoveryProgress) => void | Promise<void>;
   readonly signal?: AbortSignal;
+  /** Block-read strategy: `batch` (default, 20-block binary batches) or `single` (the legacy JSON path). */
+  readonly blockRead?: "batch" | "single";
 }
 
 /** The caller-owned checkpoint of the primary or witness recovery read. */
@@ -1101,6 +1121,8 @@ export interface XmrRecoveryReadRequest {
   readonly workerUrl?: string | URL;
   readonly onProgress?: (event: XmrRecoveryProgress) => void | Promise<void>;
   readonly signal?: AbortSignal;
+  /** Block-read strategy: `batch` (default, 20-block binary batches) or `single` (the legacy JSON path). */
+  readonly blockRead?: "batch" | "single";
 }
 
 export interface XmrRecoveryTarget {
@@ -1160,6 +1182,8 @@ export interface XmrWithdrawalCheckRequest {
   readonly spentStatus?: boolean;
   readonly checkpoint?: XmrRecoveryCheckpointStore;
   readonly signal?: AbortSignal;
+  /** Block-read strategy for the full-read fallback: `batch` (default) or `single` (legacy JSON). */
+  readonly blockRead?: "batch" | "single";
 }
 
 export interface XmrWithdrawalCheckVerdict extends XmrRecoveryTotals {
@@ -1216,6 +1240,8 @@ export interface XmrRecoveryWitnessRequest {
   readonly checkpoint?: XmrRecoveryCheckpointStore;
   readonly onProgress?: (event: XmrRecoveryWitnessProgress) => void;
   readonly signal?: AbortSignal;
+  /** Block-read strategy: `batch` (default, one 20-block window per request) or `single` (legacy JSON). */
+  readonly blockRead?: "batch" | "single";
 }
 
 export interface XmrRecoveryWitnessVerdict extends XmrRecoveryTotals {

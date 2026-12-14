@@ -231,6 +231,7 @@ export const sweepFromOrderCheck = async () => {
     minConfirmations: 1,
     fromHeight: 100,
     txid: ARRIVAL_TXID,
+    blockRead: "single",
     fetch: arrivalNode(arrivalTx(buy.viewSecret, spendPub)),
   });
   check(arrival.state === "arrived" && arrival.txid === ARRIVAL_TXID

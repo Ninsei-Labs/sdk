@@ -162,6 +162,10 @@ jobs:
         if: matrix.block == 'action-recovery'
         run: pnpm run check:vendor-bundles-mutations
 
+      - name: Break the batch recovery guard (RED, then restored)
+        if: matrix.block == 'action-recovery'
+        run: pnpm run check:recovery-batch-mutations
+
       - name: Break the relay and wire guards (RED, then restored)
         if: matrix.block == 'quote-wire'
         run: pnpm run check:guard-mutations -- --group=quote-wire

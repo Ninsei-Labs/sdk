@@ -2816,6 +2816,8 @@ const orderReadCheck = () => runScriptCheck("check-order-read.mjs", "order read"
 const keyImageCheck = () => runScriptCheck("check-key-image.mjs", "key image");
 const keyImageMutationsCheck = () => runScriptCheck("check-key-image-mutations.mjs", "key image mutations");
 const recoveryReadCheck = () => runScriptCheck("check-recovery-read.mjs", "recovery read");
+const recoveryBatchCheck = () => runScriptCheck("check-recovery-batch.mjs", "recovery batch");
+const moneroBlocksParserCheck = () => runScriptCheck("check-monero-blocks-parser.mjs", "monero blocks parser");
 const recoveryWorkerCheck = () => runScriptCheck("check-recovery-worker.mjs", "recovery worker");
 const recoveryWorkerThreadCheck = () => runScriptCheck("check-recovery-worker-thread.mjs", "recovery worker thread");
 const recoverySubkeyCheck = () => runScriptCheck("check-recovery-subkey.mjs", "recovery subkeys");
@@ -2968,6 +2970,8 @@ const CHECKS = {
   "arrival-points": arrivalPointsCheck,
   "arrival-recovery": arrivalRecoveryCheck,
   "recovery-read": recoveryReadCheck,
+  "recovery-batch": recoveryBatchCheck,
+  "monero-blocks-parser": moneroBlocksParserCheck,
   "recovery-worker": recoveryWorkerCheck,
   "recovery-worker-thread": recoveryWorkerThreadCheck,
   "recovery-read-mutations": recoveryReadMutationsCheck,

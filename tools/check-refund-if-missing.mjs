@@ -182,7 +182,7 @@ export const refundIfMissingCheck = async () => {
     throw new Error("unexpected monero call: " + body.method);
   };
   const request = (nodes, fetch) => ({
-    nodes, address, viewSecret: base.viewSecret, spendPub: base.spendPub, expectedAtomic: "1", fromHeight: 1, fetch,
+    nodes, address, viewSecret: base.viewSecret, spendPub: base.spendPub, expectedAtomic: "1", fromHeight: 1, blockRead: "single", fetch,
   });
   {
     const verdict = await verifyArrival(request([
@@ -324,7 +324,7 @@ export const refundIfMissingCheck = async () => {
           { url: "http://two.example", operator: "two" },
         ], fetch,
       }, {
-        verify: (request) => verifyArrivalPublic({ ...request, fetch }),
+        verify: (request) => verifyArrivalPublic({ ...request, fetch, blockRead: "single" }),
         refund: async () => { refunds += 1; return { hash: "0x" + "bb".repeat(32) }; },
         now: () => now,
       });
