@@ -532,11 +532,9 @@ export declare function createSettlementLogReader(
   options: SettlementLogReaderOptions,
 ): (request: SettlementLogRequest) => Promise<unknown[]>;
 
-export interface FactoryEscrowResult {
-  readonly ok: boolean;
-  readonly address: string | null;
-  readonly reason: "unreadable" | "shape" | null;
-}
+export type FactoryEscrowResult =
+  | { readonly ok: true; readonly address: string; readonly reason: null }
+  | { readonly ok: false; readonly address: null; readonly reason: "unreadable" | "shape" };
 
 /**
  * Read `escrowBySalt(bytes32)` from one factory through the caller's reader. The reader is the trust boundary: a
