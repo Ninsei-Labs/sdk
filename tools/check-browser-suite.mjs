@@ -162,6 +162,7 @@ const shape = (result) => ({
   operatorReads: result.operatorReads ? result.operatorReads.length : undefined,
   progress: result.progress, saved: result.saved,
 });
+const pageFetch = (...args) => fetch(...args);
 globalThis.run = async (name) => {
   const started = performance.now();
   let result;
@@ -179,10 +180,10 @@ globalThis.run = async (name) => {
     return { ...result, elapsed: performance.now() - started };
   }
   if (name === "batch-direct") result = await readRecovery(base("fixture20"));
-  else if (name === "batch-worker") result = await readRecoveryWithWorker(base("fixture20"));
+  else if (name === "batch-worker") result = await readRecoveryWithWorker(base("fixture20", { fetch: pageFetch }));
   else if (name === "batch-worker-prewarm") {
     const ready = await prepareRecoveryWorker();
-    const read = await readRecoveryWithWorker(base("fixture20"));
+    const read = await readRecoveryWithWorker(base("fixture20", { fetch: pageFetch }));
     result = { ...read, ready };
   } else if (name === "batch-single") result = await readRecovery(base("fixture20", { blockRead: "single" }));
   else if (name === "witness") result = await readRecoveryWitness({
@@ -202,7 +203,7 @@ globalThis.run = async (name) => {
   else if (name === "worker-progress") {
     let progress = 0, saved = 0;
     const checkpoint = { read: () => null, save: () => { saved += 1; }, discard: () => {} };
-    const read = await readRecoveryWithWorker(base("fixture20", { onProgress: () => { progress += 1; }, checkpoint }));
+    const read = await readRecoveryWithWorker(base("fixture20", { fetch: pageFetch, onProgress: () => { progress += 1; }, checkpoint }));
     result = { ...read, progress, saved };
   } else if (name === "partial") result = await readRecovery(base("fixture20partial"));
   else throw new Error("unknown scenario: " + name);
@@ -255,20 +256,25 @@ async function launchChrome() {
   return { send, close };
 }
 
+async function applyProfile(cdp, sessionId, profile) {
+  const send = (method, params = {}) => cdp.send(method, params, sessionId);
+  await send("Network.enable");
+  await send("Network.setCacheDisabled", { cacheDisabled: true });
+  if (profile.phone) {
+    await send("Network.emulateNetworkConditions", {
+      offline: false, latency: 240, downloadThroughput: 200000, uploadThroughput: 200000, connectionType: "cellular3g",
+    });
+  }
+  if (profile.cpu > 1) await send("Emulation.setCPUThrottlingRate", { rate: profile.cpu });
+}
+
 async function openPage(cdp, profile) {
   const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
   const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
   const send = (method, params = {}) => cdp.send(method, params, sessionId);
   await send("Page.enable");
   await send("Runtime.enable");
-  await send("Network.enable");
-  await send("Network.setCacheDisabled", { cacheDisabled: true });
-  if (profile.cpu > 1) await send("Emulation.setCPUThrottlingRate", { rate: profile.cpu });
-  if (profile.phone) {
-    await send("Network.emulateNetworkConditions", {
-      offline: false, latency: 240, downloadThroughput: 200000, uploadThroughput: 200000, connectionType: "cellular3g",
-    });
-  }
+  await applyProfile(cdp, sessionId, profile);
   await send("Page.navigate", { url: origin + "/" });
   for (let i = 0; i < 600; i += 1) {
     try {
@@ -291,13 +297,13 @@ async function openPage(cdp, profile) {
 }
 
 const check = (condition, message) => {
-  if (!condition) { console.log("  FAIL  " + message); process.exit(1); }
+  if (!condition) { console.log("  FAIL  " + message); throw new Error("browser suite failed: " + message); }
   console.log("  ok    " + message);
 };
 const getStats = async () => (await fetch(origin + "/stats")).json();
 const resetFixtureStats = async () => { await fetch(origin + "/stats/reset"); };
 const codeBytes = (statsData, path) => statsData.calls.filter((call) => call.path === path).reduce((sum, call) => sum + call.bytes, 0);
-const batchCalls = (statsData, fixture) => statsData.calls.filter((call) => call.path === `/${fixture}/get_blocks_by_height.bin`);
+const batchCalls = (statsData, fixture) => statsData.batchBodies.filter((entry) => entry.fixture === fixture);
 const rpcCalls = (statsData, fixture) => statsData.calls.filter((call) => call.path.startsWith(`/${fixture}/`));
 const SCENARIOS = [
   "bundle-smoke", "batch-direct", "batch-worker", "batch-worker-prewarm", "batch-single",
