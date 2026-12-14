@@ -3,12 +3,12 @@
 The binary block batch decoder and its benchmark are documented in
 [monero-blocks-parser.md](monero-blocks-parser.md).
 
-`tools/check-recovery-worker-browser.mjs` is the recorded browser run for the worker path. It is not part of the
-default Node battery because it needs a Chromium binary; Playwright is not an SDK dependency.
+`tools/check-recovery-worker-browser.mjs` is the recorded browser run for the worker path. It uses only Node
+built-ins and a locally installed Chrome/Chromium through Chrome DevTools Protocol; it is not part of the default
+Node battery because it needs a Chromium binary.
 
 ```sh
-PLAYWRIGHT_MODULE=playwright CHROME_BIN=/path/to/chrome \
-  node tools/check-recovery-worker-browser.mjs
+CHROME_BIN=/path/to/chrome node tools/check-recovery-worker-browser.mjs
 ```
 
 The harness serves the 151-block recording in `tools/fixtures/recovery-scan-151.json.gz`, bundles the direct and
@@ -67,8 +67,9 @@ would have to beat this already-flat scaling to be worth its coordination cost.
 
 ## Main-thread trace
 
-`PROFILE=1` adds a CDP trace to the worker pass and prints the longest `CrRendererMain` tasks. In that pass the
-largest tasks were 19.4 ms, 19.0 ms and 14.5 ms (`RunTask`), with `HandlePostMessage` at 6.4 ms and
+`PROFILE=1` runs only the worker pass. The pure-CDP harness reports long tasks through the page's
+`PerformanceObserver` in its JSON output; it does not start a CDP trace. An earlier Playwright pass recorded the
+largest `CrRendererMain` tasks as 19.4 ms, 19.0 ms and 14.5 ms (`RunTask`), with `HandlePostMessage` at 6.4 ms and
 `worker.onmessage` at 5.4 ms; no main-thread task reached 200 ms. The queue lateness of 326.5 ms in that same pass is
 therefore timer scheduling under the 6x throttle and headless Chromium, not a blocked SDK task. This is why the
 queue number cannot be used alone as #632 acceptance without naming what is being measured.
