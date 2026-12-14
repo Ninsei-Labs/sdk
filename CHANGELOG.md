@@ -1,4 +1,10 @@
-## Unreleased — 2026-12-12
+## 0.67.0 — 2026-12-14
+
+- Monero recovery and arrival reads now use the binary 20-block batch endpoint `/get_blocks_by_height.bin` by default, with a pure-JavaScript parser and an explicit `blockRead: "single"` legacy option. Partial, malformed or parent-link-broken batches stay incomplete reads with no legacy fallback; witness reads request whole grid windows; the miner transaction is checked and scanned with every decoded block bound to the block hash.
+
+- The recovery worker's caller-supplied fetch bridge now forwards binary request bodies (`ArrayBuffer` and typed arrays), so batch reads through a page transport keep their bytes.
+
+- A deterministic browser acceptance suite runs on every PR in desktop and phone profiles over Chrome CDP with recorded fixtures. It covers bundle exports and worker readiness, size budgets, no `monero-ts` or WASM resources, batch/single parity, witness windows, two-operator recovery, withdrawal fallback, worker progress/checkpoint callbacks and partial-batch failure; both browser and batch guards have breaking-run proofs.
 
 - The arrival answer now marks `keep: true` on an early pool or confirming sighting whose agreed payment is verified and unlocked; `outputs` carries the whole payment across pool and chain, and `swaps.readWithdrawalCheck` accepts that kept sighting without a block walk. A node that names a kept transaction in `missed_tx` falls back to the block read instead of `unknown`; arrived and over answers keep their existing path.
 
