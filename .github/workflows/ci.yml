@@ -333,6 +333,9 @@ jobs:
       - name: Run the browser suite in desktop and phone profiles
         run: pnpm run check:browser-suite
 
+      - name: Break the browser suite guard (RED, then restored)
+        run: pnpm run check:browser-suite-mutations
+
   # THE CHECKS THAT NEED A NODE, A FORK OR ANOTHER REPOSITORY. They are quick, but they are kept separate from the
   # matrix so an external RPC or anvil failure does not cancel the coverage and guard-check evidence.
   integration:

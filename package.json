@@ -89,6 +89,7 @@
     "check:recovery-worker-thread": "node tools/check-recovery-worker-thread.mjs",
     "bench:recovery-worker-browser": "node tools/check-recovery-worker-browser.mjs",
     "check:browser-suite": "node tools/check-browser-suite.mjs",
+    "check:browser-suite-mutations": "node tools/check-browser-suite-mutations.mjs",
     "bench:recovery-scan": "node tools/bench-recovery-scan.mjs",
     "check:settlement-logs": "node tools/check-settlement-logs.mjs",
     "check:settlement-logs-mutations": "node tools/check-settlement-logs-mutations.mjs",

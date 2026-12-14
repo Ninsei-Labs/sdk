@@ -315,14 +315,20 @@ const PROFILES = {
   browser: { cpu: 0, phone: false },
   phone: { cpu: 6, phone: true },
 };
+const ONLY_SCENARIOS = process.env.BROWSER_SUITE_SCENARIOS
+  ? process.env.BROWSER_SUITE_SCENARIOS.split(",").map((value) => value.trim()).filter(Boolean) : null;
+const ONLY_PROFILES = process.env.BROWSER_SUITE_PROFILES
+  ? process.env.BROWSER_SUITE_PROFILES.split(",").map((value) => value.trim()).filter(Boolean) : null;
 const REQ20_HEX = Buffer.from(req20).toString("hex");
 
 let cdp;
 try {
   cdp = await launchChrome();
   for (const [profileName, profile] of Object.entries(PROFILES)) {
+    if (ONLY_PROFILES && !ONLY_PROFILES.includes(profileName)) continue;
     console.log(`profile ${profileName}:`);
     for (const scenario of SCENARIOS) {
+      if (ONLY_SCENARIOS && !ONLY_SCENARIOS.includes(scenario)) continue;
       await resetFixtureStats();
       const page = await openPage(cdp, profile);
       let run;
