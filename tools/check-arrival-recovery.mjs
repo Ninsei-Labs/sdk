@@ -2319,7 +2319,7 @@ console.log("=== 14) EVERY OUTPUT ACCEPTED BY THE ARRIVAL ANSWER IS COUNTED ==="
     const dir = mkdtempSync(join(tmpdir(), "sdk-withdrawal-accepted-outputs-mutations-"));
     try {
       const mutant = original.replace(
-        'const laterAnswer = arrivalOuter.state === "over";',
+        'const laterAnswer = arrivalOuter.state === "over" && !keptBySdk;',
         "const laterAnswer = true;");
       if (mutant === original) bad("the accepted-output cutoff anchor was not found");
       else {
@@ -2441,6 +2441,176 @@ console.log("=== 14) EVERY OUTPUT ACCEPTED BY THE ARRIVAL ANSWER IS COUNTED ==="
       "a replaced through block leaves a pool-only grown read incomplete: "
         + JSON.stringify({ complete: poolRead.complete, failed: poolRead.failed }));
   }
+
+console.log("=== 15) AN EARLY ARRIVAL ANSWER IS KEPT WHOLE AND THE CHECK USES IT ===");
+{
+  const keys = { privateSpendKey: le32(SPEND), privateViewKey: le32(VIEW), address: ADDRESS };
+  const amountA = 3n;
+  const amountB = 7n;
+  const txA = fixture(amountA, 0, R);
+  const txB = fixture(amountB, 0, R + 1n);
+  const earlyRequest = (fetch) => ({ ...request(fetch), fromHeight: 995,
+    expectedAtomic: 10n, amountRule: "at-least", minConfirmations: 10 });
+  const imagesFor = (record) => createSweep().keyImages({ keys, arrival: { outputs: record.outputs } });
+  const node = { url: "https://a.example", operator: "A" };
+
+  const poolRecord = await verifyArrival(earlyRequest(rpc({
+    poolHashes: [T1, T2], poolTxs: { [T1]: txA, [T2]: txB }, infoHeight: 1001,
+  })));
+  okIf(poolRecord.keep === true && poolRecord.state === "pool" && poolRecord.outputs.length === 2
+    && poolRecord.seenAtomic === "10", "both transactions in the pool mark the answer keep with both outputs: "
+      + JSON.stringify({ state: poolRecord.state, keep: poolRecord.keep, outputs: poolRecord.outputs.length }));
+
+  const confirmingRecord = await verifyArrival(earlyRequest(rpc({
+    blocks: { 995: [T1], 996: [T2] }, txs: { [T1]: txA, [T2]: txB }, infoHeight: 1000,
+  })));
+  okIf(confirmingRecord.keep === true && confirmingRecord.state === "confirming"
+    && confirmingRecord.outputs.length === 2,
+    "both transactions below ten confirmations mark the answer keep with both outputs: "
+      + JSON.stringify({ state: confirmingRecord.state, keep: confirmingRecord.keep }));
+
+  const mixedRecord = await verifyArrival(earlyRequest(rpc({
+    blocks: { 995: [T1] }, poolHashes: [T2], txs: { [T1]: txA }, poolTxs: { [T2]: txB }, infoHeight: 1004,
+  })));
+  okIf(mixedRecord.keep === true && mixedRecord.state === "pool" && mixedRecord.outputs.length === 2,
+    "one confirmed and one pool transaction keep the whole payment: "
+      + JSON.stringify({ state: mixedRecord.state, keep: mixedRecord.keep, outputs: mixedRecord.outputs.length }));
+
+  const onlyThree = await verifyArrival(earlyRequest(rpc({
+    poolHashes: [T1], poolTxs: { [T1]: txA }, infoHeight: 1001,
+  })));
+  const oneOperator = await verifyArrival({ ...earlyRequest(rpc({
+    poolHashes: [T1, T2], poolTxs: { [T1]: txA, [T2]: txB }, infoHeight: 1001,
+  })), nodes: [{ url: "https://a.example", operator: "A" }] });
+  okIf(onlyThree.keep === false && oneOperator.keep === false,
+    "a short sighting and a one-operator sighting are not keep: "
+      + JSON.stringify({ short: onlyThree.keep, oneOperator: oneOperator.keep }));
+
+  const statusFetch = ({ confirmations = 10, t1Confirmations = 10, poolT2 = false, missedT2 = false, statuses = [0, 0] } = {}) => {
+    const calls = [];
+    const fetch = async (url, init) => {
+      const body = JSON.parse(init.body);
+      calls.push({ path: new URL(url).pathname, method: body.method || null });
+      if (url.endsWith("/json_rpc")) {
+        return { ok: true, json: async () => ({ result: { height: 2000, synchronized: true } }) };
+      }
+      if (url.endsWith("/get_transactions")) {
+        if (missedT2 && (body.txs_hashes || []).includes(T2)) {
+          return { ok: true, json: async () => ({ status: "OK",
+            txs: [{ tx_hash: T1, block_height: 995, confirmations: 10, in_pool: false }], missed_tx: [T2] }) };
+        }
+        return { ok: true, json: async () => ({ status: "OK", txs: (body.txs_hashes || []).map((txid) => {
+          if (txid === T2 && poolT2) return { tx_hash: txid, block_height: null, confirmations: 0, in_pool: true };
+          return { tx_hash: txid, block_height: txid === T1 ? 995 : 996, in_pool: false,
+            confirmations: txid === T2 ? confirmations : t1Confirmations };
+        }) }) };
+      }
+      if (url.endsWith("/is_key_image_spent")) {
+        return { ok: true, json: async () => ({ status: "OK", spent_status: statuses }) };
+      }
+      throw new Error("block request in the kept-answer check: " + url);
+    };
+    return { fetch, calls };
+  };
+  const check = async (record, options = {}) => {
+    const { fetch, calls } = statusFetch(options);
+    const verdict = await readWithdrawalCheck({ node, arrival: record, keyImages: await imagesFor(record),
+      address: ADDRESS, network: "stagenet", fromHeight: 995, minConfirmations: 10, fetch });
+    return { verdict, calls };
+  };
+  const noBlock = (calls) => !calls.some((call) => call.path.endsWith("/get_block")
+    || (call.path.endsWith("/json_rpc") && call.method === "get_block"));
+
+  const afterMined = await check(poolRecord, { confirmations: 720 });
+  okIf(afterMined.verdict.fromArrival === true && afterMined.verdict.complete === true
+    && afterMined.verdict.unspentAtomic === "10" && afterMined.verdict.availableAtomic === "10"
+    && afterMined.verdict.spentAtomic === "0" && noBlock(afterMined.calls),
+    "the kept pool answer reads 0/10/10 at 720 confirmations with no block walk: "
+      + JSON.stringify({ fromArrival: afterMined.verdict.fromArrival, available: afterMined.verdict.availableAtomic,
+        requests: afterMined.calls.length }));
+
+  const five = await check(confirmingRecord, { confirmations: 5, t1Confirmations: 5 });
+  okIf(five.verdict.fromArrival === true && five.verdict.unspentAtomic === "10"
+    && five.verdict.availableAtomic === "0" && noBlock(five.calls),
+    "the kept confirming answer reads 0/10/0 at five confirmations with no block walk: "
+      + JSON.stringify({ available: five.verdict.availableAtomic }));
+
+  const mixedPool = await check(mixedRecord, { confirmations: 10, poolT2: true });
+  const mixedMined = await check(mixedRecord, { confirmations: 720 });
+  okIf(mixedPool.verdict.availableAtomic === "3" && mixedMined.verdict.availableAtomic === "10"
+    && mixedPool.verdict.receivedAtomic === "10" && mixedMined.verdict.receivedAtomic === "10"
+    && noBlock(mixedPool.calls) && noBlock(mixedMined.calls),
+    "the confirmed-plus-pool answer reads 0/10/3 then 0/10/10 with no block walk: "
+      + JSON.stringify({ pool: mixedPool.verdict.availableAtomic, mined: mixedMined.verdict.availableAtomic }));
+
+  // A NAMED MISS IS A REASON TO READ BLOCKS, NOT AN UNKNOWN. The fallback answer equals the same check with nothing kept.
+  const base = rpc({ blocks: { 995: [T1] }, txs: { [T1]: txA }, infoHeight: 1001 });
+  const missedFetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (url.endsWith("/get_transactions") && (body.txs_hashes || []).includes(T2)) {
+      return { ok: true, json: async () => ({ status: "OK",
+        txs: [{ tx_hash: T1, block_height: 995, confirmations: 10, in_pool: false }], missed_tx: [T2] }) };
+    }
+    return base(url, init);
+  };
+  const keptImages = await imagesFor(poolRecord);
+  const missedCheck = await readWithdrawalCheck({ node, arrival: poolRecord, keyImages: keptImages,
+    viewSecret: VIEW, spendPub: SPEND_PUB, address: ADDRESS, network: "stagenet", fromHeight: 995,
+    minConfirmations: 10, fetch: missedFetch });
+  const nothingCheck = await readWithdrawalCheck({ node, arrival: null, keyImages: keptImages,
+    viewSecret: VIEW, spendPub: SPEND_PUB, address: ADDRESS, network: "stagenet", fromHeight: 995,
+    minConfirmations: 10, fetch: base });
+  okIf(missedCheck.fromArrival === false && missedCheck.complete === nothingCheck.complete
+    && missedCheck.receivedAtomic === nothingCheck.receivedAtomic
+    && missedCheck.unspentAtomic === nothingCheck.unspentAtomic
+    && missedCheck.availableAtomic === nothingCheck.availableAtomic
+    && !missedCheck.failed.some((failure) => failure.why === "transaction-missing" || failure.why === "partial-answer"),
+    "a node that names the kept transaction missed falls back to the same block read as nothing kept: "
+      + JSON.stringify({ fromArrival: missedCheck.fromArrival, complete: missedCheck.complete,
+        received: missedCheck.receivedAtomic, nothing: nothingCheck.receivedAtomic, failed: missedCheck.failed }));
+
+  let noTxsFirst = true;
+  const noTxsFetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (noTxsFirst && url.endsWith("/get_transactions") && (body.txs_hashes || []).some((txid) => txid === T1 || txid === T2)) {
+      noTxsFirst = false;
+      return { ok: true, json: async () => ({ status: "OK", missed_tx: [T1, T2] }) };
+    }
+    return base(url, init);
+  };
+  const noTxsCheck = await readWithdrawalCheck({ node, arrival: poolRecord, keyImages: keptImages,
+    viewSecret: VIEW, spendPub: SPEND_PUB, address: ADDRESS, network: "stagenet", fromHeight: 995,
+    minConfirmations: 10, fetch: noTxsFetch });
+  okIf(noTxsCheck.fromArrival === false && noTxsCheck.complete === nothingCheck.complete
+    && noTxsCheck.receivedAtomic === nothingCheck.receivedAtomic
+    && !noTxsCheck.failed.some((failure) => failure.why === "transaction-missing" || failure.why === "partial-answer"),
+    "a restricted node that omits txs and names both kept hashes missed falls back to blocks, not partial-answer: "
+      + JSON.stringify({ fromArrival: noTxsCheck.fromArrival, failed: noTxsCheck.failed }));
+
+  // BREAKING RUN: no early answer may be marked keep once the marker is disabled. The copy is under tmpdir, never in
+  // the repository; the rewrite keeps every relative import pointing at the real source tree.
+  {
+    const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+    const original = readFileSync(join(root, "src", "xmr-arrival.mjs"), "utf8").replace(/\r\n/g, "\n");
+    const dir = mkdtempSync(join(tmpdir(), "sdk-arrival-kept-mutations-"));
+    try {
+      const mutant = original.replace("const keep = signedOk",
+        "const keep = false; const ignoredKeep = signedOk");
+      if (mutant === original) bad("the keep anchor was not found");
+      else {
+        const rewrite = (source) => source.replace(/from\s+"(\.[^"]+)"/g,
+          (whole, rel) => `from "${pathToFileURL(join(root, "src", rel)).href}"`);
+        const file = join(dir, "arrival-kept.mjs");
+        writeFileSync(file, rewrite(mutant), "utf8");
+        const brokenModule = await import(pathToFileURL(file).href + "?v=kept-mutation");
+        const broken = await brokenModule.verifyArrival(earlyRequest(rpc({
+          poolHashes: [T1, T2], poolTxs: { [T1]: txA, [T2]: txB }, infoHeight: 1001,
+        })));
+        okIf(broken.keep === false, "breaking run REDDENS: disabling the keep marker drops the early answer");
+      }
+    } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+  }
+}
 
 return { note: "recovery reads every transfer without the quoted amount", problems: fails, notes: fails.length ? [] : ["short, over, split and pool transfers are returned"] };
 };
