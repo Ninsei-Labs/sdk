@@ -135,6 +135,16 @@ export function normalizeNodes(nodes) {
   return out;
 }
 
+// CANCEL THE READER ON ABORT, NOT ONLY THE FETCH. Once headers have arrived, a fetch's abort signal may no longer
+// settle a pending `reader.read()` on a transferred or slow body; cancelling the reader closes that wait so the
+// caller receives the timeout/cancelled answer it asked for instead of a read that never settles.
+const cancelReaderOnAbort = (reader, signal) => {
+  const cancel = () => { void reader.cancel().catch(() => {}); };
+  if (signal.aborted) cancel();
+  else signal.addEventListener("abort", cancel, { once: true });
+  return () => signal.removeEventListener("abort", cancel);
+};
+
 // ONE REQUEST. `text/plain` on purpose: the public nodes answer it without a preflight (verified on the whole
 // default list). The response body is JSON even though the content type is not.
 async function call(node, path, body, fetchImpl, timeoutMs, options = {}) {
@@ -187,19 +197,25 @@ async function call(node, path, body, fetchImpl, timeoutMs, options = {}) {
     // non-streaming test double falls back to `res.json` after counting one whole body.
     if (res.body && typeof res.body.getReader === "function") {
       const reader = res.body.getReader();
+      const releaseReader = cancelReaderOnAbort(reader, controller.signal);
       const decoder = new TextDecoder();
       let text = "";
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        arm();
-        if (value && value.byteLength) {
-          if (typeof options.onBytes === "function") options.onBytes(value.byteLength);
-          text += decoder.decode(value, { stream: true });
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          arm();
+          if (value && value.byteLength) {
+            if (typeof options.onBytes === "function") options.onBytes(value.byteLength);
+            text += decoder.decode(value, { stream: true });
+          }
         }
+        if (timedOut || (external && external.aborted)) throw failure(new Error("aborted"));
+        text += decoder.decode();
+        return JSON.parse(text);
+      } finally {
+        releaseReader();
       }
-      text += decoder.decode();
-      return JSON.parse(text);
     }
     if (typeof options.onBytes === "function") {
       try { options.onBytes((await res.clone().arrayBuffer()).byteLength); } catch { /* the body is the answer */ }
@@ -303,22 +319,28 @@ async function callBinary(node, path, body, fetchImpl, timeoutMs, options = {}) 
   try {
     if (res.body && typeof res.body.getReader === "function") {
       const reader = res.body.getReader();
+      const releaseReader = cancelReaderOnAbort(reader, controller.signal);
       const chunks = [];
       let total = 0;
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        arm();
-        if (value && value.byteLength) {
-          total += value.byteLength;
-          if (typeof options.onBytes === "function") options.onBytes(value.byteLength);
-          chunks.push(value instanceof Uint8Array ? value : new Uint8Array(value));
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          arm();
+          if (value && value.byteLength) {
+            total += value.byteLength;
+            if (typeof options.onBytes === "function") options.onBytes(value.byteLength);
+            chunks.push(value instanceof Uint8Array ? value : new Uint8Array(value));
+          }
         }
+        if (timedOut || (external && external.aborted)) throw failure(new Error("aborted"));
+        const out = new Uint8Array(total);
+        let at = 0;
+        for (const chunk of chunks) { out.set(chunk, at); at += chunk.byteLength; }
+        return out;
+      } finally {
+        releaseReader();
       }
-      const out = new Uint8Array(total);
-      let at = 0;
-      for (const chunk of chunks) { out.set(chunk, at); at += chunk.byteLength; }
-      return out;
     }
     const buffer = typeof res.arrayBuffer === "function" ? await res.arrayBuffer() : null;
     if (!buffer) throw new SdkError("xmr-no-nodes", { node: node.url, why: "bad-answer" });
