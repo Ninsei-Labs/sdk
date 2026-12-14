@@ -8,6 +8,10 @@
 
 - A deterministic browser acceptance suite runs on every PR in desktop and phone profiles over Chrome CDP with recorded fixtures. It covers bundle exports and worker readiness, size budgets, no `monero-ts` or WASM resources, batch/single parity, witness windows, two-operator recovery, withdrawal fallback, worker progress/checkpoint callbacks and partial-batch failure; both browser and batch guards have breaking-run proofs.
 
+- A browser recovery read can run its block walk in a module worker. The worker owns the node requests and the transaction scan while progress and checkpoint callbacks stay on the page; a request with a caller-supplied fetch or abort signal keeps the direct path. The browser bundle and the sibling worker artifact are shipped with manifest hashes; the recorded 151-block browser run keeps no page task over 200 ms.
+
+- A decoded `OrderCreated` log is bound to the factory address that emitted it: an answer from another factory is refused, and `factoryEscrow` validates the factory, salt and reader and names unreadable and malformed answers. `findSwaps` uses that reader for every distinct factory and salt.
+
 - The arrival answer now marks `keep: true` on an early pool or confirming sighting whose agreed payment is verified and unlocked; `outputs` carries the whole payment across pool and chain, and `swaps.readWithdrawalCheck` accepts that kept sighting without a block walk. A node that names a kept transaction in `missed_tx` falls back to the block read instead of `unknown`; arrived and over answers keep their existing path.
 
 - `sweep.restore` accepts `onProgress` and reports the scan start, the node top, the height reached and the share done at the start, on each whole percent and once at the top. The callback is presentation only: a throwing listener does not change the balances, `scanComplete` or `scanIncompleteReason`; a restore without it uses the existing rescan path.
