@@ -38,6 +38,7 @@ export {
   createRecoveryKeyFile,
   findSwaps,
   findOrderByEscrow,
+  factoryEscrow,
   readEscrowEvents,
   readEscrowEventsByTopic,
   readEscrowHistory,

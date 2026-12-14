@@ -395,8 +395,12 @@ function topicAddress(address) {
   return pad32(address);
 }
 
-function decodeOrderLog(log) {
+function decodeOrderLog(log, factory = null) {
   if (!log || typeof log !== "object") return null;
+  if (factory !== null && factory !== undefined) {
+    if (typeof factory !== "string" || !ADDRESS_RE.test(factory)) throw bad("factory");
+    if (typeof log.address === "string" && log.address.toLowerCase() !== factory.toLowerCase()) return null;
+  }
   const topics = Array.isArray(log.topics) ? log.topics : [];
   if (topics.length < 4 || topics.some((topic) => typeof topic !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(topic))) return null;
   const topic0 = topics[0].toLowerCase();
@@ -832,7 +836,7 @@ export async function findOrderByEscrow({ escrow, factory, deploymentBlock = 0, 
   });
   for (const log of logs) {
     if (!log || typeof log !== "object" || log.removed === true) continue;
-    const order = decodeOrderLog(log);
+    const order = decodeOrderLog(log, factory);
     if (order && order.escrow.toLowerCase() === escrow.toLowerCase()) {
       return { order, creationBlock: order.blockNumber, creationBlockHash: typeof log.blockHash === "string" ? log.blockHash : null };
     }
@@ -1008,6 +1012,35 @@ async function recoveredStartHeight(order, { evmBlockTime, moneroTip, moneroBloc
   }
 }
 
+const FACTORY_ESCROW_SELECTOR = "0xacfa990d";
+const SALT_RE = /^0x[0-9a-fA-F]{64}$/;
+
+/**
+ * Read `escrowBySalt(bytes32)` from a factory through the reader the caller supplies.
+ *
+ * The reader is part of the trust boundary: a public RPC that also served the logs can answer both with the same
+ * forged address. A caller that needs an authenticated binding must pass a reader from a different trust root (for
+ * example the connected wallet's provider) and compare the returned address with the order.
+ *
+ * Returns `{ ok: true, address, reason: null }` for a 32-byte answer, or `{ ok: false, address: null, reason }`
+ * where `reason` is `"unreadable"` (the reader threw) or `"shape"` (the answer is not one 32-byte word). Malformed
+ * inputs are refused with `bad-input` before any read.
+ */
+export async function factoryEscrow({ factory, salt, evmCall } = {}) {
+  if (typeof factory !== "string" || !ADDRESS_RE.test(factory)) throw bad("factory");
+  if (typeof salt !== "string" || !SALT_RE.test(salt)) throw bad("salt");
+  if (typeof evmCall !== "function") throw bad("evmCall");
+  let raw;
+  try {
+    raw = await evmCall({ to: factory.toLowerCase(), data: FACTORY_ESCROW_SELECTOR + salt.slice(2).toLowerCase() });
+  } catch {
+    return { ok: false, address: null, reason: "unreadable" };
+  }
+  const text = String(raw || "").replace(/^0x/, "");
+  if (!/^[0-9a-fA-F]{64}$/.test(text)) return { ok: false, address: null, reason: "shape" };
+  return { ok: true, address: "0x" + text.slice(-40).toLowerCase(), reason: null };
+}
+
 /**
  * Find orders made with this key.
  *
@@ -1102,7 +1135,7 @@ export async function findSwaps({ mnemonic, chainId, factory = null, factories =
       // search must do the same, or a reorged OrderCreated can resurrect an escrow that never existed.
       if (log.removed === true) continue;
       let order = null;
-      try { order = decodeOrderLog(log); } catch { order = null; }
+      try { order = decodeOrderLog(log, target.factory); } catch { order = null; }
       if (!order) continue;
       // THE ESCROW IS THE ORDER'S IDENTITY. `transactionHash`/`logIndex` are optional in a log object; when a
       // provider omits them, the old `factory:tx:index` key made every creation log the same order. An escrow can
@@ -1157,9 +1190,8 @@ export async function findSwaps({ mnemonic, chainId, factory = null, factories =
       if (saltOwners.has(key)) continue;
       let owner = null;
       try {
-        const raw = await evmCall({ to: order.factory, data: "0xacfa990d" + String(order.salt).replace(/^0x/, "") });
-        const text = String(raw || "").replace(/^0x/, "");
-        if (/^[0-9a-fA-F]{64}$/.test(text)) owner = "0x" + text.slice(-40).toLowerCase();
+        const read = await factoryEscrow({ factory: order.factory, salt: order.salt, evmCall });
+        owner = read.ok ? read.address : null;
       } catch { owner = null; }
       saltOwners.set(key, owner);
     }
