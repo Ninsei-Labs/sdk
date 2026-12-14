@@ -64,8 +64,13 @@ The recovery reads use a block-read strategy selected by `blockRead`:
   incomplete read with a named failure (`http`, `partial-answer` or `bad-answer`). It is never treated as an empty
   range and never switches to the legacy path by itself.
 - **Whole blocks only.** The SDK validates the block hash, parent link, transaction count, every transaction hash,
-  the miner transaction hash and the absence of a miner transaction inside `tx_hashes`. The miner transaction is
-  passed through the same scanner as ordinary transactions.
+  the miner transaction hash, the requested height of every block (the miner transaction's genesis height must
+  match the request, so a linked range shifted to another height is a failed read) and the absence of a miner
+  transaction inside `tx_hashes`. The miner transaction is passed through the same scanner as ordinary
+  transactions.
+- **Caller fetch and bytes.** A caller-supplied `fetch` used by arrival or recovery reads must return the raw body
+  as bytes: `arrayBuffer()` or a readable `body` stream. A fetch that returns only JSON/text fails binary batch
+  reads with `bad-answer`; pass `blockRead: "single"` only when a legacy JSON transport is intentional.
 - **Witness windows.** `readRecoveryWitness` still requests whole 20-block grid windows only. A batch request
   starts at the window start and covers the window; a split into 20-block chunks never starts or ends inside a
   window.
