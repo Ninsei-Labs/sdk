@@ -201,7 +201,7 @@ async function shadow({ fromHeight = 100, exactThird = false, expectedAtomic = A
     nodes,
     witnessNodes,
     address, viewSecret: VIEW, spendPub, expectedAtomic, minConfirmations: 1, network,
-    fromHeight, fetch: fetchBoth({ ...overrides, network, signed }),
+    fromHeight, blockRead: "single", fetch: fetchBoth({ ...overrides, network, signed }),
   });
 }
 
@@ -240,7 +240,7 @@ console.log("=== 3) A STANDARD URL IS NOT GUESSED INTO A WITNESS ===");
       nodes: [{ url: "https://a.example", operator: "A" }, { url: "https://b.example", operator: "B" }],
       witnessNodes: [{ url: "https://witness.example", operator: "W" }],
       address, viewSecret: VIEW, spendPub, expectedAtomic: AMOUNT, minConfirmations: 1, fromHeight: 100,
-      fetch: fetchBoth(),
+      blockRead: "single", fetch: fetchBoth(),
     });
   } catch (error) { refused = error; }
   if (refused && refused.code === "bad-input" && refused.params && refused.params.why === "no-witness-v1") ok("a URL without the protocol is refused by name");
@@ -253,7 +253,7 @@ console.log("=== 4) ABSENCE NEEDS THE WITNESS WALK, NOT A SILENT SERVER ===");
     nodes: [{ url: "https://a.example", operator: "A" }, { url: "https://b.example", operator: "B" }],
     witnessNodes: [{ url: "https://missing.example", operator: "W", protocol: "witness-v1" }],
     address, viewSecret: VIEW, spendPub, expectedAtomic: AMOUNT, minConfirmations: 1, fromHeight: 100,
-    fetch: fetchEmpty(),
+    blockRead: "single", fetch: fetchEmpty(),
   });
   if (result.exact && result.exact.absent === true) ok("the exact path reports absence");
   else bad("exact absence: " + JSON.stringify(result.exact || result.exactError));
