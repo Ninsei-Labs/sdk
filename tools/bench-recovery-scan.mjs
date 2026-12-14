@@ -100,6 +100,7 @@ async function run() {
     fromHeight,
     toHeight,
     fetch: daemon.fetch,
+    blockRead: "single",
   });
   const cpu = process.cpuUsage(before);
   const wallMs = performance.now() - started;
