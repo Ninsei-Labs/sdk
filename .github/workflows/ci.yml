@@ -302,6 +302,33 @@ jobs:
         if: matrix.block == 'coverage'
         run: pnpm run check:node-probe
 
+  # THE BROWSER ACCEPTANCE RUNS ON EVERY PR. Deterministic fixtures, local Chrome over CDP, no external node; the
+  # suite runs each scenario in the desktop and phone profiles (CPU 6x, 240 ms RTT, 1.6 Mbit/s, empty cache).
+  browser:
+    name: Browser acceptance
+    needs: preflight
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up pnpm (from packageManager)
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run the browser suite in desktop and phone profiles
+        run: pnpm run check:browser-suite
+
   # THE CHECKS THAT NEED A NODE, A FORK OR ANOTHER REPOSITORY. They are quick, but they are kept separate from the
   # matrix so an external RPC or anvil failure does not cancel the coverage and guard-check evidence.
   integration:
@@ -543,7 +570,7 @@ jobs:
     # A draft run must not turn skipped dependencies into a red required check. On `ready_for_review` the draft
     # flag is false, and this job asserts the real results.
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
-    needs: [preflight, checks, integration, dleq-oracle]
+    needs: [preflight, checks, integration, browser, dleq-oracle]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -552,4 +579,5 @@ jobs:
           test "${{ needs.preflight.result }}" = "success"
           test "${{ needs.checks.result }}" = "success"
           test "${{ needs.integration.result }}" = "success"
+          test "${{ needs.browser.result }}" = "success"
           test "${{ needs.dleq-oracle.result }}" = "success"
