@@ -1,8 +1,9 @@
 // ONE HTTP HOP TO A RELAY FIRM QUOTE.
 //
 // The three crypto layers are already separate: features, request and answer. This module joins them to the
-// wire: it builds the exact payload, sends it once, maps a refusal to a named code and verifies the answer
-// before returning anything a caller could fund. The payload string is never re-serialised.
+// wire: it builds the exact payload, sends it, retries a transient failure with the exact same bytes, maps a
+// refusal to a named code and verifies the answer before returning anything a caller could fund. The payload
+// string is never re-serialised.
 import { SdkError } from "./errors.mjs";
 import { createHttp } from "./http.mjs";
 import { buildFirmRequest } from "./relayRequest.mjs";
@@ -18,6 +19,14 @@ const REFUSAL_CODES = new Set([
   "bad_request",
   "price_changed",
 ]);
+// A GATEWAY OR A RELAY WHOSE BUDGET ENDED ANSWERS WITHOUT A NAMED REFUSAL. The firm request is idempotent by
+// its same bytes (the node returns the issued quote for the same order context), so those temporary answers are
+// retried; a refusal the relay signed or mapped is not.
+const RETRYABLE_HTTP = new Set([502, 503, 504]);
+const retryableResponse = (response, code) => Boolean(response && !response.ok
+  && RETRYABLE_HTTP.has(response.status) && !(code && REFUSAL_CODES.has(code)));
+const retryableFailure = (error) => Boolean(error && error.code === "server-unavailable" && error.params
+  && (error.params.why === "timeout" || error.params.why === "fetch" || error.params.why === "body"));
 const wireText = (value, field) => {
   if (typeof value === "string") return value;
   if (typeof value === "number" && Number.isFinite(value)) return String(value);
@@ -32,8 +41,13 @@ const sameRelay = (a, b) => (a === undefined || a === null ? "" : wireText(a, "r
  *
  * `relayUrl` is the relay origin (for example `https://relay.example`), `partner` is the optional partner
  * label and every other option is passed to `buildFirmRequest`. A transport error is
- * `server-unavailable`; a relay refusal keeps its code in `quote-refused`. A timeout is retried once with the
- * same bytes (the same salt, proof and body); a network failure or a refusal is not.
+ * `server-unavailable`; a relay refusal keeps its code in `quote-refused`. A transient failure (timeout, transport
+ * failure, or HTTP 502/503/504 without a named refusal) is retried up to `retryTimeouts` times with the same bytes
+ * (the same salt, proof, payload and view envelope), after `retryDelayMs` unless fewer than a second is left before
+ * `readyBy`; a named refusal is not. Replaying the bytes is safe because a node returns the quote already issued for
+ * that order context instead of signing another one. A `503 no_quote` can also be a persistent relay-side refusal
+ * (closed admission, registry read failure, a dead maker); the retry is bounded to one attempt by default and each
+ * attempt counts in the relay's ordinary IP, partner and maker limits.
  */
 export async function requestFirmQuote({
   relayUrl,
@@ -41,6 +55,7 @@ export async function requestFirmQuote({
   fetchImpl = null,
   timeoutMs = 20_000,
   retryTimeouts = 1,
+  retryDelayMs = 750,
   now = () => Date.now(),
   ...request
 } = {}) {
@@ -84,16 +99,52 @@ export async function requestFirmQuote({
     headers: { "content-type": "application/json" },
     body,
   });
+  const retryLimit = Number.isFinite(Number(retryTimeouts)) && Number(retryTimeouts) > 0
+    ? Math.floor(Number(retryTimeouts)) : 0;
+  const retryDelay = Number.isFinite(Number(retryDelayMs)) ? Math.max(0, Number(retryDelayMs)) : 750;
+  const clockAtStart = typeof now === "function" ? now() : now;
+  const startedWall = Date.now();
+  const orderReadyByMs = request && request.terms && request.terms.order
+    ? Number(request.terms.order.readyBy) * 1000 : NaN;
+  // A RETRY IS BOUNDED BY THE ORDER'S READY WINDOW. The chain clock is the caller's `now` (a number or a
+  // function); advance it by the wall time spent here, so a retry is not sent when the order is about to close.
+  const readyRoomMs = () => {
+    if (!Number.isFinite(orderReadyByMs) || orderReadyByMs <= 0) return Infinity;
+    const chainNow = Number(clockAtStart) + (Date.now() - startedWall);
+    return Number.isFinite(chainNow) ? orderReadyByMs - chainNow : Infinity;
+  };
+  const waitBeforeRetry = async () => {
+    if (retryDelay <= 0) return;
+    const room = readyRoomMs();
+    const waitMs = Number.isFinite(room) ? Math.min(retryDelay, Math.max(0, room - 1000)) : retryDelay;
+    if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
+  };
   let response;
-  try {
-    response = await sendQuote();
-  } catch (error) {
-    // A TIMEOUT IS RETRIED WITH THE EXACT SAME BYTES. The salt and proof are already in `body`; reusing them is
-    // what makes the retry idempotent for a relay that keys by request hash. A network failure or a refusal is
-    // not retried here: the caller has to decide, and a second quote could move the terms.
-    if (retryTimeouts > 0 && error && error.code === "server-unavailable" && error.params && error.params.why === "timeout") {
+  let retried = 0;
+  // A RETRY SENDS THE EXACT SAME BYTES. The salt and proof are already in `body`; reusing them is what makes the
+  // retry idempotent for a node that keys the quote by its order context. A relay timeout or a gateway 502/503/504
+  // can arrive after the node signed or funded the order, so the next attempt must recover that answer - not build
+  // a second quote with moved terms. A short wait lets a briefly paused relay or a reconnecting maker settle; a
+  // named refusal is final and is never retried.
+  for (;;) {
+    try {
       response = await sendQuote();
-    } else throw error;
+    } catch (error) {
+      if (retried < retryLimit && retryableFailure(error) && readyRoomMs() > 1000) {
+        retried += 1;
+        await waitBeforeRetry();
+        continue;
+      }
+      throw error;
+    }
+    if (response.ok) break;
+    const code = response.body && response.body.code ? String(response.body.code) : null;
+    if (retried < retryLimit && retryableResponse(response, code) && readyRoomMs() > 1000) {
+      retried += 1;
+      await waitBeforeRetry();
+      continue;
+    }
+    break;
   }
 
   if (!response.ok) {

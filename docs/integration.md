@@ -302,7 +302,7 @@ plain-daemon `get_block` path.
 
 | Operation | Retry rule |
 | --- | --- |
-| Quote | A retry is a new quote unless the host reuses the same signed answer. Do not treat a timeout as a successful quote. |
+| Quote | A transient timeout, transport failure or relay 502/503/504 without a named refusal is retried once after a short pause with the same bytes (same salt, proof, envelope and order), so the node returns the quote already issued for that order context. The retry counts against the relay's ordinary limits; a persistent `no_quote` still ends the call. A signed refusal is not retried. Do not treat a timeout as a successful quote. |
 | `swaps.start` | Reuse the same quote and recovery salt. The SDK resumes an existing record when the terms match; a changed offer is refused. |
 | `swaps.startSell` | The same offer resumes the same record; a changed commitment is `quote-refused`. |
 | `swaps.claimViaRelay` | A `claim-unknown` answer means the claim MAY have been sent. The SDK reads the escrow for the rest of that sender's slot and then moves to the next sender; do not resend the half on a guess. |
