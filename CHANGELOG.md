@@ -1,4 +1,12 @@
-## Unreleased — 2026-12-14
+## 0.67.0 — 2026-12-14
+
+- Monero recovery and arrival reads now use the binary 20-block batch endpoint `/get_blocks_by_height.bin` by default, with a pure-JavaScript parser and an explicit `blockRead: "single"` legacy option. Partial, malformed or parent-link-broken batches stay incomplete reads with no legacy fallback; witness reads request whole grid windows; the miner transaction is checked and scanned with every decoded block bound to the block hash and to its requested height (the miner transaction's genesis height must match, so a linked range shifted to another height is a failed read).
+
+- A caller-supplied `fetch` for arrival or recovery reads must return the raw body as bytes through `arrayBuffer()` or a readable `body` stream: the default block read requests binary blocks. `FetchLike`/`HttpResponse` and the parser documentation state this; a JSON/text-only transport fails with `bad-answer` unless the caller explicitly keeps `blockRead: "single"`.
+
+- The recovery worker's caller-supplied fetch bridge now forwards binary request bodies (`ArrayBuffer` and typed arrays), so batch reads through a page transport keep their bytes.
+
+- A deterministic browser acceptance suite runs on every PR in desktop and phone profiles over Chrome CDP with recorded fixtures. It covers bundle exports and worker readiness, size budgets, no `monero-ts` or WASM resources, batch/single parity, witness windows, two-operator recovery, withdrawal fallback, worker progress/checkpoint callbacks and partial-batch failure; both browser and batch guards have breaking-run proofs.
 
 - A browser recovery read can run its block walk in a module worker. The worker owns the node requests and the transaction scan while progress and checkpoint callbacks stay on the page; a request with a caller-supplied fetch runs in the worker through the page-fetch bridge, and the caller's abort signal is forwarded to the worker. The browser bundle and the sibling worker artifact are shipped with manifest hashes; the recorded 151-block browser run keeps no page task over 200 ms.
 
