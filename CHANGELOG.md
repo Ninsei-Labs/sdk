@@ -1,3 +1,7 @@
+## Unreleased — 2026-12-15
+
+- A firm quote refused by the relay with HTTP 429 `code: "rate_limited"` is now `quote-refused` with `{step:"relay", code:"rate_limited", status:429}` instead of a generic `server-unavailable`; the relay-level refusal keeps its name for callers and is not retried. The 503 `no_quote` retry behaviour is unchanged.
+
 ## 0.67.1 — 2026-12-15
 
 - A transient timeout, transport failure or relay HTTP 502/503/504 without a named refusal is retried once after a short pause (skipped when less than a second is left before `readyBy`) with the exact same firm request bytes (same salt, proof, view envelope and payload), so a node that already signed or funded the order returns the quote issued for that order context instead of leaving the escrow unreachable until its refund window. Named refusals are not retried, and the retry counts against the relay's ordinary limits.

@@ -206,7 +206,8 @@ returns the signed `orderQuote` with its `startRequest`. A transient timeout, tr
 502/503/504 without a named refusal is retried once after a short pause with the exact same bytes (same salt,
 proof, envelope and order), so a node that already issued or funded the order returns that same quote instead of a
 second one; the retry counts against the relay's normal limits and a persistent `no_quote` still ends the call. A
-signed refusal is not retried. There is no direct node client, no quote book and no route table in the package; a host that
+signed refusal is not retried, and a relay HTTP 429 `rate_limited` is returned as `quote-refused` with
+`{step:"relay", code:"rate_limited", status:429}`. There is no direct node client, no quote book and no route table in the package; a host that
 needs an indicative book keeps it in the host.
 
 ```js

@@ -10,6 +10,8 @@ import { buildFirmRequest } from "./relayRequest.mjs";
 import { requireRelayKey } from "./relayDomain.mjs";
 import { verifyFirmAnswer, verifyRelayForwarded } from "./relayQuote.mjs";
 
+// Named refusals: the node's seven quote codes and the relay's own rate limit. A 429 with
+// `code: "rate_limited"` is a refusal the caller can show, not a transient relay failure.
 const REFUSAL_CODES = new Set([
   "compliance",
   "no_liquidity",
@@ -18,6 +20,7 @@ const REFUSAL_CODES = new Set([
   "unavailable",
   "bad_request",
   "price_changed",
+  "rate_limited",
 ]);
 // A GATEWAY OR A RELAY WHOSE BUDGET ENDED ANSWERS WITHOUT A NAMED REFUSAL. The firm request is idempotent by
 // its same bytes (the node returns the issued quote for the same order context), so those temporary answers are
@@ -41,7 +44,8 @@ const sameRelay = (a, b) => (a === undefined || a === null ? "" : wireText(a, "r
  *
  * `relayUrl` is the relay origin (for example `https://relay.example`), `partner` is the optional partner
  * label and every other option is passed to `buildFirmRequest`. A transport error is
- * `server-unavailable`; a relay refusal keeps its code in `quote-refused`. A transient failure (timeout, transport
+ * `server-unavailable`; a relay refusal keeps its code in `quote-refused`, including the relay's HTTP 429
+ * `rate_limited`. A transient failure (timeout, transport
  * failure, or HTTP 502/503/504 without a named refusal) is retried up to `retryTimeouts` times with the same bytes
  * (the same salt, proof, payload and view envelope), after `retryDelayMs` unless fewer than a second is left before
  * `readyBy`; a named refusal is not. Replaying the bytes is safe because a node returns the quote already issued for
