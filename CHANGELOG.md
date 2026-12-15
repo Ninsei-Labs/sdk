@@ -1,3 +1,7 @@
+## 0.67.1 — 2026-12-15
+
+- A transient timeout, transport failure or relay HTTP 502/503/504 without a named refusal is retried once after a short pause (skipped when less than a second is left before `readyBy`) with the exact same firm request bytes (same salt, proof, view envelope and payload), so a node that already signed or funded the order returns the quote issued for that order context instead of leaving the escrow unreachable until its refund window. Named refusals are not retried, and the retry counts against the relay's ordinary limits.
+
 ## 0.67.0 — 2026-12-14
 
 - Monero recovery and arrival reads now use the binary 20-block batch endpoint `/get_blocks_by_height.bin` by default, with a pure-JavaScript parser and an explicit `blockRead: "single"` legacy option. Partial, malformed or parent-link-broken batches stay incomplete reads with no legacy fallback; witness reads request whole grid windows; the miner transaction is checked and scanned with every decoded block bound to the block hash and to its requested height (the miner transaction's genesis height must match, so a linked range shifted to another height is a failed read).
