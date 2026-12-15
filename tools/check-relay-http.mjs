@@ -445,6 +445,18 @@ try {
   } else bad("wrong refusal: " + JSON.stringify(error && (error.code || error.message)));
 }
 
+console.log("=== 2a) THE RELAY RATE LIMIT IS A NAMED REFUSAL ===");
+const rateLimited = fakeFetch({ ok: false, status: 429, body: { code: "rate_limited" } });
+try {
+  await call({ fetchImpl: rateLimited.fetchImpl });
+  bad("a rate_limited refusal passed");
+} catch (error) {
+  if (error && error.code === "quote-refused" && error.params
+    && error.params.step === "relay" && error.params.code === "rate_limited" && error.params.status === 429) {
+    ok("HTTP 429 rate_limited is returned as quote-refused with its code and status");
+  } else bad("wrong rate_limited refusal: " + JSON.stringify(error && (error.code || error.message)));
+}
+
 console.log("=== 3) A MALFORMED ENVELOPE AND AN EXPIRED QUOTE ===");
 const malformed = fakeFetch({ body: { version: 1 } });
 try {
@@ -806,6 +818,20 @@ console.log("=== 5) BREAKING RUN: A DROPPED REFUSAL CODE IS CAUGHT ===");
     } catch (error) {
       if (error && error.code === "server-unavailable") ok("dropping price_changed reddens the refusal mapping");
       else bad("a dropped refusal code was not caught: " + JSON.stringify(error && (error.code || error.message)));
+    }
+
+    const noRateLimit = source.replace(/\n[ \t]*"rate_limited",/, "");
+    if (noRateLimit === source) throw new Error("rate_limited mutation anchor missing");
+    const noRateLimitCopy = join(temp, "relayFirmClient-no-rate-limit.mjs");
+    writeFileSync(noRateLimitCopy, noRateLimit);
+    const noRateLimitModule = await import(pathToFileURL(noRateLimitCopy).href + "?run=" + Date.now());
+    const rateLimited = fakeFetch({ ok: false, status: 429, body: { code: "rate_limited" } });
+    try {
+      await noRateLimitModule.requestFirmQuote({ relayUrl: "https://relay.example/", ...requestBase, fetchImpl: rateLimited.fetchImpl });
+      bad("a dropped rate_limited code passed");
+    } catch (error) {
+      if (error && error.code === "server-unavailable") ok("dropping rate_limited reddens the named refusal");
+      else bad("a dropped rate_limited code was not caught: " + JSON.stringify(error && (error.code || error.message)));
     }
 
     const noRetry = source.replace(
