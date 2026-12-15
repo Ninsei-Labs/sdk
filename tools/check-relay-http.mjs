@@ -285,6 +285,7 @@ const requestBase = {
 const call = (overrides = {}) => requestFirmQuote({
   relayUrl: "https://relay.example/",
   partner: "partner-a",
+  retryDelayMs: 0,
   ...requestBase,
   ...overrides,
 });
@@ -684,6 +685,72 @@ console.log("=== 4b2) AN EXHAUSTED 503 RETRY IS A NAMED REFUSAL, NOT A LOOP ==="
       && error.params.status === 503 && attempts === 2) {
       ok("a repeated 503 stops after one retry and names the relay status");
     } else bad("repeated 503 returned " + JSON.stringify({ attempts, code: error && error.code, params: error && error.params }));
+  }
+}
+
+console.log("=== 4b3) retryTimeouts LIMITS THE RETRIES ===");
+{
+  const relayInfo = { version: 1, relayId: "test-relay", relayKey, claimSender: "0x" + "c1".repeat(20),
+    feeRecipient: "0x" + "99".repeat(20), feeBps: "0" };
+  for (const [label, retryTimeouts, expectedAttempts, succeeds] of [
+    ["zero", 0, 1, false],
+    ["negative", -1, 1, false],
+    ["fractional", 0.5, 1, false],
+    ["two retries", 2, 3, true],
+  ]) {
+    let attempts = 0;
+    const fetchImpl = async (url, init) => {
+      if (String(url).endsWith("/v1/relay")) return { ok: true, status: 200, json: async () => relayInfo };
+      attempts += 1;
+      if (attempts <= (succeeds ? expectedAttempts - 1 : expectedAttempts)) {
+        return { ok: false, status: 503, json: async () => ({ version: 1, code: "no_quote" }) };
+      }
+      return { ok: true, status: 200, json: async () => withForwarded(relayBody(makeAnswer(built)), JSON.parse(init.body).payload) };
+    };
+    try {
+      await call({ fetchImpl, retryTimeouts });
+      if (succeeds && attempts === expectedAttempts) ok("retryTimeouts " + label + " tries " + expectedAttempts + " time(s)");
+      else bad("retryTimeouts " + label + " succeeded unexpectedly with " + attempts + " attempt(s)");
+    } catch (error) {
+      if (!succeeds && error && error.code === "server-unavailable" && attempts === expectedAttempts) {
+        ok("retryTimeouts " + label + " stops after " + expectedAttempts + " attempt(s)");
+      } else bad("retryTimeouts " + label + " returned " + JSON.stringify({ attempts, code: error && error.code }));
+    }
+  }
+}
+
+console.log("=== 4b4) A RETRY WAITS, AND STOPS WHEN THE READY WINDOW IS CLOSED ===");
+{
+  const relayInfo = { version: 1, relayId: "test-relay", relayKey, claimSender: "0x" + "c1".repeat(20),
+    feeRecipient: "0x" + "99".repeat(20), feeBps: "0" };
+  let attempts = 0;
+  const delayed = async (url, init) => {
+    if (String(url).endsWith("/v1/relay")) return { ok: true, status: 200, json: async () => relayInfo };
+    attempts += 1;
+    if (attempts === 1) return { ok: false, status: 503, json: async () => ({ version: 1, code: "no_quote" }) };
+    return { ok: true, status: 200, json: async () => withForwarded(relayBody(makeAnswer(built)), JSON.parse(init.body).payload) };
+  };
+  const started = Date.now();
+  try {
+    await call({ fetchImpl: delayed, retryDelayMs: 30 });
+    if (attempts === 2 && Date.now() - started >= 20) ok("a retry waits retryDelayMs before the same-bytes attempt");
+    else bad("a retry did not wait as configured: " + JSON.stringify({ attempts, elapsed: Date.now() - started }));
+  } catch (error) { bad("the delayed retry failed: " + JSON.stringify({ code: error && error.code, params: error && error.params })); }
+
+  let closedAttempts = 0;
+  const closed = async (url) => {
+    if (String(url).endsWith("/v1/relay")) return { ok: true, status: 200, json: async () => relayInfo };
+    closedAttempts += 1;
+    return { ok: false, status: 503, json: async () => ({ version: 1, code: "no_quote" }) };
+  };
+  const closedTerms = { ...terms, order: { ...terms.order, readyBy: Math.floor(Date.now() / 1000) + 1 } };
+  try {
+    await call({ fetchImpl: closed, terms: closedTerms });
+    bad("a closed readyBy retried");
+  } catch (error) {
+    if (error && error.code === "server-unavailable" && closedAttempts === 1) {
+      ok("no retry is sent when less than a second is left before readyBy");
+    } else bad("closed readyBy returned " + JSON.stringify({ closedAttempts, code: error && error.code }));
   }
 }
 
