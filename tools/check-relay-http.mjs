@@ -617,6 +617,10 @@ try {
   if (error && error.code === "server-unavailable" && error.params && error.params.why === "fetch") {
     ok("a transport failure is server-unavailable");
   } else bad("wrong transport code: " + JSON.stringify(error && (error.code || error.message)));
+  const quoteCalls = transport.calls.filter((item) => String(item.url).endsWith("/v1/quote"));
+  if (quoteCalls.length === 2 && quoteCalls[0].init.body === quoteCalls[1].init.body) {
+    ok("a transport failure is retried once with the same bytes");
+  } else bad("a transport failure was not retried once with the same bytes: " + quoteCalls.length);
 }
 
 console.log("=== 4b) A RETRY KEEPS THE SAME SALT ===");
@@ -640,6 +644,48 @@ try {
     ok("a timeout is retried automatically with the same salt");
   } else bad("the automatic retry changed the salt: " + JSON.stringify(salts));
 } catch (error) { bad("the automatic same-salt retry failed: " + JSON.stringify({ code: error && error.code, params: error && error.params, message: error && error.message })); }
+
+console.log("=== 4b1) A RELAY 503 WITHOUT A NAMED REFUSAL IS RETRIED WITH THE SAME BYTES ===");
+{
+  const relayInfo = { version: 1, relayId: "test-relay", relayKey, claimSender: "0x" + "c1".repeat(20),
+    feeRecipient: "0x" + "99".repeat(20), feeBps: "0" };
+  const bodies = [];
+  let attempt = 0;
+  const sequenceFetch = async (url, init) => {
+    if (String(url).endsWith("/v1/relay")) return { ok: true, status: 200, json: async () => relayInfo };
+    bodies.push(String(init.body));
+    attempt += 1;
+    if (attempt === 1) return { ok: false, status: 503, json: async () => ({ version: 1, code: "no_quote" }) };
+    return { ok: true, status: 200, json: async () => withForwarded(relayBody(makeAnswer(built)), JSON.parse(init.body).payload) };
+  };
+  try {
+    const result = await call({ fetchImpl: sequenceFetch });
+    if (bodies.length === 2 && bodies[0] === bodies[1] && result.quote.salt.toLowerCase() === order.salt.toLowerCase()) {
+      ok("a 503/no_quote is retried with exactly the same request bytes");
+    } else bad("a 503/no_quote was not retried with the same bytes: " + bodies.length);
+  } catch (error) { bad("a 503/no_quote retry failed: " + JSON.stringify({ code: error && error.code, params: error && error.params, message: error && error.message })); }
+}
+
+console.log("=== 4b2) AN EXHAUSTED 503 RETRY IS A NAMED REFUSAL, NOT A LOOP ===");
+{
+  const relayInfo = { version: 1, relayId: "test-relay", relayKey, claimSender: "0x" + "c1".repeat(20),
+    feeRecipient: "0x" + "99".repeat(20), feeBps: "0" };
+  let attempts = 0;
+  const always503 = async (url) => {
+    if (String(url).endsWith("/v1/relay")) return { ok: true, status: 200, json: async () => relayInfo };
+    attempts += 1;
+    return { ok: false, status: 503, json: async () => ({ version: 1, code: "no_quote" }) };
+  };
+  try {
+    await call({ fetchImpl: always503 });
+    bad("repeated 503 answers passed");
+  } catch (error) {
+    if (error && error.code === "server-unavailable" && error.params && error.params.step === "relay"
+      && error.params.status === 503 && attempts === 2) {
+      ok("a repeated 503 stops after one retry and names the relay status");
+    } else bad("repeated 503 returned " + JSON.stringify({ attempts, code: error && error.code, params: error && error.params }));
+  }
+}
 
 console.log("=== 4c) THE RELAY ORIGIN AND ID ARE REQUIRED ===");
 try {
@@ -693,6 +739,30 @@ console.log("=== 5) BREAKING RUN: A DROPPED REFUSAL CODE IS CAUGHT ===");
     } catch (error) {
       if (error && error.code === "server-unavailable") ok("dropping price_changed reddens the refusal mapping");
       else bad("a dropped refusal code was not caught: " + JSON.stringify(error && (error.code || error.message)));
+    }
+
+    const noRetry = source.replace(
+      /const RETRYABLE_HTTP = new Set\(\[502, 503, 504\]\);/,
+      "const RETRYABLE_HTTP = new Set();",
+    );
+    if (noRetry === source) throw new Error("retry mutation anchor missing");
+    const noRetryCopy = join(temp, "relayFirmClient-no-retry.mjs");
+    writeFileSync(noRetryCopy, noRetry);
+    const noRetryModule = await import(pathToFileURL(noRetryCopy).href + "?run=" + Date.now());
+    const relayInfo = { version: 1, relayId: "test-relay", relayKey,
+      feeRecipient: "0x" + "99".repeat(20), feeBps: "0" };
+    let attempts = 0;
+    const always503 = async (url) => {
+      if (String(url).endsWith("/v1/relay")) return { ok: true, status: 200, json: async () => relayInfo };
+      attempts += 1;
+      return { ok: false, status: 503, json: async () => ({ version: 1, code: "no_quote" }) };
+    };
+    try {
+      await noRetryModule.requestFirmQuote({ relayUrl: "https://relay.example/", ...requestBase, fetchImpl: always503 });
+      bad("removing 503 from RETRYABLE_HTTP passed");
+    } catch (error) {
+      if (error && error.code === "server-unavailable" && attempts === 1) ok("dropping 503 from the retry set reddens the same-bytes retry");
+      else bad("the 503 retry mutation was not caught: " + JSON.stringify({ attempts, code: error && error.code }));
     }
   } finally {
     rmSync(temp, { recursive: true, force: true });

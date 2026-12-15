@@ -201,9 +201,12 @@ interface shows its own neutral message.
 ## Quotes
 
 The SDK has one quote path: a relay. `quotes.firmRelay` derives the client half and both view points from one
-recovery key, sends one request, verifies the relay answer and the on-chain registry/factory binding, and returns
-the signed `orderQuote` with its `startRequest`. There is no direct node client, no quote book and no route table
-in the package; a host that needs an indicative book keeps it in the host.
+recovery key, sends the firm request, verifies the relay answer and the on-chain registry/factory binding, and
+returns the signed `orderQuote` with its `startRequest`. A transient timeout, transport failure or relay HTTP
+502/503/504 without a named refusal is retried once with the exact same bytes (same salt, proof, envelope and
+order), so a node that already issued or funded the order returns that same quote instead of a second one. A signed
+refusal is not retried. There is no direct node client, no quote book and no route table in the package; a host that
+needs an indicative book keeps it in the host.
 
 ```js
 const offer = await sdk.quotes.firmRelay({ relayUrl, features, order, side: "ask", recoveryKey, xmrAmount });

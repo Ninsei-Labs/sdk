@@ -185,8 +185,9 @@ export function createQuotes({ config, now = () => Date.now(), evmCall = null, e
      * A firm quote through the relay, starting from the one recovery key.
      *
      * The caller gives the signed features, the order terms and the recovery key; this method derives the
-     * client half and both view points, sends one relay request and verifies the relay answer plus the
-     * on-chain registry/factory binding. It returns the signed `orderQuote` and a `quote` carrying the maker's
+     * client half and both view points, sends the firm request (retrying the same bytes once on a transient
+     * timeout, transport failure or relay 502/503/504 without a named refusal) and verifies the relay answer plus
+     * the on-chain registry/factory binding. It returns the signed `orderQuote` and a `quote` carrying the maker's
      * view half, so `swaps.start` does not have to map relay fields by hand.
      */
     async firmRelay(request) {

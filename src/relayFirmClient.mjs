@@ -18,6 +18,14 @@ const REFUSAL_CODES = new Set([
   "bad_request",
   "price_changed",
 ]);
+// A GATEWAY OR A RELAY WHOSE BUDGET ENDED ANSWERS WITHOUT A NAMED REFUSAL. The firm request is idempotent by
+// its same bytes (the node returns the issued quote for the same order context), so those temporary answers are
+// retried; a refusal the relay signed or mapped is not.
+const RETRYABLE_HTTP = new Set([502, 503, 504]);
+const retryableResponse = (response, code) => Boolean(response && !response.ok
+  && RETRYABLE_HTTP.has(response.status) && !(code && REFUSAL_CODES.has(code)));
+const retryableFailure = (error) => Boolean(error && error.code === "server-unavailable" && error.params
+  && (error.params.why === "timeout" || error.params.why === "fetch" || error.params.why === "body"));
 const wireText = (value, field) => {
   if (typeof value === "string") return value;
   if (typeof value === "number" && Number.isFinite(value)) return String(value);
@@ -32,8 +40,10 @@ const sameRelay = (a, b) => (a === undefined || a === null ? "" : wireText(a, "r
  *
  * `relayUrl` is the relay origin (for example `https://relay.example`), `partner` is the optional partner
  * label and every other option is passed to `buildFirmRequest`. A transport error is
- * `server-unavailable`; a relay refusal keeps its code in `quote-refused`. A timeout is retried once with the
- * same bytes (the same salt, proof and body); a network failure or a refusal is not.
+ * `server-unavailable`; a relay refusal keeps its code in `quote-refused`. A transient failure (timeout, transport
+ * failure, or HTTP 502/503/504 without a named refusal) is retried up to `retryTimeouts` times with the same bytes
+ * (the same salt, proof, payload and view envelope); a named refusal is not. Replaying the bytes is safe because a
+ * node returns the quote already issued for that order context instead of signing another one.
  */
 export async function requestFirmQuote({
   relayUrl,
@@ -84,16 +94,31 @@ export async function requestFirmQuote({
     headers: { "content-type": "application/json" },
     body,
   });
+  const retryLimit = Number.isFinite(Number(retryTimeouts)) && Number(retryTimeouts) > 0
+    ? Math.floor(Number(retryTimeouts)) : 0;
   let response;
-  try {
-    response = await sendQuote();
-  } catch (error) {
-    // A TIMEOUT IS RETRIED WITH THE EXACT SAME BYTES. The salt and proof are already in `body`; reusing them is
-    // what makes the retry idempotent for a relay that keys by request hash. A network failure or a refusal is
-    // not retried here: the caller has to decide, and a second quote could move the terms.
-    if (retryTimeouts > 0 && error && error.code === "server-unavailable" && error.params && error.params.why === "timeout") {
+  let retried = 0;
+  // A RETRY SENDS THE EXACT SAME BYTES. The salt and proof are already in `body`; reusing them is what makes the
+  // retry idempotent for a node that keys the quote by its order context. A relay timeout or a gateway 502/503/504
+  // can arrive after the node signed or funded the order, so the next attempt must recover that answer - not build
+  // a second quote with moved terms. A named refusal is final and is never retried.
+  for (;;) {
+    try {
       response = await sendQuote();
-    } else throw error;
+    } catch (error) {
+      if (retried < retryLimit && retryableFailure(error)) {
+        retried += 1;
+        continue;
+      }
+      throw error;
+    }
+    if (response.ok) break;
+    const code = response.body && response.body.code ? String(response.body.code) : null;
+    if (retried < retryLimit && retryableResponse(response, code)) {
+      retried += 1;
+      continue;
+    }
+    break;
   }
 
   if (!response.ok) {
