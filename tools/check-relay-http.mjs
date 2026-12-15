@@ -456,6 +456,9 @@ try {
     ok("HTTP 429 rate_limited is returned as quote-refused with its code and status");
   } else bad("wrong rate_limited refusal: " + JSON.stringify(error && (error.code || error.message)));
 }
+const rateLimitCalls = rateLimited.calls.filter((item) => String(item.url).endsWith("/v1/quote")).length;
+if (rateLimitCalls === 1) ok("HTTP 429 rate_limited is not retried");
+else bad("HTTP 429 rate_limited made " + rateLimitCalls + " requests");
 
 console.log("=== 3) A MALFORMED ENVELOPE AND AN EXPIRED QUOTE ===");
 const malformed = fakeFetch({ body: { version: 1 } });
