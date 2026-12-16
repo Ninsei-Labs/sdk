@@ -1,4 +1,4 @@
-## Unreleased — 2026-12-15
+## 0.67.2 — 2026-12-16
 
 - A firm quote refused by the relay with HTTP 429 `code: "rate_limited"` is now `quote-refused` with `{step:"relay", code:"rate_limited", status:429}` instead of a generic `server-unavailable`; the relay-level refusal keeps its name for callers and is not retried. The 503 `no_quote` retry behaviour is unchanged.
 
