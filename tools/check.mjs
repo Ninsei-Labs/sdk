@@ -59,7 +59,7 @@ const read = (file) => readFileSync(file, "utf8");
 const slashed = (file) => relative(ROOT, file).split("\\").join("/");
 
 // SKIP LIST: the checks look at the package, not at installed dependencies or history.
-const SKIP = new Set([".git", "node_modules", ".hermes", "dist", "coverage"]);
+const SKIP = new Set([".git", "node_modules", "dist", "coverage"]);
 
 /** Every file under dir, recursively, minus the skip list. Returns native paths. */
 export const listFiles = (dir) => {
