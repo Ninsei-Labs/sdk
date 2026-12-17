@@ -21,6 +21,7 @@ import { fromSeed } from "../engine/monero/keys.js";
 import { addressFromKeys } from "../engine/monero/address.js";
 import { keccak256 } from "../src/primitives.mjs";
 import { WITNESS_SLICE_BLOCKS } from "../src/witness-slice.mjs";
+import { decodeBlocksResponse } from "../engine/monero/blocks-parser/index.mjs";
 
 const primaryUrl = process.env.RECOVERY_LIVE_PRIMARY;
 const witnessUrl = process.env.RECOVERY_LIVE_WITNESS;
@@ -38,11 +39,24 @@ const recordingFetch = () => {
   const calls = [];
   const fetchImpl = async (url, init) => {
     let body = null;
-    try { body = JSON.parse(init.body); } catch { body = null; }
+    let bytes = null;
+    if (typeof init.body === "string") {
+      try { body = JSON.parse(init.body); } catch { body = null; }
+    } else if (init.body && typeof init.body !== "string") {
+      bytes = Uint8Array.from(init.body);
+    }
     const response = await globalThis.fetch(url, init);
     let payload = null;
-    try { payload = await response.clone().json(); } catch { payload = null; }
-    calls.push({ method: (init && init.method) || "GET", url: String(url), body, payload });
+    let binary = null;
+    const pathname = new URL(String(url)).pathname;
+    try {
+      if (pathname.endsWith("/get_blocks_by_height.bin")) {
+        binary = new Uint8Array(await response.clone().arrayBuffer());
+      } else {
+        payload = await response.clone().json();
+      }
+    } catch { payload = null; }
+    calls.push({ method: (init && init.method) || "GET", url: String(url), body, bytes, payload, binary });
     return response;
   };
   return { calls, fetchImpl };
@@ -58,17 +72,35 @@ const memoryCheckpoint = () => {
     get value() { return saved; },
   };
 };
-const requestRecord = (call) => JSON.stringify({ method: call.method, url: call.url, body: call.body });
-const absoluteHeights = (calls) => calls.filter((call) => call.body && call.body.method === "get_block")
-  .map((call) => Number(call.body.params.height));
+const requestRecord = (call) => JSON.stringify({ method: call.method, url: call.url, body: call.body,
+  bytes: call.bytes ? Array.from(call.bytes) : null });
+// The binary request layout is pinned by engine/monero/blocks-parser/request.mjs: a 20-byte header then
+// one little-endian uint64 per height.
+const batchRequestHeights = (bytes) => {
+  if (!(bytes instanceof Uint8Array) || bytes.length < 20) fail("the batch request is shorter than its header");
+  const count = bytes[19] >> 2;
+  if (bytes.length !== 20 + count * 8) fail("the batch request length does not match its height count");
+  const heights = [];
+  for (let index = 0; index < count; index += 1) {
+    let height = 0;
+    for (let byte = 0; byte < 8; byte += 1) height += bytes[20 + index * 8 + byte] * 2 ** (byte * 8);
+    heights.push(height);
+  }
+  return heights;
+};
+const callHeights = (call) => {
+  if (call.body && call.body.method === "get_block") return [Number(call.body.params.height)];
+  if (new URL(call.url).pathname.endsWith("/get_blocks_by_height.bin")) return batchRequestHeights(call.bytes);
+  return [];
+};
+const absoluteHeights = (calls) => calls.flatMap(callHeights);
 const noExactStart = (calls, label) => {
-  const allowed = new Set(["/json_rpc", "/get_transactions"]);
+  const allowed = new Set(["/json_rpc", "/get_transactions", "/get_blocks_by_height.bin"]);
   for (const call of calls) {
     const parsed = new URL(call.url);
     if (!allowed.has(parsed.pathname)) fail(label + " used an unexpected endpoint " + parsed.pathname);
     if (parsed.search) fail(label + " carries a query string");
-    const text = JSON.stringify(call.body || {});
-    if (/fromHeight|startHeight|start_height|orderStart/i.test(text)) {
+    if (call.body && /fromHeight|startHeight|start_height|orderStart/i.test(JSON.stringify(call.body))) {
       fail(label + " carries the exact start");
     }
   }
@@ -162,20 +194,40 @@ if (JSON.stringify(absoluteHeights(resumedWitness.calls)) !== JSON.stringify(exp
 }
 
 const blockTxs = new Set();
+const batchCovered = new Set();
 for (const call of witness.calls) {
   const result = call.payload && call.payload.result;
   const hashes = (result && (Array.isArray(result.tx_hashes) ? result.tx_hashes
     : (result.json && Array.isArray(result.json.tx_hashes) ? result.json.tx_hashes : []))) || [];
   for (const hash of hashes) blockTxs.add(hash);
+  if (call.binary) {
+    let decoded;
+    try { decoded = decodeBlocksResponse(call.binary, { includeMinerHashes: true }); } catch (error) {
+      fail("the witness batch answer did not decode: " + (error && error.message ? error.message : error));
+    }
+    if (!Array.isArray(decoded.blocks) || !Array.isArray(decoded.txs) || decoded.blocks.length !== decoded.txs.length) {
+      fail("the witness batch answer has mismatched blocks and transactions");
+    }
+    for (let index = 0; index < decoded.blocks.length; index += 1) {
+      const hashesInBlock = Array.isArray(decoded.blocks[index].tx_hashes) ? decoded.blocks[index].tx_hashes : [];
+      if (hashesInBlock.length !== (decoded.txs[index] || []).length) {
+        fail("the witness batch omitted a transaction body");
+      }
+      for (const hash of hashesInBlock) {
+        blockTxs.add(String(hash));
+        batchCovered.add(String(hash));
+      }
+    }
+  }
 }
 if (blockTxs.size) {
-  const requested = new Set();
+  const requested = new Set(batchCovered);
   for (const call of witness.calls) {
     if (!call.body || !Array.isArray(call.body.txs_hashes)) continue;
     for (const hash of call.body.txs_hashes) requested.add(hash);
   }
   if (requested.size !== blockTxs.size || [...blockTxs].some((hash) => !requested.has(hash))) {
-    fail("the witness did not request every transaction hash of the window");
+    fail("the witness did not read every transaction hash of the window");
   }
   console.log("recovery acceptance: checked " + blockTxs.size + " transaction hashes");
 } else {

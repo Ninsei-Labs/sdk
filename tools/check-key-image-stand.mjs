@@ -23,6 +23,7 @@
 // which has no daemon and must stay fast.
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
+import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import moneroTs from "monero-ts";
@@ -43,6 +44,7 @@ if (process.env.KEY_IMAGE_STAND !== "1") {
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const DAEMON = process.env.KEY_IMAGE_STAND_DAEMON || "http://127.0.0.1:38081";
+const DAEMON_B = process.env.KEY_IMAGE_STAND_DAEMON_B || null;
 const ORACLE = process.env.KEY_IMAGE_ORACLE || [join(ROOT, "test/key-image-oracle/rust/target/release/key-image-oracle"),
   join(ROOT, "test/key-image-oracle/rust/target/release/key-image-oracle.exe")].find((path) => existsSync(path));
 if (!ORACLE) throw new Error("build test/key-image-oracle/rust first");
@@ -61,6 +63,38 @@ const post = async (path, body) => {
   return json;
 };
 const info = async () => (await post("/json_rpc", { jsonrpc: "2.0", id: "stand", method: "get_info" })).result;
+const startMirror = async (target) => {
+  const upstream = new URL(target);
+  const server = createServer(async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    try {
+      const answer = await fetch(upstream.origin + (request.url || ""), {
+        method: request.method || "POST",
+        headers: { "content-type": request.headers["content-type"] || "application/json" },
+        body: chunks.length ? Buffer.concat(chunks) : undefined,
+      });
+      const body = Buffer.from(await answer.arrayBuffer());
+      response.writeHead(answer.status, { "content-type": answer.headers.get("content-type") || "application/json" });
+      response.end(body);
+    } catch (error) {
+      response.writeHead(502, { "content-type": "text/plain" });
+      response.end("mirror failed: " + (error && error.message ? error.message : error));
+    }
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  server.unref();
+  return {
+    url: "http://127.0.0.1:" + server.address().port,
+    close: () => new Promise((resolve) => {
+      server.closeAllConnections?.();
+      server.close(resolve);
+    }),
+  };
+};
 const startMining = async (address) => post("/start_mining", { miner_address: address, threads_count: 1, do_background_mining: false, ignore_battery: true });
 const stopMining = async () => post("/stop_mining", {});
 const waitHeight = async (target) => {
@@ -175,23 +209,40 @@ check(records.some((record) => record.subaddressIndex === 1 && record.txid === r
 check(records.some((record) => record.keyKind === "additional" && record.txid === additional.getHash()), "the multi-output payment uses an additional key");
 
 // The primary-address facade path. This is the same route the page uses: verifyRecovery -> sweep.keyImages.
-const arrival = await verifyRecovery({
-  nodes: [{ url: DAEMON, operator: "stand-a" }, { url: DAEMON, operator: "stand-b" }],
-  address: targetAddress, viewSecret: privateView, spendPub: publicSpend,
-  fromHeight: Math.max(0, start - 1), minConfirmations: 1, timeoutMs: 30000,
-});
-check(arrival.complete === true, "the recovery read is complete");
-const sweep = createSweep();
-for (const transfer of arrival.transfers) {
-  if (!transfer.outputs?.length || transfer.outputs.some((output) => output.amountVerified !== true)) continue;
-  const images = await sweep.keyImages({ keys: { privateSpendKey: privateSpend, privateViewKey: privateView, address: targetAddress }, arrival: transfer });
-  for (const image of images) {
-    const record = records.find((entry) => entry.txid === transfer.txid && entry.outputKey === image.outputKey);
-    check(record !== undefined, `the facade returned an output present in the stand wallet (${transfer.txid})`);
-    if (record) check(record.moneroImage === image.keyImage, `the facade image matches monero-ts for ${transfer.txid}/${image.outputKey}`);
+// verifyRecovery requires two operators and refuses one URL under two labels. The stand runs one
+// testnet daemon, so a local mirror gives the facade a second URL unless KEY_IMAGE_STAND_DAEMON_B names another.
+const mirror = DAEMON_B ? null : await startMirror(DAEMON);
+const secondNode = DAEMON_B || mirror.url;
+try {
+  const duplicateRequest = {
+    nodes: [{ url: DAEMON, operator: "stand-a" }, { url: DAEMON, operator: "stand-b" }],
+    address: targetAddress, viewSecret: privateView, spendPub: publicSpend,
+    fromHeight: Math.max(0, start - 1), minConfirmations: 1, timeoutMs: 30000,
+  };
+  let duplicateError = null;
+  try { await verifyRecovery(duplicateRequest); } catch (error) { duplicateError = error; }
+  check(duplicateError?.code === "bad-input" && duplicateError?.params?.why === "duplicate-url",
+    "verifyRecovery still refuses the same URL under two labels");
+  const arrival = await verifyRecovery({
+    nodes: [{ url: DAEMON, operator: "stand-a" }, { url: secondNode, operator: "stand-b" }],
+    address: targetAddress, viewSecret: privateView, spendPub: publicSpend,
+    fromHeight: Math.max(0, start - 1), minConfirmations: 1, timeoutMs: 30000,
+  });
+  check(arrival.complete === true, "the recovery read is complete");
+  const sweep = createSweep();
+  for (const transfer of arrival.transfers) {
+    if (!transfer.outputs?.length || transfer.outputs.some((output) => output.amountVerified !== true)) continue;
+    const images = await sweep.keyImages({ keys: { privateSpendKey: privateSpend, privateViewKey: privateView, address: targetAddress }, arrival: transfer });
+    for (const image of images) {
+      const record = records.find((entry) => entry.txid === transfer.txid && entry.outputKey === image.outputKey);
+      check(record !== undefined, `the facade returned an output present in the stand wallet (${transfer.txid})`);
+      if (record) check(record.moneroImage === image.keyImage, `the facade image matches monero-ts for ${transfer.txid}/${image.outputKey}`);
+    }
   }
+  check(arrival.transfers.some((transfer) => transfer.txid === buy.getHash()), "the buy transaction is found by the primary read");
+} finally {
+  if (mirror) await mirror.close();
 }
-check(arrival.transfers.some((transfer) => transfer.txid === buy.getHash()), "the buy transaction is found by the primary read");
 
 if (problems.length) {
   for (const problem of problems) console.log("  FAIL  " + problem);
