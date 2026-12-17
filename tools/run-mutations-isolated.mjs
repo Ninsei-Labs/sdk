@@ -28,7 +28,7 @@ if (!existsSync(target)) {
 
 // The generated and VCS directories are not inputs to a mutations run. `assets` and `engine` are: the guards import
 // the browser bundle and the engine sources, and a missing asset makes the child fail for the wrong reason.
-const SKIP = new Set(["node_modules", ".git", "coverage", ".hermes", "out", "cache", "dist"]);
+const SKIP = new Set(["node_modules", ".git", "coverage", "out", "cache", "dist"]);
 const temp = mkdtempSync(join(tmpdir(), "sdk-mutations-isolated-"));
 try {
   cpSync(ROOT, temp, {
