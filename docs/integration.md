@@ -246,6 +246,8 @@ worker, so the page transport and its cancellation still apply.
 A recovery screen can pay the worker's start cost while it is idle:
 `await swaps.prepareRecoveryWorker({ workerUrl })`. It resolves `true` when a worker is ready and `false` when the
 platform has none; the next `readRecovery` consumes the prepared worker and a failed preparation changes nothing.
+The Monero nodes a browser client passes must answer `get_info`, `/get_blocks_by_height.bin`, `/get_transactions`, `/get_transaction_pool_hashes` and CORS `Access-Control-Allow-Origin`; the default mainnet and stagenet lists are checked by `pnpm run check:public-nodes -- --live`.
+
 
 ## 8. Retry and idempotency
 
