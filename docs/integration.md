@@ -202,7 +202,7 @@ still has the same hash, otherwise the read drops `previous`, replays from `from
 creation block and terms. `order.read` answers at one block; `order.funding` answers `pending`, `landed` or
 `expired` at a named finality.
 
-## 7a. The arrival shadow
+## 7a. Arrival and recovery reads
 
 Production arrival still uses `swaps.verifyArrival`: first operator walks from the order's start height, and every
 witness is asked for the located block so the observations can be compared. When no block holds a matching transfer
@@ -246,6 +246,7 @@ worker, so the page transport and its cancellation still apply.
 A recovery screen can pay the worker's start cost while it is idle:
 `await swaps.prepareRecoveryWorker({ workerUrl })`. It resolves `true` when a worker is ready and `false` when the
 platform has none; the next `readRecovery` consumes the prepared worker and a failed preparation changes nothing.
+
 ## 8. Retry and idempotency
 
 | Operation | Retry rule |
