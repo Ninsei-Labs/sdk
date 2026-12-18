@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 // PUBLIC MONERO NODE COMPATIBILITY FOR THE SDK. A browser caller reads a node directly, so the node must answer
 // the SDK's routes and CORS. This check is deterministic by default (a fake node), and `--live` re-checks the
-// default mainnet and stagenet lists at their current tips.
+// default mainnet and stagenet lists at their current tips. The self-test also has a breaking run: removing the
+// CORS guard from a copy of this file must redden the check.
 // Run: node tools/check-public-nodes.mjs [--live]
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { spawnSync } from "node:child_process";
 import { DEFAULT_XMR_NODES } from "../src/config.mjs";
 import { encodeBlocksByHeightRequest, decodeBlocksResponse } from "../engine/monero/blocks-parser/index.mjs";
 
@@ -18,7 +21,7 @@ const corsHeader = (res) => {
     ? res.headers.get("access-control-allow-origin") : null; } catch { return null; }
 };
 
-/** Check one node for browse compatibility: CORS, get_info, the 20-block batch, pool and get_transactions. */
+/** Check one node for browser compatibility: CORS, get_info, the 20-block batch, pool and get_transactions. */
 export async function checkPublicNode(node, { network, fetchImpl = globalThis.fetch, timeoutMs = TIMEOUT_MS } = {}) {
   const url = String(node && node.url || "").replace(/\/+$/, "");
   const failures = [];
@@ -77,7 +80,8 @@ export async function checkPublicNode(node, { network, fetchImpl = globalThis.fe
 }
 
 const fakeNode = ({ cors = true, networkError = false, batch = true, info = true,
-  height = 2271620, nettype = "stagenet" } = {}) => async (url, init) => {
+  infoStatus = 200, nettype = "stagenet", pool = true, transactions = true,
+  height = 2271620 } = {}) => async (url, init) => {
   if (networkError) throw new TypeError("fetch failed");
   const path = new URL(url).pathname;
   const headers = new Headers(cors ? { "access-control-allow-origin": "*" } : {});
@@ -88,22 +92,36 @@ const fakeNode = ({ cors = true, networkError = false, batch = true, info = true
   }
   if (path === "/json_rpc") {
     const body = JSON.parse(init.body);
-    if (body.method === "get_info") return { ok: true, status: 200, headers,
-      json: async () => ({ result: { height, synchronized: info, nettype } }) };
+    if (body.method === "get_info") {
+      if (infoStatus !== 200) return { ok: false, status: infoStatus, headers };
+      return { ok: true, status: 200, headers,
+        json: async () => ({ result: { height, synchronized: info, nettype } }) };
+    }
     return { ok: false, status: 404, headers };
   }
-  if (path === "/get_transaction_pool_hashes") return { ok: true, status: 200, headers, json: async () => ({ tx_hashes: [] }) };
-  if (path === "/get_transactions") return { ok: true, status: 200, headers, json: async () => ({ txs: [], txs_as_json: [] }) };
+  if (path === "/get_transaction_pool_hashes") {
+    if (!pool) return { ok: false, status: 500, headers };
+    return { ok: true, status: 200, headers, json: async () => ({ tx_hashes: [] }) };
+  }
+  if (path === "/get_transactions") {
+    if (!transactions) return { ok: false, status: 500, headers };
+    return { ok: true, status: 200, headers, json: async () => ({ txs: [], txs_as_json: [] }) };
+  }
   return { ok: false, status: 404, headers };
 };
 
-async function selfTest() {
+async function selfTest({ mutate = true } = {}) {
   const cases = [
     ["a good node passes", {}, (r) => r.ok === true && r.height === 2271620],
     ["a missing CORS header fails", { cors: false }, (r) => r.ok === false && r.failures.includes("cors")],
     ["a network failure fails", { networkError: true }, (r) => r.ok === false && r.failures.includes("network")],
     ["an unsynchronized node fails", { info: false }, (r) => r.ok === false && r.failures.includes("info")],
+    ["a missing get_info route fails", { infoStatus: 404 }, (r) => r.ok === false && r.failures.includes("info")],
+    ["a wrong nettype fails", { nettype: "mainnet" }, (r) => r.ok === false && r.failures.includes("info")],
     ["a missing batch route fails", { batch: false }, (r) => r.ok === false && r.failures.includes("batch")],
+    ["a failing pool route fails", { pool: false }, (r) => r.ok === false && r.failures.includes("pool")],
+    ["a failing transactions route fails", { transactions: false },
+      (r) => r.ok === false && r.failures.includes("transactions")],
   ];
   let failed = 0;
   for (const [name, options, want] of cases) {
@@ -114,23 +132,51 @@ async function selfTest() {
     if (!ok) failed += 1;
   }
   if (failed) throw new Error("public nodes self-test failed");
+
+  if (mutate) {
+    const source = readFileSync(fileURLToPath(import.meta.url), "utf8");
+    const anchor = 'if (!corsHeader(res)) add("cors");';
+    const changed = source.replace(anchor, 'if (false) add("cors");');
+    if (changed === source) throw new Error("the CORS guard anchor was not found");
+    const dir = mkdtempSync(join(tmpdir(), "check-public-nodes-"));
+    try {
+      const file = join(dir, "check-public-nodes.mjs");
+      const rewritten = changed
+        .replace('const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");', `const ROOT = ${JSON.stringify(ROOT)};`)
+        .replace('from "../src/config.mjs"', `from "${pathToFileURL(join(ROOT, "src/config.mjs")).href}"`)
+        .replace('from "../engine/monero/blocks-parser/index.mjs"',
+          `from "${pathToFileURL(join(ROOT, "engine/monero/blocks-parser/index.mjs")).href}"`);
+      writeFileSync(file, rewritten, "utf8");
+      const run = spawnSync(process.execPath, [file, "--self-test"], { encoding: "utf8" });
+      if (run.status === 0 || !run.stdout.includes("a missing CORS header fails")) {
+        throw new Error("removing the CORS guard did not redden the check");
+      }
+      console.log("  ok    breaking run: removing the CORS guard reddens the self-test");
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
 }
 
 const live = process.argv.includes("--live") || process.env.PUBLIC_NODES_LIVE === "1";
 try {
-  if (!live) {
+  if (process.argv.includes("--self-test")) {
+    await selfTest({ mutate: false });
+    console.log("public nodes: " + 9 + " checks passed (self-test only)");
+  } else if (!live) {
     await selfTest();
-    console.log("public nodes: 5 checks passed (use --live to check the default nodes)");
+    console.log("public nodes: 10 checks passed (use --live to check the default nodes)");
   } else {
     let failed = 0;
+    let checked = 0;
     for (const [network, nodes] of Object.entries(DEFAULT_XMR_NODES)) {
       for (const node of nodes) {
+        checked += 1;
         const r = await checkPublicNode(node, { network });
         console.log((r.ok ? "  ok    " : "  FAIL  ") + network + " " + r.url
           + (r.height ? " height=" + r.height : "") + (r.failures.length ? " " + r.failures.join(",") : ""));
         if (!r.ok) failed += 1;
       }
     }
+    if (!checked) { console.error("public nodes: no default nodes to check"); process.exit(1); }
     if (failed) { console.error("public nodes: " + failed + " node(s) failed"); process.exit(1); }
     console.log("public nodes: all default nodes passed");
   }

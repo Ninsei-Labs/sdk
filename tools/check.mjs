@@ -2826,6 +2826,7 @@ const recoveryReadMutationsCheck = () => runScriptCheck("check-recovery-read-mut
 const sweepReconcileCheck = () => runScriptCheck("check-sweep-reconcile.mjs", "sweep reconcile");
 const quoteFiguresCheck = () => runScriptCheck("check-quote-figures.mjs", "quote and money figures");
 const recoveryWitnessCheck = () => runScriptCheck("check-recovery-witness.mjs", "recovery witness");
+const publicNodesCheck = () => runScriptCheck("check-public-nodes.mjs", "public nodes");
 const recoveryWitnessMutationsCheck = () => runScriptCheck("check-recovery-witness-mutations.mjs", "recovery witness mutations");
 const pendingMutationsCheck = () => runScriptCheck("check-pending-mutations.mjs", "pending funding mutations");
 const statusMutationsCheck = () => runScriptCheck("check-status-mutations.mjs", "status answer mutations");
@@ -2974,6 +2975,7 @@ const CHECKS = {
   "recovery-worker-thread": recoveryWorkerThreadCheck,
   "recovery-read-mutations": recoveryReadMutationsCheck,
   "recovery-witness": recoveryWitnessCheck,
+  "public-nodes": publicNodesCheck,
   "recovery-witness-mutations": recoveryWitnessMutationsCheck,
   "arrival-mutations": arrivalMutationsCheck,
   "arrival-real": arrivalRealCheck,
