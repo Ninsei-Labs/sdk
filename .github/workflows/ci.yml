@@ -428,20 +428,6 @@ jobs:
           ANVIL_RPC: http://127.0.0.1:8546
         run: pnpm run check:anvil-uniswap
 
-      # THE SAME INTEROP FROM THE SDK SIDE. witness-node#13 already drives this SDK from its workflow; this step
-      # closes the reverse direction. The witness commit is pinned so a passing run names both sides exactly.
-      - name: Check out the witness node at the pinned commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: Ninsei-Labs/witness-node
-          ref: fc32f8ab8258eb19edad1c77d5f78ee6327aec82 # witness-node#74: real view tag and distinct exact nodes
-          path: witness-node
-
-      - name: Run the SDK/witness interop check
-        env:
-          SDK_DIR: ${{ github.workspace }}
-        run: node witness-node/tools/check-sdk-interop.mjs
-
       # THE CPU WORK, NOT THE PHONE'S NETWORK WAIT. The fixture is recorded and the daemon is a local fake, so the
       # report is comparable between the old and new SDK on the same host. This needs only Node, so it shares the
       # integration job instead of paying for a separate runner.

@@ -865,12 +865,6 @@ export interface SwapsApi {
    * head. The default two-hour margin covers block timestamps that lag the wall clock.
    */
   recoveryEndHeight(request: XmrRecoveryEndHeightRequest): Promise<XmrRecoveryEndHeightResult>;
-  /**
-   * RUN THE EXACT CHECK AND THE WITNESS-V1 SLICE CHECK SIDE BY SIDE. The exact verdict still decides; this
-   * returns both readings and any difference, and changes no swap state. `witnessNodes` must name at least one
-   * node with `protocol: "witness-v1"`. It is the staging step before slice-only verification.
-   */
-  verifyArrivalShadow(request: XmrArrivalShadowRequest): Promise<XmrArrivalShadowResult>;
   /** Fewer seconds before the ready deadline than the confirmations take - a named refusal (`xmr-too-late`). */
   assertTimeForConfirmations(request: XmrDeadlineRequest): number | null;
   /**
@@ -958,17 +952,10 @@ export interface SwapProgressView {
   readonly terminal: unknown;
 }
 
-/** ONE WITNESS NODE: the address, whose node it is, and the optional slice protocol. */
+/** ONE MONERO NODE: the address and whose node it is. */
 export interface XmrNode {
   readonly url: string;
   readonly operator?: string;
-  /** `witness-v1` when this URL serves `POST /v1/witness/slice`; absent for a standard daemon. */
-  readonly protocol?: "witness-v1" | string;
-  /**
-   * Pinned raw Ed25519 operator key (32 bytes hex). When set, every slice must carry a checkpoint signed by exactly
-   * this key; an unsigned slice or a key mismatch is refused.
-   */
-  readonly operatorKey?: string;
 }
 
 /**
@@ -1341,21 +1328,6 @@ export interface XmrRecoveryVerdict extends XmrRecoveryTotals {
   /** Named point refusals. An output-key refusal does not block the range; an uncorroborated derivation refusal does. */
   readonly pointRefusals?: readonly { readonly url: string; readonly operator: string; readonly code: string;
     readonly why?: string | null; readonly field?: string | null; readonly height?: number | null; readonly txid?: string }[];
-  /** Pinned checkpoint roots compared across operators; absent or empty when no operator key is pinned. */
-  readonly checkpoints?: {
-    readonly operators: readonly string[];
-    readonly commonRoots: number;
-    /** Served slices with no signed root; any entry keeps the signed quorum closed. */
-    readonly missingSlices?: readonly number[];
-    readonly rootsAgree: boolean;
-    readonly signedQuorum: boolean;
-    readonly disagreements?: readonly {
-      readonly operators: readonly string[];
-      readonly field: "sliceRoot";
-      readonly slice: number;
-      readonly against?: "same-operator";
-    }[];
-  };
   readonly spends?: readonly XmrRecoverySpend[];
   /** Spends seen by a witness but not by the primary; the available remainder is withheld when non-empty. */
   readonly spendsDisagreements?: readonly XmrRecoverySpend[];
@@ -1367,61 +1339,6 @@ export interface XmrRecoveryVerdict extends XmrRecoveryTotals {
   readonly failed: readonly { readonly url: string; readonly operator: string; readonly code?: string; readonly why?: string; readonly height?: number; readonly status?: number }[];
   /** Per-operator raw answers used to build the public arrival rows. */
   readonly operatorReads?: readonly XmrOperatorAnswer[];
-}
-
-/** The slice check's extra input: independent witnesses that serve witness-v1. */
-export interface XmrArrivalShadowRequest extends XmrArrivalRequest {
-  readonly witnessNodes: readonly (XmrNode | string)[];
-  /** Overrides the network derived from the address; normally left out. */
-  readonly network?: string;
-}
-
-/** What one witness returned from the slice walk. */
-export interface XmrWitnessShadowReading {
-  readonly state: "seen" | "pending";
-  readonly txid: string | null;
-  readonly height: number | null;
-  readonly blockHash: string | null;
-  readonly amountAtomic: string | null;
-  readonly operator?: string;
-  readonly url?: string;
-  readonly completed: boolean;
-  /** Distinct operators whose walk covered the target; two instances of one operator count once. */
-  readonly quorum: {
-    readonly required: number;
-    readonly completed: readonly string[];
-    /** On mainnet the Ninsei walker is not one of the two votes; this list excludes it. */
-    readonly independent: readonly string[];
-    /** Roots verified from pinned operator keys; two signed operators must share at least one fixed slice. */
-    readonly signed?: {
-      readonly operators: readonly string[];
-      readonly commonRoots: number;
-      readonly rootsAgree: boolean;
-    };
-    readonly ok: boolean;
-  };
-  readonly checked: readonly Record<string, unknown>[];
-  readonly failed: readonly Record<string, unknown>[];
-  /** Pinned checkpoint roots compared across operators. */
-  readonly checkpoints?: {
-    readonly operators: readonly string[];
-    readonly commonRoots: number;
-    readonly rootsAgree: boolean;
-  };
-  /** One opinion per operator: seen/txid/height/blockHash/amount/locked. */
-  readonly observations: readonly Record<string, unknown>[];
-  /** Same-operator and cross-operator contradictions, plus contradictions against the exact reading. */
-  readonly disagreements: readonly Record<string, unknown>[];
-}
-
-/** The exact verdict and the slice reading, side by side. This is not a swap decision. */
-export interface XmrArrivalShadowResult {
-  readonly exact: XmrArrivalVerdict | null;
-  readonly exactError: { readonly code: string; readonly params: Record<string, unknown> } | null;
-  readonly witness: XmrWitnessShadowReading;
-  /** True when the two readings agree; null when there is nothing comparable to agree on. */
-  readonly agrees: boolean | null;
-  readonly problems: readonly string[];
 }
 
 /** One operator's own answer to the arrival read. The outcome is about that operator, not the combined verdict. */

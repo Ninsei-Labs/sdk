@@ -202,7 +202,7 @@ still has the same hash, otherwise the read drops `previous`, replays from `from
 creation block and terms. `order.read` answers at one block; `order.funding` answers `pending`, `landed` or
 `expired` at a named finality.
 
-## 7a. The arrival shadow
+## 7a. Arrival and recovery reads
 
 Production arrival still uses `swaps.verifyArrival`: first operator walks from the order's start height, and every
 witness is asked for the located block so the observations can be compared. When no block holds a matching transfer
@@ -246,57 +246,6 @@ worker, so the page transport and its cancellation still apply.
 A recovery screen can pay the worker's start cost while it is idle:
 `await swaps.prepareRecoveryWorker({ workerUrl })`. It resolves `true` when a worker is ready and `false` when the
 platform has none; the next `readRecovery` consumes the prepared worker and a failed preparation changes nothing.
-Before slice-only verification is enabled, `swaps.verifyArrivalShadow` runs that exact check and a
-`witness-v1` slice check side by side:
-
-```js
-const shadow = await sdk.swaps.verifyArrivalShadow({
-  ...arrivalRequest,
-  witnessNodes: [{ url: "https://witness.example", operator: "partner", protocol: "witness-v1",
-    operatorKey: "<64 hex Ed25519 public key>" }],
-});
-```
-
-`operatorKey` is the pin. When it is present, every slice must carry a version-2 checkpoint signed by exactly that key;
-the SDK recomputes the Merkle root of `(height, block hash, num_txes, txids)`, checks the signed network, slice,
-range, completion and tip, and refuses an unsigned slice, a version-1 checkpoint, a different key, a changed root
-or a forged signature by name. Two pinned operators must also agree on the root of a shared fixed slice before
-`shadow.witness.quorum.ok` is true. The key is published in `/info`; do not trust the key carried in the answer as a
-substitute for the pin.
-
-A mixed pair (one pinned operator and one unpinned operator) is **not** a signed quorum, even when their observations
-agree: the unpinned slice has no verified root and cannot supply the second root opinion. Pin both operators before
-expecting the signed quorum to be `ok`. With no pins at all the legacy observation quorum is unchanged.
-
-`verifyRecovery` applies the same rule in the production path: when any witness carries an `operatorKey`, two distinct
-pinned operators must agree on the root of a shared fixed slice before `state` is `ready`, absence is returned, or the
-window totals and balance become known. One pinned operator, a mixed pair, a duplicate operator or different roots is
-`one-node`; the checkpoint evidence is reported as `recovery.checkpoints`.
-
-The slice request is `{ version: 1, network, grid: 20, slice }`. It contains no start height, payout block, txid or
-order id; a URL without `protocol: "witness-v1"` is refused rather than guessed. A slice below the tip has 20 blocks;
-the slice that contains the tip ends at the top and sets `complete: false` with `tip: {height, hash}`. A tip above the
-top the client read is accepted because a block can arrive during the walk; a tip below it is refused. Every walk
-reports the highest block it actually served, and the common target is the highest of the exact tops, the witness
-tops and those served tips. A walk counts as complete only when it reached that target: a witness that stopped at 115
-cannot complete against a 116 tip served by another witness. Only synchronized exact nodes raise the target; a stale
-or down node's height is ignored. The same witness must answer `get_info` and the slice's `get_transactions` reads;
-the node-side contract describes those routes.
-`shadow.exact` still decides; `shadow.agrees` and `shadow.problems` exist for staging and logs. A shadow mismatch must
-never be turned into a refund or a ready mark. `shadow.witness.observations` carries one opinion per operator and
-`shadow.witness.disagreements` names same-operator and cross-operator contradictions. `shadow.witness.quorum` names
-the required two distinct operators, the completed ones, the independent ones and whether the quorum is met; two
-instances of one operator count once. On mainnet the Ninsei walker is not one of the two votes, so only `independent`
-counts. On absence, `agrees` requires the full slice walk and the same quorum: one completed witness is
-`witness:no-quorum`, not agreement. A transaction seen by the exact path also requires every witness record to be
-complete; a partial witness makes `agrees` false with `witness:not-completed`. The shadow still changes no swap state.
-
-`swaps.readRecoveryWitness` accepts the same `protocol: "witness-v1"` marker. It reads one fixed 20-block slice per
-window and fetches the whole slice's transactions in one batch; a slice block must carry `prev_hash` and `num_txes`, or
-the slice recovery path refuses it. The witness still never receives a key image or an exact start height. A public
-witness that does not expose the recovery compatibility pool route is only usable for a closed window; a private
-witness can enable `RFQ_WITNESS_ALLOW_GET_BLOCK` for the pool read. A URL without the protocol marker keeps using the
-plain-daemon `get_block` path.
 
 ## 8. Retry and idempotency
 

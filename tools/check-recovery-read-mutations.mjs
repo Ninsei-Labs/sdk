@@ -26,7 +26,7 @@ if (!source.includes(guard) || !source.includes(parentGuard)) throw new Error("t
 const mutantSource = source
   .replace('from "./errors.mjs"', `from "${pathToFileURL(join(ROOT, "src/errors.mjs")).href}"`)
   .replace('from "./engine.mjs"', `from "${pathToFileURL(join(ROOT, "src/engine.mjs")).href}"`)
-  .replace('from "./witness-slice.mjs"', `from "${pathToFileURL(join(ROOT, "src/witness-slice.mjs")).href}"`)
+  .replace('from "./monero-grid.mjs"', `from "${pathToFileURL(join(ROOT, "src/monero-grid.mjs")).href}"`)
   .replace('from "./saleAmount.mjs"', `from "${pathToFileURL(join(ROOT, "src/saleAmount.mjs")).href}"`)
   .replace('from "./monero-height.mjs"', `from "${pathToFileURL(join(ROOT, "src/monero-height.mjs")).href}"`)
   .replace(guard, "for (let height = through ? through.height + 0 : fromHeight; height <= top; height += 1) {")
@@ -37,7 +37,7 @@ const strictPath = join(temp, "xmr-arrival-strict.mjs");
 const strictSource = source
   .replace('from "./errors.mjs"', `from "${pathToFileURL(join(ROOT, "src/errors.mjs")).href}"`)
   .replace('from "./engine.mjs"', `from "${pathToFileURL(join(ROOT, "src/engine.mjs")).href}"`)
-  .replace('from "./witness-slice.mjs"', `from "${pathToFileURL(join(ROOT, "src/witness-slice.mjs")).href}"`)
+  .replace('from "./monero-grid.mjs"', `from "${pathToFileURL(join(ROOT, "src/monero-grid.mjs")).href}"`)
   .replace('from "./saleAmount.mjs"', `from "${pathToFileURL(join(ROOT, "src/saleAmount.mjs")).href}"`)
   .replace('from "./monero-height.mjs"', `from "${pathToFileURL(join(ROOT, "src/monero-height.mjs")).href}"`)
   .replace(/if \(request\.spendPub !== undefined && request\.spendPub !== null && !isStr\(request\.spendPub\)\) \{\r?\n\s*throw new SdkError\("bad-input", \{ field: "spendPub" \}\);\r?\n\s*\}/,

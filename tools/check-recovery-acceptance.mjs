@@ -20,7 +20,7 @@ import { readRecovery, readRecoveryWitness } from "../src/xmr-arrival.mjs";
 import { fromSeed } from "../engine/monero/keys.js";
 import { addressFromKeys } from "../engine/monero/address.js";
 import { keccak256 } from "../src/primitives.mjs";
-import { WITNESS_SLICE_BLOCKS } from "../src/witness-slice.mjs";
+import { GRID_BLOCKS } from "../src/monero-grid.mjs";
 import { decodeBlocksResponse } from "../engine/monero/blocks-parser/index.mjs";
 
 const primaryUrl = process.env.RECOVERY_LIVE_PRIMARY;
@@ -29,7 +29,7 @@ if (!primaryUrl || !witnessUrl) {
   console.log("recovery acceptance: skipped (set RECOVERY_LIVE_PRIMARY and RECOVERY_LIVE_WITNESS)");
   process.exit(0);
 }
-const GRID = WITNESS_SLICE_BLOCKS;
+const GRID = GRID_BLOCKS;
 const fail = (message) => { console.error("recovery acceptance: FAILED - " + message); process.exit(1); };
 const unreachable = (error) => {
   console.error("recovery acceptance: UNREACHABLE - " + (error && error.message ? error.message : error));

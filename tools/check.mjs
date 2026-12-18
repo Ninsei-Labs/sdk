@@ -2826,7 +2826,6 @@ const recoveryReadMutationsCheck = () => runScriptCheck("check-recovery-read-mut
 const sweepReconcileCheck = () => runScriptCheck("check-sweep-reconcile.mjs", "sweep reconcile");
 const quoteFiguresCheck = () => runScriptCheck("check-quote-figures.mjs", "quote and money figures");
 const recoveryWitnessCheck = () => runScriptCheck("check-recovery-witness.mjs", "recovery witness");
-const witnessCheckpointCheck = () => runScriptCheck("check-witness-checkpoint.mjs", "witness checkpoint");
 const recoveryWitnessMutationsCheck = () => runScriptCheck("check-recovery-witness-mutations.mjs", "recovery witness mutations");
 const pendingMutationsCheck = () => runScriptCheck("check-pending-mutations.mjs", "pending funding mutations");
 const statusMutationsCheck = () => runScriptCheck("check-status-mutations.mjs", "status answer mutations");
@@ -2847,7 +2846,6 @@ const actionDecisionCheck = () => runScriptCheck("check-action-decision.mjs", "a
 const sellStartCheck = () => runScriptCheck("check-sell-start.mjs", "sell start");
 const arrivalConsensusCheck = () => runScriptCheck("check-arrival-consensus.mjs", "arrival consensus");
 const arrivalPointsCheck = () => runScriptCheck("check-arrival-points.mjs", "arrival points");
-const arrivalShadowCheck = () => runScriptCheck("check-arrival-shadow.mjs", "arrival shadow");
 const arrivalMutationsCheck = () => runScriptCheck("check-arrival-mutations.mjs", "arrival mutations");
 const arrivalRealCheck = () => runScriptCheck("check-arrival-real.mjs", "real arrival");
 const arrivalExtraKeysCheck = () => runScriptCheck("check-arrival-extra-keys.mjs", "extra keys");
@@ -2976,9 +2974,7 @@ const CHECKS = {
   "recovery-worker-thread": recoveryWorkerThreadCheck,
   "recovery-read-mutations": recoveryReadMutationsCheck,
   "recovery-witness": recoveryWitnessCheck,
-  "witness-checkpoint": witnessCheckpointCheck,
   "recovery-witness-mutations": recoveryWitnessMutationsCheck,
-  "arrival-shadow": arrivalShadowCheck,
   "arrival-mutations": arrivalMutationsCheck,
   "arrival-real": arrivalRealCheck,
   "arrival-extra-keys": arrivalExtraKeysCheck,

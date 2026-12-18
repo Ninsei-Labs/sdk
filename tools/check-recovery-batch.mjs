@@ -51,7 +51,7 @@ function daemon({ binary = twenty, topHeight = 2271620, decodedBlocks = decoded,
     const path = new URL(url).pathname;
     const body = typeof init.body === "string" ? JSON.parse(init.body) : null;
     const method = body && body.method ? body.method : null;
-    calls.push({ path, method, body: init.body });
+    calls.push({ path, method, body: init.body, contentType: init.headers ? (init.headers["Content-Type"] || init.headers["content-type"] || null) : null });
     if (path.endsWith("/get_blocks_by_height.bin")) {
       return { ok: true, status: 200, arrayBuffer: async () => binary.buffer.slice(binary.byteOffset, binary.byteOffset + binary.byteLength) };
     }
@@ -102,6 +102,8 @@ const request = (d, extra = {}) => ({
   check(batchCalls.length === 1, "20 blocks use one batch request");
   check(JSON.stringify(Array.from(batchCalls[0].body)) === JSON.stringify(Array.from(req20)),
     "the request body matches the recorded get_blocks_by_height.bin bytes");
+  check(batchCalls[0].contentType === "text/plain",
+    "the batch request uses text/plain so a browser needs no CORS preflight");
   check(!d.calls.some((call) => call.method === "get_block" || call.path.endsWith("/get_transactions")),
     "the batch read keeps the per-block JSON paths off the wire");
 }
