@@ -1,3 +1,8 @@
+## Unreleased — 2026-12-18
+
+- **Breaking:** the witness-v1 slice client is removed. `swaps.verifyArrivalShadow`, the node `protocol` and `operatorKey` fields, the shadow types, the signed checkpoint parser and the slice recovery path are gone; a node entry carrying `protocol` or `operatorKey` is refused as `bad-input`. Arrival and recovery continue over ordinary Monero nodes read in whole 20-block grid windows.
+- The binary `/get_blocks_by_height.bin` batch request now sends `Content-Type: text/plain`, so a browser does not need a CORS preflight; daemons parse the body by route.
+
 ## 0.67.2 — 2026-12-16
 
 - A firm quote refused by the relay with HTTP 429 `code: "rate_limited"` is now `quote-refused` with `{step:"relay", code:"rate_limited", status:429}` instead of a generic `server-unavailable`; the relay-level refusal keeps its name for callers and is not retried. The 503 `no_quote` retry behaviour is unchanged.

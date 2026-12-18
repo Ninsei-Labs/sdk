@@ -20,8 +20,8 @@
 //
 // PRIVACY. Public nodes are asked for WHOLE BLOCKS, never for a single transaction: the default 20-block binary
 // batch (/get_blocks_by_height.bin) and the legacy per-block get_block plus /get_transactions walk both ask for
-// every transaction of every requested block. Requests carry a content type without a JSON body on the legacy path
-// (verified on every node in the default list - it avoids the CORS preflight).
+// every transaction of every requested block. Both send `text/plain` so a browser does not need a CORS preflight
+// (verified on every node in the default list); the daemon parses the body by route, not by its content type.
 //
 // WHAT THE MAKER GIVES IS ONLY A REPORTED HINT. The maker's node may name the payout txid; the backend may relay
 // it, but it does not narrow the walk and cannot hide another transfer. Every matching transfer is judged; the
@@ -30,9 +30,7 @@ import { SdkError } from "./errors.mjs";
 import * as engine from "./engine.mjs";
 import { heightAtOrAfter } from "./monero-height.mjs";
 import { SALE_AMOUNT_RULE, saleAcceptanceLimit } from "./saleAmount.mjs";
-import {
-  WITNESS_SLICE_BLOCKS, parseWitnessSliceBody, verifyWitnessCheckpoint, witnessSliceEnd, witnessSliceIndex, witnessSliceStart,
-} from "./witness-slice.mjs";
+import { GRID_BLOCKS, gridEnd, gridIndex, gridStart } from "./monero-grid.mjs";
 
 const isStr = (v) => typeof v === "string" && v.length > 0;
 const intOf = (v) => { const n = Number(v); return Number.isFinite(n) ? Math.trunc(n) : null; };
@@ -96,8 +94,8 @@ const blankOperatorAnswer = (node) => ({
 // operator are one opinion. A plain string is accepted and its operator is the host - a user who adds their own
 // node is the operator of it.
 //
-// `protocol` is an OPTIONAL capability, not a role. It is kept here so a slice-only witness can be named on the
-// same list without inferring an endpoint from a standard daemon URL.
+// `protocol` and `operatorKey` belonged to a retired slice protocol, not to a standard daemon. An old configuration is
+// refused at parse time so a pinned integrator cannot silently fall back to an ordinary node.
 export function normalizeNodes(nodes) {
   if (!Array.isArray(nodes)) throw new SdkError("bad-input", { field: "nodes" });
   const out = [];
@@ -118,13 +116,10 @@ export function normalizeNodes(nodes) {
       const url = canonicalUrl(raw.url);
       const node = { url, operator: isStr(raw.operator) ? raw.operator : hostOf(url) };
       if (raw.operatorKey !== undefined && raw.operatorKey !== null) {
-        const key = String(raw.operatorKey).replace(/^0x/, "").toLowerCase();
-        if (!/^[0-9a-f]{64}$/.test(key)) throw new SdkError("bad-input", { field: "nodes.operatorKey" });
-        node.operatorKey = key;
+        throw new SdkError("bad-input", { field: "nodes.operatorKey", why: "retired" });
       }
       if (raw.protocol !== undefined && raw.protocol !== null) {
-        if (!isStr(raw.protocol)) throw new SdkError("bad-input", { field: "nodes.protocol" });
-        node.protocol = raw.protocol;
+        throw new SdkError("bad-input", { field: "nodes.protocol", why: "retired" });
       }
       add(node);
     } else {
@@ -307,7 +302,7 @@ async function callBinary(node, path, body, fetchImpl, timeoutMs, options = {}) 
   try {
     res = await fetchImpl(node.url + path, {
       method: "POST",
-      headers: { "Content-Type": options.contentType || "application/octet-stream" },
+      headers: { "Content-Type": options.contentType || "text/plain" },
       body,
       signal: controller.signal,
     });
@@ -1256,7 +1251,7 @@ function checkpointRecord({ network, address, fromHeight, toHeight = null, keyIm
     spends,
   };
   if (kind) record.kind = kind;
-  if (kind === "witness") record.grid = WITNESS_SLICE_BLOCKS;
+  if (kind === "witness") record.grid = GRID_BLOCKS;
   record.digest = checkpointDigest(record);
   return record;
 }
@@ -1285,7 +1280,7 @@ function validCheckpoint(record, identity, { allowViewOnlyCheckpoint = false, al
 
 function validWitnessCheckpoint(record, identity) {
   if (!record || typeof record !== "object" || record.version !== CHECKPOINT_VERSION) return null;
-  if (record.kind !== "witness" || record.grid !== WITNESS_SLICE_BLOCKS) return null;
+  if (record.kind !== "witness" || record.grid !== GRID_BLOCKS) return null;
   if (record.network !== identity.network || record.address !== identity.address || record.fromHeight !== identity.fromHeight) return null;
   if ((record.toHeight ?? null) !== (identity.toHeight ?? null)) return null;
   if (JSON.stringify(record.keyImages ?? []) !== JSON.stringify(identity.keyImages ?? [])) return null;
@@ -2280,76 +2275,6 @@ export async function readRecovery(request) {
 }
 
 /**
- * A WITNESS CHECKPOINT NAMES ONE FIXED SLICE. Two operators may agree on a transfer and still disagree on the
- * signed block root; the root is the evidence that neither answered a substituted slice. This helper is shared by
- * the production recovery read and the shadow so both apply the same rule.
- */
-function signedRootVerdict(entries) {
-  const namesByKey = new Map();
-  const aliasNames = new Set();
-  const rows = [];
-  const missingSlices = new Set();
-  for (const { operator, roots, missing } of entries) {
-    for (const item of Array.isArray(missing) ? missing : []) {
-      if (item && item.slice !== undefined) missingSlices.add(Number(item.slice));
-    }
-    if (!Array.isArray(roots) || !roots.length) continue;
-    const name = String(operator || "").toLowerCase();
-    for (const item of roots) {
-      if (!item || item.slice === undefined || item.root === undefined) continue;
-      // A ROOT WITHOUT A PINNED KEY IS NOT A SIGNED ROOT. The checkpoint verifier puts the pinned key on the
-      // verified root; an unsigned daemon answer cannot join a signed quorum.
-      const key = String(item.operatorKey || "").replace(/^0x/, "").toLowerCase();
-      if (!/^[0-9a-f]{64}$/.test(key)) continue;
-      if (!namesByKey.has(key)) namesByKey.set(key, []);
-      if (!namesByKey.get(key).includes(name)) namesByKey.get(key).push(name);
-      rows.push({ name, key, slice: item.slice, root: item.root });
-    }
-  }
-  // TWO NAMES THAT CARRY ONE KEY ARE ONE SIGNER. The key is the identity the signature proves; an operator name
-  // alone is only a label. A name that carries two keys is still one operator, and a contradictory root under
-  // that name poisons the verdict.
-  for (const names of namesByKey.values()) {
-    for (let i = 1; i < names.length; i += 1) aliasNames.add(names[i]);
-  }
-  const canonicalName = (row) => namesByKey.get(row.key)[0] || row.name;
-  const signers = new Set();
-  const rootsBySlice = new Map();
-  const disagreements = [];
-  let sameOperatorConflict = false;
-  for (const row of rows) {
-    const signer = canonicalName(row);
-    if (!aliasNames.has(row.name) || signer === row.name) signers.add(signer);
-    if (!rootsBySlice.has(row.slice)) rootsBySlice.set(row.slice, new Map());
-    const bySigner = rootsBySlice.get(row.slice);
-    if (bySigner.has(signer) && bySigner.get(signer) !== row.root) {
-      sameOperatorConflict = true;
-      disagreements.push({ operators: [signer], field: "sliceRoot", against: "same-operator", slice: row.slice });
-    }
-    bySigner.set(signer, row.root);
-  }
-  let commonRoots = 0;
-  let rootsAgree = !sameOperatorConflict && missingSlices.size === 0;
-  for (const [slice, bySigner] of rootsBySlice) {
-    if (bySigner.size < 2) continue;
-    const pairs = [...bySigner.entries()];
-    commonRoots += 1;
-    for (let i = 1; i < pairs.length; i += 1) {
-      if (pairs[0][1] !== pairs[i][1]) {
-        rootsAgree = false;
-        disagreements.push({ operators: [pairs[0][0], pairs[i][0]], field: "sliceRoot", slice });
-      }
-    }
-  }
-  return { operators: [...signers], commonRoots, rootsBySlice: rootsBySlice.size,
-    missingSlices: [...missingSlices], rootsAgree, disagreements };
-}
-
-const signedRootQuorum = (verdict, pinned) => pinned !== true
-  || (verdict.operators.length >= 2 && verdict.rootsAgree && verdict.missingSlices.length === 0
-    && verdict.rootsBySlice > 0 && verdict.commonRoots === verdict.rootsBySlice);
-
-/**
  * THE WITNESS READ ON A PLAIN MONEROD.
  *
  * The witness is asked for whole fixed windows of the zero-aligned grid, never for the order's exact start, a payout
@@ -2450,9 +2375,9 @@ export async function readRecoveryWitness(request) {
       catch (error) { throw callerFailure("checkpoint.discard", error); }
     }
   }
-  const firstWindow = witnessSliceIndex(fromHeight);
-  const startWindow = prior ? witnessSliceIndex(prior.through.height) : firstWindow;
-  const lastWindow = witnessSliceIndex(targetTop);
+  const firstWindow = gridIndex(fromHeight);
+  const startWindow = prior ? gridIndex(prior.through.height) : firstWindow;
+  const lastWindow = gridIndex(targetTop);
   if (startWindow > lastWindow) {
     if (prior) refreshTransferState(prior.transfers, { tipHeight: observedTip, nowSec: request.nowSec ?? Math.floor(Date.now() / 1000) });
     return { transfers: prior ? prior.transfers : [], tip: info.height, fromHeight, toHeight, ...UNKNOWN_TOTALS, through: prior ? prior.through : null,
@@ -2461,12 +2386,12 @@ export async function readRecoveryWitness(request) {
   }
   let bytes = 0;
   const countBytes = (n) => { if (Number.isFinite(n) && n > 0) bytes += n; };
-  const total = targetTop - witnessSliceStart(firstWindow) + 1;
+  const total = targetTop - gridStart(firstWindow) + 1;
   let replay = 0;
   const run = async (startRecord) => {
     const reader = makeBlockReader(blockRead, node, fetchImpl, timeoutMs, { signal, onBytes: countBytes });
-    const fromWindow = startRecord ? witnessSliceIndex(startRecord.through.height) : firstWindow;
-    const windowStart = witnessSliceStart(fromWindow);
+    const fromWindow = startRecord ? gridIndex(startRecord.through.height) : firstWindow;
+    const windowStart = gridStart(fromWindow);
     // A RECORD FROM BEFORE THIS FIX MAY HOLD A LATE TRANSFER. A resumed closed window must drop it too, not only
     // the transactions read after the fix.
     const beforeEnd = (height) => toHeight === null
@@ -2483,68 +2408,28 @@ export async function readRecoveryWitness(request) {
     let through = null;
     let previousHash = null;
     let blocksVerified = 0;
-    const roots = [];
     const pointRefusals = [];
-    let servedAhead = false;
-    const rootMissing = [];
     const priorThrough = startRecord ? startRecord.through : null;
     const emit = async () => {
       try {
         await onProgress({ phase: "witness", through: through ? through.height : null, blocksVerified, blocksTotal: total,
-          bytes, operator: node.operator, window: through ? witnessSliceIndex(through.height) : fromWindow });
+          bytes, operator: node.operator, window: through ? gridIndex(through.height) : fromWindow });
       } catch (error) { throw callerFailure("onProgress", error); }
     };
     await emit();
-    const sliceWitness = node.protocol === "witness-v1";
     for (let window = fromWindow; window <= lastWindow; window += 1) {
-      const start = witnessSliceStart(window);
-      let slice = null;
-      let sliceTxs = null;
-      let sliceError = null;
-      if (sliceWitness) {
-        try {
-          slice = await readWitnessSlice(node, window, { network, fetchImpl, timeoutMs, tipHeight: targetTop });
-          sliceTxs = await readSliceTransactions(node, slice, { fetchImpl, timeoutMs });
-          if (slice.to > targetTop) servedAhead = true;
-          if (slice.checkpoint) roots.push({ slice: window, root: slice.checkpoint.root, operatorKey: slice.checkpoint.operatorKey });
-        } catch (error) {
-          sliceError = error;
-          // A SLICE THAT WAS SERVED BUT CARRIES NO VERIFIED ROOT IS NOT EVIDENCE. Record the window so the signed
-          // quorum cannot pass on the other windows alone.
-          const why = String((error && error.params && error.params.why) || (error && error.why) || "");
-          if (node.operatorKey && why.startsWith("witness-checkpoint")) rootMissing.push({ slice: window });
-        }
-      }
+      const start = gridStart(window);
       // THE PLAIN WITNESS GETS WHOLE GRID WINDOWS, NOT THE CALLER'S EXACT END. Three order ends inside one window
       // must produce the same request sequence; a witness that sees the exact end learns where the swap is.
-      const end = slice === null ? Math.min(witnessSliceEnd(window), top) : Math.min(slice.to, targetTop);
+      const end = Math.min(gridEnd(window), top);
       for (let height = start; height <= end; height += 1) {
         if (signal && signal.aborted) throw new SdkError("xmr-no-nodes", { node: node.url, name: "AbortError", why: "cancelled" });
         let block;
         let txs = [];
         try {
-          if (sliceWitness) {
-            if (sliceError) throw sliceError;
-            const witnessBlock = slice.blocks[height - start];
-            if (!witnessBlock || witnessBlock.height !== height) {
-              throw new SdkError("xmr-no-nodes", { node: node.url, why: "witness-height", height });
-            }
-            if (!witnessBlock.prev_hash || witnessBlock.num_txes === null) {
-              throw new SdkError("xmr-no-nodes", { node: node.url, why: "witness-header-missing", height });
-            }
-            block = { hash: witnessBlock.hash, parent: witnessBlock.prev_hash,
-              numTxes: witnessBlock.num_txes, txHashes: witnessBlock.txids };
-            if (witnessBlock.txids.length) {
-              txs = witnessBlock.txids.map((txid) => sliceTxs.get(txid));
-              if (txs.some((tx) => !tx)) {
-                throw new SdkError("xmr-no-nodes", { node: node.url, why: "partial-transactions", height });
-              }
-            }
-          } else {
-            const read = await reader.readBlock(height, end);
-            block = read.block;
-            txs = read.txs;
-          }
+          const read = await reader.readBlock(height, end);
+          block = read.block;
+          txs = read.txs;
           if (!hash64(block.hash)) throw new SdkError("xmr-no-nodes", { node: node.url, why: "no-block", height });
           if (block.numTxes !== null && block.txHashes.length !== block.numTxes) throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-incomplete", height });
           if (previousHash && (!block.parent || normalizedHash(block.parent) !== previousHash)) throw new Error("reorg");
@@ -2558,7 +2443,7 @@ export async function readRecoveryWitness(request) {
           const keptTransfers = through ? transfers : (startRecord ? startRecord.transfers : transfers);
           const keptSpends = through ? [...spendMap.values()] : (startRecord ? startRecord.spends : []);
           return { transfers: keptTransfers, tip: info.height, fromHeight, toHeight, ...UNKNOWN_TOTALS, complete: false, through: keptThrough,
-            spends: keptSpends, roots, rootMissing,
+            spends: keptSpends,
             checkpoint: keptThrough ? checkpointRecord({ ...identity, through: keptThrough, transfers: keptTransfers, spends: keptSpends, kind: "witness" }) : null,
             blocked: false, failed: [failure] };
         }
@@ -2591,14 +2476,11 @@ export async function readRecoveryWitness(request) {
     }
     spends = [...spendMap.values()];
     refreshTransferState(transfers, { tipHeight: observedTip, nowSec: request.nowSec ?? Math.floor(Date.now() / 1000) });
-    // A slice that serves past the common target is ordinary propagation when this witness's own top is within
-    // the same two-block tolerance. Beyond it the witness is still ahead and the read stays incomplete.
-    const benignAhead = servedAhead && Number(top) - Number(targetTop) <= TOP_TOLERANCE;
-    return { transfers, tip: info.height, fromHeight, toHeight, complete: !servedAhead || benignAhead, through, spends, roots, rootMissing, pointRefusals,
+    return { transfers, tip: info.height, fromHeight, toHeight, complete: true, through, spends, pointRefusals,
       ...recoveryTotals(transfers, tracked, spends),
       availableAtomic: availableAtomicOf(transfers, tracked, spends, minConfirmations),
       checkpoint: through ? checkpointRecord({ ...identity, through, transfers, spends, kind: "witness" }) : null,
-      blocked: false, failed: servedAhead && !benignAhead ? [{ url: node.url, operator: node.operator, code: "stale", why: "witness-ahead", height: targetTop }] : [] };
+      blocked: false, failed: [] };
   };
   for (;;) {
     try {
@@ -2785,16 +2667,11 @@ export async function verifyArrivalFromRead(request) {
   // A DERIVATION REFUSAL WITHOUT A SECOND CLEAN OPERATOR IS AN UNKNOWN READ, not pending or absent. The point may
   // belong to our address and the refusing node could be hiding it.
   const refusalUnknown = (recovery.pointRefusals || []).some(isDerivationRefusal) && !quorate;
-  // A SIGNED ROOT QUORUM IS PART OF THE ARRIVAL, NOT DECORATION. With no pinned operator the legacy observation
-  // quorum is unchanged; one pinned operator, a mixed pair, or two operators that signed different slices is not
-  // a signed quorum and cannot open ready or absence.
-  const checkpoints = recovery.checkpoints || null;
-  const signedOk = !checkpoints || checkpoints.signedQuorum !== false;
-  const seen = signedOk && seenByAmount && (recovery.complete === true || (rule === "at-least" && quorate));
+  const seen = seenByAmount && (recovery.complete === true || (rule === "at-least" && quorate));
   // ABSENCE IS THE STRONGEST ANSWER: it lets a buyer take the ETH back. It is allowed only when every configured
   // operator finished the range (and the pool, while the window is open), and there are enough operators to form a
   // quorum. A failing third operator or a one-node read must leave the answer unknown, never absent.
-  const absent = signedOk && transfers.length === 0 && !poolHit && recovery.complete === true
+  const absent = transfers.length === 0 && !poolHit && recovery.complete === true
     && recovery.topsEqual === true && !topMoved && quorate;
   const lockedTransfer = source.find((transfer) => transfer.locked === true) || null;
   const need = Number(recovery.minConfirmations) || 1;
@@ -2802,7 +2679,6 @@ export async function verifyArrivalFromRead(request) {
   let state;
   if (seen) state = "arrived";
   else if (poolHit) state = "pool";
-  else if (!signedOk) state = "one-node";
   else if (recovery.complete !== true || (transfers.length === 0 && (recovery.topsEqual !== true || topMoved)) || refusalUnknown) state = "unknown";
   else if (source.length === 0) state = "pending";
   else if (rule !== "at-least" && unagreed) state = "unknown";
@@ -2816,7 +2692,7 @@ export async function verifyArrivalFromRead(request) {
   // A KEPT ANSWER IS THE WHOLE PAYMENT BEFORE THE CONFIRMATION COUNT IS MET. The operators must agree on every
   // transfer, every output amount must be verified, no output may be locked, and the agreed sum must meet the same
   // amount rule as an arrived answer. Confirmations are deliberately absent from this test: the withdrawal check
-  // reads the live chain later. Signed slices, when operators are pinned, still close the answer through `signedOk`.
+  // reads the live chain later.
   const allAgreed = transfers.length > 0 && transfers.every((transfer) => transfer.agreed === true);
   const allOutputsVerified = allAgreed && transfers.every((transfer) =>
     Array.isArray(transfer.outputs) && transfer.outputs.length > 0
@@ -2828,7 +2704,7 @@ export async function verifyArrivalFromRead(request) {
     rule === "at-least" ? seenTotal >= expectedAtomic
       : rule === "exact" ? seenTotal === expectedAtomic
         : seenTotal >= expectedAtomic && seenTotal <= saleLimit);
-  const keep = signedOk && !refusalUnknown && allAgreed && allOutputsVerified && !anyLocked
+  const keep = !refusalUnknown && allAgreed && allOutputsVerified && !anyLocked
     && (recovery.complete === true || (rule === "at-least" && quorate)) && paymentAccepted
     && (state === "pool" || state === "confirming");
   const answer = chosen.length ? chosen : (displayed.length ? displayed : source);
@@ -2848,7 +2724,7 @@ export async function verifyArrivalFromRead(request) {
   const first = (answer[0] || poolHit || null);
   // A NUMBER THAT DEPENDS ON AN UNREAD OR UNVERIFIED PART IS UNKNOWN, NOT ZERO. The state already says so; the
   // figures must not contradict it with an amount or a shortfall from a read that did not finish.
-  const figuresKnown = signedOk && state !== "unknown"
+  const figuresKnown = state !== "unknown"
     && (recovery.complete === true || (rule === "at-least" && quorate));
   const boundToHeight = recovery.toHeight === undefined ? (request.toHeight ?? null) : recovery.toHeight;
   return {
@@ -2990,8 +2866,6 @@ export async function verifyRecovery(request) {
   const requiredOperators = network === "mainnet" ? 3 : 2;
   const observations = new Map();
   const spendMap = new Map();
-  const rootEvidence = [];
-  const pinsConfigured = nodes.slice(1).some((node) => Boolean(node.operatorKey));
   // A CONFIGURED NODE THAT DID NOT ANSWER `get_info` IS NOT PART OF A COMPLETE READ. `at-least` may still settle on
   // the operator quorum; `exact` and absence may not.
   let complete = failed.length === 0;
@@ -3098,12 +2972,6 @@ export async function verifyRecovery(request) {
         }
       }
     }
-    if (!isPrimary && ((Array.isArray(read.roots) && read.roots.length)
-      || (Array.isArray(read.rootMissing) && read.rootMissing.length))) {
-      // ONLY A PINNED, VERIFIED CHECKPOINT CONTRIBUTES A ROOT. A plain daemon has no signed root and cannot
-      // supply the second opinion a signed quorum requires.
-      rootEvidence.push({ operator: node.operator, roots: read.roots, missing: read.rootMissing || [] });
-    }
     const answer = answerFor(node);
     const readFailures = Array.isArray(read.failed) ? read.failed : [];
     if (poolFailure) {
@@ -3180,9 +3048,6 @@ export async function verifyRecovery(request) {
     } else if (poolComplete) completedOperators.add(node.operator);
   }
 
-  const signedRoots = signedRootVerdict(rootEvidence);
-  const signedQuorum = signedRootQuorum(signedRoots, pinsConfigured);
-
   const transfers = [];
   for (const [txid, list] of observations) {
     // A TRANSFER IS AGREED ONLY ON THE SAME OBSERVATION. Different blocks, outputs, amounts or unlock states are
@@ -3236,22 +3101,20 @@ export async function verifyRecovery(request) {
   const refusalUnresolved = blockingRefusals.length > 0 && refusedOperators.size > 0
     && completedOperators.size === 0;
   if (refusalUnresolved) failed.push(...blockingRefusals);
-  const completeVerdict = complete && spendsDisagreements.length === 0 && signedQuorum && !refusalUnresolved;
+  const completeVerdict = complete && spendsDisagreements.length === 0 && !refusalUnresolved;
   // A SPEND ONLY A WITNESS SAW IS NOT A SETTLED FIGURE. The same conservatism that withholds `availableAtomic`
-  // makes the window totals unknown rather than including a disputed spend. A signed root disagreement is not a
-  // complete read either: two operators that signed different slices did not agree on the evidence.
+  // makes the window totals unknown rather than including a disputed spend.
   const totals = completeVerdict
     ? recoveryTotals(transfers, tracked, spends)
     : { receivedAtomic: null, spentAtomic: null, unspentAtomic: null, withdrawalState: "unknown" };
-  const availableForVerdict = signedQuorum && !spendsDisagreements.length ? availableAtomic : null;
+  const availableForVerdict = !spendsDisagreements.length ? availableAtomic : null;
   // A WITNESS-ONLY READ CAN SETTLE `at-least`, BUT IT IS NOT THE PRIMARY'S READY STATE. The ready mark stays with the
   // primary and the required operators; without the primary the caller gets the transfers, not a ready verdict.
-  // A single pinned operator (or two that signed different roots) is one opinion, never ready.
-  const ready = signedQuorum && primaryLive !== undefined && completedOperators.size >= requiredOperators
+  const ready = primaryLive !== undefined && completedOperators.size >= requiredOperators
     && transfers.some((transfer) => transfer.agreed && transfer.confirmed && !transfer.locked);
   const agreed = transfers.some((transfer) => transfer.agreed);
   return {
-    state: ready ? "ready" : (!signedQuorum ? "one-node" : (agreed ? "pending" : (transfers.length ? "one-node" : "none"))),
+    state: ready ? "ready" : (agreed ? "pending" : (transfers.length ? "one-node" : "none")),
     transfers,
     tip,
     fromHeight,
@@ -3263,9 +3126,6 @@ export async function verifyRecovery(request) {
     topsEqual,
     topMoved,
     completedOperators: [...completedOperators],
-    checkpoints: { operators: signedRoots.operators, slices: signedRoots.rootsBySlice, commonRoots: signedRoots.commonRoots,
-      missingSlices: signedRoots.missingSlices, rootsAgree: signedRoots.rootsAgree,
-      signedQuorum, disagreements: signedRoots.disagreements },
     spends,
     spendsDisagreements,
     ...totals,
@@ -3276,383 +3136,6 @@ export async function verifyRecovery(request) {
     operatorReads: [...operatorAnswers.values()],
     pointRefusals,
   };
-}
-
-// ---------------------------------------------------------------------------
-// WITNESS-V1: FIXED BLOCK SLICES FOR THE SHADOW CHECK
-// ---------------------------------------------------------------------------
-//
-// This is the client side of the read-only slice endpoint. It is deliberately a SEPARATE call from
-// `verifyArrival`: the production decision still uses the exact walk until an independent operator serves
-// witness-v1. `verifyArrivalShadow` runs both and compares them without changing ready, refund or any swap state.
-
-export { WITNESS_SLICE_BLOCKS, witnessSliceEnd, witnessSliceIndex, witnessSliceStart, parseWitnessSliceBody, verifyWitnessCheckpoint };
-
-async function readWitnessSlice(node, index, { network, fetchImpl, timeoutMs, tipHeight = null }) {
-  if (node.protocol !== "witness-v1") throw new SdkError("xmr-no-nodes", { node: node.url, why: "no-slice-witness" });
-  const body = await call(node, "/v1/witness/slice",
-    { version: 1, network, grid: WITNESS_SLICE_BLOCKS, slice: index }, fetchImpl, timeoutMs);
-  const slice = parseWitnessSliceBody(body, { network, index, tipHeight });
-  if (node.operatorKey) slice.checkpoint = verifyWitnessCheckpoint(slice, { operatorKey: node.operatorKey });
-  else slice.checkpoint = null;
-  return slice;
-}
-
-// ALL THE TRANSACTIONS OF A SLICE, IN ONE REQUEST. The request names the whole slice's txids, not the one
-// transaction an order is looking for.
-async function readSliceTransactions(node, slice, { fetchImpl, timeoutMs }) {
-  const txids = [...new Set(slice.blocks.flatMap((block) => block.txids))];
-  if (!txids.length) return new Map();
-  if (txids.length > 4096) throw new SdkError("xmr-no-nodes", { node: node.url, why: "slice-too-large", count: txids.length });
-  const txs = await getBlockTxs(node, txids, fetchImpl, timeoutMs);
-  return new Map(txs.map((tx) => [String(tx.tx_hash || "").toLowerCase(), tx]));
-}
-
-// THE TOP THE WALK MUST REACH. A witness may be behind the exact nodes, and a walk that stops at the witness's
-// own top must not count as a completed walk: the blocks above it were never read by any source that claimed
-// absence. The exact `verifyArrival` reports its tip on the absence path and the checked heights on the arrived
-// path; both are the highest top the exact sources actually read.
-function exactTopOf(exact) {
-  if (!exact || typeof exact !== "object") return null;
-  // THE HEIGHTS THAT BELONG TO A SYNCED EXACT NODE. A stale node can report a height far above the chain it has
-  // actually read; using its number as the target would keep every honest witness below it. Prefer the checked
-  // heights when they exist, and fall back to the tip only for an answer that carries no checked entries.
-  const heights = Array.isArray(exact.checked)
-    ? exact.checked
-      .filter((entry) => entry && entry.synchronized !== false && entry.state !== "stale" && entry.state !== "down")
-      .map((entry) => intOf(entry.height))
-      .filter((height) => height !== null && height > 0)
-    : [];
-  if (Array.isArray(exact.checked) && exact.checked.length) {
-    return heights.length ? Math.max(0, Math.max(...heights) - 1) : null;
-  }
-  const tip = intOf(exact.tip);
-  if (tip !== null && tip > 0) return Math.max(0, tip - 1);
-  return null;
-}
-
-// FIND A PAYMENT THROUGH SLICES. The exact `fromHeight` is local: the witness sees only slice indexes.
-async function locateInSlices(node, { expectedAtomic, address, viewSecret, spendPub, fromHeight, toHeight, targetTop = toHeight, nowSec, network, fetchImpl, timeoutMs }) {
-  const target = intOf(targetTop);
-  if (target === null) throw new SdkError("bad-input", { field: "targetTop" });
-  // A WITNESS BEHIND THE FIRST BLOCK HAS NOT READ THE RANGE. The slice walk below would otherwise mark its last
-  // slice complete and let a lagging witness vouch for a payment it never saw.
-  if (target < fromHeight || toHeight < fromHeight) return { located: null, completed: false, roots: [] };
-  const first = witnessSliceIndex(fromHeight);
-  const last = witnessSliceIndex(Math.min(toHeight, target));
-  let best = null;
-  let completed = false;
-  let servedTop = null;
-  let failure = null;
-  const roots = [];
-  const rootMissing = [];
-  for (let index = first; index <= last; index++) {
-    let slice;
-    let txs;
-    try {
-      // The witness reads its tip at slice time, so a block can arrive between the tip read and this request. The
-      // parser accepts a newer tip and rejects one below the top the walk started from.
-      slice = await readWitnessSlice(node, index, { network, fetchImpl, timeoutMs, tipHeight: toHeight });
-      txs = await readSliceTransactions(node, slice, { fetchImpl, timeoutMs });
-    } catch (error) {
-      // A CANDIDATE FOUND BEFORE THE FAILURE IS STILL A CANDIDATE. The slice walk is evidence, and a later
-      // refused slice does not erase the transaction already read from an earlier one. The caller records the
-      // failure beside the located candidate; an absence still requires the whole walk.
-      failure = error;
-      const why = String((error && error.params && error.params.why) || (error && error.why) || "");
-      if (node.operatorKey && why.startsWith("witness-checkpoint")) rootMissing.push({ slice: index });
-      break;
-    }
-    // A CHECKPOINT NAMES THE FIXED WINDOW. Only a pinned, verified checkpoint contributes a root for the
-    // cross-operator comparison.
-    if (slice.checkpoint) roots.push({ slice: index, root: slice.checkpoint.root, operatorKey: slice.checkpoint.operatorKey });
-    // THE HIGHEST BLOCK THE WITNESS ACTUALLY SERVED. A newer tip can arrive inside the last slice; the caller
-    // uses this to raise the common target, so a walk that stopped at 115 cannot complete a target of 116.
-    servedTop = servedTop === null ? slice.to : Math.max(servedTop, slice.to);
-    for (const block of slice.blocks) {
-      // THE SLICE IS A FIXED WINDOW; THE SWAP STARTS AT `fromHeight`. Blocks before the birth height may contain
-      // an earlier transfer to the same address, and counting them would make the slice walk disagree with the
-      // exact walk that starts at the birth height.
-      if (block.height < fromHeight) continue;
-      for (const txid of block.txids) {
-        const tx = txs.get(txid);
-        if (!tx) continue;
-        const hit = engine.xmrScan.matchTransaction(tx, [{ address, viewSecret, spendPub }], {
-          height: block.height, tipHeight: Math.max(0, toHeight), nowSec,
-        });
-        const refused = pointRefusalOf(hit[0]);
-        if (refused) throw new SdkError("xmr-no-nodes", { node: node.url, why: "point-refused",
-          field: refused.field || null, reason: refused.reason || null, height: block.height });
-        if (!hit.length) continue;
-        const amountAtomic = sumOutputs(hit[0]);
-        const amountVerified = hit[0].outputs.every((o) => o.amountVerified === true);
-        const locked = hit[0].unlock && hit[0].unlock.locked === true;
-        const score = (amountAtomic >= expectedAtomic ? 4 : 0) + (amountVerified ? 2 : 0) + (locked ? 0 : 1);
-        const candidate = { txid, height: block.height, blockHash: block.hash, amountAtomic, locked, score };
-        if (betterCandidate(candidate, best)) best = candidate;
-      }
-    }
-    // THE WHOLE SLICE WAS READ. A perfect candidate does not end the walk: a later slice can contain a newer tip,
-    // and the witness must still prove it reached the common target. Completion is judged by the LAST BLOCK the
-    // witness actually served, not by the slice index: a witness can stop inside the same 20-block window as the
-    // target and still be behind it.
-    if (index === last) completed = slice.to >= target;
-  }
-  return { located: best, completed, servedTop, failure, roots, rootMissing };
-}
-
-/**
- * RUN THE PRODUCTION CHECK AND THE SLICE CHECK SIDE BY SIDE.
- *
- * This is a shadow: it returns the exact verdict, the slice reading and the differences. It never flips
- * `ready`, signs anything or changes a swap. It is the first step before a slice-only default.
- *
- * `witnessNodes` must name at least one `{url, operator, protocol: "witness-v1"}` node. A URL without the
- * protocol is not guessed into an endpoint.
- */
-export async function verifyArrivalShadow(request) {
-  if (!request || typeof request !== "object") throw new SdkError("bad-input", { field: "request" });
-  if (request.witnessNodes === undefined || request.witnessNodes === null) {
-    throw new SdkError("bad-input", { field: "witnessNodes", why: "required" });
-  }
-  const witnessNodes = normalizeNodes(request.witnessNodes);
-  if (!witnessNodes.some((node) => node.protocol === "witness-v1")) {
-    throw new SdkError("bad-input", { field: "witnessNodes", why: "no-witness-v1" });
-  }
-  // THE SAME ENGINE BINDING AS `verifyArrival`. The shadow path does not carry a second copy of the view/spend rule.
-  if (!isStr(request.address)) throw new SdkError("bad-input", { field: "address" });
-  if (request.spendPub !== undefined && request.spendPub !== null && !isStr(request.spendPub)) {
-    throw new SdkError("bad-input", { field: "spendPub" });
-  }
-  if (request.viewSecret === undefined || request.viewSecret === null) throw new SdkError("bad-input", { field: "viewSecret" });
-  const bound = engine.xmrScan.watchedAddressVerdict({
-    address: request.address, viewSecret: request.viewSecret, spendPub: request.spendPub,
-  });
-  if (!bound.ok) {
-    if (bound.code === "bad-input") throw new SdkError("bad-input", { field: bound.field || "address", why: bound.why });
-    throw new SdkError(bound.code, { field: bound.field || "address", address: request.address });
-  }
-  const network = request.network || bound.keys.network;
-  const viewSecret = bound.viewSecret;
-  const spendPub = bound.spendPub;
-  const fetchImpl = typeof request.fetch === "function" ? request.fetch : globalThis.fetch;
-  if (typeof fetchImpl !== "function") throw new SdkError("bad-input", { field: "fetch" });
-  const timeoutMs = Number.isFinite(Number(request.timeoutMs)) && Number(request.timeoutMs) > 0 ? Number(request.timeoutMs) : 20000;
-  const nowSec = Number.isFinite(Number(request.nowSec)) ? Number(request.nowSec) : Math.floor(Date.now() / 1000);
-  const fromHeight = Number(request.fromHeight);
-  if (!Number.isSafeInteger(fromHeight) || fromHeight <= 0) throw new SdkError("bad-input", { field: "fromHeight" });
-  let expectedAtomic;
-  try { expectedAtomic = BigInt(request.expectedAtomic); } catch { throw new SdkError("bad-input", { field: "expectedAtomic" }); }
-  if (expectedAtomic <= 0n) throw new SdkError("bad-input", { field: "expectedAtomic" });
-
-  let exact = null;
-  let exactError = null;
-  // THE SHADOW'S EXACT SIDE STAYS ON THE LEGACY JSON WALK BY DEFAULT. The staging interop harnesses serve
-  // get_block only; the production verifyArrival default is the binary batch. A caller testing the batch exact
-  // walk against the slice walk passes blockRead: "batch" explicitly.
-  const exactRequest = request.blockRead === undefined || request.blockRead === null
-    ? { ...request, blockRead: "single" } : request;
-  try { exact = await verifyArrival(exactRequest); }
-  catch (error) { exactError = { code: error && error.code ? error.code : "unknown", params: (error && error.params) || {} }; }
-
-  const checked = [];
-  const failed = [];
-  const staleWitnesses = [];
-  const readable = [];
-  const observations = [];
-  // THE WALK MUST REACH THE HIGHEST TOP ANY SOURCE READ. A witness that is behind the exact nodes OR behind another
-  // witness cannot prove absence in the blocks it has not seen; its own `toHeight` is therefore not the completion
-  // target. Collect every top first, then walk against the common target.
-  const exactTop = exactTopOf(exact);
-  let highestTop = exactTop;
-  for (const node of witnessNodes) {
-    if (node.protocol !== "witness-v1") { failed.push({ url: node.url, operator: node.operator, code: "no-slice-witness" }); continue; }
-    let info;
-    try { info = await getInfo(node, fetchImpl, timeoutMs); }
-    catch (error) { failed.push(failureOf(error, node)); checked.push({ url: node.url, operator: node.operator, state: "down" }); continue; }
-    if (!info.synced) {
-      staleWitnesses.push({ url: node.url, operator: node.operator, code: "stale", why: "not-synchronized" });
-      checked.push({ url: node.url, operator: node.operator, state: "stale", height: info.height });
-      continue;
-    }
-    const top = Math.max(0, info.height - 1);
-    const entry = { url: node.url, operator: node.operator, state: "ok", height: info.height };
-    checked.push(entry);
-    highestTop = highestTop === null ? top : Math.max(highestTop, top);
-    readable.push({ node, top, entry });
-  }
-  const walkResults = [];
-  for (const { node, top, entry } of readable) {
-    const targetTop = highestTop === null ? top : Math.max(top, highestTop);
-    try {
-      const found = await locateInSlices(node, {
-        expectedAtomic, address: request.address, viewSecret, spendPub, fromHeight, toHeight: top,
-        targetTop,
-        nowSec, network, fetchImpl, timeoutMs,
-      });
-      walkResults.push({ node, top, entry, found });
-    } catch (error) {
-      entry.state = "error";
-      failed.push(failureOf(error, node));
-    }
-  }
-
-  // THE TARGET CAN MOVE DURING THE WALK. A witness may serve a tip newer than every `get_info` top, and the
-  // parser accepts it; the earlier target would let the other witnesses complete against a block they never read.
-  // Raise the target to the highest served tip and judge completion again, after every walk.
-  for (const { found } of walkResults) {
-    if (found.servedTop === null || found.servedTop === undefined) continue;
-    highestTop = highestTop === null ? found.servedTop : Math.max(highestTop, found.servedTop);
-  }
-
-  let located = null;
-  let completed = false;
-  const completedWitnessOperators = new Set();
-  for (const { node, entry, found } of walkResults) {
-    const finalCompleted = Boolean(found.completed && found.servedTop !== null
-      && highestTop !== null && found.servedTop >= highestTop);
-    if (found.failure) {
-      failed.push(failureOf(found.failure, node));
-      entry.state = "error";
-    } else {
-      entry.state = finalCompleted ? "ok" : (found.located ? "partial" : "behind");
-    }
-    completed = completed || finalCompleted;
-    if (finalCompleted) completedWitnessOperators.add(node.operator || node.url);
-    if (found.located) {
-      observations.push({
-        operator: node.operator || node.url, url: node.url, seen: true, completed: finalCompleted,
-        txid: found.located.txid, height: found.located.height, blockHash: found.located.blockHash,
-        amountAtomic: found.located.amountAtomic.toString(), locked: found.located.locked === true,
-      });
-      if (!located || found.located.score > located.score) {
-        located = found.located;
-        located.operator = node.operator;
-        located.url = node.url;
-      }
-    } else if (finalCompleted) {
-      observations.push({ operator: node.operator || node.url, url: node.url, seen: false, completed: true,
-        txid: null, height: null, blockHash: null, amountAtomic: null, locked: null });
-    }
-  }
-
-  if (!located) failed.push(...staleWitnesses);
-  const completedOperators = [...completedWitnessOperators];
-  const independentOperators = completedOperators.filter((operator) => String(operator).toLowerCase() !== "ninsei");
-
-  // ONE OPINION PER OPERATOR, THEN COMPARE THE OPINIONS. A second instance of the same operator may repeat the
-  // first, but it may not silently contradict it; a different operator that reports another block, amount or
-  // unlock state is a disagreement even when its own walk completed. Without this the first matching candidate
-  // hid the contradiction only because of its score or iteration order.
-  const normalizedObservation = (observation) => ({
-    operator: String(observation.operator || observation.url || ""),
-    seen: observation.seen === true,
-    txid: observation.txid === null || observation.txid === undefined ? null : String(observation.txid).toLowerCase(),
-    height: observation.height === null || observation.height === undefined ? null : Number(observation.height),
-    blockHash: observation.blockHash === null || observation.blockHash === undefined
-      ? null : String(observation.blockHash).toLowerCase(),
-    amountAtomic: observation.amountAtomic === null || observation.amountAtomic === undefined
-      ? null : String(observation.amountAtomic),
-    locked: observation.locked === null || observation.locked === undefined ? null : observation.locked === true,
-  });
-  const observationField = (a, b) => {
-    for (const field of ["seen", "txid", "height", "blockHash", "amountAtomic", "locked"]) {
-      if (a[field] !== b[field]) return field;
-    }
-    return null;
-  };
-  const groups = new Map();
-  for (const observation of observations) {
-    const normalized = normalizedObservation(observation);
-    const key = normalized.operator.toLowerCase();
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(normalized);
-  }
-  const witnessDisagreements = [];
-  // TWO OPERATORS MUST AGREE ON THE SLICE ROOT, NOT ONLY ON THE TRANSACTION THEY EACH HAPPEN TO RETURN. A root is
-  // compared only for the same fixed slice window; a missing overlapping window cannot become agreement.
-  const signedRoots = signedRootVerdict(walkResults.map(({ node, found }) => ({
-    operator: String(node.operator || node.url), roots: found.roots || [], missing: found.rootMissing || [],
-  })));
-  const signedOperators = signedRoots.operators;
-  const commonRoots = signedRoots.commonRoots;
-  const rootsAgree = signedRoots.rootsAgree;
-  witnessDisagreements.push(...signedRoots.disagreements);
-  const signedQuorum = signedRootQuorum(signedRoots, walkResults.some(({ node }) => Boolean(node.operatorKey)));
-  for (const [operator, entries] of groups) {
-    for (let i = 1; i < entries.length; i += 1) {
-      const field = observationField(entries[0], entries[i]);
-      if (field) witnessDisagreements.push({ operators: [operator], field, against: "same-operator" });
-    }
-  }
-  const representatives = [...groups.values()].map((entries) => entries[0]);
-  for (let i = 1; i < representatives.length; i += 1) {
-    const field = observationField(representatives[0], representatives[i]);
-    if (field) witnessDisagreements.push({ operators: [representatives[0].operator, representatives[i].operator], field });
-  }
-  // A QUORUM OF WALKERS IS NOT A QUORUM OF ANSWERS. Compute this after the witness-to-witness comparison: two
-  // completed operators that disagree have not agreed on anything, even though each reached the target.
-  const required = 2;
-  const witnessQuorum = { required, completed: completedOperators, independent: independentOperators,
-    signed: { operators: [...signedOperators], commonRoots, rootsAgree },
-    ok: (network === "mainnet" ? independentOperators.length : completedOperators.length) >= required
-      && witnessDisagreements.length === 0 && signedQuorum };
-  const witnessEvidence = { observations: representatives, disagreements: witnessDisagreements,
-    checkpoints: { operators: [...signedOperators], commonRoots, rootsAgree } };
-
-  const witness = located
-    ? { state: "seen", txid: located.txid, height: located.height, blockHash: located.blockHash,
-        amountAtomic: located.amountAtomic.toString(), operator: located.operator, url: located.url, completed, checked, failed,
-        ...witnessEvidence, quorum: witnessQuorum }
-    : { state: "pending", txid: null, height: null, blockHash: null, amountAtomic: null, completed, checked, failed,
-        ...witnessEvidence, quorum: witnessQuorum };
-
-  const problems = [];
-  let agrees = null;
-  if (exactError) problems.push("exact:" + exactError.code);
-  if (located && exact && exact.txid) {
-    const add = (token) => { if (!problems.includes(token)) problems.push(token); };
-    for (const observation of representatives) {
-      if (!observation.seen) {
-        add("witness:txid");
-        witnessDisagreements.push({ operators: [observation.operator], field: "seen", against: "exact" });
-        continue;
-      }
-      if (String(exact.txid).toLowerCase() !== observation.txid) {
-        add("txid");
-        witnessDisagreements.push({ operators: [observation.operator], field: "txid", against: "exact" });
-      }
-      if (Number(exact.height) !== observation.height) {
-        add("height");
-        witnessDisagreements.push({ operators: [observation.operator], field: "height", against: "exact" });
-      }
-      if (String(exact.blockHash || "").toLowerCase() !== observation.blockHash) {
-        add("blockHash");
-        witnessDisagreements.push({ operators: [observation.operator], field: "blockHash", against: "exact" });
-      }
-      if (String(exact.amountAtomic ?? "") !== observation.amountAtomic) {
-        add("amount");
-        witnessDisagreements.push({ operators: [observation.operator], field: "amountAtomic", against: "exact" });
-      }
-    }
-    if (checked.some((entry) => entry.state !== "ok")) add("witness:not-completed");
-    if (witnessDisagreements.length) add("witness:disagreement");
-    agrees = problems.length === 0;
-  } else if (located) {
-    problems.push("exact:no-transaction");
-    agrees = false;
-  } else if (exact && exact.absent === true) {
-    // ABSENCE NEEDS THE WHOLE SLICE WALK AND TWO DISTINCT OPERATORS. A server that is down, stale or answered a
-    // partial slice has not shown that the money is absent; one completed operator is also not the exact path's
-    // quorum and must not become agreement. Two instances of one operator count once.
-    if (witness.completed && witness.failed.length === 0 && witness.quorum.ok && !witnessDisagreements.length) agrees = true;
-    else {
-      agrees = false;
-      problems.push(witness.completed && witness.failed.length === 0 ? "witness:no-quorum" : "witness:not-completed");
-      if (witnessDisagreements.length) problems.push("witness:disagreement");
-    }
-  }
-  return { exact, exactError, witness, agrees, problems };
 }
 
 /**

@@ -2595,8 +2595,8 @@ console.log("=== 15) AN EARLY ARRIVAL ANSWER IS KEPT WHOLE AND THE CHECK USES IT
     const original = readFileSync(join(root, "src", "xmr-arrival.mjs"), "utf8").replace(/\r\n/g, "\n");
     const dir = mkdtempSync(join(tmpdir(), "sdk-arrival-kept-mutations-"));
     try {
-      const mutant = original.replace("const keep = signedOk",
-        "const keep = false; const ignoredKeep = signedOk");
+      const mutant = original.replace("const keep = !refusalUnknown",
+        "const keep = false; const ignoredKeep = !refusalUnknown");
       if (mutant === original) bad("the keep anchor was not found");
       else {
         const rewrite = (source) => source.replace(/from\s+"(\.[^"]+)"/g,

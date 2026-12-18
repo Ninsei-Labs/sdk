@@ -19,31 +19,28 @@ const sourcePath = join(ROOT, "src/xmr-arrival.mjs");
 const temp = mkdtempSync(join(tmpdir(), "sdk-recovery-witness-"));
 const mutantPath = join(temp, "xmr-arrival.mjs");
 const source = readFileSync(sourcePath, "utf8");
-const guard = "const start = witnessSliceStart(window);";
+const guard = "const start = gridStart(window);";
 if (!source.includes(guard)) throw new Error("the witness window start moved; update this mutations check");
 const mutantSource = source
   .replace('from "./errors.mjs"', `from "${pathToFileURL(join(ROOT, "src/errors.mjs")).href}"`)
   .replace('from "./engine.mjs"', `from "${pathToFileURL(join(ROOT, "src/engine.mjs")).href}"`)
-  .replace('from "./witness-slice.mjs"', `from "${pathToFileURL(join(ROOT, "src/witness-slice.mjs")).href}"`)
+  .replace('from "./monero-grid.mjs"', `from "${pathToFileURL(join(ROOT, "src/monero-grid.mjs")).href}"`)
   .replace('from "./saleAmount.mjs"', `from "${pathToFileURL(join(ROOT, "src/saleAmount.mjs")).href}"`)
   .replace('from "./monero-height.mjs"', `from "${pathToFileURL(join(ROOT, "src/monero-height.mjs")).href}"`)
   .replace(guard, "const start = fromHeight;");
 writeFileSync(mutantPath, mutantSource, "utf8");
-const slicePath = join(ROOT, "src/witness-slice.mjs");
+const slicePath = join(ROOT, "src/monero-grid.mjs");
 const sliceSource = readFileSync(slicePath, "utf8");
-const sliceGuard = "return Math.floor(value / WITNESS_SLICE_BLOCKS);";
+const sliceGuard = "return Math.floor(value / GRID_BLOCKS);";
 if (!sliceSource.includes(sliceGuard)) throw new Error("the slice index moved; update this mutations check");
-const sliceMutantPath = join(temp, "witness-slice.mjs");
+const sliceMutantPath = join(temp, "monero-grid.mjs");
 writeFileSync(sliceMutantPath, sliceSource
-  .replace('from "./errors.mjs"', `from "${pathToFileURL(join(ROOT, "src/errors.mjs")).href}"`)
-  .replace('from "@noble/curves/ed25519.js"', `from "${pathToFileURL(join(ROOT, "node_modules/@noble/curves/ed25519.js")).href}"`)
-  .replace('from "@noble/hashes/sha2.js"', `from "${pathToFileURL(join(ROOT, "node_modules/@noble/hashes/sha2.js")).href}"`)
-  .replace(sliceGuard, "return Math.floor((value - 1) / WITNESS_SLICE_BLOCKS);"), "utf8");
+  .replace(sliceGuard, "return Math.floor((value - 1) / GRID_BLOCKS);"), "utf8");
 const boundaryMutantPath = join(temp, "xmr-arrival-boundary.mjs");
 const boundaryMutantSource = source
   .replace('from "./errors.mjs"', `from "${pathToFileURL(join(ROOT, "src/errors.mjs")).href}"`)
   .replace('from "./engine.mjs"', `from "${pathToFileURL(join(ROOT, "src/engine.mjs")).href}"`)
-  .replace('from "./witness-slice.mjs"', `from "${pathToFileURL(sliceMutantPath).href}"`)
+  .replace('from "./monero-grid.mjs"', `from "${pathToFileURL(sliceMutantPath).href}"`)
   .replace('from "./saleAmount.mjs"', `from "${pathToFileURL(join(ROOT, "src/saleAmount.mjs")).href}"`)
   .replace('from "./monero-height.mjs"', `from "${pathToFileURL(join(ROOT, "src/monero-height.mjs")).href}"`);
 writeFileSync(boundaryMutantPath, boundaryMutantSource, "utf8");
