@@ -120,6 +120,11 @@ instruction; records already created at an older factory still resume and settle
 public network. `testnet` and `fakechain` have an empty node map by default; pass
 `nodes: { testnet: [...] }` or `addNodes: [...]` to name the nodes that witness the arrival.
 
+A Monero node used by a browser must answer the SDK's routes and CORS: `get_info` and `get_block` on `/json_rpc`,
+`/get_blocks_by_height.bin` (20-block batch), `/get_transactions` and `/get_transaction_pool_hashes`, with an
+`Access-Control-Allow-Origin` response header. `pnpm run check:public-nodes -- --live` checks the default nodes;
+use `nodes` or `addNodes` when a default is down or not browser-ready.
+
 ## Code tables
 
 It is the interface that must show the person anything based on these codes: the SDK has not a single
