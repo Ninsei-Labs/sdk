@@ -1,4 +1,5 @@
 // THE RECOVERY KEY CHECK: fixed v2 vectors, the backup file, and the salt-based on-chain search.
+import { readFileSync } from "node:fs";
 import * as recovery from "../src/public/recovery.mjs";
 import { buildOwnSideFromHalves } from "../src/order.mjs";
 import { RECOVERY_KEY_ITER, ESCROW_EVENT_TOPICS, readEscrowEvents, readEscrowEventsByTopic } from "../src/recovery-key.mjs";
@@ -93,9 +94,25 @@ export const recoveryKeyCheck = async () => {
   check(refused, "a short mnemonic was not refused");
   const plain = await recovery.createRecoveryKeyFile({ mnemonic: WORDS, createdAt: "2026-10-21", passphrase: "" });
   check(plain.startsWith("NINSEI RECOVERY KEY\n"), "the plain backup lost its magic line");
+  const plainLines = plain.split("\n");
+  check(plainLines[2] === "Restore at https://ninsei.finance", "the plain backup does not name the main site");
+  check((plain.match(/https?:\/\/[^\s]+/g) || []).join(",") === "https://ninsei.finance",
+    "the plain backup names another address");
   const plainOpened = await recovery.openRecoveryKeyFile(plain, "");
   check(plainOpened.mnemonic === WORDS, "the plain backup did not round-trip");
   check(plainOpened.createdAt === "2026-10-21T00:00:00.000Z", "the plain backup lost its header date");
+  const oldPlain = plain.replace("Restore at https://ninsei.finance", "Restore at https://recovery.ninsei.finance");
+  const oldPlainOpened = await recovery.openRecoveryKeyFile(oldPlain, "");
+  check(oldPlainOpened.mnemonic === WORDS && oldPlainOpened.fingerprint === plainOpened.fingerprint
+    && oldPlainOpened.createdAt === plainOpened.createdAt,
+    "an older plain backup with the retired address did not open to the same key");
+  {
+    const browserBundle = readFileSync(new URL("../assets/vendors/sdk/sdk-browser.js", import.meta.url), "utf8");
+    const workerBundle = readFileSync(new URL("../assets/vendors/sdk/sdk-recovery-worker.js", import.meta.url), "utf8");
+    check(!browserBundle.includes("recovery.ninsei.finance"), "the browser bundle still names the retired recovery site");
+    check(browserBundle.includes("Restore at https://ninsei.finance"), "the browser bundle lost the main restore site");
+    check(!workerBundle.includes("recovery.ninsei.finance"), "the recovery worker still names the retired recovery site");
+  }
   const encrypted = await recovery.createRecoveryKeyFile({ mnemonic: WORDS, createdAt: "2026-10-21T09:30:00.000Z", passphrase: "correct horse battery" });
   check(JSON.parse(encrypted).kind === "ninsei-recovery-key", "the encrypted backup has no readable kind header");
   check(RECOVERY_KEY_ITER === 600000 && JSON.parse(encrypted).iter === 600000, "recovery KDF work factor must be 600000");

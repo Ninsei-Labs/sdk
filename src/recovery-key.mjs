@@ -225,7 +225,7 @@ function headerOf({ fingerprint, createdAt }) {
   return [
     RECOVERY_KEY_FILE_MAGIC,
     "This file restores every swap made with this key.",
-    "Restore at https://recovery.ninsei.finance",
+    "Restore at https://ninsei.finance",
     "Never share it with anyone, not even Ninsei.",
     "This is not a wallet seed. Do not import it into a wallet.",
     `Key ${fingerprint}, created ${stampOf(createdAt)}`,
