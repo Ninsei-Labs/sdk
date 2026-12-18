@@ -363,9 +363,9 @@ jobs:
       # its published SHA-256 before anything from it runs.
       - name: Install the pinned Foundry release
         env:
-          FOUNDRY_VERSION: v1.10.1
-          FOUNDRY_ASSET_ID: 797388567
-          FOUNDRY_SHA256: 577ba5548f74748c7e75bd324a98084b8812b1a34001b5c9527c832975ad06bc
+          FOUNDRY_VERSION: v1.11.0
+          FOUNDRY_ASSET_ID: 896381895
+          FOUNDRY_SHA256: efd0d8fedb6d8d07c33a66ce3743fe146b63d5f7f673f3e5b77538a0e9088b99
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
@@ -473,9 +473,9 @@ jobs:
 
       - name: Install the pinned Foundry release
         env:
-          FOUNDRY_VERSION: v1.10.1
-          FOUNDRY_ASSET_ID: 797388567
-          FOUNDRY_SHA256: 577ba5548f74748c7e75bd324a98084b8812b1a34001b5c9527c832975ad06bc
+          FOUNDRY_VERSION: v1.11.0
+          FOUNDRY_ASSET_ID: 896381895
+          FOUNDRY_SHA256: efd0d8fedb6d8d07c33a66ce3743fe146b63d5f7f673f3e5b77538a0e9088b99
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
