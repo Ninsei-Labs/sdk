@@ -89,7 +89,7 @@ const chainConfig = (chain) => ({
 // would silently make every request against a service that no longer exists.
 
 // THE MONERO NODES THE ARRIVAL IS CHECKED AGAINST. Defaults are the list verified on 2026-12-18:
-// mainnet - three public nodes of different operators; stagenet - our node and the one independent public node.
+// mainnet - four public nodes of different operators; stagenet - our node and the one independent public node.
 // `ready` opens only when two nodes of DIFFERENT operators agree on the block (see sdk/src/xmr-arrival.mjs), so
 // the list is a list of WITNESSES, not of equal endpoints. A browser node must also answer CORS and the routes
 // the SDK calls; run `pnpm run check:public-nodes -- --live` to re-check the defaults.
@@ -102,6 +102,7 @@ export const DEFAULT_XMR_NODES = Object.freeze({
     { url: "https://xmr-node.cakewallet.com:18081", operator: "Cake Wallet" },
     { url: "https://xmr.cryptostorm.is", operator: "cryptostorm" },
     { url: "https://mainnet.xmr.kernal.eu:18089", operator: "kernal.eu" },
+    { url: "https://xmr.hostingwire.net", operator: "hostingwire.net" },
   ],
   stagenet: [
     { url: "https://xmr-stagenet.ninsei.finance", operator: "Ninsei" },
