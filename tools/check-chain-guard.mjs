@@ -16,35 +16,53 @@ export const chainGuardCheck = async () => {
   const want = 421614;
   const problems = [];
   const notes = [];
-  const check = (condition, message) => { if (!condition) problems.push(message); };
+  const check = (condition, message) => {
+    if (!condition) problems.push(message);
+  };
 
   try {
     const got = await assertWalletChain({ chainId: async () => want }, want, "fund-order");
     check(got === want, "the matching chain was not returned: " + got);
-  } catch (error) { check(false, "the matching chain was refused: " + JSON.stringify(error && error.code)); }
+  } catch (error) {
+    check(false, "the matching chain was refused: " + JSON.stringify(error && error.code));
+  }
 
   try {
     await assertWalletChain({ chainId: async () => 1 }, want, "claim");
     check(false, "a wallet on another chain passed");
   } catch (error) {
-    check(error && error.code === "wrong-chain" && error.params && error.params.got === 1 && error.params.want === want,
-      "wrong chain shape: " + JSON.stringify({ code: error && error.code, params: error && error.params }));
+    check(
+      error && error.code === "wrong-chain" && error.params && error.params.got === 1 && error.params.want === want,
+      "wrong chain shape: " + JSON.stringify({ code: error && error.code, params: error && error.params }),
+    );
   }
 
   try {
-    await assertWalletChain({ chainId: async () => { throw new Error("no provider"); } }, want, "refund");
+    await assertWalletChain(
+      {
+        chainId: async () => {
+          throw new Error("no provider");
+        },
+      },
+      want,
+      "refund",
+    );
     check(false, "an unreadable chain passed");
   } catch (error) {
-    check(error && error.code === "wrong-chain" && error.params && error.params.why === "unreadable",
-      "unreadable chain shape: " + JSON.stringify({ code: error && error.code, params: error && error.params }));
+    check(
+      error && error.code === "wrong-chain" && error.params && error.params.why === "unreadable",
+      "unreadable chain shape: " + JSON.stringify({ code: error && error.code, params: error && error.params }),
+    );
   }
 
   try {
     await assertWalletChain({ send: async () => "0x" + "11".repeat(32) }, want, "fund-order");
     check(false, "an adapter without chainId passed");
   } catch (error) {
-    check(error && error.code === "bad-input" && error.params && error.params.field === "wallet.chainId",
-      "missing chainId shape: " + JSON.stringify({ code: error && error.code, params: error && error.params }));
+    check(
+      error && error.code === "bad-input" && error.params && error.params.field === "wallet.chainId",
+      "missing chainId shape: " + JSON.stringify({ code: error && error.code, params: error && error.params }),
+    );
   }
 
   // THE SEND BOUNDARY ITSELF. A wallet can switch networks after the action's guard; the adapter must read
@@ -56,7 +74,10 @@ export const chainGuardCheck = async () => {
         request: async (request) => {
           if (request.method === "eth_accounts") return [account];
           if (request.method === "eth_chainId") return chainHex;
-          if (request.method === "eth_sendTransaction") { calls.push(request.params[0]); return "0x" + "22".repeat(32); }
+          if (request.method === "eth_sendTransaction") {
+            calls.push(request.params[0]);
+            return "0x" + "22".repeat(32);
+          }
           throw new Error("unexpected " + request.method);
         },
       };
@@ -65,15 +86,22 @@ export const chainGuardCheck = async () => {
     const good = make("0x1");
     try {
       await good.wallet.send({ to: "0x" + "33".repeat(20), data: "0x", value: 5n, chainId: 1 });
-      check(good.calls.length === 1 && good.calls[0].chainId === "0x1", "send did not put chainId into the transaction");
-    } catch (error) { check(false, "a matching send was refused: " + (error && error.code)); }
+      check(
+        good.calls.length === 1 && good.calls[0].chainId === "0x1",
+        "send did not put chainId into the transaction",
+      );
+    } catch (error) {
+      check(false, "a matching send was refused: " + (error && error.code));
+    }
     const wrong = make("0x1");
     try {
       await wrong.wallet.send({ to: "0x" + "33".repeat(20), data: "0x", chainId: 421614 });
       check(false, "send on another chain passed");
     } catch (error) {
-      check(error && error.code === "wrong-chain" && error.params && error.params.got === 1 && error.params.want === 421614,
-        "send wrong-chain shape: " + JSON.stringify({ code: error && error.code, params: error && error.params }));
+      check(
+        error && error.code === "wrong-chain" && error.params && error.params.got === 1 && error.params.want === 421614,
+        "send wrong-chain shape: " + JSON.stringify({ code: error && error.code, params: error && error.params }),
+      );
     }
     check(wrong.calls.length === 0, "a mismatched send reached eth_sendTransaction");
 
@@ -84,16 +112,26 @@ export const chainGuardCheck = async () => {
     const accountGood = make("0x1", accountA);
     try {
       await accountGood.wallet.send({ to: "0x" + "33".repeat(20), data: "0x", chainId: 1, from: accountA });
-      check(accountGood.calls.length === 1 && accountGood.calls[0].from.toLowerCase() === accountA,
-        "send did not put the fresh account into the transaction");
-    } catch (error) { check(false, "a matching account send was refused: " + (error && error.code)); }
+      check(
+        accountGood.calls.length === 1 && accountGood.calls[0].from.toLowerCase() === accountA,
+        "send did not put the fresh account into the transaction",
+      );
+    } catch (error) {
+      check(false, "a matching account send was refused: " + (error && error.code));
+    }
     const accountWrong = make("0x1", accountB);
     try {
       await accountWrong.wallet.send({ to: "0x" + "33".repeat(20), data: "0x", chainId: 1, from: accountA });
       check(false, "send from another account passed");
     } catch (error) {
-      check(error && error.code === "wrong-account" && error.params && error.params.got === accountB && error.params.want === accountA,
-        "send wrong-account shape: " + JSON.stringify({ code: error && error.code, params: error && error.params }));
+      check(
+        error &&
+          error.code === "wrong-account" &&
+          error.params &&
+          error.params.got === accountB &&
+          error.params.want === accountA,
+        "send wrong-account shape: " + JSON.stringify({ code: error && error.code, params: error && error.params }),
+      );
     }
     check(accountWrong.calls.length === 0, "a mismatched account reached eth_sendTransaction");
   }
@@ -116,16 +154,29 @@ export const chainGuardCheck = async () => {
     const wallet = {
       address: async () => sender,
       chainId: async () => 1,
-      send: async (tx) => { sent.push(tx); return "0x" + "ab".repeat(32); },
+      send: async (tx) => {
+        sent.push(tx);
+        return "0x" + "ab".repeat(32);
+      },
       receipt: async () => ({}),
     };
-    const expect = { chainId: 1, edPointLocker: slot, edPointClaimer: slot, edViewPointLocker: slot,
-      commitHalfLocker: slot, commitHalfClaimer: slot };
+    const expect = {
+      chainId: 1,
+      edPointLocker: slot,
+      edPointClaimer: slot,
+      edViewPointLocker: slot,
+      commitHalfLocker: slot,
+      commitHalfClaimer: slot,
+    };
     try {
-      await createActions({ call, blockTime: async () => 1000, deviceTime: async () => 1000 })
-        .markReady({ escrow: "0x" + "aa".repeat(20), expect, arrival: { state: "arrived", amountAtomic: "1" } }, wallet);
+      await createActions({ call, blockTime: async () => 1000, deviceTime: async () => 1000 }).markReady(
+        { escrow: "0x" + "aa".repeat(20), expect, arrival: { state: "arrived", amountAtomic: "1" } },
+        wallet,
+      );
       check(sent.length === 1 && sent[0].from === sender, "markReady did not pass its captured sender to the wallet");
-    } catch (error) { check(false, "markReady sender seam failed: " + (error && error.code)); }
+    } catch (error) {
+      check(false, "markReady sender seam failed: " + (error && error.code));
+    }
   }
 
   // THE CLAIM SEAM USES THE SAME CAPTURED SENDER AND REFUSES A FOREIGN ACCOUNT BEFORE SENDING. The half is
@@ -146,43 +197,75 @@ export const chainGuardCheck = async () => {
       if (data === engine.escrow.encodeRead("commitHalfClaimer")) return commit;
       return slot;
     };
-    const expect = { chainId: 1, claimer, edPointLocker: slot, edPointClaimer: slot, edViewPointLocker: slot,
-      commitHalfLocker: slot, commitHalfClaimer: commit };
+    const expect = {
+      chainId: 1,
+      claimer,
+      edPointLocker: slot,
+      edPointClaimer: slot,
+      edViewPointLocker: slot,
+      commitHalfLocker: slot,
+      commitHalfClaimer: commit,
+    };
     const sent = [];
     const wallet = {
       address: async () => claimer,
       chainId: async () => 1,
-      send: async (tx) => { sent.push(tx); return "0x" + "ab".repeat(32); },
+      send: async (tx) => {
+        sent.push(tx);
+        return "0x" + "ab".repeat(32);
+      },
       receipt: async () => ({}),
     };
     try {
-      await createActions({ call, blockTime: async () => 1000, deviceTime: async () => 1000 })
-        .claim({ escrow: "0x" + "aa".repeat(20), halfClaimer: slot, claimer, expect }, wallet);
+      await createActions({ call, blockTime: async () => 1000, deviceTime: async () => 1000 }).claim(
+        { escrow: "0x" + "aa".repeat(20), halfClaimer: slot, claimer, expect },
+        wallet,
+      );
       check(sent.length === 1 && sent[0].from === claimer, "claim did not pass its captured sender to the wallet");
-    } catch (error) { check(false, "claim sender seam failed: " + JSON.stringify({ code: error && error.code, params: error && error.params })); }
+    } catch (error) {
+      check(
+        false,
+        "claim sender seam failed: " + JSON.stringify({ code: error && error.code, params: error && error.params }),
+      );
+    }
 
     // A DEVICE CLOCK THAT RAN AHEAD CLOSES THE MARKED CLAIM TOO. The block is the same; the device is 1000 s ahead,
     // beyond the 600 s staleness limit, so the half must not be signed even though the escrow carries the mark.
     sent.length = 0;
     try {
-      await createActions({ call, blockTime: async () => 1000, deviceTime: async () => 2000 })
-        .claim({ escrow: "0x" + "aa".repeat(20), halfClaimer: slot, claimer, expect }, wallet);
+      await createActions({ call, blockTime: async () => 1000, deviceTime: async () => 2000 }).claim(
+        { escrow: "0x" + "aa".repeat(20), halfClaimer: slot, claimer, expect },
+        wallet,
+      );
       check(false, "a marked claim with the device clock ahead of the chain signed");
     } catch (error) {
-      check(error && error.code === "contract-reverted" && error.params && error.params.why === "escrow-stale",
-        "a marked claim with the device clock ahead did not name the stale read");
+      check(
+        error && error.code === "contract-reverted" && error.params && error.params.why === "escrow-stale",
+        "a marked claim with the device clock ahead did not name the stale read",
+      );
     }
     check(sent.length === 0, "a marked claim with the device clock ahead reached eth_sendTransaction");
 
-    const foreign = { ...wallet, address: async () => "0x" + "66".repeat(20), send: async (tx) => { sent.push(tx); return "0x" + "ab".repeat(32); } };
+    const foreign = {
+      ...wallet,
+      address: async () => "0x" + "66".repeat(20),
+      send: async (tx) => {
+        sent.push(tx);
+        return "0x" + "ab".repeat(32);
+      },
+    };
     sent.length = 0;
     try {
-      await createActions({ call, blockTime: async () => 1000, deviceTime: async () => 1000 })
-        .claim({ escrow: "0x" + "aa".repeat(20), halfClaimer: slot, claimer, expect }, foreign);
+      await createActions({ call, blockTime: async () => 1000, deviceTime: async () => 1000 }).claim(
+        { escrow: "0x" + "aa".repeat(20), halfClaimer: slot, claimer, expect },
+        foreign,
+      );
       check(false, "a claim from a foreign account passed");
     } catch (error) {
-      check(error && error.code === "bad-input" && error.params && error.params.why === "not-the-claimer",
-        "a claim from a foreign account did not name the sender refusal");
+      check(
+        error && error.code === "bad-input" && error.params && error.params.why === "not-the-claimer",
+        "a claim from a foreign account did not name the sender refusal",
+      );
     }
     check(sent.length === 0, "a foreign-account claim reached eth_sendTransaction");
 
@@ -198,25 +281,45 @@ export const chainGuardCheck = async () => {
     };
     sent.length = 0;
     try {
-      await createActions({ call: unmarked, blockTime: async () => 1100, deviceTime: async () => 1100 })
-        .claim({ escrow: "0x" + "aa".repeat(20), halfClaimer: slot, claimer, expect }, wallet);
+      await createActions({ call: unmarked, blockTime: async () => 1100, deviceTime: async () => 1100 }).claim(
+        { escrow: "0x" + "aa".repeat(20), halfClaimer: slot, claimer, expect },
+        wallet,
+      );
       check(false, "an unmarked claim without the exact arrival signed");
     } catch (error) {
-      check(error && error.code === "contract-reverted" && error.params && error.params.why === "arrival-unknown",
-        "an unmarked claim without the exact arrival did not name the proof refusal");
+      check(
+        error && error.code === "contract-reverted" && error.params && error.params.why === "arrival-unknown",
+        "an unmarked claim without the exact arrival did not name the proof refusal",
+      );
     }
     check(sent.length === 0, "an unmarked claim without the exact arrival reached eth_sendTransaction");
 
     sent.length = 0;
     try {
-      await createActions({ call: unmarked, blockTime: async () => 1100, deviceTime: async () => 1100 })
-        .claim({ escrow: "0x" + "aa".repeat(20), halfClaimer: slot, claimer, expect,
-          arrival: { state: "arrived", amountRule: "exact", amountComparison: "exact", amountAtomic: "1",
-            txid: "ab".repeat(32), outputs: [{}] } }, wallet);
-      check(sent.length === 1 && sent[0].from === claimer,
-        "an unmarked claim with the exact arrival did not sign");
+      await createActions({ call: unmarked, blockTime: async () => 1100, deviceTime: async () => 1100 }).claim(
+        {
+          escrow: "0x" + "aa".repeat(20),
+          halfClaimer: slot,
+          claimer,
+          expect,
+          arrival: {
+            state: "arrived",
+            amountRule: "exact",
+            amountComparison: "exact",
+            amountAtomic: "1",
+            txid: "ab".repeat(32),
+            outputs: [{}],
+          },
+        },
+        wallet,
+      );
+      check(sent.length === 1 && sent[0].from === claimer, "an unmarked claim with the exact arrival did not sign");
     } catch (error) {
-      check(false, "an unmarked claim with the exact arrival refused: " + JSON.stringify({ code: error && error.code, params: error && error.params }));
+      check(
+        false,
+        "an unmarked claim with the exact arrival refused: " +
+          JSON.stringify({ code: error && error.code, params: error && error.params }),
+      );
     }
   }
 
@@ -232,29 +335,58 @@ export const chainGuardCheck = async () => {
     const point = "0x" + "66".repeat(32);
     const now = Math.floor(Date.now() / 1000);
     const quote = {
-      provider: locker, quoteKey: "0x" + "77".repeat(20), registry: "0x" + "88".repeat(20),
-      cashier: "0x" + "99".repeat(20), locker, claimer, amount: "1000000000000000000",
-      readyBy: now + 3600, t1: now + 7200, salt: "0x" + "aa".repeat(32),
-      commitHalfLocker: slot, edPointLocker: point, edViewPointLocker: point,
-      commitHalfClaimer: slot, edPointClaimer: point, chainId: 1,
-      feeBps: "0", fee: "0", feeRecipient: "0x" + "bb".repeat(20), validUntil: now + 600,
-      nonce: "1", xmrAmount: "1000000000000", claimTip: "0", signature: "0x" + "00".repeat(65),
+      provider: locker,
+      quoteKey: "0x" + "77".repeat(20),
+      registry: "0x" + "88".repeat(20),
+      cashier: "0x" + "99".repeat(20),
+      locker,
+      claimer,
+      amount: "1000000000000000000",
+      readyBy: now + 3600,
+      t1: now + 7200,
+      salt: "0x" + "aa".repeat(32),
+      commitHalfLocker: slot,
+      edPointLocker: point,
+      edViewPointLocker: point,
+      commitHalfClaimer: slot,
+      edPointClaimer: point,
+      chainId: 1,
+      feeBps: "0",
+      fee: "0",
+      feeRecipient: "0x" + "bb".repeat(20),
+      validUntil: now + 600,
+      nonce: "1",
+      xmrAmount: "1000000000000",
+      claimTip: "0",
+      signature: "0x" + "00".repeat(65),
     };
     const request = {
-      factory, locker, claimer, commitHalfLocker: slot, commitHalfClaimer: slot,
-      edPointLocker: point, edPointClaimer: point, edViewPointLocker: point,
-      amountWei: quote.amount, readyBy: quote.readyBy, t1: quote.t1, salt: quote.salt,
-      chainId: 1, quote,
+      factory,
+      locker,
+      claimer,
+      commitHalfLocker: slot,
+      commitHalfClaimer: slot,
+      edPointLocker: point,
+      edPointClaimer: point,
+      edViewPointLocker: point,
+      amountWei: quote.amount,
+      readyBy: quote.readyBy,
+      t1: quote.t1,
+      salt: quote.salt,
+      chainId: 1,
+      quote,
     };
-    const call = async ({ to }) => (String(to).toLowerCase() === factory.toLowerCase()
-      ? "0x" + "0".repeat(24) + escrow.slice(2)
-      : "0x");
+    const call = async ({ to }) =>
+      String(to).toLowerCase() === factory.toLowerCase() ? "0x" + "0".repeat(24) + escrow.slice(2) : "0x";
     const makeWallet = (account, sent) => {
       const provider = {
         request: async ({ method, params }) => {
           if (method === "eth_chainId") return "0x1";
           if (method === "eth_accounts") return [account];
-          if (method === "eth_sendTransaction") { sent.push(params[0]); return "0x" + "cc".repeat(32); }
+          if (method === "eth_sendTransaction") {
+            sent.push(params[0]);
+            return "0x" + "cc".repeat(32);
+          }
           if (method === "eth_getTransactionReceipt") return null;
           throw new Error("unexpected " + method);
         },
@@ -265,8 +397,10 @@ export const chainGuardCheck = async () => {
     const sent = [];
     try {
       await fund(request, makeWallet(locker, sent), { call });
-      check(sent.length === 1 && sent[0].from.toLowerCase() === locker,
-        "funding did not put the order's locker into the transaction");
+      check(
+        sent.length === 1 && sent[0].from.toLowerCase() === locker,
+        "funding did not put the order's locker into the transaction",
+      );
     } catch (error) {
       check(false, "a matching funding send was refused: " + (error && error.code));
     }
@@ -276,8 +410,7 @@ export const chainGuardCheck = async () => {
       await fund(request, makeWallet("0x" + "dd".repeat(20), foreignSent), { call });
       check(false, "funding from another account passed");
     } catch (error) {
-      check(error && error.code === "wrong-account",
-        "funding from another account did not name wrong-account");
+      check(error && error.code === "wrong-account", "funding from another account did not name wrong-account");
     }
     check(foreignSent.length === 0, "a foreign-account funding reached eth_sendTransaction");
   }
@@ -289,8 +422,12 @@ export const chainGuardCheck = async () => {
     let reads = 0;
     const provider = {
       request: async (request) => {
-        if (request.method === "eth_call") { reads += 1; return "0x" + "00".repeat(32); }
-        if (request.method === "eth_getBlockByNumber") return { number: "0x1", hash: "0x" + "11".repeat(32), timestamp: "0x3e8" };
+        if (request.method === "eth_call") {
+          reads += 1;
+          return "0x" + "00".repeat(32);
+        }
+        if (request.method === "eth_getBlockByNumber")
+          return { number: "0x1", hash: "0x" + "11".repeat(32), timestamp: "0x3e8" };
         throw new Error("unexpected " + request.method);
       },
     };
@@ -301,20 +438,36 @@ export const chainGuardCheck = async () => {
       send: async () => "0x" + "ab".repeat(32),
       receipt: async () => ({}),
     };
-    const expect = { chainId: 1, edPointLocker: slot, edPointClaimer: slot, edViewPointLocker: slot,
-      commitHalfLocker: slot, commitHalfClaimer: slot };
+    const expect = {
+      chainId: 1,
+      edPointLocker: slot,
+      edPointClaimer: slot,
+      edViewPointLocker: slot,
+      commitHalfLocker: slot,
+      commitHalfClaimer: slot,
+    };
     try {
-      await createActions({}).markReady({ escrow: "0x" + "aa".repeat(20), expect,
-        arrival: { state: "arrived", amountAtomic: "1" } }, wallet);
-    } catch { /* the zeroed chain answer is refused after the reads; the provider is the assertion */ }
+      await createActions({}).markReady(
+        { escrow: "0x" + "aa".repeat(20), expect, arrival: { state: "arrived", amountAtomic: "1" } },
+        wallet,
+      );
+    } catch {
+      /* the zeroed chain answer is refused after the reads; the provider is the assertion */
+    }
     check(reads > 0, "markReady did not read through the wallet adapter's driver()");
   }
 
   notes.push("funding, markReady, claim and refund read the wallet chain before signing");
   notes.push("the EVM adapter reads eth_chainId again at the send boundary and puts chainId into the transaction");
-  notes.push("the EVM adapter reads eth_accounts at the send boundary and refuses an account other than the action's sender");
+  notes.push(
+    "the EVM adapter reads eth_accounts at the send boundary and refuses an account other than the action's sender",
+  );
   notes.push("funding sends from the order's locker and refuses an account switch before eth_sendTransaction");
-  return { note: "the wallet must be on the order's chain and account before any transaction and at the send boundary", problems, notes };
+  return {
+    note: "the wallet must be on the order's chain and account before any transaction and at the send boundary",
+    problems,
+    notes,
+  };
 };
 
 if (import.meta.main) {

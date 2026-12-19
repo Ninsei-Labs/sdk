@@ -51,8 +51,10 @@
 // ------------------------------------------------------------------------------------------------------------
 import { ASYNC } from "./shape.mjs";
 import {
-  KYBER_LIMIT_ORDER_CONTRACT, KYBER_ORDER_FIELDS,
-  kyberOrderMissingFields, kyberOrderDigestHex,
+  KYBER_LIMIT_ORDER_CONTRACT,
+  KYBER_ORDER_FIELDS,
+  kyberOrderMissingFields,
+  kyberOrderDigestHex,
 } from "./kyber-spec.mjs";
 import { createHttp } from "../http.mjs";
 import * as engine from "../engine.mjs";
@@ -97,7 +99,16 @@ export const KYBER_FILL_PATH = "/read-ks/api/v1/encode/fill-order-to";
 // THE STATUS VOCABULARY (docs.kyberswap.com, Maker API "Get List Of Orders By Maker" `status` enum). `active` and
 // `closed` are umbrella FILTER values; the item `status` is one of the concrete ones. A status outside this set is
 // NOT "probably fine": the answer is not the shape we know, and `kyberOrderStatus` refuses with "kyber-bad-response".
-export const KYBER_STATUSES = ["active", "open", "partially_filled", "cancelling", "closed", "filled", "cancelled", "expired"];
+export const KYBER_STATUSES = [
+  "active",
+  "open",
+  "partially_filled",
+  "cancelling",
+  "closed",
+  "filled",
+  "cancelled",
+  "expired",
+];
 export const KYBER_FINAL_STATUSES = ["filled", "cancelled", "expired"];
 export const KYBER_SETTLED_STATUS = "filled";
 export const KYBER_OPEN_STATUSES = ["open", "partially_filled", "cancelling"];
@@ -109,13 +120,13 @@ export const KYBER_STATUS_BUCKETS = ["active", "closed"];
 // caller must always be able to tell "unreachable" from "refused" from "not settled yet".
 export const KYBER_REFUSAL_CODES = [
   "kyber-unknown-network", // the chain has no order book here
-  "kyber-bad-order",       // the order is incomplete or malformed - nothing to sign
-  "kyber-sign-failed",     // the wallet did not produce a signature
-  "kyber-unreachable",     // no answer from the order book (connection or timeout)
-  "kyber-order-unknown",   // the order book does not know this order id for this maker
-  "kyber-refused",         // the order book answered and did not accept (it carries the status and its reason)
-  "kyber-bad-response",    // the answer is not the shape we know (including typed data that is not this spec)
-  "kyber-not-settled",     // the order stayed open until the timeout - "not yet", not "broken"
+  "kyber-bad-order", // the order is incomplete or malformed - nothing to sign
+  "kyber-sign-failed", // the wallet did not produce a signature
+  "kyber-unreachable", // no answer from the order book (connection or timeout)
+  "kyber-order-unknown", // the order book does not know this order id for this maker
+  "kyber-refused", // the order book answered and did not accept (it carries the status and its reason)
+  "kyber-bad-response", // the answer is not the shape we know (including typed data that is not this spec)
+  "kyber-not-settled", // the order stayed open until the timeout - "not yet", not "broken"
 ];
 
 const refusal = (code, params = {}) => ({ ok: false, code, params });
@@ -132,7 +143,13 @@ export const kyberContractFor = (chainId) => {
 };
 
 const isAddress = (v) => /^0x[0-9a-fA-F]{40}$/.test(String(v || ""));
-const isPositive = (v) => { try { return BigInt(String(v)) > 0n; } catch { return false; } };
+const isPositive = (v) => {
+  try {
+    return BigInt(String(v)) > 0n;
+  } catch {
+    return false;
+  }
+};
 
 /**
  * THE INTENT REQUEST: from what the person gives, build the body the order book's sign-message endpoint expects.
@@ -141,7 +158,11 @@ const isPositive = (v) => { try { return BigInt(String(v)) > 0n; } catch { retur
  */
 export function kyberPlan(request = {}) {
   const chainId = Number(request.chainId);
-  if (kyberOrderbook(chainId) === null) return { ...refusal("kyber-unknown-network", { chainId: Number.isFinite(chainId) ? chainId : null }), known: Object.keys(KYBER_NETWORKS).map(Number) };
+  if (kyberOrderbook(chainId) === null)
+    return {
+      ...refusal("kyber-unknown-network", { chainId: Number.isFinite(chainId) ? chainId : null }),
+      known: Object.keys(KYBER_NETWORKS).map(Number),
+    };
   const maker = request.maker;
   const receiver = request.receiver === undefined || request.receiver === null ? maker : request.receiver;
   const params = {
@@ -154,7 +175,8 @@ export function kyberPlan(request = {}) {
     takingAmount: String(request.takingAmount),
     expiredAt: request.expiredAt,
   };
-  if (request.allowedSenders !== undefined && request.allowedSenders !== null) params.allowedSenders = request.allowedSenders;
+  if (request.allowedSenders !== undefined && request.allowedSenders !== null)
+    params.allowedSenders = request.allowedSenders;
   const missing = [];
   if (!isAddress(maker)) missing.push("maker");
   if (!isAddress(params.makerAsset)) missing.push("makerAsset");
@@ -188,7 +210,12 @@ export function kyberRoutePlan(request = {}) {
     expectedOutWei: intent.expectedOutWei,
     params: intent.params,
     owner: intent.maker,
-    endsWith: { kind: "order-status", settledWhen: KYBER_SETTLED_STATUS, final: [...KYBER_FINAL_STATUSES], endpoint: KYBER_MAKER_ORDERS_PATH },
+    endsWith: {
+      kind: "order-status",
+      settledWhen: KYBER_SETTLED_STATUS,
+      final: [...KYBER_FINAL_STATUSES],
+      endpoint: KYBER_MAKER_ORDERS_PATH,
+    },
   };
 }
 
@@ -198,7 +225,13 @@ export function kyberRoutePlan(request = {}) {
  * contract must be the order's, the Order types must be exactly KYBER_ORDER_FIELDS, and the message must be complete.
  * Typed data that does not agree is a NAMED refusal ("kyber-bad-response"), never signed anyway.
  */
-export async function kyberUnsignedOrder({ params, chainId = null, fetchImpl = null, timeoutMs = 20_000, clientId = null } = {}) {
+export async function kyberUnsignedOrder({
+  params,
+  chainId = null,
+  fetchImpl = null,
+  timeoutMs = 20_000,
+  clientId = null,
+} = {}) {
   const id = Number(chainId !== null ? chainId : params && params.chainId);
   const base = kyberOrderbook(id);
   if (base === null) return refusal("kyber-unknown-network", { chainId: Number.isFinite(id) ? id : null });
@@ -210,21 +243,34 @@ export async function kyberUnsignedOrder({ params, chainId = null, fetchImpl = n
   try {
     res = await http.tryJson(KYBER_SIGN_MESSAGE_PATH, { method: "POST", headers, body: JSON.stringify(params) });
   } catch (error) {
-    return refusal("kyber-unreachable", { why: String((error && error.params && error.params.why) || (error && error.code) || error) });
+    return refusal("kyber-unreachable", {
+      why: String((error && error.params && error.params.why) || (error && error.code) || error),
+    });
   }
   if (!res || typeof res.ok !== "boolean") return refusal("kyber-bad-response", { where: "sign-message" });
-  if (!res.ok) return refusal("kyber-refused", { status: res.status, stage: "sign-message", reason: res.body && res.body.message ? res.body.message : null });
+  if (!res.ok)
+    return refusal("kyber-refused", {
+      status: res.status,
+      stage: "sign-message",
+      reason: res.body && res.body.message ? res.body.message : null,
+    });
   const data = res.body && res.body.data;
   if (!data || typeof data !== "object") return refusal("kyber-bad-response", { where: "sign-message" });
   const domain = data.domain || {};
   const message = data.message || {};
-  const typeNames = (data.types && Array.isArray(data.types.Order)) ? data.types.Order.map((t) => (t ? t.name : "") + ":" + (t ? t.type : "")).join(",") : null;
+  const typeNames =
+    data.types && Array.isArray(data.types.Order)
+      ? data.types.Order.map((t) => (t ? t.name : "") + ":" + (t ? t.type : "")).join(",")
+      : null;
   const expectedNames = KYBER_ORDER_FIELDS.map(([name, type]) => name + ":" + type).join(",");
   const contract = kyberContractFor(id);
-  const domainOk = domain.name === undefined ? false : String(domain.name) === ["Kyber", "DSLO", "Protocol"].join(" ")
-    && String(domain.version) === "1"
-    && Number(domain.chainId) === id
-    && String(domain.verifyingContract || "").toLowerCase() === String(contract).toLowerCase();
+  const domainOk =
+    domain.name === undefined
+      ? false
+      : String(domain.name) === ["Kyber", "DSLO", "Protocol"].join(" ") &&
+        String(domain.version) === "1" &&
+        Number(domain.chainId) === id &&
+        String(domain.verifyingContract || "").toLowerCase() === String(contract).toLowerCase();
   if (!domainOk) return refusal("kyber-bad-response", { where: "sign-message", field: "domain" });
   if (typeNames !== expectedNames) return refusal("kyber-bad-response", { where: "sign-message", field: "types" });
   const missing = kyberOrderMissingFields(message);
@@ -245,10 +291,12 @@ export async function kyberUnsignedOrder({ params, chainId = null, fetchImpl = n
   // A REQUEST THAT LIMITS WHO MAY FILL THE ORDER MUST NOT BE WIDENED. The signed field is one address; zero means
   // anyone. When the request fixed a list, the service must name one of its members (a narrower choice is fine,
   // "anyone" is not).
-  const allowed = params.allowedSenders === undefined || params.allowedSenders === null
-    ? null
-    : (Array.isArray(params.allowedSenders) ? params.allowedSenders : [params.allowedSenders])
-      .map((value) => String(value || "").toLowerCase());
+  const allowed =
+    params.allowedSenders === undefined || params.allowedSenders === null
+      ? null
+      : (Array.isArray(params.allowedSenders) ? params.allowedSenders : [params.allowedSenders]).map((value) =>
+          String(value || "").toLowerCase(),
+        );
   if (allowed && allowed.length && !allowed.includes(String(message.allowedSender || "").toLowerCase())) {
     return refusal("kyber-bad-response", { where: "sign-message", field: "allowedSender" });
   }
@@ -256,7 +304,10 @@ export async function kyberUnsignedOrder({ params, chainId = null, fetchImpl = n
   try {
     digest = kyberOrderDigestHex({ order: message, chainId: id, contract });
   } catch (error) {
-    return refusal("kyber-bad-response", { where: "sign-message", why: String(error && error.message ? error.message : error) });
+    return refusal("kyber-bad-response", {
+      where: "sign-message",
+      why: String(error && error.message ? error.message : error),
+    });
   }
   return {
     ok: true,
@@ -280,14 +331,19 @@ export async function kyberSignOrder({ typedData, wallet, address = null } = {})
   try {
     if (wallet && typeof wallet.signTypedData === "function") {
       const signature = await wallet.signTypedData(typedData);
-      if (typeof signature !== "string" || !/^0x[0-9a-fA-F]{130}$/.test(signature)) return refusal("kyber-sign-failed", { why: "bad-signature-shape" });
+      if (typeof signature !== "string" || !/^0x[0-9a-fA-F]{130}$/.test(signature))
+        return refusal("kyber-sign-failed", { why: "bad-signature-shape" });
       return { ok: true, signature };
     }
     const driver = wallet && typeof wallet.driver === "function" ? wallet.driver() : null;
     if (driver && typeof driver.request === "function") {
       const from = address || (typeof wallet.address === "function" ? await wallet.address() : null);
-      const signature = await driver.request({ method: "eth_signTypedData_v4", params: [from, JSON.stringify(typedData)] });
-      if (typeof signature !== "string" || !/^0x[0-9a-fA-F]{130}$/.test(signature)) return refusal("kyber-sign-failed", { why: "bad-signature-shape" });
+      const signature = await driver.request({
+        method: "eth_signTypedData_v4",
+        params: [from, JSON.stringify(typedData)],
+      });
+      if (typeof signature !== "string" || !/^0x[0-9a-fA-F]{130}$/.test(signature))
+        return refusal("kyber-sign-failed", { why: "bad-signature-shape" });
       return { ok: true, signature };
     }
     return refusal("kyber-sign-failed", { why: "no-wallet" });
@@ -301,12 +357,21 @@ export async function kyberSignOrder({ typedData, wallet, address = null } = {})
  * the sign-message response and the Maker's signature (docs.kyberswap.com, Maker API "Create Order"). Every failure
  * is one of the named refusals above.
  */
-export async function kyberSubmitOrder({ params, salt, signature, chainId = null, fetchImpl = null, timeoutMs = 20_000, clientId = null } = {}) {
+export async function kyberSubmitOrder({
+  params,
+  salt,
+  signature,
+  chainId = null,
+  fetchImpl = null,
+  timeoutMs = 20_000,
+  clientId = null,
+} = {}) {
   const id = Number(chainId !== null ? chainId : params && params.chainId);
   const base = kyberOrderbook(id);
   if (base === null) return refusal("kyber-unknown-network", { chainId: Number.isFinite(id) ? id : null });
   if (!params || typeof params !== "object") return refusal("kyber-bad-order", { field: "params" });
-  if (typeof signature !== "string" || !/^0x[0-9a-fA-F]{130}$/.test(signature)) return refusal("kyber-bad-order", { field: "signature" });
+  if (typeof signature !== "string" || !/^0x[0-9a-fA-F]{130}$/.test(signature))
+    return refusal("kyber-bad-order", { field: "signature" });
   if (salt === undefined || salt === null || salt === "") return refusal("kyber-bad-order", { field: "salt" });
   const http = createHttp({ apiBase: base, fetchImpl, timeoutMs });
   const headers = { "content-type": "application/json" };
@@ -316,13 +381,21 @@ export async function kyberSubmitOrder({ params, salt, signature, chainId = null
   try {
     res = await http.tryJson(KYBER_CREATE_PATH, { method: "POST", headers, body });
   } catch (error) {
-    return refusal("kyber-unreachable", { why: String((error && error.params && error.params.why) || (error && error.code) || error) });
+    return refusal("kyber-unreachable", {
+      why: String((error && error.params && error.params.why) || (error && error.code) || error),
+    });
   }
   if (!res || typeof res.ok !== "boolean") return refusal("kyber-bad-response", { where: "submit" });
-  if (!res.ok) return refusal("kyber-refused", { status: res.status, stage: "submit", reason: res.body && res.body.message ? res.body.message : null });
+  if (!res.ok)
+    return refusal("kyber-refused", {
+      status: res.status,
+      stage: "submit",
+      reason: res.body && res.body.message ? res.body.message : null,
+    });
   const created = res.body && res.body.data;
   const orderId = created && created.id;
-  if (!Number.isInteger(Number(orderId)) || Number(orderId) <= 0) return refusal("kyber-bad-response", { where: "submit", got: typeof orderId });
+  if (!Number.isInteger(Number(orderId)) || Number(orderId) <= 0)
+    return refusal("kyber-bad-response", { where: "submit", got: typeof orderId });
   return { ok: true, id: Number(orderId) };
 }
 
@@ -345,7 +418,9 @@ export async function kyberOrderStatus({ id, chainId, maker, fetchImpl = null, t
     try {
       res = await http.tryJson(path);
     } catch (error) {
-      return refusal("kyber-unreachable", { why: String((error && error.params && error.params.why) || (error && error.code) || error) });
+      return refusal("kyber-unreachable", {
+        why: String((error && error.params && error.params.why) || (error && error.code) || error),
+      });
     }
     if (!res || typeof res.ok !== "boolean") return refusal("kyber-bad-response", { where: "orders" });
     if (!res.ok) return refusal("kyber-refused", { status: res.status, stage: "orders" });
@@ -354,7 +429,8 @@ export async function kyberOrderStatus({ id, chainId, maker, fetchImpl = null, t
     const found = orders.find((o) => o && Number(o.id) === Number(id)) || null;
     if (found) {
       const status = found.status;
-      if (typeof status !== "string" || !KYBER_STATUSES.includes(status)) return refusal("kyber-bad-response", { where: "status", got: typeof status === "string" ? status : null });
+      if (typeof status !== "string" || !KYBER_STATUSES.includes(status))
+        return refusal("kyber-bad-response", { where: "status", got: typeof status === "string" ? status : null });
       return { ok: true, status, order: found, bucket };
     }
   }
@@ -374,19 +450,27 @@ export async function kyberSettled(request = {}, deps = {}) {
   const { id, chainId, maker } = request;
   if (!Number.isInteger(Number(id)) || Number(id) <= 0) return refusal("kyber-bad-order", { field: "id" });
   const now = typeof deps.now === "function" ? deps.now : () => Date.now();
-  const sleep = typeof deps.sleep === "function" ? deps.sleep : (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const sleep =
+    typeof deps.sleep === "function" ? deps.sleep : (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const pollMs = Number.isFinite(deps.pollMs) && deps.pollMs > 0 ? deps.pollMs : 5_000;
   const timeoutMs = Number.isFinite(deps.timeoutMs) && deps.timeoutMs > 0 ? deps.timeoutMs : 300_000;
   const startedAt = now();
   let lastStatus = null;
   for (;;) {
-    const read = await kyberOrderStatus({ id, chainId, maker, fetchImpl: deps.fetchImpl, timeoutMs: deps.requestTimeoutMs });
+    const read = await kyberOrderStatus({
+      id,
+      chainId,
+      maker,
+      fetchImpl: deps.fetchImpl,
+      timeoutMs: deps.requestTimeoutMs,
+    });
     if (!read.ok) return read; // unreachable / bad-response / unknown: a named refusal, not silence
     lastStatus = read.status;
     if (KYBER_FINAL_STATUSES.includes(lastStatus)) {
       return { ok: true, done: true, settled: lastStatus === KYBER_SETTLED_STATUS, status: lastStatus, id: Number(id) };
     }
-    if (now() - startedAt >= timeoutMs) return refusal("kyber-not-settled", { id: Number(id), status: lastStatus, waitedMs: now() - startedAt });
+    if (now() - startedAt >= timeoutMs)
+      return refusal("kyber-not-settled", { id: Number(id), status: lastStatus, waitedMs: now() - startedAt });
     await sleep(pollMs);
   }
 }
@@ -398,27 +482,54 @@ export async function kyberSettled(request = {}, deps = {}) {
  * (engine.guards.signingGateVerdict). A provider that skipped them would be a hole in the guards. Pure - no network.
  */
 export function kyberGate({
-  order = null, requiredOutWei = null, tokenUsd = null, referenceNativeUsd = null, tolerated = false, gates = null,
-  sellDecimals = null, buyDecimals = null, buySymbol = null, allowanceWei = null, allowanceConsent = false,
-  tokenIsNative = false, symbol = null, decimals = null,
+  order = null,
+  requiredOutWei = null,
+  tokenUsd = null,
+  referenceNativeUsd = null,
+  tolerated = false,
+  gates = null,
+  sellDecimals = null,
+  buyDecimals = null,
+  buySymbol = null,
+  allowanceWei = null,
+  allowanceConsent = false,
+  tokenIsNative = false,
+  symbol = null,
+  decimals = null,
 } = {}) {
   if (!order) return { ok: false, blocked: true, reason: "kyber-no-order", checks: [] };
   const price = engine.dex.priceGateVerdict({
-    amountInWei: order.makingAmount, amountOutWei: order.takingAmount,
-    inDecimals: sellDecimals, outDecimals: buyDecimals,
+    amountInWei: order.makingAmount,
+    amountOutWei: order.takingAmount,
+    inDecimals: sellDecimals,
+    outDecimals: buyDecimals,
     tokenUsd: Number(tokenUsd) > 0 ? Number(tokenUsd) : null,
     referenceUsd: Number(referenceNativeUsd) > 0 ? Number(referenceNativeUsd) : null,
-    stableSteps: [], tolerated: Boolean(tolerated), gates,
+    stableSteps: [],
+    tolerated: Boolean(tolerated),
+    gates,
   });
-  const leg = { ok: true, amountOutWei: String(order.takingAmount), price, wrapped: { symbol: buySymbol, decimals: buyDecimals } };
+  const leg = {
+    ok: true,
+    amountOutWei: String(order.takingAmount),
+    price,
+    wrapped: { symbol: buySymbol, decimals: buyDecimals },
+  };
   const coverage = engine.dex.dexLegVerdict(leg, requiredOutWei);
   const coverageCheck = {
-    ok: !coverage.blocked, checked: coverage.kind !== "unchecked" && coverage.kind !== "unquoted",
-    blocks: coverage.blocked === true, kind: coverage.kind, reason: coverage.reason,
+    ok: !coverage.blocked,
+    checked: coverage.kind !== "unchecked" && coverage.kind !== "unquoted",
+    blocks: coverage.blocked === true,
+    kind: coverage.kind,
+    reason: coverage.reason,
   };
   const allowance = engine.guards.allowanceVerdict({
-    tokenIsNative, allowanceWei, amountWei: order.makingAmount,
-    consent: allowanceConsent === true, symbol, decimals: Number.isFinite(Number(decimals)) ? Number(decimals) : 18,
+    tokenIsNative,
+    allowanceWei,
+    amountWei: order.makingAmount,
+    consent: allowanceConsent === true,
+    symbol,
+    decimals: Number.isFinite(Number(decimals)) ? Number(decimals) : 18,
   });
   const gate = engine.guards.signingGateVerdict([coverageCheck, allowance]);
   return { ...gate, price, coverage, allowance };

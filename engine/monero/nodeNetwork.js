@@ -14,6 +14,8 @@
 const KNOWN = new Set(["mainnet", "stagenet", "testnet", "fakechain"]);
 
 export function networkFromNode(info) {
-  const type = String((info && info.nettype) || "").trim().toLowerCase();
+  const type = String((info && info.nettype) || "")
+    .trim()
+    .toLowerCase();
   return KNOWN.has(type) ? type : null;
 }

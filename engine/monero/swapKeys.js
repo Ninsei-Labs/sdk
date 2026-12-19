@@ -15,7 +15,16 @@
 //   2) THE SPEND KEY (s_a + s_b) appears only AFTER the second half is revealed by settlement.
 
 // (1) Address from public data: nothing secret about the counterparty is needed.
-export function swapAddressFromHalves({ halves, addressFromKeys, deps, ownSpendHalf, ownViewHalf, otherSpendPoint, otherViewPoint, network }) {
+export function swapAddressFromHalves({
+  halves,
+  addressFromKeys,
+  deps,
+  ownSpendHalf,
+  ownViewHalf,
+  otherSpendPoint,
+  otherViewPoint,
+  network,
+}) {
   if (!halves || !addressFromKeys) throw new Error("halves and addressFromKeys are required");
   for (const [name, v] of Object.entries({ ownSpendHalf, ownViewHalf, otherSpendPoint, otherViewPoint })) {
     if (v === undefined || v === null || v === "") throw new Error("not set: " + name);
@@ -48,7 +57,7 @@ export function sweepSpendSecret({ halves, ownSpendHalf, revealedOtherHalf, expe
   if (norm(sumPub) !== norm(expectedSpendPub)) {
     throw new Error(
       "the revealed half does not match the address: (s_a + s_b)*G != the order's spend public key. " +
-      "Do not sweep - the half is foreign or from another order"
+        "Do not sweep - the half is foreign or from another order",
     );
   }
   return { spendSecret: sum, spendPub: sumPub };

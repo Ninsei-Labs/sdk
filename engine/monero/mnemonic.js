@@ -35,7 +35,7 @@ function wordsToChunk(one, two, three) {
   const c = WORD_INDEX.get(three);
   if (a === undefined || b === undefined || c === undefined) throw new Error("invalid mnemonic word");
   // Three words encode one little-endian uint32. Both directions use the same base-N offsets.
-  return a + n * (((b - a) % n + n) % n) + n * n * (((c - b) % n + n) % n);
+  return a + n * ((((b - a) % n) + n) % n) + n * n * ((((c - b) % n) + n) % n);
 }
 
 function chunkToWords(value) {
@@ -53,8 +53,9 @@ function checksumWord(words) {
 }
 
 function validateWords(words) {
-  return (words.length === WORD_COUNT || words.length === CHECKSUM_WORD_COUNT)
-    && words.every((word) => WORD_INDEX.has(word));
+  return (
+    (words.length === WORD_COUNT || words.length === CHECKSUM_WORD_COUNT) && words.every((word) => WORD_INDEX.has(word))
+  );
 }
 
 export function encode(entropy) {
@@ -81,7 +82,10 @@ export function generateWithChecksum() {
 }
 
 export function decode(mnemonic) {
-  const words = String(mnemonic || "").trim().split(/\s+/).filter(Boolean);
+  const words = String(mnemonic || "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
   if (!validateWords(words)) throw new Error("invalid mnemonic phrase (length or words)");
   if (words.length === CHECKSUM_WORD_COUNT) {
     const payload = words.slice(0, WORD_COUNT);
@@ -97,7 +101,12 @@ export function decode(mnemonic) {
 }
 
 export function isValid(mnemonic) {
-  try { decode(mnemonic); return true; } catch { return false; }
+  try {
+    decode(mnemonic);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function toSeed(mnemonic) {

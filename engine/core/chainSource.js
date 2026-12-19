@@ -22,7 +22,15 @@ export const XMR_STATUS = {
 };
 
 // The only fields allowed to be sent to the backend when a swap is created.
-export const ALLOWED_SESSION_FIELDS = ["swapId", "network", "address", "viewKey", "expectedAmountXmr", "restoreHeight", "chain"];
+export const ALLOWED_SESSION_FIELDS = [
+  "swapId",
+  "network",
+  "address",
+  "viewKey",
+  "expectedAmountXmr",
+  "restoreHeight",
+  "chain",
+];
 
 export function isLiveSource(source = API.xmrSource) {
   return source === "app";
@@ -98,7 +106,9 @@ async function api(path, { method = "GET", body, base, timeoutMs = API.timeoutMs
     return {
       ok: false,
       status: 0,
-      error: aborted ? `backend did not answer within ${timeoutMs} ms` : "backend unavailable: " + ((e && e.message) || e),
+      error: aborted
+        ? `backend did not answer within ${timeoutMs} ms`
+        : "backend unavailable: " + ((e && e.message) || e),
     };
   } finally {
     if (timer) clearTimeout(timer);
@@ -134,9 +144,7 @@ export function normalizeSession(json) {
 // the same address. A pure function - checked without a network.
 export function sameSwapTarget(a, b) {
   if (!a || !b) return false;
-  return String(a.payAmount) === String(b.payAmount) &&
-    a.payToken === b.payToken &&
-    a.chain === b.chain;
+  return String(a.payAmount) === String(b.payAmount) && a.payToken === b.payToken && a.chain === b.chain;
 }
 
 // NO SESSION CALLS. The swap engine no longer creates a watch on a backend: the address and the view key are not

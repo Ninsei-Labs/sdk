@@ -21,24 +21,49 @@ export const FACTORY_METHODS = {
 // `xmrAmount` in bulk:
 //   cast keccak "OrderCreated(address,address,address,bytes32,bytes32,bytes32,bytes32,bytes32,uint256,uint256,uint64,uint64,bytes32,address,address,address)"
 // The topic lives in TWO places and both must match; a check pins them.
-export const ORDER_CREATED_TOPIC =
-  "0x09add13cca47b227c377447295bfaa00ef3169bfed0f5513d06f8be04af78aad";
+export const ORDER_CREATED_TOPIC = "0x09add13cca47b227c377447295bfaa00ef3169bfed0f5513d06f8be04af78aad";
 
 // THE PREVIOUS EVENT, KEPT FOR ORDERS ALREADY ON CHAIN. It has no `xmrAmount`, so those orders still fall back to
 // reading word 18 of the clone's code. A new order uses the topic above.
-export const ORDER_CREATED_TOPIC_V1 =
-  "0xa22cdabaed3cce4f51dde71626a108ffe9c7bc4216fd14d5e719f892e2fd8ab0";
+export const ORDER_CREATED_TOPIC_V1 = "0xa22cdabaed3cce4f51dde71626a108ffe9c7bc4216fd14d5e719f892e2fd8ab0";
 export const ORDER_CREATED_TOPICS = Object.freeze([ORDER_CREATED_TOPIC, ORDER_CREATED_TOPIC_V1]);
 
 // QUOTE FIELDS IN CONTRACT ORDER. The order is part of the ABI: a swap gives another call. One list for both
 // functions, so they cannot diverge.
 export const QUOTE_FIELDS = [
-  "provider", "quoteKey", "registry", "cashier", "locker", "claimer", "amount", "readyBy", "t1", "salt",
-  "commitHalfClaimer", "edPointClaimer", "chainId", "feeBps", "fee", "feeRecipient", "validUntil", "nonce", "xmrAmount",
-  "claimTip", "commitHalfLocker", "edPointLocker", "edViewPointLocker",
+  "provider",
+  "quoteKey",
+  "registry",
+  "cashier",
+  "locker",
+  "claimer",
+  "amount",
+  "readyBy",
+  "t1",
+  "salt",
+  "commitHalfClaimer",
+  "edPointClaimer",
+  "chainId",
+  "feeBps",
+  "fee",
+  "feeRecipient",
+  "validUntil",
+  "nonce",
+  "xmrAmount",
+  "claimTip",
+  "commitHalfLocker",
+  "edPointLocker",
+  "edViewPointLocker",
 ];
 const ADDR_FIELDS = ["provider", "quoteKey", "registry", "cashier", "locker", "claimer", "feeRecipient"];
-const B32_FIELDS = ["salt", "commitHalfClaimer", "edPointClaimer", "commitHalfLocker", "edPointLocker", "edViewPointLocker"];
+const B32_FIELDS = [
+  "salt",
+  "commitHalfClaimer",
+  "edPointClaimer",
+  "commitHalfLocker",
+  "edPointLocker",
+  "edViewPointLocker",
+];
 
 // A calldata word: a value right-aligned to 32 bytes. Numbers arrive decimal (wei, deadlines) but must be hex in
 // calldata: padding decimal digits as hex would change the number. Caught by comparison with a Foundry reference.
@@ -70,26 +95,38 @@ const asHex32 = (v) => {
 // the calldata tail and the call would go to a non-existent selector).
 function quoteWords(quote) {
   for (const name of QUOTE_FIELDS) {
-    if (quote[name] === undefined || quote[name] === null || quote[name] === "") throw new Error("the quote has no field: " + name);
+    if (quote[name] === undefined || quote[name] === null || quote[name] === "")
+      throw new Error("the quote has no field: " + name);
   }
   // FORM IS CHECKED, NOT PADDED: a short address or a truncated bytes32 would be silently zero-padded and reach
   // the contract as a DIFFERENT value.
   for (const name of ADDR_FIELDS) {
-    if (!/^(0x)?[0-9a-fA-F]{40}$/.test(String(quote[name]).trim())) throw new Error("quote field " + name + " is not an address");
+    if (!/^(0x)?[0-9a-fA-F]{40}$/.test(String(quote[name]).trim()))
+      throw new Error("quote field " + name + " is not an address");
   }
   for (const name of B32_FIELDS) {
-    if (!/^(0x)?[0-9a-fA-F]{64}$/.test(String(quote[name]).trim())) throw new Error("quote field " + name + " is not bytes32");
+    if (!/^(0x)?[0-9a-fA-F]{64}$/.test(String(quote[name]).trim()))
+      throw new Error("quote field " + name + " is not bytes32");
   }
   const map = {
-    provider: word(quote.provider, 32), quoteKey: word(quote.quoteKey, 32), registry: word(quote.registry, 32),
+    provider: word(quote.provider, 32),
+    quoteKey: word(quote.quoteKey, 32),
+    registry: word(quote.registry, 32),
     cashier: word(quote.cashier, 32),
-    locker: word(quote.locker, 32), claimer: word(quote.claimer, 32),
-    amount: word(quote.amount, 32), readyBy: word(quote.readyBy, 32), t1: word(quote.t1, 32),
+    locker: word(quote.locker, 32),
+    claimer: word(quote.claimer, 32),
+    amount: word(quote.amount, 32),
+    readyBy: word(quote.readyBy, 32),
+    t1: word(quote.t1, 32),
     salt: word(asHex32(quote.salt), 32),
     commitHalfClaimer: word(asHex32(quote.commitHalfClaimer), 32),
     edPointClaimer: word(asHex32(quote.edPointClaimer), 32),
-    chainId: word(quote.chainId, 32), feeBps: word(quote.feeBps, 32), fee: word(quote.fee, 32),
-    feeRecipient: word(quote.feeRecipient, 32), validUntil: word(quote.validUntil, 32), nonce: word(quote.nonce, 32),
+    chainId: word(quote.chainId, 32),
+    feeBps: word(quote.feeBps, 32),
+    fee: word(quote.fee, 32),
+    feeRecipient: word(quote.feeRecipient, 32),
+    validUntil: word(quote.validUntil, 32),
+    nonce: word(quote.nonce, 32),
     xmrAmount: word(quote.xmrAmount, 32),
     claimTip: word(quote.claimTip, 32),
     commitHalfLocker: word(asHex32(quote.commitHalfLocker), 32),
@@ -101,8 +138,10 @@ function quoteWords(quote) {
 
 function signatureWords(signature) {
   const hex = String(signature || "").replace(/^0x/, "");
-  if (!/^[0-9a-fA-F]{130}$/.test(hex)) throw new Error("the quote signature must be 65 bytes: " + String(signature).slice(0, 20));
-  const r = hex.slice(0, 64), s = hex.slice(64, 128);
+  if (!/^[0-9a-fA-F]{130}$/.test(hex))
+    throw new Error("the quote signature must be 65 bytes: " + String(signature).slice(0, 20));
+  const r = hex.slice(0, 64),
+    s = hex.slice(64, 128);
   let v = parseInt(hex.slice(128, 130), 16);
   if (v < 27) v += 27;
   return word("0x" + r, 32) + word("0x" + s, 32) + word(v, 32);
@@ -138,7 +177,6 @@ const strictWord = (returnedHex, what, words = 1) => {
 export function decodeAddress(returnedHex) {
   return "0x" + strictWord(returnedHex, "predict()").slice(24, 64);
 }
-
 
 // ============================================================================================
 // ESCROW IMPLEMENTATION: ITS ADDRESS AND CODE HASH. Every order escrow is an EIP-1167 CLONE of one shared
@@ -236,6 +274,12 @@ export async function verifyFactoryImplementationOnChain({ factory, read, code, 
   } catch {
     return { ok: false, why: "implementation-code-unreadable", implementation };
   }
-  const verdict = verifyFactoryImplementation({ implementation, implementationCodeHash, code: liveCode, hashCode, policy });
+  const verdict = verifyFactoryImplementation({
+    implementation,
+    implementationCodeHash,
+    code: liveCode,
+    hashCode,
+    policy,
+  });
   return { ...verdict, implementation, implementationCodeHash };
 }

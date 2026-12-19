@@ -31,7 +31,13 @@ const call = (fn, input) => {
     return fn(input);
   } catch (error) {
     // A guard that could not compute is "not checked", not "passed".
-    return { ok: false, checked: false, blocks: false, kind: "unchecked", error: String(error && error.message ? error.message : error) };
+    return {
+      ok: false,
+      checked: false,
+      blocks: false,
+      kind: "unchecked",
+      error: String(error && error.message ? error.message : error),
+    };
   }
 };
 
@@ -72,7 +78,7 @@ export function createPreflight({ config, wallet, limits = {} }) {
       call(engine.guards.payBalanceVerdict, {
         payBalanceWei: options.payBalanceWei ?? null,
         payAmountWei: options.payAmountWei ?? null,
-        symbol: tokenIsNative ? chain.nativeSymbol : (quote.token || null),
+        symbol: tokenIsNative ? chain.nativeSymbol : quote.token || null,
         decimals: Number.isFinite(options.decimals) ? options.decimals : 18,
       }),
       call(engine.guards.gasReserveVerdict, {
@@ -106,7 +112,11 @@ export function createPreflight({ config, wallet, limits = {} }) {
         network: config.evmNetwork.id,
         chainId: chain.chainId,
       }),
-      call(engine.guards.escrowStateVerdict, { status: options.escrowStatus ?? null, error: null, address: options.escrowAddress ?? null }),
+      call(engine.guards.escrowStateVerdict, {
+        status: options.escrowStatus ?? null,
+        error: null,
+        address: options.escrowAddress ?? null,
+      }),
       // THE POINTS AND SLOTS ARE TURNED ON ONLY WHEN THERE IS SOMETHING TO COMPARE AGAINST. Both compare an order
       // ALREADY LYING ON THE CHAIN, while at the swap-start step the order does not exist YET: it is created by
       // the very signature the guards protect, so there is nothing to compare against BY CONSTRUCTION. While both
@@ -115,18 +125,26 @@ export function createPreflight({ config, wallet, limits = {} }) {
       // brought (the core does this on mark/claim/refund - assertOrderSlots), and then incompleteness still locks:
       // this is removing a check with nothing to apply to, not weakening one that compares.
       ...(hasComparison(options.point, options.commit)
-        ? [call(engine.guards.escrowPointsVerdict, {
-            role: options.pointsRole ?? null,
-            what: options.pointsWhat ?? null,
-            point: options.point ?? null,
-            onchainPoint: options.onchainPoint ?? null,
-            commit: options.commit ?? null,
-            onchainCommit: options.onchainCommit ?? null,
-            readError: options.pointsReadError ?? null,
-          })]
+        ? [
+            call(engine.guards.escrowPointsVerdict, {
+              role: options.pointsRole ?? null,
+              what: options.pointsWhat ?? null,
+              point: options.point ?? null,
+              onchainPoint: options.onchainPoint ?? null,
+              commit: options.commit ?? null,
+              onchainCommit: options.onchainCommit ?? null,
+              readError: options.pointsReadError ?? null,
+            }),
+          ]
         : []),
       ...(hasComparison(options.slots)
-        ? [call(engine.guards.liveOrderSlotsVerdict, { slots: options.slots ?? null, expect: options.slotsExpect ?? null, readError: options.slotsReadError ?? null })]
+        ? [
+            call(engine.guards.liveOrderSlotsVerdict, {
+              slots: options.slots ?? null,
+              expect: options.slotsExpect ?? null,
+              readError: options.slotsReadError ?? null,
+            }),
+          ]
         : []),
     ];
 

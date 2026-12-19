@@ -2,13 +2,7 @@
 //
 // This file is type-checked with `tsc --noEmit` against the package's own `exports` map. It deliberately touches
 // the root, the XMR subpath and the recovery subpath, and it assigns concrete values to the public interfaces.
-import {
-  createNinsei,
-  type Ninsei,
-  type NinseiOptions,
-  type StartRequest,
-  type SwapsApi,
-} from "@ninsei-labs/sdk";
+import { createNinsei, type Ninsei, type NinseiOptions, type StartRequest, type SwapsApi } from "@ninsei-labs/sdk";
 import { moneroFeeEstimate, type FeeEstimateOk, type FeeEstimateRefusal } from "@ninsei-labs/sdk/xmr";
 import {
   deliveryReceiptTypedData,
@@ -18,7 +12,13 @@ import {
   type DeliveryReceiptTypedData,
   type DeliveryReceiptVerification,
 } from "@ninsei-labs/sdk/order";
-import { createRecoveryKey, findSwaps, recoverySubkey, type RecoveryKey, type RecoverySubkey } from "@ninsei-labs/sdk/recovery";
+import {
+  createRecoveryKey,
+  findSwaps,
+  recoverySubkey,
+  type RecoveryKey,
+  type RecoverySubkey,
+} from "@ninsei-labs/sdk/recovery";
 import {
   evmWallet,
   localStorageAdapter,
@@ -70,10 +70,11 @@ const moneroOptions: MoneroWalletAdapterOptions = { network: null, serverUri: nu
 export const monero: WalletAdapter = moneroWalletAdapter(moneroOptions);
 
 // The optional bulk timestamp seam accepts a readonly block list and preserves named per-item failures.
-export const findSwapsWithBulkTimes = (request: Parameters<typeof findSwaps>[0]) => findSwaps({
-  ...request,
-  evmBlockTimes: async (blocks) => new Map(blocks.map((block) => [block, block === 0 ? 0 : new Error("unreadable")])),
-});
+export const findSwapsWithBulkTimes = (request: Parameters<typeof findSwaps>[0]) =>
+  findSwaps({
+    ...request,
+    evmBlockTimes: async (blocks) => new Map(blocks.map((block) => [block, block === 0 ? 0 : new Error("unreadable")])),
+  });
 
 // The receipt's facts are text at the boundary; the typed data and verifier are part of the public order entry.
 export function receipt(): DeliveryReceiptTypedData {

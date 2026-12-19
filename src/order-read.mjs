@@ -18,15 +18,30 @@ const number = (value, field) => {
 };
 const blockOf = async (readBlock, tag) => {
   let block;
-  try { block = await readBlock(tag); }
-  catch { throw bad("block", "unreadable"); }
+  try {
+    block = await readBlock(tag);
+  } catch {
+    throw bad("block", "unreadable");
+  }
   const height = Number(block && block.number);
   const timestamp = Number(block && block.timestamp);
-  const hash = String((block && block.hash) || "").replace(/^0x/i, "").toLowerCase();
-  if (!Number.isSafeInteger(height) || height < 0 || !Number.isSafeInteger(timestamp) || timestamp <= 0
-      || !/^[0-9a-f]{64}$/.test(hash)) throw bad("block", "incomplete");
-  const tagged = typeof tag === "number" ? tag
-    : (typeof tag === "string" && /^0x[0-9a-f]+$/i.test(tag) ? Number.parseInt(tag, 16) : null);
+  const hash = String((block && block.hash) || "")
+    .replace(/^0x/i, "")
+    .toLowerCase();
+  if (
+    !Number.isSafeInteger(height) ||
+    height < 0 ||
+    !Number.isSafeInteger(timestamp) ||
+    timestamp <= 0 ||
+    !/^[0-9a-f]{64}$/.test(hash)
+  )
+    throw bad("block", "incomplete");
+  const tagged =
+    typeof tag === "number"
+      ? tag
+      : typeof tag === "string" && /^0x[0-9a-f]+$/i.test(tag)
+        ? Number.parseInt(tag, 16)
+        : null;
   if (tagged !== null && tagged !== height) throw bad("block", "wrong-height");
   return { number: height, hash: "0x" + hash, timestamp };
 };
@@ -46,14 +61,17 @@ export async function orderHistory(request = {}) {
   let privateRead = false;
   // ONE BATCH READ PER BLOCK SET. The key search and the settlement history both need timestamps; without this
   // memo the same reader would be asked twice for the same blocks in one history call.
-  const batchTimes = typeof request.evmBlockTimes === "function" ? (() => {
-    const cache = new Map();
-    return (blocks) => {
-      const key = blocks.join(",");
-      if (!cache.has(key)) cache.set(key, request.evmBlockTimes(blocks));
-      return cache.get(key);
-    };
-  })() : null;
+  const batchTimes =
+    typeof request.evmBlockTimes === "function"
+      ? (() => {
+          const cache = new Map();
+          return (blocks) => {
+            const key = blocks.join(",");
+            if (!cache.has(key)) cache.set(key, request.evmBlockTimes(blocks));
+            return cache.get(key);
+          };
+        })()
+      : null;
   const explicit = escrows !== undefined && escrows !== null;
   if (explicit && (fromBlock === undefined || fromBlock === null)) {
     // AN EXPLICIT LIST HAS NO SEARCH START OF ITS OWN. Starting at genesis would turn one call into a full-chain
@@ -66,22 +84,38 @@ export async function orderHistory(request = {}) {
     // range whether the key has two orders, one or none; deriving it from the earliest creation block would leak
     // that block through the RPC request and make an empty key look different.
     if (fromBlock === undefined || fromBlock === null) {
-      fromBlock = (await recoveryStartBlock({ madeBlock: request.madeBlock,
-        deploymentBlock: Number(request.deploymentBlock) || 0, startAt: request.startAt, head: request.head,
-        blockAt: request.blockAt })).block;
+      fromBlock = (
+        await recoveryStartBlock({
+          madeBlock: request.madeBlock,
+          deploymentBlock: Number(request.deploymentBlock) || 0,
+          startAt: request.startAt,
+          head: request.head,
+          blockAt: request.blockAt,
+        })
+      ).block;
     }
-    found = await findSwaps({ ...request, fromBlock, evmLogs,
+    found = await findSwaps({
+      ...request,
+      fromBlock,
+      evmLogs,
       // A HISTORY NEEDS NAMES, NOT PER-ORDER ENRICHMENT. The single-block reader and the code read stay out; the
       // batch block-time reader is the one the found orders use, because the history result carries those times.
-      evmCode: null, evmBlockTime: null, evmBlockTimes: batchTimes });
+      evmCode: null,
+      evmBlockTime: null,
+      evmBlockTimes: batchTimes,
+    });
     escrows = found.swaps.map((order) => order.escrow);
     privateRead = true;
   }
   if (!Array.isArray(escrows)) throw bad("escrows");
   const history = await readEscrowHistory({
-    escrows, evmLogs, fromBlock: fromBlock === undefined || fromBlock === null ? 0 : fromBlock,
+    escrows,
+    evmLogs,
+    fromBlock: fromBlock === undefined || fromBlock === null ? 0 : fromBlock,
     toBlock: request.toBlock === undefined ? "latest" : request.toBlock,
-    checkpoint: request.checkpoint || null, previous: request.previous || null, evmBlock: request.evmBlock || null,
+    checkpoint: request.checkpoint || null,
+    previous: request.previous || null,
+    evmBlock: request.evmBlock || null,
     evmBlockTimes: batchTimes,
     privateRead,
   });
@@ -99,33 +133,48 @@ export async function orderLookup(escrow, request = {}) {
   let toBlock = request.toBlock === undefined ? "latest" : request.toBlock;
   if (typeof request.evmBlock === "function") {
     let block;
-    try { block = await request.evmBlock(toBlock); }
-    catch { throw bad("block", "unreadable"); }
+    try {
+      block = await request.evmBlock(toBlock);
+    } catch {
+      throw bad("block", "unreadable");
+    }
     const height = Number(block && block.number);
     if (!Number.isSafeInteger(height) || height < 0) throw bad("block", "incomplete");
     // A NUMERIC TAG IS A CLAIM ABOUT THE BLOCK, exactly as in order.read. A provider that answers another height
     // must not silently replace the caller's stated cut.
-    const tagged = typeof toBlock === "number" ? toBlock
-      : (typeof toBlock === "string" && /^0x[0-9a-f]+$/i.test(toBlock) ? Number.parseInt(toBlock, 16) : null);
+    const tagged =
+      typeof toBlock === "number"
+        ? toBlock
+        : typeof toBlock === "string" && /^0x[0-9a-f]+$/i.test(toBlock)
+          ? Number.parseInt(toBlock, 16)
+          : null;
     if (tagged !== null && tagged !== height) throw bad("block", "wrong-height");
     toBlock = height;
   }
   const found = await findOrderByEscrow({
-    escrow: target, factory: request.factory, deploymentBlock: number(request.deploymentBlock || 0, "deploymentBlock"),
-    evmLogs: request.evmLogs, toBlock,
+    escrow: target,
+    factory: request.factory,
+    deploymentBlock: number(request.deploymentBlock || 0, "deploymentBlock"),
+    evmLogs: request.evmLogs,
+    toBlock,
   });
   if (!found) return { escrow: target, found: false, creationBlock: null, creationBlockHash: null, terms: null };
   const history = await readEscrowHistory({
-    escrows: [target], evmLogs: request.evmLogs,
+    escrows: [target],
+    evmLogs: request.evmLogs,
     fromBlock: found.creationBlock === null || found.creationBlock === undefined ? 0 : found.creationBlock,
     toBlock,
     evmBlock: request.evmBlock || null,
   });
   const row = history.escrows.find((entry) => entry.escrow === target) || null;
   return {
-    escrow: target, found: true, creationBlock: found.creationBlock,
-    creationBlockHash: found.creationBlockHash, order: found.order,
-    terms: row ? row.terms : null, status: row ? row.status : null,
+    escrow: target,
+    found: true,
+    creationBlock: found.creationBlock,
+    creationBlockHash: found.creationBlockHash,
+    order: found.order,
+    terms: row ? row.terms : null,
+    status: row ? row.status : null,
   };
 }
 
@@ -147,7 +196,7 @@ export async function orderFunding(request = {}) {
   // practically the same block as `latest`; calling that final would be the protection the table warns about. The
   // caller must name a finality explicitly (or use a network whose table names a meaningful tag).
   if (!named && policy && policy.mode === "depth") throw bad("finality", "depth-not-tag");
-  const finality = named ? request.finality : (policy && policy.mode === "tag" ? policy.tag : "safe");
+  const finality = named ? request.finality : policy && policy.mode === "tag" ? policy.tag : "safe";
   if (!["latest", "safe", "finalized"].includes(finality)) throw bad("finality");
   const call = request.call || engine.evm.readContract;
   const readBlock = request.block || request.evmBlock;
@@ -169,7 +218,10 @@ export async function orderFunding(request = {}) {
     const at = "0x" + current.number.toString(16);
     raw = await call({ to: escrow, data: engine.escrow.encodeStatus(), block: at });
     block = await blockOf(readBlock, current.number);
-    if (block.hash === current.hash) { stable = true; break; }
+    if (block.hash === current.hash) {
+      stable = true;
+      break;
+    }
     current = block;
   }
   if (!stable) throw new SdkError("bad-input", { field: "block", why: "unstable", block });
@@ -182,12 +234,20 @@ export async function orderFunding(request = {}) {
   if (body.length === 0) {
     // THE CONTRACT TAKES A DEPOSIT AT EXACTLY `validUntil`; expiry starts in the next second. Use `>` and name the
     // block that was read at the chosen finality.
-    return { state: block.timestamp > validUntil ? "expired" : "pending", escrow,
-      validUntil, finality: reportedFinality, block };
+    return {
+      state: block.timestamp > validUntil ? "expired" : "pending",
+      escrow,
+      validUntil,
+      finality: reportedFinality,
+      block,
+    };
   }
   let status;
-  try { status = engine.escrow.decodeStatus(raw); }
-  catch { throw bad("status", "unreadable"); }
+  try {
+    status = engine.escrow.decodeStatus(raw);
+  } catch {
+    throw bad("status", "unreadable");
+  }
   if (status.isFunded !== true) {
     return { state: "pending", escrow, validUntil, finality: reportedFinality, block, status };
   }

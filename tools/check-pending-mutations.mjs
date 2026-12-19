@@ -24,15 +24,23 @@ const identity = { salt, chainId: 421614, factory: anotherFactory, escrow };
 
 let pass = 0;
 const problems = [];
-const ok = (name) => { pass += 1; console.log("  ok    " + name); };
-const bad = (name, why) => { problems.push(name + ": " + why); console.log("  FAIL  " + name + ": " + why); };
+const ok = (name) => {
+  pass += 1;
+  console.log("  ok    " + name);
+};
+const bad = (name, why) => {
+  problems.push(name + ": " + why);
+  console.log("  FAIL  " + name + ": " + why);
+};
 
 async function mutated(from, to, name) {
   const source = readFileSync(join(ROOT, "src", "swaps.mjs"), "utf8").replace(/\r\n/g, "\n");
   const changed = source.split(from).join(to);
   if (changed === source) throw new Error("the mutation changed nothing: " + from.slice(0, 70));
-  const rewritten = changed.replace(/from\s+"(\.\.?\/[^"]+)"/g,
-    (whole, rel) => `from "${pathToFileURL(join(ROOT, "src", rel)).href}"`);
+  const rewritten = changed.replace(
+    /from\s+"(\.\.?\/[^"]+)"/g,
+    (whole, rel) => `from "${pathToFileURL(join(ROOT, "src", rel)).href}"`,
+  );
   const file = join(dir, name + ".mjs");
   writeFileSync(file, rewritten, "utf8");
   return import(pathToFileURL(file).href + "?v=" + name);
@@ -46,7 +54,9 @@ try {
 
   const noFactory = await mutated(
     "if (recorded.factory && recorded.factory !== wanted.factory) return false;",
-    "if (false) return false;", "no-factory-check");
+    "if (false) return false;",
+    "no-factory-check",
+  );
   if (noFactory.samePendingFunding(record, identity) === true) {
     ok("removing the factory check makes the mismatch resume (the guard is load-bearing)");
   } else bad("factory mutation", "it still refused");

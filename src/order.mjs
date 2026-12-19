@@ -24,8 +24,11 @@ const builder = () => engine.order.createOrderBuilder(primitives);
  * the bid-only v4 context; without them a chain order whose side is `claimer` is a bid, and every other order is v3. */
 export function contextOf(order, options = {}) {
   if (!order || typeof order !== "object") throw new SdkError("bad-input", { field: "order" });
-  try { return engine.orderContext.orderContextString(order, options); }
-  catch { throw new SdkError("bad-input", { field: "order" }); }
+  try {
+    return engine.orderContext.orderContextString(order, options);
+  } catch {
+    throw new SdkError("bad-input", { field: "order" });
+  }
 }
 
 /**
@@ -34,8 +37,10 @@ export function contextOf(order, options = {}) {
  * Returns `null` when it matches, otherwise the field that differs.
  */
 export function claimerHalfMismatch(quote, own) {
-  const bare = (value) => String(value === undefined || value === null ? "" : value)
-    .replace(/^0x/, "").toLowerCase();
+  const bare = (value) =>
+    String(value === undefined || value === null ? "" : value)
+      .replace(/^0x/, "")
+      .toLowerCase();
   if (!quote || !own || !own.commitHalf || bare(quote.commitHalfClaimer) !== bare(own.commitHalf)) {
     return "commitment";
   }
@@ -52,8 +57,11 @@ export function verifyCounterparty({ side, order, sealed = null, ownEncPriv = nu
   if (!side || typeof side !== "object") throw new SdkError("bad-input", { field: "side" });
   const context = contextOf(order, contextOptions);
   let verdict = null;
-  try { verdict = builder().verifySide(side, context, sealed, ownEncPriv); }
-  catch { throw new SdkError("bad-input", { field: "side" }); }
+  try {
+    verdict = builder().verifySide(side, context, sealed, ownEncPriv);
+  } catch {
+    throw new SdkError("bad-input", { field: "side" });
+  }
   if (!verdict || verdict.ok !== true) {
     throw new SdkError("quote-refused", { step: "proof", why: verdict && verdict.reason ? "rejected" : "unknown" });
   }
@@ -71,7 +79,9 @@ export function jointAddress({ ownSpendHalf, ownViewHalf, otherSpendPoint, other
   if (missing.length) throw new SdkError("bad-input", { field: "jointAddress", missing });
   try {
     return builder().jointAddress({ ownSpendHalf, ownViewHalf, otherSpendPoint, otherViewPoint, network });
-  } catch { throw new SdkError("bad-input", { field: "jointAddress" }); }
+  } catch {
+    throw new SdkError("bad-input", { field: "jointAddress" });
+  }
 }
 
 // --- THE ORDER STEP: FROM OUR SIDE TO THE JOINT ADDRESS -----------------------------------------
@@ -95,7 +105,8 @@ const isPoint = (h) => /^0x[0-9a-f]{64}$/.test(String(h));
 // (order.js, verifySide), so the record's form is part of the check, not cosmetics: without bringing both to one
 // form, a correct proof would look like a discrepancy. The page does the same
 // (sdk/src/swap-flow.mjs: it normalises both proof.XB and the point). One normalisation for both sides.
-const sameFormAsPoint = (proof) => (proof && typeof proof === "object" && proof.XB ? { ...proof, XB: norm(proof.XB) } : proof);
+const sameFormAsPoint = (proof) =>
+  proof && typeof proof === "object" && proof.XB ? { ...proof, XB: norm(proof.XB) } : proof;
 // A POINT AT THE BOUNDARY IS IN CANONICAL FORM (0x + lowercase). The engine's points arrive WITHOUT the 0x prefix
 // (that is how www/js/atomic/halves.js stores them), while the proof check compares points AS STRINGS. The
 // normalisation must be SYMMETRIC: the proven point of the proof is already normalised by sameFormAsPoint, so the
@@ -116,11 +127,20 @@ export function normalizeCounterpartyView(counterparty) {
   const halves = [cp.viewHalf, cp.viewHalfClaimer].filter((v) => v !== undefined && v !== null && v !== "");
   let half = null;
   if (halves.length) {
-    try { half = BigInt(String(halves[0])); } catch { throw new SdkError("bad-input", { field: "counterparty", why: "view-half" }); }
+    try {
+      half = BigInt(String(halves[0]));
+    } catch {
+      throw new SdkError("bad-input", { field: "counterparty", why: "view-half" });
+    }
     for (const other of halves.slice(1)) {
       let n = null;
-      try { n = BigInt(String(other)); } catch { n = null; }
-      if (n === null || n !== half) throw new SdkError("bad-input", { field: "counterparty", why: "conflicting-view-half" });
+      try {
+        n = BigInt(String(other));
+      } catch {
+        n = null;
+      }
+      if (n === null || n !== half)
+        throw new SdkError("bad-input", { field: "counterparty", why: "conflicting-view-half" });
     }
   }
   const points = [cp.viewPoint, cp.viewPub].filter((v) => v !== undefined && v !== null && v !== "");
@@ -129,14 +149,20 @@ export function normalizeCounterpartyView(counterparty) {
     point = pointForm(points[0]);
     if (!isPoint(point)) throw new SdkError("bad-input", { field: "counterparty", why: "view-point" });
     for (const other of points.slice(1)) {
-      if (pointForm(other) !== point) throw new SdkError("bad-input", { field: "counterparty", why: "conflicting-view-point" });
+      if (pointForm(other) !== point)
+        throw new SdkError("bad-input", { field: "counterparty", why: "conflicting-view-point" });
     }
   }
   if (half !== null) {
     let derived = null;
-    try { derived = pointForm(builder().pointOf(half)); } catch { derived = null; }
+    try {
+      derived = pointForm(builder().pointOf(half));
+    } catch {
+      derived = null;
+    }
     if (!derived) throw new SdkError("bad-input", { field: "counterparty", why: "view-half" });
-    if (point !== null && point !== derived) throw new SdkError("bad-input", { field: "counterparty", why: "view-half-point-mismatch" });
+    if (point !== null && point !== derived)
+      throw new SdkError("bad-input", { field: "counterparty", why: "view-half-point-mismatch" });
     point = derived;
   }
   return { half: half === null ? null : halves[0], point };
@@ -177,7 +203,8 @@ function knownHalves(builderInstance, { spendHalf, viewHalf } = {}) {
   const half = scalar(spendHalf, "spendHalf");
   const view = scalar(viewHalf, "viewHalf");
   return {
-    half, view,
+    half,
+    view,
     pub: builderInstance.halves.publicHalves(half),
     viewPub: builderInstance.halves.publicHalves(view).ed,
     encPair: builderInstance.enc.recipientKeyPair(),
@@ -257,11 +284,20 @@ function acceptedCounterparty({ context, side = null, counterparty = null, stand
     // as the flow (sdk/src/swap-flow.mjs, buildOwnSide) and the check - otherwise what would be checked is
     // not what the page runs on. A chunked caller passes the mock it already built.
     const built = mock || builder().newSide(context, true);
-    accepted = { proof: sameFormAsPoint(built.proof), edPub: norm(built.pub.ed), viewPoint: norm(built.viewPub),
-      viewHalf: built.viewHalf, half: built.half,
+    accepted = {
+      proof: sameFormAsPoint(built.proof),
+      edPub: norm(built.pub.ed),
+      viewPoint: norm(built.viewPub),
+      viewHalf: built.viewHalf,
+      half: built.half,
       // THE STAND-IN DOES CARRY A COMMITMENT: it is derived from the half it just built, by the same formula
       // the contract uses. The proof check below is therefore the real one, not a path that skips it.
-      commitHalfClaimer: norm(builder().halfCommitment(built.half)), sealed: null, providerId: null, standIn: true, mock: built };
+      commitHalfClaimer: norm(builder().halfCommitment(built.half)),
+      sealed: null,
+      providerId: null,
+      standIn: true,
+      mock: built,
+    };
   } else {
     throw new SdkError("bad-input", { field: "counterparty" });
   }
@@ -282,20 +318,43 @@ function acceptedCounterparty({ context, side = null, counterparty = null, stand
 export function acceptCounterparty({ context, side = null, counterparty = null, standIn = false }) {
   const { accepted, ownEncPriv } = acceptedCounterparty({ context, side, counterparty, standIn });
   let verdict = null;
-  try { verdict = builder().verifySide({ proof: accepted.proof, pub: { ed: accepted.edPub }, commitHalfClaimer: accepted.commitHalfClaimer }, context, accepted.sealed, ownEncPriv); }
-  catch { throw new SdkError("bad-input", { field: "counterparty" }); }
+  try {
+    verdict = builder().verifySide(
+      { proof: accepted.proof, pub: { ed: accepted.edPub }, commitHalfClaimer: accepted.commitHalfClaimer },
+      context,
+      accepted.sealed,
+      ownEncPriv,
+    );
+  } catch {
+    throw new SdkError("bad-input", { field: "counterparty" });
+  }
   if (!verdict || verdict.ok !== true) {
     throw new SdkError("quote-refused", { step: "proof", why: verdict && verdict.reason ? "rejected" : "unknown" });
   }
   return accepted;
 }
 
-export async function acceptCounterpartyChunked({ context, side = null, counterparty = null, standIn = false, options = {} }) {
-  const mock = (counterparty || standIn !== true) ? null : await builder().newSideChunked(context, true, options);
+export async function acceptCounterpartyChunked({
+  context,
+  side = null,
+  counterparty = null,
+  standIn = false,
+  options = {},
+}) {
+  const mock = counterparty || standIn !== true ? null : await builder().newSideChunked(context, true, options);
   const { accepted, ownEncPriv } = acceptedCounterparty({ context, side, counterparty, standIn, mock });
   let verdict = null;
-  try { verdict = await builder().verifySideChunked({ proof: accepted.proof, pub: { ed: accepted.edPub }, commitHalfClaimer: accepted.commitHalfClaimer }, context, accepted.sealed, ownEncPriv, options); }
-  catch { throw new SdkError("bad-input", { field: "counterparty" }); }
+  try {
+    verdict = await builder().verifySideChunked(
+      { proof: accepted.proof, pub: { ed: accepted.edPub }, commitHalfClaimer: accepted.commitHalfClaimer },
+      context,
+      accepted.sealed,
+      ownEncPriv,
+      options,
+    );
+  } catch {
+    throw new SdkError("bad-input", { field: "counterparty" });
+  }
   if (!verdict || verdict.ok !== true) {
     throw new SdkError("quote-refused", { step: "proof", why: verdict && verdict.reason ? "rejected" : "unknown" });
   }
@@ -309,8 +368,13 @@ export async function acceptCounterpartyChunked({ context, side = null, counterp
  */
 function ownSideOf({ order, side, context }) {
   return side
-    ? { context, side, spendPoint: norm(side.pub && side.pub.ed), viewPoint: norm(side.viewPub),
-        encPub: norm(side.enc && side.enc.pub ? side.enc.pub : null) }
+    ? {
+        context,
+        side,
+        spendPoint: norm(side.pub && side.pub.ed),
+        viewPoint: norm(side.viewPub),
+        encPub: norm(side.enc && side.enc.pub ? side.enc.pub : null),
+      }
     : buildOwnSide(order);
 }
 
@@ -330,10 +394,15 @@ function orderStepResult({ own, other, network }) {
   let joint = null;
   try {
     joint = builder().jointAddress({
-      ownSpendHalf: own.side.half, ownViewHalf: own.side.viewHalf,
-      otherSpendPoint: other.edPub, otherViewPoint, network,
+      ownSpendHalf: own.side.half,
+      ownViewHalf: own.side.viewHalf,
+      otherSpendPoint: other.edPub,
+      otherViewPoint,
+      network,
     });
-  } catch { throw new SdkError("bad-input", { field: "network" }); }
+  } catch {
+    throw new SdkError("bad-input", { field: "network" });
+  }
 
   return {
     context: own.context,
@@ -344,10 +413,14 @@ function orderStepResult({ own, other, network }) {
     // recovery file version 3 requires. A file without the other's view half will not be assembled - and that is
     // named by the otherViewHalf field with the value null, not by an invented half.
     wallet: {
-      spendHalf: halfHex(own.side.half), viewHalf: halfHex(own.side.viewHalf),
-      otherSpendPoint: other.edPub, otherViewPoint: norm(otherViewPoint),
+      spendHalf: halfHex(own.side.half),
+      viewHalf: halfHex(own.side.viewHalf),
+      otherSpendPoint: other.edPub,
+      otherViewPoint: norm(otherViewPoint),
       otherViewHalf: other.viewHalf ? halfHex(other.viewHalf) : null,
-      address: joint.address, spendPub: norm(joint.spendPub), viewPub: norm(joint.viewPub),
+      address: joint.address,
+      spendPub: norm(joint.spendPub),
+      viewPub: norm(joint.viewPub),
       otherCommitHalf: other.commitHalfClaimer || null,
       // THE COMMITMENTS FOR THE HALVES - FROM THESE SAME SIDES, by the same call as the contract
       // (keccak256(abi.encodePacked(bytes32 half))). One built side -> one commitment: there is no second half
@@ -362,7 +435,14 @@ function orderStepResult({ own, other, network }) {
   };
 }
 
-export function orderStep({ order, side = null, counterparty = null, standIn = false, network = null, contextOptions = {} }) {
+export function orderStep({
+  order,
+  side = null,
+  counterparty = null,
+  standIn = false,
+  network = null,
+  contextOptions = {},
+}) {
   const context = contextOf(order, contextOptions);
   const own = ownSideOf({ order, side, context });
   checkOwnSide(own);
@@ -374,12 +454,23 @@ export function orderStep({ order, side = null, counterparty = null, standIn = f
  * THE CHUNKED ORDER STEP. Same steps and same result object as `orderStep`, but the proof and the verification
  * yield to the event loop. It exists for a browser that must keep painting; it is not a second rule set.
  */
-export async function orderStepChunked({ order, side = null, counterparty = null, standIn = false, network = null, options = {} }) {
+export async function orderStepChunked({
+  order,
+  side = null,
+  counterparty = null,
+  standIn = false,
+  network = null,
+  options = {},
+}) {
   const context = contextOf(order, options);
-  const own = side
-    ? ownSideOf({ order, side, context })
-    : await buildOwnSideChunked(order, options);
+  const own = side ? ownSideOf({ order, side, context }) : await buildOwnSideChunked(order, options);
   checkOwnSide(own);
-  const other = await acceptCounterpartyChunked({ context: own.context, side: own.side, counterparty, standIn, options });
+  const other = await acceptCounterpartyChunked({
+    context: own.context,
+    side: own.side,
+    counterparty,
+    standIn,
+    options,
+  });
   return orderStepResult({ own, other, network });
 }

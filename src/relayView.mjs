@@ -28,7 +28,7 @@ const bytesToHex = (bytes) => {
 
 const hexToBytes = (value, width, field) => {
   const text = String(value === undefined || value === null ? "" : value).replace(/^0x/, "");
-  if (!new RegExp("^[0-9a-fA-F]{" + (width * 2) + "}$").test(text)) {
+  if (!new RegExp("^[0-9a-fA-F]{" + width * 2 + "}$").test(text)) {
     throw new SdkError("bad-input", { field });
   }
   const out = new Uint8Array(width);
@@ -36,11 +36,12 @@ const hexToBytes = (value, width, field) => {
   return out;
 };
 
-const suite = () => new CipherSuite({
-  kem: new DhkemX25519HkdfSha256(),
-  kdf: new HkdfSha256(),
-  aead: new Chacha20Poly1305(),
-});
+const suite = () =>
+  new CipherSuite({
+    kem: new DhkemX25519HkdfSha256(),
+    kdf: new HkdfSha256(),
+    aead: new Chacha20Poly1305(),
+  });
 
 // The relay binds encryption to the exact terms, the client half and both view points. The prefix and the
 // order of the five words are part of the wire format; a different order still decrypts, which is why it is
@@ -59,7 +60,10 @@ export function relayViewInfo({ termsDigest, commitHalf, edPoint, edViewPointCli
   const out = new Uint8Array(prefix.length + words.reduce((n, word) => n + word.length, 0));
   out.set(prefix, 0);
   let at = prefix.length;
-  for (const word of words) { out.set(word, at); at += word.length; }
+  for (const word of words) {
+    out.set(word, at);
+    at += word.length;
+  }
   return out;
 }
 

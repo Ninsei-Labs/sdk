@@ -11,7 +11,9 @@ import { LEGS, VM_PROFILES, profileOf, profileOfChain, vmOfChain } from "../src/
 export const settlementProfilesCheck = async () => {
   const problems = [];
   const notes = [];
-  const check = (condition, message) => { if (!condition) problems.push(message); };
+  const check = (condition, message) => {
+    if (!condition) problems.push(message);
+  };
 
   const expected = {
     evm: ["hex-20", "contract", "address", "hash"],
@@ -26,7 +28,10 @@ export const settlementProfilesCheck = async () => {
 
   for (const [vm, fields] of Object.entries(expected)) {
     const p = profileOf(vm);
-    if (!p) { problems.push(`${vm}: no profile`); continue; }
+    if (!p) {
+      problems.push(`${vm}: no profile`);
+      continue;
+    }
     if (p.vm !== vm) problems.push(`${vm}: profile.vm is ${JSON.stringify(p.vm)}`);
     const actual = [p.addressFormat, p.settlementKind, p.refKind, p.txRef];
     if (JSON.stringify(actual) !== JSON.stringify(fields)) problems.push(`${vm}: profile is ${JSON.stringify(actual)}`);
@@ -56,8 +61,12 @@ export const settlementProfilesCheck = async () => {
   const sdk = createNinsei({ settlement: { chain: "arbitrum-sepolia" }, xmrNetwork: "stagenet", mode: "sim" });
   for (const chain of ["arbitrum-sepolia", "tron", "solana", "bitcoin"]) {
     const c = sdk.config.chains.find((x) => x.id === chain);
-    if (!c) { problems.push(`${chain}: no chain config`); continue; }
-    if (c.settlementProfile?.vm !== c.vm) problems.push(`${chain}: settlementProfile.vm is ${JSON.stringify(c.settlementProfile?.vm)}`);
+    if (!c) {
+      problems.push(`${chain}: no chain config`);
+      continue;
+    }
+    if (c.settlementProfile?.vm !== c.vm)
+      problems.push(`${chain}: settlementProfile.vm is ${JSON.stringify(c.settlementProfile?.vm)}`);
     if (c.settlementProfile && "finality" in c.settlementProfile) problems.push(`${chain}: config carries finality`);
   }
   const doge = sdk.config.chains.find((x) => x.id === "dogecoin");

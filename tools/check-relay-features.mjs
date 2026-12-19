@@ -41,7 +41,9 @@ function upstreamVector() {
       const doc = JSON.parse(readFileSync(file, "utf8"));
       return doc.vectors.find((entry) => entry.name === "public features, two sides") || null;
     } catch (error) {
-      return { error: "RELAY_VECTOR_FILE could not be read: " + String((error && error.message) || error).slice(0, 160) };
+      return {
+        error: "RELAY_VECTOR_FILE could not be read: " + String((error && error.message) || error).slice(0, 160),
+      };
     }
   }
   // LOCAL CHECK ONLY. A developer may point at a checkout; the fetch and `git show` read one file. No
@@ -52,7 +54,10 @@ function upstreamVector() {
   const git = process.env.GIT_BIN || (process.platform === "win32" ? "C:/Program Files/Git/cmd/git.exe" : "git");
   try {
     execFileSync(git, ["-C", repo, "fetch", "origin", "main"], { stdio: "ignore", timeout: 30_000 });
-    const raw = execFileSync(git, ["-C", repo, "show", "origin/main:internal/wire/testdata/vectors.json"], { encoding: "utf8", timeout: 30_000 });
+    const raw = execFileSync(git, ["-C", repo, "show", "origin/main:internal/wire/testdata/vectors.json"], {
+      encoding: "utf8",
+      timeout: 30_000,
+    });
     const doc = JSON.parse(raw);
     return doc.vectors.find((entry) => entry.name === "public features, two sides") || null;
   } catch (error) {
@@ -71,20 +76,30 @@ const terms = {
 
 let pass = 0;
 const fails = [];
-const ok = (message) => { pass += 1; console.log("  ok    " + message); };
-const bad = (message) => { fails.push(message); console.log("  FAIL  " + message); };
+const ok = (message) => {
+  pass += 1;
+  console.log("  ok    " + message);
+};
+const bad = (message) => {
+  fails.push(message);
+  console.log("  FAIL  " + message);
+};
 
 console.log("=== 0) THE COPY AGREES WITH THE RELAY REPOSITORY ===");
 if (upstream && upstream.error) bad("the relay checkout could not be read: " + upstream.error);
 else if (upstream) {
-  const same = upstream.typeString === fixture.typeString
-    && upstream.structHash === fixture.structHash
-    && upstream.digest === fixture.digest
-    && JSON.stringify(upstream.frame) === JSON.stringify(fixture.features);
+  const same =
+    upstream.typeString === fixture.typeString &&
+    upstream.structHash === fixture.structHash &&
+    upstream.digest === fixture.digest &&
+    JSON.stringify(upstream.frame) === JSON.stringify(fixture.features);
   if (same) ok("the fixture matches relay origin/main");
   else bad("the fixture is not the current relay origin/main vector");
 } else {
-  console.log("  --    no upstream vector (RELAY_VECTOR_FILE/RELAY_REPO not set); the fixture names " + String(fixture.source && fixture.source.commit || "an unknown commit"));
+  console.log(
+    "  --    no upstream vector (RELAY_VECTOR_FILE/RELAY_REPO not set); the fixture names " +
+      String((fixture.source && fixture.source.commit) || "an unknown commit"),
+  );
 }
 
 console.log("=== 1) THE TYPE STRING INCLUDES THE WINDOW STRUCT ===");
@@ -93,7 +108,10 @@ if (fixture.source && fixture.source.repo && fixture.source.commit && fixture.so
 } else bad("the vector does not name its relay revision");
 if (NODE_FEATURES_TYPE === fixture.typeString) ok("the features type matches the relay vector");
 else bad("features type: " + NODE_FEATURES_TYPE);
-if (FIRM_WINDOW_TYPE === "FirmWindow(string market,string side,string xmrNetwork,uint32 readyMinSeconds,uint32 readyMaxSeconds,uint32 settlementMinSeconds,uint32 settlementMaxSeconds,uint32 quoteTtlSeconds)") {
+if (
+  FIRM_WINDOW_TYPE ===
+  "FirmWindow(string market,string side,string xmrNetwork,uint32 readyMinSeconds,uint32 readyMaxSeconds,uint32 settlementMinSeconds,uint32 settlementMaxSeconds,uint32 quoteTtlSeconds)"
+) {
   ok("the window type is the wire type");
 } else bad("window type: " + FIRM_WINDOW_TYPE);
 if (hex(keccak256(new TextEncoder().encode(NODE_FEATURES_TYPE))) === fixture.typeHash) ok("the type hash matches");
@@ -112,10 +130,16 @@ for (const [label, got, want] of [
 console.log("=== 3) THE SIGNATURE AND THE REQUEST BINDING ===");
 try {
   const verdict = verifyNodeFeatures({ features, terms, relayKey });
-  if (verdict.featuresHash === fixture.digest && verdict.hpkeKey === features.hpkeKey && verdict.window?.side === "ask") {
+  if (
+    verdict.featuresHash === fixture.digest &&
+    verdict.hpkeKey === features.hpkeKey &&
+    verdict.window?.side === "ask"
+  ) {
     ok("the verified features name the provider, key and ask window");
   } else bad("verified features: " + JSON.stringify(verdict));
-} catch (error) { bad("valid features refused: " + JSON.stringify(error && (error.code || error.message))); }
+} catch (error) {
+  bad("valid features refused: " + JSON.stringify(error && (error.code || error.message)));
+}
 for (const [label, changed] of [
   ["a changed provider", { ...features, provider: "0x" + "01".repeat(20) }],
   ["a changed registry", { ...features, registry: "0x" + "02".repeat(20) }],
@@ -125,12 +149,19 @@ for (const [label, changed] of [
 ]) {
   if (hex(nodeFeaturesDigest(changed, relayKey)) !== fixture.digest) ok(label + " changes the digest");
   else bad(label + " does NOT change the digest");
-  try { verifyNodeFeatures({ features: changed, terms, relayKey }); bad(label + " passed verification"); }
-  catch { ok(label + " is refused"); }
+  try {
+    verifyNodeFeatures({ features: changed, terms, relayKey });
+    bad(label + " passed verification");
+  } catch {
+    ok(label + " is refused");
+  }
 }
 
 console.log("=== 3b) THE RELAY'S NEGATIVE VECTOR: A SIGNATURE FOR ANOTHER KEY ===");
-if (negative.name === "public features signed for another relay key" && negative.frameFrom === "public features, two sides") {
+if (
+  negative.name === "public features signed for another relay key" &&
+  negative.frameFrom === "public features, two sides"
+) {
   ok("the negative vector names the frame and the signing domain it uses");
 } else bad("the negative vector does not describe a cross-key features case");
 if (hex(nodeFeaturesDomainSeparator(negativeKey)) === negative.domain.separator) {
@@ -149,15 +180,22 @@ try {
   verifyNodeFeatures({ features: negativeFeatures, terms, relayKey });
   bad("features signed for another relay key passed under the file's relay key");
 } catch (error) {
-  if (error?.code === "quote-refused" && error.params?.why === "signature") ok("the same features are refused under the file's relay key");
+  if (error?.code === "quote-refused" && error.params?.why === "signature")
+    ok("the same features are refused under the file's relay key");
   else bad("the file's relay key gave " + JSON.stringify(error?.code || error?.message));
 }
-for (const [label, missing] of [["absent", undefined], ["empty", ""], ["malformed", "0x1234"], ["zero", "0x" + "00".repeat(20)]]) {
+for (const [label, missing] of [
+  ["absent", undefined],
+  ["empty", ""],
+  ["malformed", "0x1234"],
+  ["zero", "0x" + "00".repeat(20)],
+]) {
   try {
     verifyNodeFeatures({ features, terms, relayKey: missing });
     bad("features verified with " + label + " relay key");
   } catch (error) {
-    if (error?.code === "bad-input" && error.params?.field === "relayKey") ok("a " + label + " relay key is a named refusal");
+    if (error?.code === "bad-input" && error.params?.field === "relayKey")
+      ok("a " + label + " relay key is a named refusal");
     else bad(label + " relay key gave " + JSON.stringify(error?.code || error?.message));
   }
 }
@@ -165,10 +203,16 @@ for (const [label, missing] of [["absent", undefined], ["empty", ""], ["malforme
 console.log("=== 4) MALFORMED OR UNSIGNED FEATURES ARE REFUSED ===");
 {
   const poisoned = { ...features, version: { toString: null } };
-  try { verifyNodeFeatures({ features: poisoned, terms, relayKey }); bad("a non-primitive feature version passed"); }
-  catch (error) {
+  try {
+    verifyNodeFeatures({ features: poisoned, terms, relayKey });
+    bad("a non-primitive feature version passed");
+  } catch (error) {
     if (error && error.code === "bad-input") ok("a non-primitive feature version is a named refusal");
-    else bad("non-primitive feature version gave " + JSON.stringify(error && (error.code || error.constructor && error.constructor.name || error.message)));
+    else
+      bad(
+        "non-primitive feature version gave " +
+          JSON.stringify(error && (error.code || (error.constructor && error.constructor.name) || error.message)),
+      );
   }
 }
 const mutations = [
@@ -181,8 +225,10 @@ const mutations = [
   ["another type", { ...features, type: "features" }],
 ];
 for (const [label, changed] of mutations) {
-  try { verifyNodeFeatures({ features: changed, terms, relayKey }); bad(label + " was accepted"); }
-  catch (error) {
+  try {
+    verifyNodeFeatures({ features: changed, terms, relayKey });
+    bad(label + " was accepted");
+  } catch (error) {
     if (error && (error.code === "quote-refused" || (label === "a short hpke key" && error.code === "bad-input"))) {
       ok(label + " is refused");
     } else bad(label + " gave " + JSON.stringify(error && (error.code || error.message)));
@@ -196,5 +242,7 @@ for (const name of ["relayId", "provider", "quoteKey", "registry", "hpkeKey", "f
 }
 
 console.log("");
-console.log(fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "relay features: " + pass + " checks passed.");
+console.log(
+  fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "relay features: " + pass + " checks passed.",
+);
 if (fails.length) process.exit(1);

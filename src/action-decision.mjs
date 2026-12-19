@@ -62,8 +62,8 @@ function paymentEvidence(arrival) {
   ]);
   // AN INCOMPLETE READ HAS NO amountAtomic, BUT ITS AGREED TRANSFERS STILL HAVE VERIFIED FIGURES. Use the explicit
   // agreed sum (or the same sum from the transfers) and the signed amount, rather than treating null as zero.
-  let agreed = arrival.agreedAtomic === undefined || arrival.agreedAtomic === null
-    ? null : Number(arrival.agreedAtomic);
+  let agreed =
+    arrival.agreedAtomic === undefined || arrival.agreedAtomic === null ? null : Number(arrival.agreedAtomic);
   if (agreed === null) {
     let sum = 0n;
     let known = true;
@@ -79,10 +79,13 @@ function paymentEvidence(arrival) {
     }
     agreed = known ? Number(sum) : null;
   }
-  return { amount: Number(arrival.amountAtomic), agreed,
-    signed: arrival.signedAtomic === undefined || arrival.signedAtomic === null
-      ? null : Number(arrival.signedAtomic),
-    operators: operators.size, comparison: arrival.amountComparison };
+  return {
+    amount: Number(arrival.amountAtomic),
+    agreed,
+    signed: arrival.signedAtomic === undefined || arrival.signedAtomic === null ? null : Number(arrival.signedAtomic),
+    operators: operators.size,
+    comparison: arrival.amountComparison,
+  };
 }
 
 // The arrival's kind is the part the decision needs. An error code is kept as the same kind the returned verdict
@@ -103,9 +106,14 @@ function arrivalKindOf(arrival, arrivalError, requiredOperators) {
     // that into a refund offer; a single operator does. An unknown read with no verified comparison has no amount
     // evidence at all: a dust transfer there must not become `seen` and close the buyer's refund.
     if (payment && payment.operators >= requiredOperators) {
-      const comparison = payment.comparison
-        ?? (Number.isFinite(payment.agreed) && Number.isFinite(payment.signed) && payment.signed > 0
-          ? (payment.agreed === payment.signed ? "exact" : payment.agreed > payment.signed ? "over" : "short")
+      const comparison =
+        payment.comparison ??
+        (Number.isFinite(payment.agreed) && Number.isFinite(payment.signed) && payment.signed > 0
+          ? payment.agreed === payment.signed
+            ? "exact"
+            : payment.agreed > payment.signed
+              ? "over"
+              : "short"
           : null);
       if (comparison === "short") return "short";
       if (comparison === "exact" || comparison === "over" || comparison === "in-band") return "seen";
@@ -127,7 +135,9 @@ function arrivalKindOf(arrival, arrivalError, requiredOperators) {
     // from the verdict itself, so a txid/amount pair without outputs cannot bypass the guard.
     const seenOperators = new Set([
       ...(Array.isArray(arrival.operators) ? arrival.operators : []),
-      ...(Array.isArray(arrival.transfers) ? arrival.transfers.flatMap((transfer) => Array.isArray(transfer.operators) ? transfer.operators : []) : []),
+      ...(Array.isArray(arrival.transfers)
+        ? arrival.transfers.flatMap((transfer) => (Array.isArray(transfer.operators) ? transfer.operators : []))
+        : []),
     ]);
     if (seenOperators.size > 0 && seenOperators.size < requiredOperators) return "unknown";
     const payment = paymentEvidence(arrival);
@@ -158,17 +168,21 @@ const saleArrivalProof = (arrival, kind) => {
     try {
       const seen = BigInt(rawSeen);
       return seen <= BigInt(arrival.amountAtomic);
-    } catch { return false; }
+    } catch {
+      return false;
+    }
   }
   if (arrival.amountRule !== SALE_AMOUNT_RULE) return false;
   if (arrival.amountComparison !== "exact" && arrival.amountComparison !== "over") return false;
   // AN OVERPAYMENT MUST NAME ITS EXCESS. Without the figure, `signed := total` and any amount would look exact;
   // the read always fills it for `over`, so this only refuses a hand-built or truncated verdict.
-  if (arrival.amountComparison === "over"
-    && (arrival.overageAtomic === undefined || arrival.overageAtomic === null)) return false;
+  if (arrival.amountComparison === "over" && (arrival.overageAtomic === undefined || arrival.overageAtomic === null))
+    return false;
   try {
     const total = BigInt(arrival.amountAtomic);
-    const overage = BigInt(arrival.overageAtomic === undefined || arrival.overageAtomic === null ? 0 : arrival.overageAtomic);
+    const overage = BigInt(
+      arrival.overageAtomic === undefined || arrival.overageAtomic === null ? 0 : arrival.overageAtomic,
+    );
     const signed = total - overage;
     const limit = saleAcceptanceLimit(signed);
     // A VISIBLE FURTHER PAYMENT IS NOT SETTLED MONEY. The confirmed subtotal can be exact (or inside the 105% band)
@@ -176,9 +190,15 @@ const saleArrivalProof = (arrival, kind) => {
     // `seenAtomic` is the read's whole visible amount, so it must fit the rule before an unmarked claim opens.
     const seen = arrival.seenAtomic === undefined || arrival.seenAtomic === null ? null : BigInt(arrival.seenAtomic);
     const seenLimit = arrival.amountRule === "exact" ? signed : limit;
-    return overage >= 0n && signed > 0n && total >= signed && limit !== null && total <= limit
-      && (arrival.amountComparison !== "over" || overage > 0n)
-      && (seen === null || seen <= seenLimit);
+    return (
+      overage >= 0n &&
+      signed > 0n &&
+      total >= signed &&
+      limit !== null &&
+      total <= limit &&
+      (arrival.amountComparison !== "over" || overage > 0n) &&
+      (seen === null || seen <= seenLimit)
+    );
   } catch {
     return false;
   }
@@ -188,15 +208,28 @@ const saleArrivalProof = (arrival, kind) => {
 // unlocked, agreed part; the seen amount includes the rest. When the seen amount reaches the signed amount, the
 // sale waits for confirmations instead of refusing the claim as unproven. The pool case stays unchanged.
 const splitSaleStillConfirming = (arrival, kind) => {
-  if (kind !== "short" || !arrival || arrival.state !== "confirming"
-    || (arrival.amountRule !== "exact" && arrival.amountRule !== SALE_AMOUNT_RULE)) return false;
+  if (
+    kind !== "short" ||
+    !arrival ||
+    arrival.state !== "confirming" ||
+    (arrival.amountRule !== "exact" && arrival.amountRule !== SALE_AMOUNT_RULE)
+  )
+    return false;
   if (arrival.seenAtomic === null || arrival.seenAtomic === undefined) return false;
   // `amountAtomic` is the displayed (counted or confirming) amount and `shortfallAtomic` is measured from it, so
   // their sum is the signed amount. `countedAtomic` is 0 before the first confirmation and cannot be used here.
-  if (arrival.amountAtomic === null || arrival.amountAtomic === undefined
-    || arrival.shortfallAtomic === null || arrival.shortfallAtomic === undefined) return false;
-  try { return BigInt(arrival.seenAtomic) >= BigInt(arrival.amountAtomic) + BigInt(arrival.shortfallAtomic); }
-  catch { return false; }
+  if (
+    arrival.amountAtomic === null ||
+    arrival.amountAtomic === undefined ||
+    arrival.shortfallAtomic === null ||
+    arrival.shortfallAtomic === undefined
+  )
+    return false;
+  try {
+    return BigInt(arrival.seenAtomic) >= BigInt(arrival.amountAtomic) + BigInt(arrival.shortfallAtomic);
+  } catch {
+    return false;
+  }
 };
 
 // A BUY PAID IN PARTS IS NOT AN EMPTY ADDRESS. The confirmed part is below the signed amount while the rest is
@@ -205,10 +238,18 @@ const splitSaleStillConfirming = (arrival, kind) => {
 const splitBuyStillConfirming = (arrival, kind) => {
   if (kind !== "short" || !arrival || arrival.state !== "confirming") return false;
   if (arrival.seenAtomic === null || arrival.seenAtomic === undefined) return false;
-  if (arrival.amountAtomic === null || arrival.amountAtomic === undefined
-    || arrival.shortfallAtomic === null || arrival.shortfallAtomic === undefined) return false;
-  try { return BigInt(arrival.seenAtomic) >= BigInt(arrival.amountAtomic) + BigInt(arrival.shortfallAtomic); }
-  catch { return false; }
+  if (
+    arrival.amountAtomic === null ||
+    arrival.amountAtomic === undefined ||
+    arrival.shortfallAtomic === null ||
+    arrival.shortfallAtomic === undefined
+  )
+    return false;
+  try {
+    return BigInt(arrival.seenAtomic) >= BigInt(arrival.amountAtomic) + BigInt(arrival.shortfallAtomic);
+  } catch {
+    return false;
+  }
 };
 
 const knownArrival = (kind) => ["arrived", "short", "locked", "absent"].includes(kind);
@@ -217,14 +258,21 @@ export function actionDecision(request) {
   if (!request || typeof request !== "object") throw bad("request");
   if (request.side !== "buy" && request.side !== "sale") throw bad("side");
   const deviceTimeSec = int(request.deviceTimeSec, "deviceTimeSec", { min: 1 });
-  const requiredOperators = request.requiredOperators === undefined || request.requiredOperators === null
-    ? 2 : int(request.requiredOperators, "requiredOperators", { min: 1 });
+  const requiredOperators =
+    request.requiredOperators === undefined || request.requiredOperators === null
+      ? 2
+      : int(request.requiredOperators, "requiredOperators", { min: 1 });
   const escrow = readEscrow(request.escrow === undefined ? null : request.escrow);
   const arrival = request.arrival === undefined ? null : request.arrival;
   const kind = arrivalKindOf(arrival, request.arrivalError, requiredOperators);
   const read = knownArrival(kind) ? "complete" : "unknown";
   const answer = (action, reason, untilSec = null) => ({
-    action, reason, untilSec, blockTimeSec: escrow ? escrow.blockTimeSec : null, deviceTimeSec, read,
+    action,
+    reason,
+    untilSec,
+    blockTimeSec: escrow ? escrow.blockTimeSec : null,
+    deviceTimeSec,
+    read,
   });
 
   if (!escrow) return answer("unknown", "escrow-unread");
@@ -238,9 +286,17 @@ export function actionDecision(request) {
   if (!(readyBy < t1)) return answer("unknown", "bad-deadlines");
 
   const refundLeadSec = optionalInt(request.refundLeadSec, "refundLeadSec", ACTION_DECISION_DEFAULTS.refundLeadSec);
-  const refundMarginSec = optionalInt(request.refundMarginSec, "refundMarginSec", ACTION_DECISION_DEFAULTS.refundMarginSec);
+  const refundMarginSec = optionalInt(
+    request.refundMarginSec,
+    "refundMarginSec",
+    ACTION_DECISION_DEFAULTS.refundMarginSec,
+  );
   const claimMarginSec = optionalInt(request.claimMarginSec, "claimMarginSec", ACTION_DECISION_DEFAULTS.claimMarginSec);
-  const markReadyMarginSec = optionalInt(request.markReadyMarginSec, "markReadyMarginSec", ACTION_DECISION_DEFAULTS.markReadyMarginSec);
+  const markReadyMarginSec = optionalInt(
+    request.markReadyMarginSec,
+    "markReadyMarginSec",
+    ACTION_DECISION_DEFAULTS.markReadyMarginSec,
+  );
   // A CLOSING WINDOW MAY NOT REST ON AN OLD BLOCK. The age is measured against the device clock, which can only
   // narrow a closing window; a refund opened by a block at `t1` is not age-limited. A device clock that runs more
   // than `maxBlockAgeSec` ahead is deliberately indistinguishable from an old read: both close the windows rather
@@ -279,7 +335,8 @@ export function actionDecision(request) {
 
     // A short or locked payment is already a reason to offer the way out. The protective margin still closes it.
     if (kind === "short" || kind === "locked") {
-      if (closingNow < earlyRefundClosesAt) return answer("refund", kind === "short" ? "arrival-short" : "arrival-locked", earlyRefundClosesAt);
+      if (closingNow < earlyRefundClosesAt)
+        return answer("refund", kind === "short" ? "arrival-short" : "arrival-locked", earlyRefundClosesAt);
       return answer("none", "refund-margin");
     }
 
@@ -321,8 +378,10 @@ export function actionDecision(request) {
   // The lead is required only when XMR may still be sent. A marked claim, an exact unmarked one and an expired sale
   // must answer without it; a lead that is missing where a send is still possible is an unknown answer, never a
   // request to send.
-  const saleLeadSec = request.saleLeadSec === undefined || request.saleLeadSec === null || request.saleLeadSec === ""
-    ? null : int(request.saleLeadSec, "saleLeadSec");
+  const saleLeadSec =
+    request.saleLeadSec === undefined || request.saleLeadSec === null || request.saleLeadSec === ""
+      ? null
+      : int(request.saleLeadSec, "saleLeadSec");
   if (saleLeadSec === null) return answer("unknown", "sale-lead-unknown");
   const sendClosesAt = readyBy - saleLeadSec;
   if (blockTimeSec < sendClosesAt && closingNow < sendClosesAt) return answer("sendXmr", "send-window", sendClosesAt);

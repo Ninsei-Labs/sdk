@@ -27,8 +27,8 @@ import { GAS_CREATE_ORDER_AND_FUND } from "./funding.js";
 // THE GAS LIMITS ARE THE CURRENT DIRECT-ACTION ESTIMATES. The signer no longer sends a fixed limit; it lets the
 // wallet size each request. The reserve still has to cover both requests at the wallet's maximum fee, so the
 // constants track the observed claim/refund ceilings rather than the old 120,000/250,000 literals.
-export const ORDER_READY_GAS_LIMIT = 125_000n;   // markReady - current wallet estimate
-export const ORDER_REFUND_GAS_LIMIT = 255_000n;  // refund   - current wallet estimate
+export const ORDER_READY_GAS_LIMIT = 125_000n; // markReady - current wallet estimate
+export const ORDER_REFUND_GAS_LIMIT = 255_000n; // refund   - current wallet estimate
 export const ORDER_GAS_LIMIT = ORDER_READY_GAS_LIMIT + ORDER_REFUND_GAS_LIMIT;
 // THE ESCROW DEPOSIT'S OWN GAS LIMIT - the same number funding sends createOrderAndFund with. It is NOT folded
 // into ORDER_GAS_LIMIT (that constant's meaning - the mark and the refund - stays intact for the checks that pin
@@ -38,13 +38,23 @@ export const ORDER_DEPOSIT_GAS_LIMIT = GAS_CREATE_ORDER_AND_FUND;
 
 const toBig = (v) => {
   if (v === null || v === undefined || v === "") return null;
-  try { return BigInt(typeof v === "bigint" ? v : String(v)); } catch { return null; }
+  try {
+    return BigInt(typeof v === "bigint" ? v : String(v));
+  } catch {
+    return null;
+  }
 };
 
 // HOW MANY WEI IS NEEDED FOR BOTH CALLS. The gas price comes from the chain, the limits are ours. A zero price
 // and an unreadable number mean "not measured", and this is NOT zero gas: an unknown requirement must be named,
 // not passed off as zero (the same rule as for the claim gas: rfq/reverseGas.mjs).
-export function orderGasReserveWei({ gasPriceWei, readyGasLimit = ORDER_READY_GAS_LIMIT, refundGasLimit = ORDER_REFUND_GAS_LIMIT, depositGasLimit = 0n, extraFeeWei = 0n } = {}) {
+export function orderGasReserveWei({
+  gasPriceWei,
+  readyGasLimit = ORDER_READY_GAS_LIMIT,
+  refundGasLimit = ORDER_REFUND_GAS_LIMIT,
+  depositGasLimit = 0n,
+  extraFeeWei = 0n,
+} = {}) {
   const gp = toBig(gasPriceWei);
   if (gp === null || gp <= 0n) return null;
   const ready = toBig(readyGasLimit);
@@ -95,7 +105,14 @@ export function gasReserveChoice({ nativeBalanceWei, reserveWei } = {}) {
 
 // THE WHOLE DECISION IN ONE OBJECT - exactly what is fixed in the form state before the quote. All numeric fields
 // are strings or null: so the plan survives writing and reading, and BigInt does not become "[object BigInt]".
-export function orderGasReservePlan({ gasPriceWei = null, nativeBalanceWei = null, nativeUsd = null, decimals = 18, depositGasLimit = 0n, extraFeeWei = 0n } = {}) {
+export function orderGasReservePlan({
+  gasPriceWei = null,
+  nativeBalanceWei = null,
+  nativeUsd = null,
+  decimals = 18,
+  depositGasLimit = 0n,
+  extraFeeWei = 0n,
+} = {}) {
   // depositGasLimit is carried INTO the reserve (see orderGasReserveWei): on the no-own-native path the plan must
   // be honest about the deposit the wallet will pay after the swap, so the reserve it decides on is larger. On a
   // COMPOSED route extraFeeWei additionally carries the second leg's own fee, which is deducted from the swap

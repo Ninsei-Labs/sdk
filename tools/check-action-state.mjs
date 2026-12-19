@@ -20,11 +20,28 @@ const REFUND_WITHOUT_HALF = encodeRefund("0x" + "00".repeat(32));
 const commit = halfCommitmentHex(BigInt(slot), secp256k1, keccak256);
 const word = (value) => BigInt(value).toString(16).padStart(64, "0");
 const status = (funded, claimed, refunded) => "0x" + [funded, claimed, refunded, 0].map(word).join("");
-const expect = { edPointLocker: slot, edPointClaimer: slot, edViewPointLocker: slot, commitHalfLocker: commit, commitHalfClaimer: commit };
+const expect = {
+  edPointLocker: slot,
+  edPointClaimer: slot,
+  edViewPointLocker: slot,
+  commitHalfLocker: commit,
+  commitHalfClaimer: commit,
+};
 // What every reader of a transaction will see: the half, left-padded to 32 bytes.
 const paddedHalf = slot.replace(/^0x/, "");
-const fake = ({ state = status(1, 0, 0), ready = 1, now = 1300, readyBy = 2000, t1 = 3000, clock = true, revertAction = null,
-  deviceNow = now, refundRevert = "0x0911bd1c", refundNoRevert = false, refundNested = false } = {}) => {
+const fake = ({
+  state = status(1, 0, 0),
+  ready = 1,
+  now = 1300,
+  readyBy = 2000,
+  t1 = 3000,
+  clock = true,
+  revertAction = null,
+  deviceNow = now,
+  refundRevert = "0x0911bd1c",
+  refundNoRevert = false,
+  refundNested = false,
+} = {}) => {
   const sent = [];
   const calls = [];
   const call = async ({ data, block }) => {
@@ -44,14 +61,28 @@ const fake = ({ state = status(1, 0, 0), ready = 1, now = 1300, readyBy = 2000, 
     if (data === engine.escrow.encodeTermsHash()) return slot;
     return slot;
   };
-  return { sent, calls, call, deps: { call,
-    send: async (tx) => { sent.push(tx); return "0x" + "ab".repeat(32); },
-    blockTime: async () => (clock ? now : null),
-    deviceTime: async () => deviceNow } };
+  return {
+    sent,
+    calls,
+    call,
+    deps: {
+      call,
+      send: async (tx) => {
+        sent.push(tx);
+        return "0x" + "ab".repeat(32);
+      },
+      blockTime: async () => (clock ? now : null),
+      deviceTime: async () => deviceNow,
+    },
+  };
 };
 const why = async (work) => {
-  try { await work(); return null; }
-  catch (error) { return error && error.params && error.params.why ? error.params.why : (error && error.code); }
+  try {
+    await work();
+    return null;
+  } catch (error) {
+    return error && error.params && error.params.why ? error.params.why : error && error.code;
+  }
 };
 
 export const actionStateCheck = async () => {
@@ -64,8 +95,11 @@ export const actionStateCheck = async () => {
     ["claim on an unfunded address", unfunded, 1, "closed"],
   ]) {
     const f = fake({ state, ready });
-    const got = await why(() => claimOrder({ escrow: "0x" + "aa".repeat(20), halfClaimer: slot, expect, deps: f.deps }));
-    if (got !== expected) problems.push(`${name} answered ${JSON.stringify(got)}, expected ${JSON.stringify(expected)}`);
+    const got = await why(() =>
+      claimOrder({ escrow: "0x" + "aa".repeat(20), halfClaimer: slot, expect, deps: f.deps }),
+    );
+    if (got !== expected)
+      problems.push(`${name} answered ${JSON.stringify(got)}, expected ${JSON.stringify(expected)}`);
     if (f.sent.length) problems.push(`${name} sent a transaction`);
   }
 
@@ -75,71 +109,141 @@ export const actionStateCheck = async () => {
   const claimFake = fake({ ready: 1 });
   const claimed = await claimOrder({ escrow: "0x" + "aa".repeat(20), halfClaimer: slot, expect, deps: claimFake.deps });
   if (claimFake.sent.length !== 1 || !claimed.hash) problems.push("an open claim after readyBy did not send");
-  if (claimFake.sent[0] && claimFake.sent[0].gas !== undefined) problems.push("the claim still sends a fixed gas limit");
+  if (claimFake.sent[0] && claimFake.sent[0].gas !== undefined)
+    problems.push("the claim still sends a fixed gas limit");
   const tooEarly = fake({ ready: 0, now: 1500, readyBy: 2000, t1: 3000 });
-  const tooEarlyWhy = await why(() => claimOrder({ escrow: "0x" + "aa".repeat(20), halfClaimer: slot, expect, deps: tooEarly.deps }));
-  if (tooEarlyWhy !== "not-ready" || tooEarly.sent.length) problems.push(`a claim before readyBy without the mark answered ${JSON.stringify(tooEarlyWhy)}`);
+  const tooEarlyWhy = await why(() =>
+    claimOrder({ escrow: "0x" + "aa".repeat(20), halfClaimer: slot, expect, deps: tooEarly.deps }),
+  );
+  if (tooEarlyWhy !== "not-ready" || tooEarly.sent.length)
+    problems.push(`a claim before readyBy without the mark answered ${JSON.stringify(tooEarlyWhy)}`);
   const afterT1 = fake({ ready: 1, now: 3000, readyBy: 2000, t1: 3000 });
-  const afterT1Why = await why(() => claimOrder({ escrow: "0x" + "aa".repeat(20), halfClaimer: slot, expect, deps: afterT1.deps }));
-  if (afterT1Why !== "window-closed" || afterT1.sent.length) problems.push(`a claim at t1 answered ${JSON.stringify(afterT1Why)}`);
+  const afterT1Why = await why(() =>
+    claimOrder({ escrow: "0x" + "aa".repeat(20), halfClaimer: slot, expect, deps: afterT1.deps }),
+  );
+  if (afterT1Why !== "window-closed" || afterT1.sent.length)
+    problems.push(`a claim at t1 answered ${JSON.stringify(afterT1Why)}`);
   // AN UNMARKED SALE CLAIM AFTER readyBy NEEDS THE EXACT PROOF. A marked claim needs none; this branch is the sale's
   // own rule, and the same actionDecision call owns it.
   const unmarkedProof = fake({ ready: 0, now: 2000, readyBy: 2000, t1: 3000 });
-  const proofClaim = await claimOrder({ escrow: "0x" + "aa".repeat(20), halfClaimer: slot, expect,
-    arrival: { state: "arrived", amountRule: "exact", amountComparison: "exact" }, deps: unmarkedProof.deps });
+  const proofClaim = await claimOrder({
+    escrow: "0x" + "aa".repeat(20),
+    halfClaimer: slot,
+    expect,
+    arrival: { state: "arrived", amountRule: "exact", amountComparison: "exact" },
+    deps: unmarkedProof.deps,
+  });
   if (unmarkedProof.sent.length !== 1 || !proofClaim.hash) problems.push("an exact unmarked claim did not send");
   const unmarkedShort = fake({ ready: 0, now: 2000, readyBy: 2000, t1: 3000 });
-  const shortClaimWhy = await why(() => claimOrder({ escrow: "0x" + "aa".repeat(20), halfClaimer: slot, expect,
-    arrival: { state: "short", amountAtomic: "500" }, deps: unmarkedShort.deps }));
-  if (shortClaimWhy !== "claim-not-proven" || unmarkedShort.sent.length) problems.push(`a short unmarked claim answered ${JSON.stringify(shortClaimWhy)}`);
+  const shortClaimWhy = await why(() =>
+    claimOrder({
+      escrow: "0x" + "aa".repeat(20),
+      halfClaimer: slot,
+      expect,
+      arrival: { state: "short", amountAtomic: "500" },
+      deps: unmarkedShort.deps,
+    }),
+  );
+  if (shortClaimWhy !== "claim-not-proven" || unmarkedShort.sent.length)
+    problems.push(`a short unmarked claim answered ${JSON.stringify(shortClaimWhy)}`);
 
   const refundClosed = fake({ state: closed });
-  const refundWhy = await why(() => refundOrder({ escrow: "0x" + "aa".repeat(20), halfLocker: slot, expect, deps: refundClosed.deps }));
-  if (refundWhy !== "closed" || refundClosed.sent.length) problems.push(`a refund on a closed order answered ${JSON.stringify(refundWhy)}`);
+  const refundWhy = await why(() =>
+    refundOrder({ escrow: "0x" + "aa".repeat(20), halfLocker: slot, expect, deps: refundClosed.deps }),
+  );
+  if (refundWhy !== "closed" || refundClosed.sent.length)
+    problems.push(`a refund on a closed order answered ${JSON.stringify(refundWhy)}`);
 
   const refundFake = fake({ ready: 0 });
-  const refunded = await refundOrder({ escrow: "0x" + "aa".repeat(20), halfLocker: slot, expect, deps: refundFake.deps });
-  if (refundFake.sent.length !== 1 || !refunded.hash) problems.push("an open refund did not send exactly one transaction");
+  const refunded = await refundOrder({
+    escrow: "0x" + "aa".repeat(20),
+    halfLocker: slot,
+    expect,
+    deps: refundFake.deps,
+  });
+  if (refundFake.sent.length !== 1 || !refunded.hash)
+    problems.push("an open refund did not send exactly one transaction");
   // THE SAME DECISION CLOSES THE DIRECT REFUND OUTSIDE ITS WARNING WINDOW. At 700 s before readyBy the early refund
   // is still waiting; only the decision's window may open it.
   const tooSoon = fake({ ready: 0, now: 1000, readyBy: 2000, t1: 3000 });
-  const tooSoonWhy = await why(() => refundOrder({ escrow: "0x" + "aa".repeat(20), halfLocker: slot, expect, deps: tooSoon.deps }));
-  if (tooSoonWhy !== "too-early" || tooSoon.sent.length) problems.push(`a direct refund before its window answered ${JSON.stringify(tooSoonWhy)}`);
+  const tooSoonWhy = await why(() =>
+    refundOrder({ escrow: "0x" + "aa".repeat(20), halfLocker: slot, expect, deps: tooSoon.deps }),
+  );
+  if (tooSoonWhy !== "too-early" || tooSoon.sent.length)
+    problems.push(`a direct refund before its window answered ${JSON.stringify(tooSoonWhy)}`);
   const deadZone = fake({ ready: 0, now: 2500, readyBy: 2000, t1: 3000 });
-  const deadWhy = await why(() => refundOrder({ escrow: "0x" + "aa".repeat(20), halfLocker: slot, expect, deps: deadZone.deps }));
-  if (deadWhy !== "too-early" || deadZone.sent.length) problems.push(`a refund between readyBy and t1 answered ${JSON.stringify(deadWhy)}`);
+  const deadWhy = await why(() =>
+    refundOrder({ escrow: "0x" + "aa".repeat(20), halfLocker: slot, expect, deps: deadZone.deps }),
+  );
+  if (deadWhy !== "too-early" || deadZone.sent.length)
+    problems.push(`a refund between readyBy and t1 answered ${JSON.stringify(deadWhy)}`);
 
   const marked = fake({ ready: 1 });
   const markWhy = await why(() => markReadyOrder({ escrow: "0x" + "aa".repeat(20), expect, deps: marked.deps }));
-  if (markWhy !== "already-ready" || marked.sent.length) problems.push(`a second ready mark answered ${JSON.stringify(markWhy)}`);
+  if (markWhy !== "already-ready" || marked.sent.length)
+    problems.push(`a second ready mark answered ${JSON.stringify(markWhy)}`);
   const markFake = fake({ ready: 0 });
-  const mark = await markReadyOrder({ escrow: "0x" + "aa".repeat(20), expect,
-    arrival: { state: "arrived", amountAtomic: "1000" }, deps: markFake.deps });
-  if (markFake.sent.length !== 1 || !mark.hash) problems.push("an open ready mark did not send exactly one transaction");
-  if (markFake.sent[0] && markFake.sent[0].gas !== undefined) problems.push("the ready mark still sends a fixed gas limit");
+  const mark = await markReadyOrder({
+    escrow: "0x" + "aa".repeat(20),
+    expect,
+    arrival: { state: "arrived", amountAtomic: "1000" },
+    deps: markFake.deps,
+  });
+  if (markFake.sent.length !== 1 || !mark.hash)
+    problems.push("an open ready mark did not send exactly one transaction");
+  if (markFake.sent[0] && markFake.sent[0].gas !== undefined)
+    problems.push("the ready mark still sends a fixed gas limit");
   // AN UNREAD ARRIVAL IS NOT A READY MARK. The signing path uses the same decision as the card; no arrival is
   // unknown, not a reason to grant settlement.
   const noArrival = fake({ ready: 0 });
-  const noArrivalWhy = await why(() => markReadyOrder({ escrow: "0x" + "aa".repeat(20), expect, deps: noArrival.deps }));
+  const noArrivalWhy = await why(() =>
+    markReadyOrder({ escrow: "0x" + "aa".repeat(20), expect, deps: noArrival.deps }),
+  );
   if (noArrivalWhy !== "arrival-unread" || noArrival.sent.length) {
     problems.push(`an unread arrival marked ready (${JSON.stringify(noArrivalWhy)}) and sent ${noArrival.sent.length}`);
   }
   const arrived = fake({ ready: 0 });
-  const markedWithArrival = await markReadyOrder({ escrow: "0x" + "aa".repeat(20), expect,
-    arrival: { state: "arrived", amountAtomic: "1000" }, deps: arrived.deps });
-  if (arrived.sent.length !== 1 || !markedWithArrival.hash) problems.push("an arrived watch verdict did not allow the ready mark");
+  const markedWithArrival = await markReadyOrder({
+    escrow: "0x" + "aa".repeat(20),
+    expect,
+    arrival: { state: "arrived", amountAtomic: "1000" },
+    deps: arrived.deps,
+  });
+  if (arrived.sent.length !== 1 || !markedWithArrival.hash)
+    problems.push("an arrived watch verdict did not allow the ready mark");
   const shortArrival = fake({ ready: 0 });
-  const shortWhy = await why(() => markReadyOrder({ escrow: "0x" + "aa".repeat(20), expect,
-    arrival: { state: "short", amountAtomic: "500" }, deps: shortArrival.deps }));
-  if (shortWhy !== "arrival-short" || shortArrival.sent.length) problems.push(`a short watch verdict answered ${JSON.stringify(shortWhy)} and sent ${shortArrival.sent.length}`);
+  const shortWhy = await why(() =>
+    markReadyOrder({
+      escrow: "0x" + "aa".repeat(20),
+      expect,
+      arrival: { state: "short", amountAtomic: "500" },
+      deps: shortArrival.deps,
+    }),
+  );
+  if (shortWhy !== "arrival-short" || shortArrival.sent.length)
+    problems.push(`a short watch verdict answered ${JSON.stringify(shortWhy)} and sent ${shortArrival.sent.length}`);
   const fastDevice = fake({ ready: 0, now: 1000, readyBy: 1500, t1: 3000, deviceNow: 1450 });
-  const fastWhy = await why(() => markReadyOrder({ escrow: "0x" + "aa".repeat(20), expect,
-    arrival: { state: "arrived", amountAtomic: "1000" }, deps: fastDevice.deps }));
-  if (fastWhy !== "ready-window-closed" || fastDevice.sent.length) problems.push(`a fast device clock answered ${JSON.stringify(fastWhy)} and sent ${fastDevice.sent.length}`);
+  const fastWhy = await why(() =>
+    markReadyOrder({
+      escrow: "0x" + "aa".repeat(20),
+      expect,
+      arrival: { state: "arrived", amountAtomic: "1000" },
+      deps: fastDevice.deps,
+    }),
+  );
+  if (fastWhy !== "ready-window-closed" || fastDevice.sent.length)
+    problems.push(`a fast device clock answered ${JSON.stringify(fastWhy)} and sent ${fastDevice.sent.length}`);
   const lateMark = fake({ ready: 0, now: 2000, readyBy: 2000, t1: 3000 });
-  const lateWhy = await why(() => markReadyOrder({ escrow: "0x" + "aa".repeat(20), expect,
-    arrival: { state: "arrived", amountAtomic: "1000" }, deps: lateMark.deps }));
-  if (lateWhy !== "ready-window-closed" || lateMark.sent.length) problems.push(`a mark at readyBy answered ${JSON.stringify(lateWhy)}`);
+  const lateWhy = await why(() =>
+    markReadyOrder({
+      escrow: "0x" + "aa".repeat(20),
+      expect,
+      arrival: { state: "arrived", amountAtomic: "1000" },
+      deps: lateMark.deps,
+    }),
+  );
+  if (lateWhy !== "ready-window-closed" || lateMark.sent.length)
+    problems.push(`a mark at readyBy answered ${JSON.stringify(lateWhy)}`);
 
   // A CLOCK THAT CANNOT BE READ CANNOT PROVE A WINDOW; THE HALF MUST STAY UNREVEALED.
   for (const [name, work, ready] of [
@@ -149,25 +253,50 @@ export const actionStateCheck = async () => {
   ]) {
     const f = fake({ ready, clock: false });
     const got = await why(() => work(f.deps));
-    if (got !== "clock-unreadable" || f.sent.length) problems.push(`${name} with no clock answered ${JSON.stringify(got)} and sent ${f.sent.length}`);
+    if (got !== "clock-unreadable" || f.sent.length)
+      problems.push(`${name} with no clock answered ${JSON.stringify(got)} and sent ${f.sent.length}`);
   }
 
   {
     const inMargin = fake({ ready: 1, now: 2950, readyBy: 2000, t1: 3000 });
-    const got = await why(() => claimOrder({ escrow: "0x" + "aa".repeat(20), halfClaimer: slot, expect, deps: inMargin.deps }));
-    if (got !== "window-closed" || inMargin.sent.length) problems.push(`a claim inside the t1 margin answered ${JSON.stringify(got)} and sent ${inMargin.sent.length}`);
+    const got = await why(() =>
+      claimOrder({ escrow: "0x" + "aa".repeat(20), halfClaimer: slot, expect, deps: inMargin.deps }),
+    );
+    if (got !== "window-closed" || inMargin.sent.length)
+      problems.push(`a claim inside the t1 margin answered ${JSON.stringify(got)} and sent ${inMargin.sent.length}`);
   }
 
   // A SEND LANDS IN A LATER BLOCK: THE LAST MINUTE BEFORE EACH DEADLINE IS NOT A SAFE WINDOW.
   for (const [name, work, ready, expected] of [
-    ["claim", (deps) => claimOrder({ escrow: "0x" + "aa".repeat(20), halfClaimer: slot, expect, deps }), 0, "not-ready"],
-    ["refund", (deps) => refundOrder({ escrow: "0x" + "aa".repeat(20), halfLocker: slot, expect, deps }), 0, "too-early"],
-    ["mark-ready", (deps) => markReadyOrder({ escrow: "0x" + "aa".repeat(20), expect,
-      arrival: { state: "arrived", amountAtomic: "1000" }, deps }), 0, "ready-window-closed"],
+    [
+      "claim",
+      (deps) => claimOrder({ escrow: "0x" + "aa".repeat(20), halfClaimer: slot, expect, deps }),
+      0,
+      "not-ready",
+    ],
+    [
+      "refund",
+      (deps) => refundOrder({ escrow: "0x" + "aa".repeat(20), halfLocker: slot, expect, deps }),
+      0,
+      "too-early",
+    ],
+    [
+      "mark-ready",
+      (deps) =>
+        markReadyOrder({
+          escrow: "0x" + "aa".repeat(20),
+          expect,
+          arrival: { state: "arrived", amountAtomic: "1000" },
+          deps,
+        }),
+      0,
+      "ready-window-closed",
+    ],
   ]) {
     const f = fake({ ready, now: 1950, readyBy: 2000, t1: 3000 });
     const got = await why(() => work(f.deps));
-    if (got !== expected || f.sent.length) problems.push(`${name} inside the margin answered ${JSON.stringify(got)} and sent ${f.sent.length}`);
+    if (got !== expected || f.sent.length)
+      problems.push(`${name} inside the margin answered ${JSON.stringify(got)} and sent ${f.sent.length}`);
   }
 
   // A DRY RUN MUST NOT CARRY THE HALF. An `eth_call` of claim or refund goes to a public endpoint by
@@ -196,22 +325,27 @@ export const actionStateCheck = async () => {
     const done = await refundOrder({ escrow: "0x" + "aa".repeat(20), halfLocker: slot, expect, deps: f.deps });
     if (!done || !done.hash) problems.push("a refund with a BadHalf dry run did not send");
     if (f.sent[0] && f.sent[0].gas !== undefined) problems.push("the refund still sends a fixed gas limit");
-    if (!f.calls.some((entry) => entry.data === REFUND_WITHOUT_HALF)) problems.push("the refund did not dry-run refund(0)");
+    if (!f.calls.some((entry) => entry.data === REFUND_WITHOUT_HALF))
+      problems.push("the refund did not dry-run refund(0)");
   }
   {
     // Providers may wrap the revert body one level deeper. `BadHalf` is still the only accepted answer.
     const f = fake({ ready: 0, refundNested: true });
     const done = await refundOrder({ escrow: "0x" + "aa".repeat(20), halfLocker: slot, expect, deps: f.deps });
     if (!done || !done.hash || f.sent.length !== 1) problems.push("a nested BadHalf dry run did not send once");
-    if (!f.calls.some((entry) => entry.data === REFUND_WITHOUT_HALF)) problems.push("the nested dry run did not call refund(0)");
+    if (!f.calls.some((entry) => entry.data === REFUND_WITHOUT_HALF))
+      problems.push("the nested dry run did not call refund(0)");
   }
   for (const [name, options] of [
     ["another revert", { refundRevert: "0x085de625" }],
     ["no revert", { refundNoRevert: true }],
   ]) {
     const f = fake({ ready: 0, ...options });
-    const got = await why(() => refundOrder({ escrow: "0x" + "aa".repeat(20), halfLocker: slot, expect, deps: f.deps }));
-    if (got !== "simulation" || f.sent.length) problems.push(`a refund dry run with ${name} answered ${JSON.stringify(got)} and sent ${f.sent.length}`);
+    const got = await why(() =>
+      refundOrder({ escrow: "0x" + "aa".repeat(20), halfLocker: slot, expect, deps: f.deps }),
+    );
+    if (got !== "simulation" || f.sent.length)
+      problems.push(`a refund dry run with ${name} answered ${JSON.stringify(got)} and sent ${f.sent.length}`);
   }
   {
     // A TRANSPORT FAILURE IS NOT A REVERT: it must reach the caller unchanged and must not sign.
@@ -223,9 +357,13 @@ export const actionStateCheck = async () => {
       return read(call);
     };
     let caught = null;
-    try { await refundOrder({ escrow: "0x" + "aa".repeat(20), halfLocker: slot, expect, deps: f.deps }); }
-    catch (error) { caught = error; }
-    if (caught !== transport || f.sent.length) problems.push("a refund dry-run transport error was not kept or sent a transaction");
+    try {
+      await refundOrder({ escrow: "0x" + "aa".repeat(20), halfLocker: slot, expect, deps: f.deps });
+    } catch (error) {
+      caught = error;
+    }
+    if (caught !== transport || f.sent.length)
+      problems.push("a refund dry-run transport error was not kept or sent a transaction");
   }
 
   // THE ESCROW'S OWN COMPARISON, RUN LOCALLY: a foreign half and a value that is not a half both stop before the
@@ -236,26 +374,40 @@ export const actionStateCheck = async () => {
   ]) {
     const foreign = fake({ ready });
     const got = await why(() => work(foreign.deps, "0x" + "22".repeat(32)));
-    if (got !== "half-mismatch" || foreign.sent.length) problems.push(`${name} with a foreign half answered ${JSON.stringify(got)} and sent ${foreign.sent.length}`);
+    if (got !== "half-mismatch" || foreign.sent.length)
+      problems.push(`${name} with a foreign half answered ${JSON.stringify(got)} and sent ${foreign.sent.length}`);
     const malformed = fake({ ready });
     const bad = await why(() => work(malformed.deps, "not-a-half"));
-    if (bad !== "bad-input" || malformed.sent.length) problems.push(`${name} with a malformed half answered ${JSON.stringify(bad)} and sent ${malformed.sent.length}`);
+    if (bad !== "bad-input" || malformed.sent.length)
+      problems.push(`${name} with a malformed half answered ${JSON.stringify(bad)} and sent ${malformed.sent.length}`);
   }
   // WITHOUT EXPECTATIONS THERE IS NO SLOT CHECK, SO THE HALF READ IS THE ONLY GUARD LEFT: an unread commitment is
   // a refusal, never a pass. With expectations the slot check answers first, and that answer is `slots-mismatch`.
   {
     const unreadable = fake({ ready: 0, revertAction: encodeRead("commitHalfLocker") });
-    const unread = await why(() => refundOrder({ escrow: "0x" + "aa".repeat(20), halfLocker: slot, deps: unreadable.deps }));
-    if (unread !== "slots-unreadable" || unreadable.sent.length) problems.push(`a refund without expectations and an unread commitment answered ${JSON.stringify(unread)} and sent ${unreadable.sent.length}`);
+    const unread = await why(() =>
+      refundOrder({ escrow: "0x" + "aa".repeat(20), halfLocker: slot, deps: unreadable.deps }),
+    );
+    if (unread !== "slots-unreadable" || unreadable.sent.length)
+      problems.push(
+        `a refund without expectations and an unread commitment answered ${JSON.stringify(unread)} and sent ${unreadable.sent.length}`,
+      );
   }
 
   // A SIMULATION REVERT MUST NOT BECOME A SENT TRANSACTION. The mark carries no half, so its dry run stays: the
   // guards above are a subset of the contract's rules, and the eth_call answers with the contract itself.
   {
     const f = fake({ ready: 0, revertAction: encodeMarkReady() });
-    const got = await why(() => markReadyOrder({ escrow: "0x" + "aa".repeat(20), expect,
-      arrival: { state: "arrived", amountAtomic: "1000" }, deps: f.deps }));
-    if (got !== "simulation" || f.sent.length) problems.push(`mark-ready simulation revert answered ${JSON.stringify(got)} and sent ${f.sent.length}`);
+    const got = await why(() =>
+      markReadyOrder({
+        escrow: "0x" + "aa".repeat(20),
+        expect,
+        arrival: { state: "arrived", amountAtomic: "1000" },
+        deps: f.deps,
+      }),
+    );
+    if (got !== "simulation" || f.sent.length)
+      problems.push(`mark-ready simulation revert answered ${JSON.stringify(got)} and sent ${f.sent.length}`);
   }
 
   // AN OUT-OF-GAS WALLET ERROR KEEPS ITS REASON. The wallet sizes the transaction; a limit that is too small
@@ -279,22 +431,40 @@ export const actionStateCheck = async () => {
     const wallet = {
       address: async () => "0x" + "11".repeat(20),
       chainId: async () => 421613,
-      send: async () => { sent.push("refund"); return "0x" + "cd".repeat(32); },
+      send: async () => {
+        sent.push("refund");
+        return "0x" + "cd".repeat(32);
+      },
       receipt: async () => ({ status: 1 }),
     };
-    const result = await createSwaps({}).refundIfXmrMissing({
-      escrow: "0x" + "aa".repeat(20), halfLocker: slot,
-      address: "59DnddZzVBCevVg9YB3zCs24DSRH4ByS2FMBafPpYxSEB6FMegQNEbtNzbLjrrEUPNAg9NhK5uMiiAZpAvENBS4D4mEPcRq",
-      viewSecret: "0x" + "22".repeat(32), spendPub: "0x" + "33".repeat(32),
-      expect: { ...expect, chainId: 421613 }, expectedAtomic: "1", fromHeight: 1,
-      readyBySec: now + 1_000, nowSec: now, leadSec: 2_000, wallet,
-    }, {
-      verify: async () => ({ absent: true, seen: false }),
-      refund: (request, chosen) => actionApi.refund(request, chosen),
-      orderRead: async () => ({ status: { isFunded: true, isClaimed: false, isRefunded: false },
-        ready: false, readyBy: now + 1_000, t1: now + 2_000, block: { timestamp: now } }),
-      now: () => now,
-    });
+    const result = await createSwaps({}).refundIfXmrMissing(
+      {
+        escrow: "0x" + "aa".repeat(20),
+        halfLocker: slot,
+        address: "59DnddZzVBCevVg9YB3zCs24DSRH4ByS2FMBafPpYxSEB6FMegQNEbtNzbLjrrEUPNAg9NhK5uMiiAZpAvENBS4D4mEPcRq",
+        viewSecret: "0x" + "22".repeat(32),
+        spendPub: "0x" + "33".repeat(32),
+        expect: { ...expect, chainId: 421613 },
+        expectedAtomic: "1",
+        fromHeight: 1,
+        readyBySec: now + 1_000,
+        nowSec: now,
+        leadSec: 2_000,
+        wallet,
+      },
+      {
+        verify: async () => ({ absent: true, seen: false }),
+        refund: (request, chosen) => actionApi.refund(request, chosen),
+        orderRead: async () => ({
+          status: { isFunded: true, isClaimed: false, isRefunded: false },
+          ready: false,
+          readyBy: now + 1_000,
+          t1: now + 2_000,
+          block: { timestamp: now },
+        }),
+        now: () => now,
+      },
+    );
     if (!result.refunded || sent.length !== 1) {
       problems.push(`the composition of refundIfXmrMissing and actions.refund did not send: ${JSON.stringify(result)}`);
     }
@@ -317,8 +487,14 @@ export const actionStateCheck = async () => {
       send: async () => "0x" + "cd".repeat(32),
       receipt: async () => ({ status: 1 }),
     };
-    await actionApi.claim({ escrow: "0x" + "aa".repeat(20), halfClaimer: slot,
-      expect: { ...expect, chainId: 421613, claimer: "0x" + "11".repeat(20) } }, wallet);
+    await actionApi.claim(
+      {
+        escrow: "0x" + "aa".repeat(20),
+        halfClaimer: slot,
+        expect: { ...expect, chainId: 421613, claimer: "0x" + "11".repeat(20) },
+      },
+      wallet,
+    );
     const blocks = chain.calls.filter((entry) => entry.block !== undefined);
     if (!blocks.length || !blocks.every((entry) => entry.block === "0x7b")) {
       problems.push(`the wallet provider reads used more than one block: ${JSON.stringify(blocks)}`);
@@ -333,25 +509,35 @@ export const actionStateCheck = async () => {
     const chain = fake({ ready: 0, now, readyBy: now + 500, t1: now + 2_000 });
     let walletBlockReads = 0;
     const wallet = {
-      driver: () => ({ request: async ({ method }) => {
-        if (method === "eth_getBlockByNumber") { walletBlockReads += 1; throw new Error("wallet provider must not choose the action block"); }
-        throw new Error("unexpected provider call " + method);
-      } }),
+      driver: () => ({
+        request: async ({ method }) => {
+          if (method === "eth_getBlockByNumber") {
+            walletBlockReads += 1;
+            throw new Error("wallet provider must not choose the action block");
+          }
+          throw new Error("unexpected provider call " + method);
+        },
+      }),
       address: async () => "0x" + "11".repeat(20),
       chainId: async () => 421613,
       send: async () => "0x" + "cd".repeat(32),
       receipt: async () => ({ status: 1 }),
     };
     const sdk = createNinsei({
-      settlement: { chain: "arbitrum-sepolia" }, xmrNetwork: "stagenet",
+      settlement: { chain: "arbitrum-sepolia" },
+      xmrNetwork: "stagenet",
       evmCall: chain.call,
       evmBlock: async () => ({ number: 123, timestamp: now, hash: "0x" + "55".repeat(32) }),
     });
-    await sdk.actions.refund({ escrow: "0x" + "aa".repeat(20), halfLocker: slot,
-      expect: { ...expect, chainId: 421613 } }, wallet);
+    await sdk.actions.refund(
+      { escrow: "0x" + "aa".repeat(20), halfLocker: slot, expect: { ...expect, chainId: 421613 } },
+      wallet,
+    );
     const reads = chain.calls.filter((entry) => entry.block !== undefined);
     if (walletBlockReads || !reads.length || !reads.every((entry) => entry.block === "0x7b")) {
-      problems.push(`the facade mixed the wallet block with the caller reader: ${JSON.stringify({ walletBlockReads, reads })}`);
+      problems.push(
+        `the facade mixed the wallet block with the caller reader: ${JSON.stringify({ walletBlockReads, reads })}`,
+      );
     }
   }
 
@@ -362,18 +548,25 @@ export const actionStateCheck = async () => {
     const chain = fake({ ready: 0, now, readyBy: now + 500, t1: now + 2_000 });
     let walletBlockReads = 0;
     const wallet = {
-      driver: () => ({ request: async ({ method }) => {
-        if (method === "eth_getBlockByNumber") { walletBlockReads += 1; throw new Error("wallet block must not be used"); }
-        throw new Error("unexpected provider call " + method);
-      } }),
+      driver: () => ({
+        request: async ({ method }) => {
+          if (method === "eth_getBlockByNumber") {
+            walletBlockReads += 1;
+            throw new Error("wallet block must not be used");
+          }
+          throw new Error("unexpected provider call " + method);
+        },
+      }),
       address: async () => "0x" + "11".repeat(20),
       chainId: async () => 421613,
       send: async () => "0x" + "cd".repeat(32),
       receipt: async () => ({ status: 1 }),
     };
     const actionApi = createActions({ call: chain.call, blockTime: async () => now, deviceTime: async () => now });
-    await actionApi.refund({ escrow: "0x" + "aa".repeat(20), halfLocker: slot,
-      expect: { ...expect, chainId: 421613 } }, wallet);
+    await actionApi.refund(
+      { escrow: "0x" + "aa".repeat(20), halfLocker: slot, expect: { ...expect, chainId: 421613 } },
+      wallet,
+    );
     if (walletBlockReads) problems.push("a caller reader without a block seam asked the wallet for a block");
   }
 
@@ -403,12 +596,18 @@ export const actionStateCheck = async () => {
       receipt: async () => ({ status: 1 }),
     };
     const actionApi = createActions({ blockTime: async () => now, deviceTime: async () => now });
-    await actionApi.refund({ escrow: "0x" + "aa".repeat(20), halfLocker: slot,
-      expect: { ...expect, chainId: 421613 } }, wallet);
+    await actionApi.refund(
+      { escrow: "0x" + "aa".repeat(20), halfLocker: slot, expect: { ...expect, chainId: 421613 } },
+      wallet,
+    );
     const decisionBlocks = blocks.filter((entry) => entry.block !== "latest");
     const simulation = blocks.filter((entry) => entry.block === "latest");
-    if (!decisionBlocks.length || !decisionBlocks.every((entry) => entry.block === "0x7b")
-      || simulation.length !== 1 || simulation[0].data !== REFUND_WITHOUT_HALF) {
+    if (
+      !decisionBlocks.length ||
+      !decisionBlocks.every((entry) => entry.block === "0x7b") ||
+      simulation.length !== 1 ||
+      simulation[0].data !== REFUND_WITHOUT_HALF
+    ) {
       problems.push(`the wallet provider reads used more than one block: ${JSON.stringify(blocks)}`);
     }
   }
@@ -432,9 +631,16 @@ export const actionStateCheck = async () => {
       receipt: async () => ({ status: 1 }),
     };
     try {
-      await actionApi.refund({ escrow: "0x" + "aa".repeat(20), halfLocker: slot,
-        expect: { ...expect, chainId: 421613 }, arrival: { state: "unknown" },
-        refundMarginSec: 300 }, wallet);
+      await actionApi.refund(
+        {
+          escrow: "0x" + "aa".repeat(20),
+          halfLocker: slot,
+          expect: { ...expect, chainId: 421613 },
+          arrival: { state: "unknown" },
+          refundMarginSec: 300,
+        },
+        wallet,
+      );
       problems.push("a 300 s caller margin did not reach the refund signer");
     } catch (error) {
       if (!(error.params && error.params.why === "too-early")) {
@@ -443,11 +649,18 @@ export const actionStateCheck = async () => {
     }
   }
 
-  return { note: "claim, refund and mark-ready check the order and the chain clock before signing",
-    problems, notes: problems.length ? [] : ["closed, ready and deadline states are read before the half is signed"] };
+  return {
+    note: "claim, refund and mark-ready check the order and the chain clock before signing",
+    problems,
+    notes: problems.length ? [] : ["closed, ready and deadline states are read before the half is signed"],
+  };
 };
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  console.error("Run this check through node tools/check.mjs --only=" + (import.meta.url.includes("action-state") ? "action-state" : "relay-claim") + "; standalone execution is a no-op.");
+  console.error(
+    "Run this check through node tools/check.mjs --only=" +
+      (import.meta.url.includes("action-state") ? "action-state" : "relay-claim") +
+      "; standalone execution is a no-op.",
+  );
   process.exit(2);
 }

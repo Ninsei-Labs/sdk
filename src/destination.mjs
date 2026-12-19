@@ -31,7 +31,15 @@ export async function checkDestination(payload, dest) {
   const promised = promisedAddress(payload);
   const network = (payload && payload.moneroWallet && payload.moneroWallet.network) || null;
   if (!address) {
-    return { ok: false, dest: address, promised, matches: promised === null ? null : false, network, verified: false, reason: "no address" };
+    return {
+      ok: false,
+      dest: address,
+      promised,
+      matches: promised === null ? null : false,
+      network,
+      verified: false,
+      reason: "no address",
+    };
   }
   const shape = await checkAddress(address, network ? { expectNetwork: network } : {});
   return {

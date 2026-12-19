@@ -86,45 +86,53 @@ export interface CowPermitVerdict {
 }
 
 /** Builds the token-domain typed data. Throws on a shape that cannot be signed. */
-export declare function cowPermitTypedData(args: Omit<CowPermit, "signature"> & {
-  readonly token: string;
-  readonly owner: string;
-  readonly value: string | number | bigint;
-  readonly nonce: string | number | bigint;
-  readonly deadline: string | number | bigint;
-  readonly chainId?: number;
-  readonly name?: string;
-  readonly version?: string;
-  readonly domain?: CowPermitDomain;
-}): CowPermitTypedData;
+export declare function cowPermitTypedData(
+  args: Omit<CowPermit, "signature"> & {
+    readonly token: string;
+    readonly owner: string;
+    readonly value: string | number | bigint;
+    readonly nonce: string | number | bigint;
+    readonly deadline: string | number | bigint;
+    readonly chainId?: number;
+    readonly name?: string;
+    readonly version?: string;
+    readonly domain?: CowPermitDomain;
+  },
+): CowPermitTypedData;
 
 /** Signs the typed data through the wallet adapter. */
-export declare function cowSignPermit(args: {
-  readonly typedData?: CowPermitTypedData;
-  readonly wallet?: unknown;
-  readonly address?: string | null;
-} & Omit<CowPermit, "signature"> & {
-  readonly token: string;
-  readonly owner: string;
-  readonly value: string | number | bigint;
-  readonly nonce: string | number | bigint;
-  readonly deadline: string | number | bigint;
-  readonly chainId?: number;
-  readonly name?: string;
-  readonly version?: string;
-}): Promise<CowPermitSignature>;
+export declare function cowSignPermit(
+  args: {
+    readonly typedData?: CowPermitTypedData;
+    readonly wallet?: unknown;
+    readonly address?: string | null;
+  } & Omit<CowPermit, "signature"> & {
+      readonly token: string;
+      readonly owner: string;
+      readonly value: string | number | bigint;
+      readonly nonce: string | number | bigint;
+      readonly deadline: string | number | bigint;
+      readonly chainId?: number;
+      readonly name?: string;
+      readonly version?: string;
+    },
+): Promise<CowPermitSignature>;
 
 /** Builds the app-data pre-hook, or a named refusal for a malformed permit. */
-export declare function cowPermitHook(args: CowPermit & {
-  readonly gasLimit?: string | number;
-}): { readonly ok: true; readonly hook: CowPermitHook } | CowPermitRefusal;
+export declare function cowPermitHook(
+  args: CowPermit & {
+    readonly gasLimit?: string | number;
+  },
+): { readonly ok: true; readonly hook: CowPermitHook } | CowPermitRefusal;
 
 /** Builds the full app data and its hash. */
-export declare function cowPermitAppData(args: CowPermit & {
-  readonly appCode?: string;
-  readonly environment?: string | null;
-  readonly gasLimit?: string | number;
-}): CowPermitAppData | CowPermitRefusal;
+export declare function cowPermitAppData(
+  args: CowPermit & {
+    readonly appCode?: string;
+    readonly environment?: string | null;
+    readonly gasLimit?: string | number;
+  },
+): CowPermitAppData | CowPermitRefusal;
 
 /** Whether the signed permit covers the order's allowance, nonce and domain. */
 export declare function cowPermitVerdict(args: {

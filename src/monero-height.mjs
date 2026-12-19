@@ -35,8 +35,10 @@ function normalizedHeader(value, expectedHeight = null) {
   if (!Number.isSafeInteger(height) || height < 0) return null;
   if (expectedHeight !== null && height !== expectedHeight) return null;
   if (!Number.isSafeInteger(timestamp) || timestamp < 0) return null;
-  const hash = typeof value.hash === "string" && /^[0-9a-f]{64}$/i.test(value.hash.replace(/^0x/i, ""))
-    ? value.hash.replace(/^0x/i, "").toLowerCase() : null;
+  const hash =
+    typeof value.hash === "string" && /^[0-9a-f]{64}$/i.test(value.hash.replace(/^0x/i, ""))
+      ? value.hash.replace(/^0x/i, "").toLowerCase()
+      : null;
   return { height, timestamp, hash };
 }
 
@@ -86,8 +88,11 @@ async function rangeSearch(target, { mode, top, topHeader, header, range }) {
   const from = Math.max(0, estimate - RANGE_HALF_SPAN);
   const to = Math.min(top, estimate + RANGE_HALF_SPAN);
   let headers;
-  try { headers = await readRange(range, from, to); }
-  catch { return null; }
+  try {
+    headers = await readRange(range, from, to);
+  } catch {
+    return null;
+  }
   if (!headers) return null;
   if (mode === "start") {
     // The first header above the target is the earliest place the old monotonic boundary could be. The header
@@ -95,7 +100,10 @@ async function rangeSearch(target, { mode, top, topHeader, header, range }) {
     if (headers[0].timestamp > target) return null;
     let crossing = -1;
     for (let i = 0; i < headers.length; i += 1) {
-      if (headers[i].timestamp > target) { crossing = i; break; }
+      if (headers[i].timestamp > target) {
+        crossing = i;
+        break;
+      }
     }
     // The target is after the whole window: the exact answer may be above it, so the old search must decide.
     if (crossing <= 0) return null;

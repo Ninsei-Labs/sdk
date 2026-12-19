@@ -8,7 +8,11 @@
 // It starts nothing itself. Run locally with:
 //   anvil --fork-url https://ethereum-rpc.publicnode.com --port 8546
 //   ANVIL_RPC=http://127.0.0.1:8546 node tools/check-anvil-uniswap.mjs
-import { uniswapRelayRouterCalldata, uniswapRelayRouterDecode, uniswapRelayDecodePath } from "../src/legs/uniswaprelay-spec.mjs";
+import {
+  uniswapRelayRouterCalldata,
+  uniswapRelayRouterDecode,
+  uniswapRelayDecodePath,
+} from "../src/legs/uniswaprelay-spec.mjs";
 import { keccak256 } from "../src/primitives.mjs";
 
 const RPC = process.env.ANVIL_RPC || "http://127.0.0.1:8546";
@@ -23,16 +27,27 @@ const AMOUNT_IN = 100_000_000n; // 100 USDC
 
 let pass = 0;
 const fails = [];
-const ok = (m) => { pass += 1; console.log("  ok    " + m); };
-const bad = (m) => { fails.push(m); console.log("  FAIL  " + m); };
+const ok = (m) => {
+  pass += 1;
+  console.log("  ok    " + m);
+};
+const bad = (m) => {
+  fails.push(m);
+  console.log("  FAIL  " + m);
+};
 const word = (v) => BigInt(v).toString(16).padStart(64, "0");
 const addrWord = (a) => a.toLowerCase().replace(/^0x/, "").padStart(64, "0");
-const selector = (signature) => "0x" + Buffer.from(keccak256(new TextEncoder().encode(signature))).subarray(0, 4).toString("hex");
+const selector = (signature) =>
+  "0x" +
+  Buffer.from(keccak256(new TextEncoder().encode(signature)))
+    .subarray(0, 4)
+    .toString("hex");
 
 let nextId = 1;
 async function rpc(method, params = []) {
   const answer = await fetch(RPC, {
-    method: "POST", headers: { "content-type": "application/json" },
+    method: "POST",
+    headers: { "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: nextId++, method, params }),
   });
   const body = await answer.json();
@@ -44,7 +59,9 @@ const call = (to, data) => rpc("eth_call", [{ to, data }, "latest"]);
 const balanceOf = async (token, owner) => BigInt(await call(token, selector("balanceOf(address)") + addrWord(owner)));
 const ethBalance = async (a) => BigInt(await rpc("eth_getBalance", [a, "latest"]));
 async function send(from, to, data, value = 0, waitMs = 15_000) {
-  const hash = await rpc("eth_sendTransaction", [{ from, to, data, value: "0x" + BigInt(value).toString(16), gas: "0x1e8480" }]);
+  const hash = await rpc("eth_sendTransaction", [
+    { from, to, data, value: "0x" + BigInt(value).toString(16), gas: "0x1e8480" },
+  ]);
   // A FORKED ROUTER CALL FETCHES MANY STORAGE SLOTS BEFORE ANVIL MINES. Fifteen seconds is enough for an ERC-20
   // transfer but not for a UniversalRouter swap on a cold fork; the receipt wait is per call.
   const attempts = Math.max(1, Math.ceil(waitMs / 250));
@@ -61,7 +78,11 @@ async function send(from, to, data, value = 0, waitMs = 15_000) {
 
 console.log("=== 0) THE FORK HAS THE REAL UNISWAP CONTRACTS AND USDC ===");
 try {
-  for (const [label, address] of [["USDC", USDC], ["WETH", WETH], ["UniversalRouter", ROUTER]]) {
+  for (const [label, address] of [
+    ["USDC", USDC],
+    ["WETH", WETH],
+    ["UniversalRouter", ROUTER],
+  ]) {
     const code = await codeOf(address);
     if (!code || code === "0x") throw new Error(label + " has no code");
   }
@@ -70,23 +91,39 @@ try {
   else bad("the USDC holder has only " + held);
 } catch (error) {
   bad("fork state: " + String(error.message || error));
-  console.log(""); console.log("FAILED: " + fails.length + " (passed " + pass + ")");
+  console.log("");
+  console.log("FAILED: " + fails.length + " (passed " + pass + ")");
   process.exit(1);
 }
 
 console.log("=== 1) THE SDK CALLDATA DECODES TO THE FIELDS WE MEAN ===");
 const data = uniswapRelayRouterCalldata({
-  tokenIn: USDC, weth: WETH, fee: FEE, amountInWei: AMOUNT_IN, amountOutMinimumWei: 0n, recipient: RECIPIENT,
+  tokenIn: USDC,
+  weth: WETH,
+  fee: FEE,
+  amountInWei: AMOUNT_IN,
+  amountOutMinimumWei: 0n,
+  recipient: RECIPIENT,
 });
 const decoded = uniswapRelayRouterDecode(data);
 const path = decoded ? uniswapRelayDecodePath(decoded.swap.path) : null;
-if (decoded && decoded.swap.payerIsUser === false && decoded.swap.amountInWei === AMOUNT_IN
-  && decoded.swap.recipient.toLowerCase() === "0x0000000000000000000000000000000000000002"
-  && decoded.unwrap.recipient.toLowerCase() === RECIPIENT.toLowerCase()) {
+if (
+  decoded &&
+  decoded.swap.payerIsUser === false &&
+  decoded.swap.amountInWei === AMOUNT_IN &&
+  decoded.swap.recipient.toLowerCase() === "0x0000000000000000000000000000000000000002" &&
+  decoded.unwrap.recipient.toLowerCase() === RECIPIENT.toLowerCase()
+) {
   ok("payerIsUser is false, the swap pays the router, and the unwrap pays the recipient");
 } else bad("calldata decode: " + JSON.stringify(decoded));
-if (path && path.tokens.length === 2 && path.tokens[0].toLowerCase() === USDC && path.tokens[1].toLowerCase() === WETH
-  && path.fees.length === 1 && path.fees[0] === FEE) {
+if (
+  path &&
+  path.tokens.length === 2 &&
+  path.tokens[0].toLowerCase() === USDC &&
+  path.tokens[1].toLowerCase() === WETH &&
+  path.fees.length === 1 &&
+  path.fees[0] === FEE
+) {
   ok("the path is USDC -> WETH at fee 500");
 } else bad("path: " + JSON.stringify(path));
 
@@ -113,5 +150,7 @@ try {
 }
 
 console.log("");
-console.log(fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "anvil uniswap: " + pass + " checks passed.");
+console.log(
+  fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "anvil uniswap: " + pass + " checks passed.",
+);
 if (fails.length) process.exit(1);

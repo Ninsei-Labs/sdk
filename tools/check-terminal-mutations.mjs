@@ -36,7 +36,9 @@ const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest(
 const guard = () => {
   try {
     const stdout = execFileSync(process.execPath, [p("tools", "check.mjs"), "--only=terminal"], {
-      cwd: ROOT, stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
+      cwd: ROOT,
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
     });
     return { code: 0, text: stdout.toString() };
   } catch (error) {
@@ -60,7 +62,8 @@ const CASES = [
     name: "the refund's kind is sent to another declared code",
     wants: "b) the refund's own state is pinned: a declared code that is not `refunded_eth` must redden",
     file: "src/swaps.mjs",
-    expects: 'the map sends the refund\'s kind "refund_eth" to "success", not to the refund\'s own state "refunded_eth"',
+    expects:
+      'the map sends the refund\'s kind "refund_eth" to "success", not to the refund\'s own state "refunded_eth"',
     patch: (text) => text.replace('  refund_eth: "refunded_eth",', '  refund_eth: "success",'),
   },
   {
@@ -75,31 +78,44 @@ const CASES = [
     wants: "d) the third kind keeps its key: the decline's own state is not the fallback",
     file: "src/swaps.mjs",
     expects: 'this package writes the settlement kind "declined" and the terminal map has no key for it',
-    patch: (text) => text.replace("  [DECLINED_TERMINAL]: DECLINED_TERMINAL,", "  // BREAKING RUN D: the key of this package's own kind is gone."),
+    patch: (text) =>
+      text.replace(
+        "  [DECLINED_TERMINAL]: DECLINED_TERMINAL,",
+        "  // BREAKING RUN D: the key of this package's own kind is gone.",
+      ),
   },
   {
     name: "the engine renames its own refund kind",
     wants: "e) the kinds are read from the engine: a rename in the mirror must redden the comparison",
     file: "engine/core/swap.js",
     expects: 'the engine writes the settlement kind "refund_eth_v2" and the terminal map has no key for it',
-    patch: (text) => text.replace('kind: "refund_eth", phase: TERMINAL.refunded_eth.phase',
-      'kind: "refund_eth_v2", phase: TERMINAL.refunded_eth.phase'),
+    patch: (text) =>
+      text.replace(
+        'kind: "refund_eth", phase: TERMINAL.refunded_eth.phase',
+        'kind: "refund_eth_v2", phase: TERMINAL.refunded_eth.phase',
+      ),
   },
   {
     name: "the engine's terminal table declares a state no writer can produce",
     wants: "f) the engine's own table is read: a terminal declared there with no writer must be named as such",
     file: "engine/core/swap.js",
     expects: 'the terminal "xmr_returned" is DECLARED (engine/core/swap.js TERMINAL) and NO WRITER can produce it',
-    patch: (text) => text.replace('  refunded_eth: { phase: "refunded_eth", label: "ETH refunded" },',
-      '  refunded_eth: { phase: "refunded_eth", label: "ETH refunded" },\n  xmr_returned: { phase: "xmr_returned", label: "Unreachable" },'),
+    patch: (text) =>
+      text.replace(
+        '  refunded_eth: { phase: "refunded_eth", label: "ETH refunded" },',
+        '  refunded_eth: { phase: "refunded_eth", label: "ETH refunded" },\n  xmr_returned: { phase: "xmr_returned", label: "Unreachable" },',
+      ),
   },
   {
     name: "the public type declares a state no writer can produce",
     wants: "g) the TerminalCode union is read too: a member with no writer must be named as such",
     file: "index.d.ts",
     expects: 'the terminal "xmr_returned" is DECLARED (index.d.ts TerminalCode) and NO WRITER can produce it',
-    patch: (text) => text.replace('export type TerminalCode = "success" | "refunded_eth" | "closed" | "declined";',
-      'export type TerminalCode = "success" | "refunded_eth" | "xmr_returned" | "closed" | "declined";'),
+    patch: (text) =>
+      text.replace(
+        'export type TerminalCode = "success" | "refunded_eth" | "closed" | "declined";',
+        'export type TerminalCode = "success" | "refunded_eth" | "xmr_returned" | "closed" | "declined";',
+      ),
   },
   {
     name: "the maker's reclaim loses the phase code of its own",
@@ -115,7 +131,10 @@ const main = () => {
   console.log(`THE GUARD BEFORE ANY PATCH: ${baseline.code === 0 ? "GREEN" : `RED (exit ${baseline.code})`}`);
   if (baseline.code !== 0) {
     console.log("a guard that is already red cannot show a bite: fix the check, then run this again");
-    for (const line of baseline.text.split("\n").filter((l) => l.includes("FAIL") || (l.trim().length && l.startsWith("          "))).slice(0, 12)) {
+    for (const line of baseline.text
+      .split("\n")
+      .filter((l) => l.includes("FAIL") || (l.trim().length && l.startsWith("          ")))
+      .slice(0, 12)) {
       console.log(`          ${line.trim()}`);
     }
     process.exitCode = 1;
@@ -153,15 +172,25 @@ const main = () => {
     if (!reddened || !named || !restored) failed += 1;
 
     console.log(`  ${reddened && named && restored ? "ok  " : "FAIL"}  ${item.name} - ${item.wants}`);
-    console.log(`          ${item.file}: sha256 ${beforeSha.slice(0, 16)}... patched, guard ran, restored to ${afterSha.slice(0, 16)}... ${restored ? "identical, byte for byte" : "DIFFERENT - THE FILE WAS NOT RESTORED"}`);
-    console.log(`          the guard ${reddened ? `came back RED (exit ${verdict.code})` : `did NOT redden (exit ${verdict.code})`}${named ? `, naming: ${item.expects}` : `, and DID NOT name: ${item.expects}`}`);
+    console.log(
+      `          ${item.file}: sha256 ${beforeSha.slice(0, 16)}... patched, guard ran, restored to ${afterSha.slice(0, 16)}... ${restored ? "identical, byte for byte" : "DIFFERENT - THE FILE WAS NOT RESTORED"}`,
+    );
+    console.log(
+      `          the guard ${reddened ? `came back RED (exit ${verdict.code})` : `did NOT redden (exit ${verdict.code})`}${named ? `, naming: ${item.expects}` : `, and DID NOT name: ${item.expects}`}`,
+    );
     if (!named) {
-      for (const line of verdict.text.split("\n").filter((l) => l.includes("FAIL") || l.startsWith("          ")).slice(0, 8)) console.log(`          it said: ${line.trim()}`);
+      for (const line of verdict.text
+        .split("\n")
+        .filter((l) => l.includes("FAIL") || l.startsWith("          "))
+        .slice(0, 8))
+        console.log(`          it said: ${line.trim()}`);
     }
   }
 
   const after = guard();
-  console.log(`THE GUARD AFTER THE LAST RESTORE: ${after.code === 0 ? "GREEN" : `RED (exit ${after.code}) - a file did not come back`}`);
+  console.log(
+    `THE GUARD AFTER THE LAST RESTORE: ${after.code === 0 ? "GREEN" : `RED (exit ${after.code}) - a file did not come back`}`,
+  );
   if (after.code !== 0) failed += 1;
   // A LIST OF CASES IS ONLY PROOF FOR THE CASES THAT RAN: a case that threw above would leave every case below it
   // unexecuted while this file still read as their proof. So the reached count is printed and checked.
@@ -169,9 +198,11 @@ const main = () => {
     console.log(`REACHED: ${reached} of ${CASES.length} cases - a case below an abort never ran`);
     failed += 1;
   }
-  console.log(failed
-    ? `FAILED: ${failed} of ${CASES.length + 1} steps`
-    : `PASSED: ${CASES.length} breaking runs (all ${CASES.length} reached), each RED and each naming its own reason, every file restored byte for byte`);
+  console.log(
+    failed
+      ? `FAILED: ${failed} of ${CASES.length + 1} steps`
+      : `PASSED: ${CASES.length} breaking runs (all ${CASES.length} reached), each RED and each naming its own reason, every file restored byte for byte`,
+  );
   process.exitCode = failed ? 1 : 0;
 };
 

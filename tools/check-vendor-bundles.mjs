@@ -13,9 +13,8 @@ const VENDORS = join(ROOT, "assets", "vendors");
 
 // THE HASH IS OVER THE CHECKED-IN BYTES, NOT THE WORKING-TREE LINE ENDINGS. A Windows checkout may turn LF into
 // CRLF; Git stores LF, and CI checks out LF. Normalising CRLF keeps the same manifest valid on both.
-const sha256Of = (file) => createHash("sha256")
-  .update(readFileSync(file).toString("utf8").replace(/\r\n/g, "\n"))
-  .digest("hex");
+const sha256Of = (file) =>
+  createHash("sha256").update(readFileSync(file).toString("utf8").replace(/\r\n/g, "\n")).digest("hex");
 
 const listBundles = (dir, root = dir, out = []) => {
   for (const name of readdirSync(dir)) {
@@ -26,23 +25,36 @@ const listBundles = (dir, root = dir, out = []) => {
   return out;
 };
 
-export const vendorBundlesCheck = ({ vendorsDir = VENDORS, manifestPath = join(VENDORS, "MANIFEST.json"),
-  sessionPath = join(ROOT, "engine", "evm", "session.js") } = {}) => {
+export const vendorBundlesCheck = ({
+  vendorsDir = VENDORS,
+  manifestPath = join(VENDORS, "MANIFEST.json"),
+  sessionPath = join(ROOT, "engine", "evm", "session.js"),
+} = {}) => {
   const problems = [];
   const notes = [];
   let manifest = null;
-  try { manifest = JSON.parse(readFileSync(manifestPath, "utf8")); }
-  catch (error) { return { note: "the vendor manifest is unreadable", problems: [`MANIFEST.json: ${error && error.message}`] }; }
+  try {
+    manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  } catch (error) {
+    return { note: "the vendor manifest is unreadable", problems: [`MANIFEST.json: ${error && error.message}`] };
+  }
   if (!manifest || manifest.version !== 1 || !manifest.bundles || typeof manifest.bundles !== "object") {
-    return { note: "the vendor manifest has the wrong shape", problems: ["MANIFEST.json: version 1 and bundles are required"] };
+    return {
+      note: "the vendor manifest has the wrong shape",
+      problems: ["MANIFEST.json: version 1 and bundles are required"],
+    };
   }
   const listed = new Set(Object.keys(manifest.bundles));
   for (const [rel, entry] of Object.entries(manifest.bundles)) {
     const file = join(vendorsDir, rel);
-    if (!existsSync(file)) { problems.push(`${rel}: listed in the manifest but missing`); continue; }
-    const want = String(entry && entry.sha256 || "").toLowerCase();
+    if (!existsSync(file)) {
+      problems.push(`${rel}: listed in the manifest but missing`);
+      continue;
+    }
+    const want = String((entry && entry.sha256) || "").toLowerCase();
     const got = sha256Of(file);
-    if (!/^[0-9a-f]{64}$/.test(want) || got !== want) problems.push(`${rel}: sha256 ${got}, expected ${want || "a 64-digit hash"}`);
+    if (!/^[0-9a-f]{64}$/.test(want) || got !== want)
+      problems.push(`${rel}: sha256 ${got}, expected ${want || "a 64-digit hash"}`);
   }
   // EVERY JAVASCRIPT FILE UNDER vendors IS AN INPUT THE PACKAGE SHIPS. A bundle added to the directory but
   // not to the manifest is named, so the manifest cannot quietly cover only the known files.
@@ -72,9 +84,12 @@ export const vendorBundlesCheck = ({ vendorsDir = VENDORS, manifestPath = join(V
     const bundleKey = /sdk-browser\.js\?v=([0-9a-f]+)/.exec(bundleText);
     if (bundleKey && !bridgeKey) problems.push("sdk/sdk-browser.js: the bridge query is missing");
     else if (bundleKey && bridgeKey[1] !== bundleKey[1]) {
-      problems.push(`sdk/sdk-browser.js: embeds query ${bundleKey[1]}, while engine/sdk/bridge.js names ${bridgeKey[1]}; rebuild after changing the key`);
+      problems.push(
+        `sdk/sdk-browser.js: embeds query ${bundleKey[1]}, while engine/sdk/bridge.js names ${bridgeKey[1]}; rebuild after changing the key`,
+      );
     } else if (!bundleKey) notes.push("the bundle does not embed the page bridge; no cache key to compare");
   }
-  if (!problems.length) notes.push(`${Object.keys(manifest.bundles).length} pinned browser bundles match their manifest`);
+  if (!problems.length)
+    notes.push(`${Object.keys(manifest.bundles).length} pinned browser bundles match their manifest`);
   return { note: "the prebuilt browser bundles match the pinned manifest", problems, notes };
 };

@@ -16,10 +16,14 @@ const seen = new Set();
 const covered = new Set();
 
 for (const invariant of SECURITY_INVARIANTS) {
-  if (!invariant || typeof invariant.id !== "string" || !invariant.id) { problems.push("an invariant has no id"); continue; }
+  if (!invariant || typeof invariant.id !== "string" || !invariant.id) {
+    problems.push("an invariant has no id");
+    continue;
+  }
   if (seen.has(invariant.id)) problems.push(`${invariant.id}: duplicate id`);
   seen.add(invariant.id);
-  if (typeof invariant.statement !== "string" || invariant.statement.length < 20) problems.push(`${invariant.id}: statement is missing or too short`);
+  if (typeof invariant.statement !== "string" || invariant.statement.length < 20)
+    problems.push(`${invariant.id}: statement is missing or too short`);
   if (!Array.isArray(invariant.files) || !invariant.files.length) problems.push(`${invariant.id}: names no files`);
   if (!Array.isArray(invariant.checks) || !invariant.checks.length) problems.push(`${invariant.id}: names no checks`);
   for (const file of invariant.files || []) {
@@ -33,7 +37,9 @@ for (const invariant of SECURITY_INVARIANTS) {
     else {
       const text = readFileSync(join(ROOT, check), "utf8");
       if (!/^(?:#!|\/\/)/.test(text)) problems.push(`${invariant.id}: ${check} is not a script`);
-      const mentioned = (invariant.files || []).some((file) => [file, "../" + file, "./" + file].some((name) => text.includes(name)));
+      const mentioned = (invariant.files || []).some((file) =>
+        [file, "../" + file, "./" + file].some((name) => text.includes(name)),
+      );
       if (mentioned) mentionedByCheck = true;
     }
   }

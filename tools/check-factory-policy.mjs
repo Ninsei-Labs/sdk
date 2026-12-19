@@ -3,12 +3,26 @@
 // interface would fund whatever factory that record names. The network registry therefore carries the code hash
 // of the deployed factory, and the default options must expose it rather than leave the check unset.
 import assert from "node:assert/strict";
-import { DEFAULT_CHAIN, KNOWN_FACTORY_CODES, knownFactoryCodesFor, knownImplementationCodesFor } from "../engine/core/config.js";
+import {
+  DEFAULT_CHAIN,
+  KNOWN_FACTORY_CODES,
+  knownFactoryCodesFor,
+  knownImplementationCodesFor,
+} from "../engine/core/config.js";
 import { factoryCodesForChain, implementationCodesForChain } from "../src/factoryPolicy.mjs";
 
 const problems = [];
 let passed = 0;
-const check = (name, fn) => { try { fn(); passed += 1; console.log("  ok    " + name); } catch (e) { problems.push(name + ": " + e.message); console.log("  FAIL  " + name); } };
+const check = (name, fn) => {
+  try {
+    fn();
+    passed += 1;
+    console.log("  ok    " + name);
+  } catch (e) {
+    problems.push(name + ": " + e.message);
+    console.log("  FAIL  " + name);
+  }
+};
 
 check("the default network has a factory policy", () => {
   const policy = knownFactoryCodesFor(DEFAULT_CHAIN);
@@ -22,22 +36,29 @@ check("a network without a deployed factory keeps no policy", () => {
   assert.equal(knownFactoryCodesFor("arbitrum"), null);
 });
 check("createNinsei's default factory policy is the network's pin", () => {
-  assert.deepEqual(factoryCodesForChain({ chain: DEFAULT_CHAIN, knownFactoryCodes: null }),
-    knownFactoryCodesFor(DEFAULT_CHAIN));
-  assert.deepEqual(factoryCodesForChain({ chain: DEFAULT_CHAIN, knownFactoryCodes: undefined }),
-    knownFactoryCodesFor(DEFAULT_CHAIN));
+  assert.deepEqual(
+    factoryCodesForChain({ chain: DEFAULT_CHAIN, knownFactoryCodes: null }),
+    knownFactoryCodesFor(DEFAULT_CHAIN),
+  );
+  assert.deepEqual(
+    factoryCodesForChain({ chain: DEFAULT_CHAIN, knownFactoryCodes: undefined }),
+    knownFactoryCodesFor(DEFAULT_CHAIN),
+  );
 });
 check("a caller's explicit list still wins, including an empty one", () => {
-  assert.deepEqual(factoryCodesForChain({ chain: DEFAULT_CHAIN, knownFactoryCodes: ["0x" + "1".repeat(64)] }),
-    ["0x" + "1".repeat(64)]);
+  assert.deepEqual(factoryCodesForChain({ chain: DEFAULT_CHAIN, knownFactoryCodes: ["0x" + "1".repeat(64)] }), [
+    "0x" + "1".repeat(64),
+  ]);
   assert.deepEqual(factoryCodesForChain({ chain: DEFAULT_CHAIN, knownFactoryCodes: [] }), []);
 });
 check("a network without a deployed factory defaults to no policy", () => {
   assert.equal(factoryCodesForChain({ chain: "arbitrum", knownFactoryCodes: null }), null);
 });
 check("the default implementation policy comes from the same network", () => {
-  assert.deepEqual(implementationCodesForChain({ chain: DEFAULT_CHAIN, knownImplementationCodes: null }),
-    knownImplementationCodesFor(DEFAULT_CHAIN));
+  assert.deepEqual(
+    implementationCodesForChain({ chain: DEFAULT_CHAIN, knownImplementationCodes: null }),
+    knownImplementationCodesFor(DEFAULT_CHAIN),
+  );
 });
 check("a caller's explicit implementation list still wins", () => {
   const explicit = ["0x" + "2".repeat(64)];
@@ -55,5 +76,8 @@ check("every policy entry is a 32-byte code hash", () => {
   }
 });
 
-if (problems.length) { console.log("\nfactory policy: FAILED (" + problems.length + ")"); process.exit(1); }
+if (problems.length) {
+  console.log("\nfactory policy: FAILED (" + problems.length + ")");
+  process.exit(1);
+}
 console.log("\nfactory policy: " + passed + " checks passed.");

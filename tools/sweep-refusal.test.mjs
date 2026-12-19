@@ -34,36 +34,78 @@ const KEY_IMAGE = "aa".repeat(32);
 
 let pass = 0;
 const fails = [];
-const ok = (m) => { pass += 1; console.log("  ok    " + m); };
-const bad = (m) => { fails.push(m); console.log("  FAIL  " + m); };
+const ok = (m) => {
+  pass += 1;
+  console.log("  ok    " + m);
+};
+const bad = (m) => {
+  fails.push(m);
+  console.log("  FAIL  " + m);
+};
 
 // THE STAND-IN WITHDRAWAL WALLET: the adapter's surface (open/sync/unlockedBalance/sweepUnlocked/relay/close), but
 // instead of the library - the FACTS this run needs: how much is free and what input selection does. `sync` fails
 // low-level, the way monero-ts did on the regtest contour.
-function fakeWallet({ unlocked = 0n, syncThrows = true, syncThrowsOnCall = null, sweepThrows = false, unlockedThrows = false, unlockedThrowsOnCall = null, fee = 2_000_000n } = {}) {
+function fakeWallet({
+  unlocked = 0n,
+  syncThrows = true,
+  syncThrowsOnCall = null,
+  sweepThrows = false,
+  unlockedThrows = false,
+  unlockedThrowsOnCall = null,
+  fee = 2_000_000n,
+} = {}) {
   const calls = { open: 0, sync: 0, unlockedBalance: 0, sweepUnlocked: 0, fee: 0, relay: 0, close: 0 };
   const driver = {
-    async setRestoreHeight() {}, async rescanBlockchain() {},
-    async getBalance() { return unlocked; }, async getHeight() { return 100; }, async getDaemonHeight() { return 100; },
+    async setRestoreHeight() {},
+    async rescanBlockchain() {},
+    async getBalance() {
+      return unlocked;
+    },
+    async getHeight() {
+      return 100;
+    },
+    async getDaemonHeight() {
+      return 100;
+    },
   };
   let syncs = 0;
   let unlocks = 0;
   return {
-    calls, driver: () => driver,
-    async open() { calls.open += 1; },
+    calls,
+    driver: () => driver,
+    async open() {
+      calls.open += 1;
+    },
     async sync() {
-      calls.sync += 1; syncs += 1;
-      if (syncThrows && (syncThrowsOnCall === null || syncs === syncThrowsOnCall)) throw new Error("failed to get hashes");
+      calls.sync += 1;
+      syncs += 1;
+      if (syncThrows && (syncThrowsOnCall === null || syncs === syncThrowsOnCall))
+        throw new Error("failed to get hashes");
     },
     async unlockedBalance() {
-      calls.unlockedBalance += 1; unlocks += 1;
-      if (unlockedThrows && (unlockedThrowsOnCall === null || unlocks === unlockedThrowsOnCall)) throw new Error("failed to get hashes");
+      calls.unlockedBalance += 1;
+      unlocks += 1;
+      if (unlockedThrows && (unlockedThrowsOnCall === null || unlocks === unlockedThrowsOnCall))
+        throw new Error("failed to get hashes");
       return unlocked;
     },
-    async sweepUnlocked() { calls.sweepUnlocked += 1; if (sweepThrows) throw new Error("failed to get hashes"); return { getInputs: () => [{ getKeyImage: () => ({ getHex: () => KEY_IMAGE }) }] }; },
-    async fee() { calls.fee += 1; return fee; },
-    async relay() { calls.relay += 1; return []; },
-    async close() { calls.close += 1; },
+    async sweepUnlocked() {
+      calls.sweepUnlocked += 1;
+      if (sweepThrows) throw new Error("failed to get hashes");
+      return { getInputs: () => [{ getKeyImage: () => ({ getHex: () => KEY_IMAGE }) }] };
+    },
+    async fee() {
+      calls.fee += 1;
+      return fee;
+    },
+    async relay() {
+      calls.relay += 1;
+      return [];
+    },
+    async close() {
+      calls.close += 1;
+    },
   };
 }
 
@@ -73,14 +115,25 @@ async function planRequest() {
   const address = "59DnddZzVBCevVg9YB3zCs24DSRH4ByS2FMBafPpYxSEB6FMegQNEbtNzbLjrrEUPNAg9NhK5uMiiAZpAvENBS4D4mEPcRq";
   const payload = engine.recoveryFile.buildPayload({
     swap: {
-      id: "sweep-refusal", side: "buy", network: "arbitrum-sepolia", moneroNetwork: "stagenet",
-      createdAt: new Date(0).toISOString(), payToken: "USDC", payAmount: 1, xmrAmount: 0.5,
+      id: "sweep-refusal",
+      side: "buy",
+      network: "arbitrum-sepolia",
+      moneroNetwork: "stagenet",
+      createdAt: new Date(0).toISOString(),
+      payToken: "USDC",
+      payAmount: 1,
+      xmrAmount: 0.5,
       escrow: { address: "0x00000000000000000000000000000000000000e5", termsHash: null },
     },
     swapWallet: {
-      source: "unit", library: "monero-ts", network: "stagenet", address,
-      spendHalf: "0x" + "11".repeat(32), viewHalf: "0x" + "22".repeat(32),
-      otherSpendPoint: "0x" + "33".repeat(32), otherViewPoint: "0x" + "44".repeat(32),
+      source: "unit",
+      library: "monero-ts",
+      network: "stagenet",
+      address,
+      spendHalf: "0x" + "11".repeat(32),
+      viewHalf: "0x" + "22".repeat(32),
+      otherSpendPoint: "0x" + "33".repeat(32),
+      otherViewPoint: "0x" + "44".repeat(32),
       otherViewHalf: "0x" + "55".repeat(32),
     },
     escrow: { address: "0x00000000000000000000000000000000000000e5" },
@@ -94,7 +147,8 @@ async function planRequest() {
 
 function facade(mod) {
   const http = {
-    json: async (url, options) => (options === undefined ? [] : { ok: true, revealed: true, half: "0x" + "ab".repeat(32) }),
+    json: async (url, options) =>
+      options === undefined ? [] : { ok: true, revealed: true, half: "0x" + "ab".repeat(32) },
   };
   const config = { route: (name) => "http://app.invalid/" + name };
   return mod.createSweep({ http, config });
@@ -121,8 +175,10 @@ function mutatedModule(mutate) {
   // back with LF, so the same patterns apply on a Windows checkout and on the CI checkout alike; the loud
   // "did not apply" guard below is kept on purpose.
   const source = mutate(readFileSync(SWEEP_MJS, "utf8").replace(/\r\n/g, "\n"));
-  const rewritten = source.replace(/from\s+"(\.[^"]+)"/g, (whole, rel) =>
-    `from "${pathToFileURL(join(dirname(SWEEP_MJS), rel)).href}"`);
+  const rewritten = source.replace(
+    /from\s+"(\.[^"]+)"/g,
+    (whole, rel) => `from "${pathToFileURL(join(dirname(SWEEP_MJS), rel)).href}"`,
+  );
   const file = join(dir, "sweep.mjs");
   writeFileSync(file, rewritten, "utf8");
   return { file, dir };
@@ -138,12 +194,19 @@ console.log("=== 1) ZERO REMAINDER: refused with the code insufficient-funds, in
   else {
     const error = outcome.error;
     console.log("        code: " + String(error && error.code));
-    if (error && error.code === "insufficient-funds") ok("a zero remainder is refused with the code insufficient-funds");
-    else bad("expected insufficient-funds, got: " + JSON.stringify({ code: (error && error.code) || null, message: String(error && error.message) }));
-    if (wallet.calls.sweepUnlocked === 0) ok("input selection (sweepUnlocked) is never touched: the refusal comes BEFORE signing");
+    if (error && error.code === "insufficient-funds")
+      ok("a zero remainder is refused with the code insufficient-funds");
+    else
+      bad(
+        "expected insufficient-funds, got: " +
+          JSON.stringify({ code: (error && error.code) || null, message: String(error && error.message) }),
+      );
+    if (wallet.calls.sweepUnlocked === 0)
+      ok("input selection (sweepUnlocked) is never touched: the refusal comes BEFORE signing");
     else bad("input selection was called " + wallet.calls.sweepUnlocked + " time(s) - the refusal came too late");
     if (wallet.calls.sync === 2) ok("the failing sync() does not escape: the remainder decides, not the scan");
-    else bad("sync() was called " + wallet.calls.sync + " time(s) - one restore pass and one signing pass were expected");
+    else
+      bad("sync() was called " + wallet.calls.sync + " time(s) - one restore pass and one signing pass were expected");
     if (wallet.calls.close === 1) ok("the wallet is closed after the refusal (it is not left open)");
     else bad("the wallet was not closed after the refusal (close called " + wallet.calls.close + " time(s))");
   }
@@ -158,7 +221,10 @@ console.log("=== 2) NON-ZERO REMAINDER: the run REACHES SIGNING ===");
     if (wallet.calls.sweepUnlocked === 1) ok("signing happened exactly once (sweepUnlocked called)");
     else bad("sweepUnlocked was called " + wallet.calls.sweepUnlocked + " time(s) instead of once");
   } else {
-    bad("a non-zero remainder did not reach signing: " + JSON.stringify({ kind: outcome.kind, code: (outcome.error && outcome.error.code) || null }));
+    bad(
+      "a non-zero remainder did not reach signing: " +
+        JSON.stringify({ kind: outcome.kind, code: (outcome.error && outcome.error.code) || null }),
+    );
   }
 }
 
@@ -169,10 +235,18 @@ console.log("=== 3) A LOW-LEVEL LIBRARY ERROR COMES OUT WITH A CODE, NOT null ==
   if (outcome.kind !== "error") bad("a raw balance-read error did not refuse: " + JSON.stringify(outcome.result));
   else {
     const error = outcome.error;
-    console.log("        code: " + String(error && error.code) + "; why: " + String((error.params && error.params.why) || ""));
-    if (typeof error.code === "string" && error.code) ok("a raw library error comes out WITH the code " + error.code + " (not null)");
-    else bad("a raw error came out WITHOUT a code: " + JSON.stringify({ code: (error && error.code) || null, message: String(error && error.message) }));
-    if (String((error.params && error.params.why) || "").includes("failed to get hashes")) ok("the library's own reason is kept as a detail");
+    console.log(
+      "        code: " + String(error && error.code) + "; why: " + String((error.params && error.params.why) || ""),
+    );
+    if (typeof error.code === "string" && error.code)
+      ok("a raw library error comes out WITH the code " + error.code + " (not null)");
+    else
+      bad(
+        "a raw error came out WITHOUT a code: " +
+          JSON.stringify({ code: (error && error.code) || null, message: String(error && error.message) }),
+      );
+    if (String((error.params && error.params.why) || "").includes("failed to get hashes"))
+      ok("the library's own reason is kept as a detail");
     else bad("the library's reason was lost: " + JSON.stringify(error.params));
   }
 }
@@ -199,7 +273,8 @@ console.log("=== 4) BREAKING RUN A: cut the remainder check -> the refusal stops
     const before = src;
     src = src.replace(
       '        if (unlocked <= 0n) throw new SdkError("insufficient-funds", { unlocked: unlocked.toString() });\n',
-      '        // BREAKING RUN A: the remainder check is cut.\n');
+      "        // BREAKING RUN A: the remainder check is cut.\n",
+    );
     if (src === before) throw new Error("mutation A did not apply: the remainder-check line was not found");
     return src;
   });
@@ -208,10 +283,15 @@ console.log("=== 4) BREAKING RUN A: cut the remainder check -> the refusal stops
     const wallet = fakeWallet({ unlocked: 0n, syncThrows: true, syncThrowsOnCall: 2, sweepThrows: true });
     const outcome = await signOutcome(mod, wallet);
     const code = outcome.kind === "error" ? (outcome.error && outcome.error.code) || null : null;
-    console.log("        without the remainder check the refusal is: " + JSON.stringify({ code, sweepUnlocked: wallet.calls.sweepUnlocked }));
+    console.log(
+      "        without the remainder check the refusal is: " +
+        JSON.stringify({ code, sweepUnlocked: wallet.calls.sweepUnlocked }),
+    );
     if (code === "insufficient-funds") bad("breaking run A does NOT redden: the refusal is still insufficient-funds");
-    else ok("breaking run A REDDENS: the remainder check is load-bearing (the code became " + JSON.stringify(code) + ")");
-    if (wallet.calls.sweepUnlocked >= 1) ok("without the check the run reaches input selection - which is what fails on an empty wallet");
+    else
+      ok("breaking run A REDDENS: the remainder check is load-bearing (the code became " + JSON.stringify(code) + ")");
+    if (wallet.calls.sweepUnlocked >= 1)
+      ok("without the check the run reaches input selection - which is what fails on an empty wallet");
     else bad("without the check input selection was not even called - the mutation does not reproduce CI");
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -224,7 +304,8 @@ console.log("=== 5) BREAKING RUN B: cut the wrapper -> code: null + failed to ge
     const before = src;
     src = src.replace(
       '    if (error instanceof SdkError) throw error;\n    throw new SdkError("wallet-rejected", { surface, why: String((error && error.message) || error) });\n',
-      '    throw error;\n');
+      "    throw error;\n",
+    );
     if (src === before) throw new Error("mutation B did not apply: the low-level wrapper was not found");
     return src;
   });
@@ -235,13 +316,22 @@ console.log("=== 5) BREAKING RUN B: cut the wrapper -> code: null + failed to ge
     const code = outcome.kind === "error" ? (outcome.error && outcome.error.code) || null : null;
     const message = outcome.kind === "error" ? String((outcome.error && outcome.error.message) || "") : "";
     console.log("        without the wrapper: " + JSON.stringify({ code, message }));
-    if (code === null && /failed to get hashes/.test(message)) ok("breaking run B REDDENS AND REPRODUCES CI: code: null + \"" + message + "\"");
-    else bad("breaking run B did not reproduce the CI symptom (expected code: null + failed to get hashes): " + JSON.stringify({ code, message }));
+    if (code === null && /failed to get hashes/.test(message))
+      ok('breaking run B REDDENS AND REPRODUCES CI: code: null + "' + message + '"');
+    else
+      bad(
+        "breaking run B did not reproduce the CI symptom (expected code: null + failed to get hashes): " +
+          JSON.stringify({ code, message }),
+      );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
 console.log("");
-console.log(fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "withdrawal core on an empty wallet: " + pass + " checks passed.");
+console.log(
+  fails.length
+    ? "FAILED: " + fails.length + " (passed " + pass + ")"
+    : "withdrawal core on an empty wallet: " + pass + " checks passed.",
+);
 if (fails.length) process.exit(1);

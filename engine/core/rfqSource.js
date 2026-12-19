@@ -16,9 +16,13 @@ export async function requestOrderQuote({ providerId, order }) {
     body: JSON.stringify({ providerId, order }),
   });
   let body = null;
-  try { body = await res.json(); } catch { body = null; }
+  try {
+    body = await res.json();
+  } catch {
+    body = null;
+  }
   if (!res.ok || !body || body.ok !== true || !body.quote) {
-    const why = (body && (body.error || body.why)) || ("HTTP " + res.status);
+    const why = (body && (body.error || body.why)) || "HTTP " + res.status;
     throw new Error("the provider gave no order quote: " + why);
   }
   // THE BACKEND CHECKS THE SIGNATURE, BUT THE RESULT COMES AS A FIELD, NOT BY SILENCE. An unverified signature
@@ -33,8 +37,17 @@ export async function requestOrderQuote({ providerId, order }) {
 // in the order context, and the proven ed25519 point must match the one we will send to the contract.
 export function checkOrderQuoteShape(quote) {
   // THE VIEW HALF IS MANDATORY: without it the Monero address cannot be built from the quote.
-  const missing = ["providerId", "amount", "claimer", "edPointClaimer", "commitHalfClaimer", "viewHalfClaimer", "proof", "context", "expiresAt"]
-    .filter((f) => quote[f] === undefined || quote[f] === null || quote[f] === "");
+  const missing = [
+    "providerId",
+    "amount",
+    "claimer",
+    "edPointClaimer",
+    "commitHalfClaimer",
+    "viewHalfClaimer",
+    "proof",
+    "context",
+    "expiresAt",
+  ].filter((f) => quote[f] === undefined || quote[f] === null || quote[f] === "");
   if (missing.length) throw new Error("the order quote is missing fields: " + missing.join(", "));
   // THE ONLY FIRM KIND IS THE ORDER ONE: a broadcast quote does not fit here.
   if (quote.quoteKind !== "orderQuote") throw new Error("not an order quote, but " + String(quote.quoteKind));

@@ -45,8 +45,16 @@ import { actionDecision } from "./action-decision.mjs";
 const { chainById, DEFAULT_CHAIN, MONERO } = engine.config;
 const { fundOrderLive, newSecret, sendTransaction, readContract } = engine.evm;
 const {
-  encodeClaim, encodeRefund, encodeMarkReady, encodeStatus, encodeT1, encodeTermsHash, encodeRead,
-  decodeUint64, decodeBytes32, decodeStatus,
+  encodeClaim,
+  encodeRefund,
+  encodeMarkReady,
+  encodeStatus,
+  encodeT1,
+  encodeTermsHash,
+  encodeRead,
+  decodeUint64,
+  decodeBytes32,
+  decodeStatus,
 } = engine.escrow;
 // THE COUNTERPARTY GUARDS: whether a stand-in may be signed on this chain.
 const { liveOrderSlotsVerdict, counterpartyVerdict } = engine.guards;
@@ -59,7 +67,8 @@ const { requestOrderQuote, checkOrderQuoteShape } = engine.rfqSource;
 export function escrowFactoryAddress(chainSlug) {
   const chain = chainById(chainSlug || DEFAULT_CHAIN);
   const address = chain && chain.escrow && chain.escrow.address;
-  if (!address) throw new SdkError("bad-input", { field: "factory", chain: typeof chainSlug === "string" ? chainSlug : null });
+  if (!address)
+    throw new SdkError("bad-input", { field: "factory", chain: typeof chainSlug === "string" ? chainSlug : null });
   return address;
 }
 
@@ -69,15 +78,24 @@ export function escrowFactoryAddress(chainSlug) {
 export function escrowCashierAddress(chainSlug) {
   const chain = chainById(chainSlug || DEFAULT_CHAIN);
   const cashier = chain && chain.escrow && chain.escrow.cashier;
-  if (!cashier) throw new SdkError("bad-input", { field: "cashier", chain: typeof chainSlug === "string" ? chainSlug : null });
+  if (!cashier)
+    throw new SdkError("bad-input", { field: "cashier", chain: typeof chainSlug === "string" ? chainSlug : null });
   return cashier;
 }
 
 // The full flow. onStage(stage, detail) is called on every step - the interface must show what is going on.
 export async function runAtomicOrder({
-  chainSlug, locker, claimer, amountWei, amountLabel, providerId = null,
+  chainSlug,
+  locker,
+  claimer,
+  amountWei,
+  amountLabel,
+  providerId = null,
   xmrNetwork = null,
-  claimWindowSeconds = 3600, readyWindowSeconds = 14400, salt: providedSalt, onStage,
+  claimWindowSeconds = 3600,
+  readyWindowSeconds = 14400,
+  salt: providedSalt,
+  onStage,
   // THE SUBSTITUTION POINTS FOR THE SAKE OF THE CHECK, and they are not decoration. The live flow reaches a
   // wallet and a chain; the check drives the same sequence with synthetic sides. The defaults here are real:
   // substitution is only in checks.
@@ -111,9 +129,15 @@ export async function runAtomicOrder({
   // whoever claims. Only the provider can name the claimer: it holds the half and must receive the money. The claimer
   // therefore comes in the quote, and the context is assembled after the quote.
   const orderBase = {
-    chainId: chain.chainId, factory, cashier, locker,
-    amount: String(amountWei), readyBy: String(readyBy), t1: String(t1), salt,
-    asset: "XMR",                  // what the user receives; not part of the context (it follows from the pair and network)
+    chainId: chain.chainId,
+    factory,
+    cashier,
+    locker,
+    amount: String(amountWei),
+    readyBy: String(readyBy),
+    t1: String(t1),
+    salt,
+    asset: "XMR", // what the user receives; not part of the context (it follows from the pair and network)
   };
   // The order carries both half commitments and both public ed25519 points. Settlement publishes the half. The secret
   // in the recovery file is my half: exactly what is needed to claim the XMR.
@@ -153,9 +177,13 @@ export async function runAtomicOrder({
     // paint while the same engine builder does the arithmetic.
     const chunkOptions = {
       onBit: (bit, total) => say("proof", `proving DLEQ proof: ${bit} of ${total} bits`),
-      onProgress: (step) => say("verify", step.phase === "sum"
-        ? `summing commitments: ${step.done} of ${step.total}`
-        : `verifying DLEQ proof: ${step.done} of ${step.total}`),
+      onProgress: (step) =>
+        say(
+          "verify",
+          step.phase === "sum"
+            ? `summing commitments: ${step.done} of ${step.total}`
+            : `verifying DLEQ proof: ${step.done} of ${step.total}`,
+        ),
       ...(typeof deps.yieldTo === "function" ? { yieldTo: deps.yieldTo } : {}),
     };
     const mine = await buildSide(order, chunkOptions);
@@ -184,11 +212,17 @@ export async function runAtomicOrder({
       // check compares them against each other, and different spellings of one point would look like a proof
       // mismatch.
       const with0x = (v) => (typeof v === "string" && v.length && !v.startsWith("0x") ? "0x" + v : v);
-      const quoteProof = quote.proof && typeof quote.proof === "object"
-        ? { ...quote.proof, ...(quote.proof.XB ? { XB: with0x(String(quote.proof.XB)) } : {}) }
-        : quote.proof;
-      counter = { proof: quoteProof, edPub: with0x(quote.edPointClaimer), commitHalfClaimer: quote.commitHalfClaimer,
-        viewHalf: quote.viewHalfClaimer, providerId: quote.providerId };
+      const quoteProof =
+        quote.proof && typeof quote.proof === "object"
+          ? { ...quote.proof, ...(quote.proof.XB ? { XB: with0x(String(quote.proof.XB)) } : {}) }
+          : quote.proof;
+      counter = {
+        proof: quoteProof,
+        edPub: with0x(quote.edPointClaimer),
+        commitHalfClaimer: quote.commitHalfClaimer,
+        viewHalf: quote.viewHalfClaimer,
+        providerId: quote.providerId,
+      };
       standIn = false;
     } else {
       // THE STAND-IN IS COMPUTED OVER THE SAME CONTEXT AS THE ORDER. It used to append ":counterparty" to the
@@ -204,7 +238,10 @@ export async function runAtomicOrder({
     // receive: without that check a correct proof would guarantee nothing about the chain.
     say("verify", "dleq");
     const step = await stepOrder({
-      order, side: mine.side, counterparty: counter, standIn: !quote,
+      order,
+      side: mine.side,
+      counterparty: counter,
+      standIn: !quote,
       network: xmrNetwork || (chain.monero && chain.monero.networkType) || MONERO.networkType,
       options: chunkOptions,
     });
@@ -246,8 +283,10 @@ export async function runAtomicOrder({
     // mainnet, but a network where the money is real.
     const realMoney = Boolean(chain.escrow && chain.escrow.mode === "live" && !chain.testnet);
     const counterparty = counterpartyVerdict({
-      standIn, liveChain: realMoney,
-      network: chain.name || chainSlug || null, chainId: chain.chainId || null,
+      standIn,
+      liveChain: realMoney,
+      network: chain.name || chainSlug || null,
+      chainId: chain.chainId || null,
     });
     if (!counterparty.ok) throw new SdkError("bad-input", { field: "counterparty", why: "stand-in-on-live-network" });
 
@@ -259,21 +298,28 @@ export async function runAtomicOrder({
       // THE CLAIMER GOES INTO THE CONTRACT EXACTLY THE ONE THAT ENTERED THE BINDING: it came from the provider
       // (or from the caller in a simulation) and already participates in the context over which our half was
       // computed.
-      factory, locker, claimer: order.claimer,
+      factory,
+      locker,
+      claimer: order.claimer,
       // THE DEADLINES GO INTO THE CONTRACT EXACTLY THE ONES THAT ENTERED THE CONTEXT. This is not duplication but
       // a condition: diverge by even a second - and the proof by which the provider confirms the half stops
       // agreeing.
-      readyBy, t1, readyWindowSeconds, claimWindowSeconds,
-      commitHalfLocker, commitHalfClaimer,
+      readyBy,
+      t1,
+      readyWindowSeconds,
+      claimWindowSeconds,
+      commitHalfLocker,
+      commitHalfClaimer,
       // The ed25519 points go into the order explicitly: the other side assembles the shared address from them
       // and checks the proof EXACTLY against the on-chain fields, not against what arrived in the quote (doc 27
       // section 11).
-      edPointLocker: step.own.spendPoint, edPointClaimer: accepted.edPub,
+      edPointLocker: step.own.spendPoint,
+      edPointClaimer: accepted.edPub,
       // THE DEPOSITOR'S VIEW POINT: from it the claimer assembles the address FROM THE ORDER FIELDS. Without it
       // it does not know where to send the XMR - and learns about it only after the money is deposited.
       edViewPointLocker: step.own.viewPoint,
-      salt,                        // our swap salt: see funding.js
-      amountLabel,                 // the ready amount string for the label: formatting lives in the UI
+      salt, // our swap salt: see funding.js
+      amountLabel, // the ready amount string for the label: formatting lives in the UI
       amountWei,
       onStep: (text) => say("lock", text),
     });
@@ -417,7 +463,10 @@ export async function orderRead(escrow, deps = {}) {
     // the fields may belong to the old block. Read them again at the same height and name the new canonical block.
     // A chain that moved on is not a refusal; a provider that answers a different height for a numeric tag is.
     block = await blockIdentity(readBlock, current.number);
-    if (block.hash === current.hash) { stable = true; break; }
+    if (block.hash === current.hash) {
+      stable = true;
+      break;
+    }
     current = block;
   }
   // THREE REORGS DURING ONE READ ARE NOT A CUT. Returning the previous fields with the newest block identity would
@@ -429,7 +478,9 @@ export async function orderRead(escrow, deps = {}) {
   // string are a refusal that names the missing field. A malformed non-empty answer is a named decode refusal.
   const missing = Object.entries(answers).filter(([, value]) => value === null || value === undefined || value === "");
   if (missing.length) throw new SdkError("bad-input", { field: missing[0][0], why: "missing", block });
-  const empty = Object.entries(answers).filter(([, value]) => typeof value === "string" && value.replace(/^0x/i, "").length === 0);
+  const empty = Object.entries(answers).filter(
+    ([, value]) => typeof value === "string" && value.replace(/^0x/i, "").length === 0,
+  );
   if (empty.length === Object.keys(answers).length) {
     // NO CODE AT THE ADDRESS. This is the predicted-escrow case: the creation transaction did not land, so every
     // getter answers empty. Name it with the block that was read instead of decoding an empty status as a false one.
@@ -442,25 +493,41 @@ export async function orderRead(escrow, deps = {}) {
     ready = decodeUint64(rawReady, "ready()") !== 0;
     readyBy = decodeUint64(rawReadyBy, "readyBy()");
     t1 = decodeUint64(rawT1, "t1()");
-  } catch { throw new SdkError("bad-input", { field: "answer", why: "unreadable", block }); }
+  } catch {
+    throw new SdkError("bad-input", { field: "answer", why: "unreadable", block });
+  }
   return { status, ready, readyBy, t1, block };
 }
 
 async function blockIdentity(readBlock, tag) {
   let block;
-  try { block = await readBlock(tag); }
-  catch { throw new SdkError("bad-input", { field: "block", why: "unreadable" }); }
+  try {
+    block = await readBlock(tag);
+  } catch {
+    throw new SdkError("bad-input", { field: "block", why: "unreadable" });
+  }
   const number = Number(block && block.number);
   const timestamp = Number(block && block.timestamp);
-  const hash = String((block && block.hash) || "").replace(/^0x/i, "").toLowerCase();
-  if (!Number.isSafeInteger(number) || number < 0 || !Number.isSafeInteger(timestamp) || timestamp <= 0
-      || !/^[0-9a-f]{64}$/.test(hash)) {
+  const hash = String((block && block.hash) || "")
+    .replace(/^0x/i, "")
+    .toLowerCase();
+  if (
+    !Number.isSafeInteger(number) ||
+    number < 0 ||
+    !Number.isSafeInteger(timestamp) ||
+    timestamp <= 0 ||
+    !/^[0-9a-f]{64}$/.test(hash)
+  ) {
     throw new SdkError("bad-input", { field: "block", why: "incomplete" });
   }
   // A NUMERIC TAG IS A CLAIM ABOUT THE BLOCK. When the caller named a concrete height, the reader must return that
   // height; a provider that answered another block has not answered this read.
-  const tagged = typeof tag === "number" ? tag
-    : (typeof tag === "string" && /^0x[0-9a-f]+$/i.test(tag) ? Number.parseInt(tag, 16) : null);
+  const tagged =
+    typeof tag === "number"
+      ? tag
+      : typeof tag === "string" && /^0x[0-9a-f]+$/i.test(tag)
+        ? Number.parseInt(tag, 16)
+        : null;
   if (tagged !== null && tagged !== number) throw new SdkError("bad-input", { field: "block", why: "wrong-height" });
   return { number, hash: "0x" + hash, timestamp };
 }
@@ -510,7 +577,9 @@ export async function orderLiveSlots(escrow, deps = {}) {
     const block = deps.blockTag || "latest";
     const raws = await Promise.all(keys.map((k) => call({ to: escrow, data: encodeRead(k), block })));
     const slots = {};
-    keys.forEach((k, i) => { slots[k] = decodeBytes32(raws[i], k + "()"); });
+    keys.forEach((k, i) => {
+      slots[k] = decodeBytes32(raws[i], k + "()");
+    });
     return { slots };
   } catch (e) {
     return { error: String((e && e.message) || e) };
@@ -595,7 +664,9 @@ async function deviceTimeOf(deps, what) {
   let raw = Math.floor(Date.now() / 1000);
   try {
     if (typeof deps.deviceTime === "function") raw = Number(await deps.deviceTime());
-  } catch { /* the local clock is the fallback, as before */ }
+  } catch {
+    /* the local clock is the fallback, as before */
+  }
   if (!Number.isSafeInteger(raw) || raw <= 0) {
     throw new SdkError("contract-reverted", { step: what, why: "clock-unreadable" });
   }
@@ -604,7 +675,17 @@ async function deviceTimeOf(deps, what) {
 
 // THE ONE DECISION, ON THE ONE CHAIN READ. Every signing path uses this helper; no path keeps a private margin or
 // a second claim rule.
-async function decisionAt({ side, status, window, arrival, deps, what, requiredOperators = undefined, refundLeadSec = null, margins = null }) {
+async function decisionAt({
+  side,
+  status,
+  window,
+  arrival,
+  deps,
+  what,
+  requiredOperators = undefined,
+  refundLeadSec = null,
+  margins = null,
+}) {
   const deviceTimeSec = await deviceTimeOf(deps, what);
   try {
     return actionDecision({
@@ -632,14 +713,20 @@ const decisionReason = (decision, what) => {
   if (!decision || !decision.reason) return "not-allowed";
   if (decision.reason === "claim-window-closed" || decision.reason === "claim-margin") return "window-closed";
   if (what === "mark-ready" && decision.reason === "ready-marked") return "already-ready";
-  if (what === "mark-ready" && (decision.reason === "ready-window-closed" || decision.reason === "claim-window")) return "ready-window-closed";
-  if (what === "mark-ready" && ["refund-window", "refund-window-opens", "confirmations", "arrival-unknown", "sale-lead-unknown"].includes(decision.reason)) return "arrival-unread";
+  if (what === "mark-ready" && (decision.reason === "ready-window-closed" || decision.reason === "claim-window"))
+    return "ready-window-closed";
+  if (
+    what === "mark-ready" &&
+    ["refund-window", "refund-window-opens", "confirmations", "arrival-unknown", "sale-lead-unknown"].includes(
+      decision.reason,
+    )
+  )
+    return "arrival-unread";
   if (what === "refund" && decision.reason === "refund-window-opens") return "too-early";
   if (what === "refund" && decision.reason === "claim-window") return "too-early";
   if (what === "refund" && decision.reason === "refund-margin") return "too-early";
   return decision.reason;
 };
-
 
 // THE ACTION IS EXECUTED ON PAPER BEFORE IT IS SIGNED. `eth_call` runs the same call against the latest state
 // from the same sender, so a revert becomes a named refusal instead of a mined transaction that changed nothing.
@@ -658,9 +745,10 @@ async function simulateAction(escrow, data, what, deps) {
     const message = String((error && error.message) || "");
     // A transport or wallet failure is not a revert. Keep it as it came: only a contract answer is turned into
     // this action's refusal.
-    const reverted = (error && error.code === "contract-reverted")
-      || (error && typeof error.data === "string" && error.data.startsWith("0x"))
-      || /execution reverted|revert/i.test(message);
+    const reverted =
+      (error && error.code === "contract-reverted") ||
+      (error && typeof error.data === "string" && error.data.startsWith("0x")) ||
+      /execution reverted|revert/i.test(message);
     if (!reverted) throw error;
     throw new SdkError("contract-reverted", {
       step: what,
@@ -680,7 +768,11 @@ async function simulateAction(escrow, data, what, deps) {
 // (NinseiEscrow.halfMatchesCommit); the same formula runs here over the half we hold, against the slot READ FROM
 // THE ESCROW. Every other refusal the contract can give (closed, unfunded, not ready, window closed) is answered
 // by the state and clock guards above, before this line.
-const low160Hex = (value) => String(value == null ? "" : value).replace(/^0x/i, "").toLowerCase().slice(-40);
+const low160Hex = (value) =>
+  String(value == null ? "" : value)
+    .replace(/^0x/i, "")
+    .toLowerCase()
+    .slice(-40);
 async function assertHalfMatchesCommit(escrow, half, slot, what, deps) {
   const field = what === "claim" ? "halfClaimer" : "halfLocker";
   let got;
@@ -692,7 +784,10 @@ async function assertHalfMatchesCommit(escrow, half, slot, what, deps) {
   const call = deps.call || readContract;
   let commit;
   try {
-    commit = decodeBytes32(await call({ to: escrow, data: encodeRead(slot), block: deps.blockTag || "latest" }), slot + "()");
+    commit = decodeBytes32(
+      await call({ to: escrow, data: encodeRead(slot), block: deps.blockTag || "latest" }),
+      slot + "()",
+    );
   } catch {
     // AN UNREAD ORDER IS NOT A MATCHING ONE.
     throw new SdkError("contract-reverted", { step: what, why: "slots-unreadable" });
@@ -722,9 +817,12 @@ export async function claimOrder({ escrow, halfClaimer, expect, arrival = null, 
   // read; an unmarked one needs the exact verdict and is refused when the read is missing or unfinished.
   const decision = await decisionAt({ side: "sale", status, window, arrival, deps, what: "claim", margins });
   if (decision.action !== "claim") {
-    const why = decision.reason === "escrow-stale" ? "escrow-stale"
-      : decision.reason !== "bad-deadlines" && !window.marked && window.at < Number(window.deadlines.readyBy)
-        ? "not-ready" : decisionReason(decision, "claim");
+    const why =
+      decision.reason === "escrow-stale"
+        ? "escrow-stale"
+        : decision.reason !== "bad-deadlines" && !window.marked && window.at < Number(window.deadlines.readyBy)
+          ? "not-ready"
+          : decisionReason(decision, "claim");
     throw new SdkError("contract-reverted", { step: "claim", why });
   }
   const sameCut = { ...deps, blockTag: cut.blockTag };
@@ -746,16 +844,21 @@ export async function claimOrder({ escrow, halfClaimer, expect, arrival = null, 
 const BAD_HALF_SELECTOR = "0x0911bd1c";
 const REFUND_WITHOUT_HALF = encodeRefund("0x" + "00".repeat(32));
 const revertSelectorOf = (error) => {
-  const candidates = [error && error.data, error && error.data && error.data.data,
-    error && error.cause && error.cause.data, error && error.cause && error.cause.data && error.cause.data.data,
-    error && error.info && error.info.error && error.info.error.data, error && error.error && error.error.data];
+  const candidates = [
+    error && error.data,
+    error && error.data && error.data.data,
+    error && error.cause && error.cause.data,
+    error && error.cause && error.cause.data && error.cause.data.data,
+    error && error.info && error.info.error && error.info.error.data,
+    error && error.error && error.error.data,
+  ];
   for (const value of candidates) {
     if (typeof value === "string" && /^0x[0-9a-f]{8}/i.test(value)) return value.slice(0, 10).toLowerCase();
   }
   return null;
 };
-const isRevert = (error, selector) => selector !== null
-  || /execution reverted|revert/i.test(String((error && error.message) || ""));
+const isRevert = (error, selector) =>
+  selector !== null || /execution reverted|revert/i.test(String((error && error.message) || ""));
 async function simulateRefundWithoutHalf(escrow, deps) {
   const call = deps.call;
   // A direct caller without a reader keeps the old path; the actions facade always brings one.
@@ -766,8 +869,11 @@ async function simulateRefundWithoutHalf(escrow, deps) {
     const selector = revertSelectorOf(error);
     if (selector === BAD_HALF_SELECTOR) return;
     if (!isRevert(error, selector)) throw error;
-    throw new SdkError("contract-reverted", { step: "refund", why: "simulation",
-      detail: selector || String((error && error.message) || "").slice(0, 200) });
+    throw new SdkError("contract-reverted", {
+      step: "refund",
+      why: "simulation",
+      detail: selector || String((error && error.message) || "").slice(0, 200),
+    });
   }
   throw new SdkError("contract-reverted", { step: "refund", why: "simulation", detail: "no-revert" });
 }
@@ -778,13 +884,33 @@ async function simulateRefundWithoutHalf(escrow, deps) {
 // depositor's half - the depositor itself or whoever it gave it to. The contract does not check the sender
 // (:228-231), but the freedom to call is not the freedom to sign: the right to run the transaction is given by
 // the half itself.
-export async function refundOrder({ escrow, halfLocker, onStep, expect = null, arrival = null, refundLeadSec = null, requiredOperators = undefined, deps = {}, margins = null }) {
+export async function refundOrder({
+  escrow,
+  halfLocker,
+  onStep,
+  expect = null,
+  arrival = null,
+  refundLeadSec = null,
+  requiredOperators = undefined,
+  deps = {},
+  margins = null,
+}) {
   if (!escrow) throw new SdkError("bad-input", { field: "escrow" });
   if (!halfLocker) throw new SdkError("bad-input", { field: "halfLocker" });
   // A CLOSED ORDER IS NOT A REFUND. The state, the clock and the arrival are read before the half is signed; the
   // early window and the late t1 boundary belong to the one action decision, not to a private rule here.
   const cut = await readActionCut(escrow, "refund", deps);
-  const decision = await decisionAt({ side: "buy", status: cut.status, window: cut.window, arrival, deps, what: "refund", refundLeadSec, requiredOperators, margins });
+  const decision = await decisionAt({
+    side: "buy",
+    status: cut.status,
+    window: cut.window,
+    arrival,
+    deps,
+    what: "refund",
+    refundLeadSec,
+    requiredOperators,
+    margins,
+  });
   if (decision.action !== "refund") {
     throw new SdkError("contract-reverted", { step: "refund", why: decisionReason(decision, "refund") });
   }
@@ -815,7 +941,15 @@ export async function markReadyOrder({ escrow, expect, onStep, arrival = null, d
   const cut = await readActionCut(escrow, "mark-ready", deps);
   // THE WATCH'S ARRIVAL IS PART OF THE DECISION, NOT A SECOND OPINION. An unread, short or unknown payment is not
   // a mark; the same pure rule that answers the card answers this signing path.
-  const decision = await decisionAt({ side: "buy", status: cut.status, window: cut.window, arrival, deps, what: "mark-ready", margins });
+  const decision = await decisionAt({
+    side: "buy",
+    status: cut.status,
+    window: cut.window,
+    arrival,
+    deps,
+    what: "mark-ready",
+    margins,
+  });
   if (decision.action !== "markReady") {
     throw new SdkError("contract-reverted", { step: "mark-ready", why: decisionReason(decision, "mark-ready") });
   }

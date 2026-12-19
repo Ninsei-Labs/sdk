@@ -12,17 +12,29 @@ export const declaredBlock: NonNullable<NinseiOptions["evmBlock"]> = async () =>
 export function syncStorage(): StorageAdapter {
   const values = new Map<string, string>();
   return {
-    get(key) { return values.get(key) ?? null; },
-    set(key, value) { values.set(key, value); },
-    remove(key) { values.delete(key); },
+    get(key) {
+      return values.get(key) ?? null;
+    },
+    set(key, value) {
+      values.set(key, value);
+    },
+    remove(key) {
+      values.delete(key);
+    },
   };
 }
 
 export function asyncStorage(): StorageAdapter {
   const values = new Map<string, string>();
   return {
-    async get(key: string) { return values.get(key) ?? null; },
-    async set(key: string, value: string) { values.set(key, value); },
-    async remove(key: string) { values.delete(key); },
+    async get(key: string) {
+      return values.get(key) ?? null;
+    },
+    async set(key: string, value: string) {
+      values.set(key, value);
+    },
+    async remove(key: string) {
+      values.delete(key);
+    },
   } as unknown as StorageAdapter;
 }

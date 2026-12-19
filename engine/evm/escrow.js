@@ -1,8 +1,7 @@
 // THE TERMS EVENT. `OrderTerms` is emitted with the deposit and is the only event that carries the fee and the
 // claim tip; the three addresses are indexed, the remaining fifteen fields are data words.
 //   cast keccak "OrderTerms(address,address,address,bytes32,bytes32,bytes32,bytes32,bytes32,uint256,uint64,uint64,address,address,address,uint16,uint256,address,uint256)"
-export const ORDER_TERMS_TOPIC =
-  "0x968d16f7aa0670aadba259292b76e013a5c6de0188362017569f55852e90ec72";
+export const ORDER_TERMS_TOPIC = "0x968d16f7aa0670aadba259292b76e013a5c6de0188362017569f55852e90ec72";
 
 // Calls to the NinseiSwap escrow contract (one instance = one order).
 //
@@ -59,10 +58,10 @@ export const ESCROW_METHODS = {
   // to a point but does not stop OTHER points from being put into the order - then the Monero address would be
   // assembled from the wrong halves, and only a comparison of the LIVE CHAIN slots with what the page assembled
   // reveals it. Selectors are `cast sig` over the actual signatures; the ABI check cross-checks the table.
-  edPointLocker: "0x8c03382b",     // the depositor's spend point: half of the joint address
-  edPointClaimer: "0xdd98c465",    // and the claimer's spend point: checked against the quote, not taken on trust
+  edPointLocker: "0x8c03382b", // the depositor's spend point: half of the joint address
+  edPointClaimer: "0xdd98c465", // and the claimer's spend point: checked against the quote, not taken on trust
   edViewPointLocker: "0x9a06a5fe", // and his view point: without it the Monero address cannot be built
-  commitHalfLocker: "0x498b422e",  // commitment to the depositor's half: the contract checks refund by it
+  commitHalfLocker: "0x498b422e", // commitment to the depositor's half: the contract checks refund by it
   commitHalfClaimer: "0x7d4c81f7", // commitment to the claimer's half: the contract checks claim by it
   // order terms in one hash. It ties the recovery file to the on-chain order: by it the file's owner checks the
   // file belongs to THIS escrow and not a look-alike.
@@ -74,16 +73,16 @@ export const ESCROW_METHODS = {
   // FEE, REGISTRY AND ORIGIN - ALL READ FROM THE ESCROW. The factory no longer has these fields (the router was
   // removed): the rate, amount and recipient of the fee, the registry address, the provider and the signing key
   // come in the signed quote as immutable order fields. Selectors are `cast sig` over the actual signatures.
-  fee: "0xddca3f43",                // fee amount in wei (computed at order creation)
-  feeBps: "0x24a9d853",             // rate in basis points (30 = 0.30%)
-  feeRecipient: "0x46904840",       // who the fee is credited to in the cashier
-  feeOnTop: "0x2296cc23",           // true - a buy (fee on top), false - a sell (deducted from the payout)
-  registry: "0x7b103999",           // maker registry address FROM THE ORDER TERMS
-  cashier: "0xed740e97",            // fee cashier FROM THE ORDER TERMS: the factory does NOT create it
-  provider: "0x085d4883",           // the provider declared in the quote (checked against the registry)
-  quoteKey: "0x391d53ca",           // the key the quote was signed with
-  validUntil: "0xddac6654",         // quote validity (SECONDS)
-  nonce: "0xaffed0e0",              // quote nonce
+  fee: "0xddca3f43", // fee amount in wei (computed at order creation)
+  feeBps: "0x24a9d853", // rate in basis points (30 = 0.30%)
+  feeRecipient: "0x46904840", // who the fee is credited to in the cashier
+  feeOnTop: "0x2296cc23", // true - a buy (fee on top), false - a sell (deducted from the payout)
+  registry: "0x7b103999", // maker registry address FROM THE ORDER TERMS
+  cashier: "0xed740e97", // fee cashier FROM THE ORDER TERMS: the factory does NOT create it
+  provider: "0x085d4883", // the provider declared in the quote (checked against the registry)
+  quoteKey: "0x391d53ca", // the key the quote was signed with
+  validUntil: "0xddac6654", // quote validity (SECONDS)
+  nonce: "0xaffed0e0", // quote nonce
 };
 
 // The escrow has NO dynamic arguments, so every call below is a bare selector. The funding encoder is gone with
@@ -109,7 +108,9 @@ export function encodeClaim(secret) {
 // the node does in its claim). Without this a refund was impossible in principle: on screen it looked like "the
 // half must be 32 bytes" on a live click of the refund button.
 function halfAsThirtyTwoBytes(value, what) {
-  const hex = String(value || "").replace(/^0x/i, "").toLowerCase();
+  const hex = String(value || "")
+    .replace(/^0x/i, "")
+    .toLowerCase();
   if (!/^[0-9a-f]{1,64}$/.test(hex)) throw new Error(what + " must be a number of up to 32 bytes: " + value);
   return hex.padStart(64, "0");
 }
@@ -151,7 +152,7 @@ const strictWord = (returnedHex, what, words) => {
   const hex = returnedHex.slice(2);
   if (hex.length === 0) throw new Error("empty answer " + what);
   if (hex.length !== words * 64) {
-    throw new Error("invalid answer " + what + ": expected " + (words * 32) + " bytes, got " + (hex.length / 2));
+    throw new Error("invalid answer " + what + ": expected " + words * 32 + " bytes, got " + hex.length / 2);
   }
   return hex.toLowerCase();
 };
@@ -190,8 +191,26 @@ export function decodeStatus(returnedHex) {
 // The CONTRACT has no upper bounds and no "future deadlines" rule: the constructor only checks amount != 0 and
 // t1 > readyBy, and deadlines in the past are fine for it. This function holds those bounds - the contract
 // protects the money, not the caller from an order with past deadlines.
-export function orderTerms({ locker, claimer, commitHalfLocker, commitHalfClaimer, edPointLocker, edPointClaimer, amount, readyBy, t1 }) {
-  for (const [k, v] of Object.entries({ locker, claimer, commitHalfLocker, commitHalfClaimer, edPointLocker, edPointClaimer, amount })) {
+export function orderTerms({
+  locker,
+  claimer,
+  commitHalfLocker,
+  commitHalfClaimer,
+  edPointLocker,
+  edPointClaimer,
+  amount,
+  readyBy,
+  t1,
+}) {
+  for (const [k, v] of Object.entries({
+    locker,
+    claimer,
+    commitHalfLocker,
+    commitHalfClaimer,
+    edPointLocker,
+    edPointClaimer,
+    amount,
+  })) {
     if (v === undefined || v === null || v === "") throw new Error("order term not set: " + k);
   }
   // Two deadlines that must NOT coincide: coincidence would restore a window where claim and refund are both

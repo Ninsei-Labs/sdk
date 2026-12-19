@@ -25,10 +25,12 @@ import { fileURLToPath } from "node:url";
 import { readRecovery } from "../src/xmr-arrival.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const args = new Map(process.argv.slice(2).map((arg) => {
-  const [key, value = "true"] = arg.replace(/^--/, "").split("=", 2);
-  return [key, value];
-}));
+const args = new Map(
+  process.argv.slice(2).map((arg) => {
+    const [key, value = "true"] = arg.replace(/^--/, "").split("=", 2);
+    return [key, value];
+  }),
+);
 const fixturePath = resolve(args.get("fixture") || join(ROOT, "tools", "fixtures", "recovery-scan-151.json.gz"));
 const iterations = Math.max(1, Number(args.get("iterations") || 3));
 const warmups = Math.max(0, Number(args.get("warmups") || 1));
@@ -62,12 +64,17 @@ function fakeDaemon() {
       const height = Number(body.params && body.params.height);
       const block = byHeight.get(height);
       if (!block) return { ok: false, status: 404, json: async () => ({}) };
-      return response({ result: {
-        block_header: {
-          height, hash: block.hash, prev_hash: block.prev_hash, num_txes: block.num_txes,
+      return response({
+        result: {
+          block_header: {
+            height,
+            hash: block.hash,
+            prev_hash: block.prev_hash,
+            num_txes: block.num_txes,
+          },
+          tx_hashes: block.tx_hashes,
         },
-        tx_hashes: block.tx_hashes,
-      } });
+      });
     }
     if (path.endsWith("/get_transactions")) {
       const hashes = (body.txs_hashes || []).map((hash) => String(hash).toLowerCase());
@@ -144,7 +151,9 @@ if (args.has("json")) console.log(JSON.stringify(report, null, 2));
 else {
   console.log(`recorded recovery scan: ${report.blocks} blocks, ${report.transactions} transactions`);
   for (const [i, run] of report.runs.entries()) {
-    console.log(`  run ${i + 1}: cpu ${run.cpuMs.toFixed(1)} ms, wall ${run.wallMs.toFixed(1)} ms, ${run.requests} requests`);
+    console.log(
+      `  run ${i + 1}: cpu ${run.cpuMs.toFixed(1)} ms, wall ${run.wallMs.toFixed(1)} ms, ${run.requests} requests`,
+    );
   }
   console.log(`  median cpu ${report.medianCpuMs.toFixed(1)} ms; median wall ${report.medianWallMs.toFixed(1)} ms`);
 }

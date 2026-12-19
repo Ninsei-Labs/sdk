@@ -51,8 +51,12 @@
 import { ASYNC } from "./shape.mjs";
 import { keccak256 } from "../primitives.mjs";
 import {
-  UNISWAPRELAY_PERMIT2, UNISWAPRELAY_NATIVE, UNISWAPRELAY_ORDER_FIELDS,
-  uniswapRelayOrderMissingFields, uniswapRelayOrderHashHex, uniswapRelayOrderTypedData,
+  UNISWAPRELAY_PERMIT2,
+  UNISWAPRELAY_NATIVE,
+  UNISWAPRELAY_ORDER_FIELDS,
+  uniswapRelayOrderMissingFields,
+  uniswapRelayOrderHashHex,
+  uniswapRelayOrderTypedData,
   uniswapRelayRouterCalldata,
 } from "./uniswaprelay-spec.mjs";
 import * as engine from "../engine.mjs";
@@ -95,12 +99,12 @@ export const UNISWAPRELAY_SETTLED_STATUS = "filled";
 // matters here - "the discovery path is not documented" from "the order was refused".
 export const UNISWAPRELAY_REFUSAL_CODES = [
   "uniswap-relay-unknown-network", // the chain has no published reactor/UniversalRouter pair here
-  "uniswap-relay-bad-order",       // the order is incomplete or malformed - nothing to sign
-  "uniswap-relay-sign-failed",     // the wallet did not produce a signature
-  "uniswap-relay-no-discovery",    // NO DOCUMENTED path hands a signed relay order to a relayer
-  "uniswap-relay-unreachable",     // the chain could not be read (no driver, connection, or timeout)
-  "uniswap-relay-bad-response",    // the chain answered in a shape we do not know
-  "uniswap-relay-not-settled",     // no Relay event before the timeout - "not yet", not "broken"
+  "uniswap-relay-bad-order", // the order is incomplete or malformed - nothing to sign
+  "uniswap-relay-sign-failed", // the wallet did not produce a signature
+  "uniswap-relay-no-discovery", // NO DOCUMENTED path hands a signed relay order to a relayer
+  "uniswap-relay-unreachable", // the chain could not be read (no driver, connection, or timeout)
+  "uniswap-relay-bad-response", // the chain answered in a shape we do not know
+  "uniswap-relay-not-settled", // no Relay event before the timeout - "not yet", not "broken"
 ];
 
 const refusal = (code, params = {}) => ({ ok: false, code, params });
@@ -119,7 +123,13 @@ export const uniswapRelayRouterFor = (chainId) => {
 export const uniswapRelayNetwork = (chainId) => UNISWAPRELAY_NETWORKS[Number(chainId)] || null;
 
 const isAddress = (v) => /^0x[0-9a-fA-F]{40}$/.test(String(v || ""));
-const isPositive = (v) => { try { return BigInt(String(v)) > 0n; } catch { return false; } };
+const isPositive = (v) => {
+  try {
+    return BigInt(String(v)) > 0n;
+  } catch {
+    return false;
+  }
+};
 const isHash = (v) => /^0x[0-9a-fA-F]{64}$/.test(String(v || ""));
 const isSignature = (v) => /^0x[0-9a-fA-F]{130}$/.test(String(v || ""));
 
@@ -134,10 +144,17 @@ const isSignature = (v) => /^0x[0-9a-fA-F]{130}$/.test(String(v || ""));
 export function buildUniswapRelayIntent(request = {}) {
   const chainId = Number(request.chainId);
   const net = uniswapRelayNetwork(chainId);
-  if (!net) return { ...refusal("uniswap-relay-unknown-network", { chainId: Number.isFinite(chainId) ? chainId : null }), known: Object.keys(UNISWAPRELAY_NETWORKS).map(Number) };
+  if (!net)
+    return {
+      ...refusal("uniswap-relay-unknown-network", { chainId: Number.isFinite(chainId) ? chainId : null }),
+      known: Object.keys(UNISWAPRELAY_NETWORKS).map(Number),
+    };
   const swapper = request.swapper;
   const recipient = request.recipient === undefined || request.recipient === null ? swapper : request.recipient;
-  const universalRouter = request.universalRouter === undefined || request.universalRouter === null ? net.universalRouter : request.universalRouter;
+  const universalRouter =
+    request.universalRouter === undefined || request.universalRouter === null
+      ? net.universalRouter
+      : request.universalRouter;
   const weth = request.wrappedToken;
   const missing = [];
   if (!isAddress(swapper)) missing.push("swapper");
@@ -153,15 +170,24 @@ export function buildUniswapRelayIntent(request = {}) {
   if (!Number.isInteger(Number(request.deadline))) missing.push("deadline");
   if (missing.length) return refusal("uniswap-relay-bad-order", { missing: [...new Set(missing)] });
 
-  const feeStartAmount = request.feeStartAmountWei === undefined || request.feeStartAmountWei === null ? request.feeEndAmountWei : request.feeStartAmountWei;
-  const feeStartTime = request.feeStartTime === undefined || request.feeStartTime === null ? request.deadline : request.feeStartTime;
-  const feeEndTime = request.feeEndTime === undefined || request.feeEndTime === null ? request.deadline : request.feeEndTime;
+  const feeStartAmount =
+    request.feeStartAmountWei === undefined || request.feeStartAmountWei === null
+      ? request.feeEndAmountWei
+      : request.feeStartAmountWei;
+  const feeStartTime =
+    request.feeStartTime === undefined || request.feeStartTime === null ? request.deadline : request.feeStartTime;
+  const feeEndTime =
+    request.feeEndTime === undefined || request.feeEndTime === null ? request.deadline : request.feeEndTime;
 
   let calldata;
   try {
     calldata = uniswapRelayRouterCalldata({
-      tokenIn: request.sellToken, weth, fee: request.fee,
-      amountInWei: request.sellAmountWei, amountOutMinimumWei: request.buyAmountWei, recipient,
+      tokenIn: request.sellToken,
+      weth,
+      fee: request.fee,
+      amountInWei: request.sellAmountWei,
+      amountOutMinimumWei: request.buyAmountWei,
+      recipient,
     });
   } catch (error) {
     return refusal("uniswap-relay-bad-order", { why: String(error && error.message ? error.message : error) });
@@ -214,7 +240,12 @@ export function uniswapRelayPlan(request = {}) {
     reactor: intent.reactor,
     nativeOutput: true,
     // WHAT ENDS EXECUTION: the reactor's own Relay event on chain - an OBSERVED effect, not an answer from a service.
-    endsWith: { kind: "onchain-effect", settledWhen: UNISWAPRELAY_SETTLED_STATUS, final: [...UNISWAPRELAY_FINAL_STATUSES], event: UNISWAPRELAY_EVENT_SIGNATURE },
+    endsWith: {
+      kind: "onchain-effect",
+      settledWhen: UNISWAPRELAY_SETTLED_STATUS,
+      final: [...UNISWAPRELAY_FINAL_STATUSES],
+      event: UNISWAPRELAY_EVENT_SIGNATURE,
+    },
   };
 }
 
@@ -234,13 +265,18 @@ export async function uniswapRelaySignOrder({ typedData, wallet, address = null 
     const driver = wallet && typeof wallet.driver === "function" ? wallet.driver() : null;
     if (driver && typeof driver.request === "function") {
       const from = address || (typeof wallet.address === "function" ? await wallet.address() : null);
-      const signature = await driver.request({ method: "eth_signTypedData_v4", params: [from, JSON.stringify(typedData)] });
+      const signature = await driver.request({
+        method: "eth_signTypedData_v4",
+        params: [from, JSON.stringify(typedData)],
+      });
       if (!isSignature(signature)) return refusal("uniswap-relay-sign-failed", { why: "bad-signature-shape" });
       return { ok: true, signature };
     }
     return refusal("uniswap-relay-sign-failed", { why: "no-wallet" });
   } catch (error) {
-    return refusal("uniswap-relay-sign-failed", { why: String((error && error.code) || (error && error.message) || error) });
+    return refusal("uniswap-relay-sign-failed", {
+      why: String((error && error.code) || (error && error.message) || error),
+    });
   }
 }
 
@@ -257,7 +293,8 @@ export async function uniswapRelaySignOrder({ typedData, wallet, address = null 
  */
 export function uniswapRelaySubmit({ order = null, signature = null, chainId = null } = {}) {
   const chain = Number(chainId);
-  if (!uniswapRelayNetwork(chain)) return refusal("uniswap-relay-unknown-network", { chainId: Number.isFinite(chain) ? chain : null });
+  if (!uniswapRelayNetwork(chain))
+    return refusal("uniswap-relay-unknown-network", { chainId: Number.isFinite(chain) ? chain : null });
   if (!order || typeof order !== "object") return refusal("uniswap-relay-bad-order", { field: "order" });
   if (!isSignature(signature)) return refusal("uniswap-relay-bad-order", { field: "signature" });
   // The order IS self-contained and signable; what is missing is the DOCUMENTED WAY to a relayer. Named, with the
@@ -272,7 +309,14 @@ export function uniswapRelaySubmit({ order = null, signature = null, chainId = n
 // ONE READ OF THE REACTOR'S OWN Relay EVENT for this order hash. The chain is the ONLY source of truth here - an
 // answer from a service would not be an on-chain effect. The read goes through the caller's EIP-1193 driver
 // (eth_getLogs) or an injected `getLogs` (checks drive the failures without a chain).
-const readRelayLogs = async ({ driver = null, getLogs = null, reactor, orderHash, fromBlock = "earliest", toBlock = "latest" }) => {
+const readRelayLogs = async ({
+  driver = null,
+  getLogs = null,
+  reactor,
+  orderHash,
+  fromBlock = "earliest",
+  toBlock = "latest",
+}) => {
   try {
     if (typeof getLogs === "function") {
       const logs = await getLogs({ reactor, orderHash, fromBlock, toBlock, topic0: UNISWAPRELAY_EVENT_TOPIC0 });
@@ -287,7 +331,9 @@ const readRelayLogs = async ({ driver = null, getLogs = null, reactor, orderHash
     }
     return refusal("uniswap-relay-unreachable", { why: "no-driver" });
   } catch (error) {
-    return refusal("uniswap-relay-unreachable", { why: String((error && error.code) || (error && error.message) || error) });
+    return refusal("uniswap-relay-unreachable", {
+      why: String((error && error.code) || (error && error.message) || error),
+    });
   }
 };
 
@@ -297,7 +343,17 @@ const readRelayLogs = async ({ driver = null, getLogs = null, reactor, orderHash
  * topics are not this event and this order hash, is "uniswap-relay-bad-response" - never silence, never a silent
  * "settled".
  */
-export async function uniswapRelayStatus({ orderHash, chainId = null, reactor = null, deadline = null, driver = null, getLogs = null, fromBlock = "earliest", toBlock = "latest", nowSec = null } = {}) {
+export async function uniswapRelayStatus({
+  orderHash,
+  chainId = null,
+  reactor = null,
+  deadline = null,
+  driver = null,
+  getLogs = null,
+  fromBlock = "earliest",
+  toBlock = "latest",
+  nowSec = null,
+} = {}) {
   const chain = Number(chainId);
   const net = uniswapRelayNetwork(chain);
   const target = reactor || (net ? net.reactor : null);
@@ -316,20 +372,24 @@ export async function uniswapRelayStatus({ orderHash, chainId = null, reactor = 
   };
   // THE REACTOR'S OWN EVENT, NOT JUST THE RIGHT TOPICS. A log from another contract, a removed log, or a log without
   // an address is not this order's settlement; the read must not turn a foreign answer into `filled`.
-  const ours = logs.filter((log) => topicMatches(log)
-    && String(log.address || "").toLowerCase() === expectedAddress
-    && log.removed !== true);
+  const ours = logs.filter(
+    (log) => topicMatches(log) && String(log.address || "").toLowerCase() === expectedAddress && log.removed !== true,
+  );
   if (logs.length > 0 && ours.length === 0) {
     const relevant = logs.filter(topicMatches);
-    const detail = relevant.length === 0
-      ? "topics-mismatch"
-      : (relevant.some((log) => log.removed === true) ? "removed" : "foreign-address");
+    const detail =
+      relevant.length === 0
+        ? "topics-mismatch"
+        : relevant.some((log) => log.removed === true)
+          ? "removed"
+          : "foreign-address";
     return refusal("uniswap-relay-bad-response", { where: "logs", detail });
   }
   if (ours.length > 0) return { ok: true, status: UNISWAPRELAY_SETTLED_STATUS, log: ours[0] };
   // No event: still open, unless the deadline (unix seconds) has already passed.
   if (deadline !== null && deadline !== undefined) {
-    const now = typeof nowSec === "function" ? nowSec() : (Number.isFinite(nowSec) ? nowSec : Math.floor(Date.now() / 1000));
+    const now =
+      typeof nowSec === "function" ? nowSec() : Number.isFinite(nowSec) ? nowSec : Math.floor(Date.now() / 1000);
     if (Number(deadline) < now) return { ok: true, status: "expired" };
   }
   return { ok: true, status: "open" };
@@ -348,24 +408,31 @@ export async function uniswapRelaySettled(request = {}, deps = {}) {
   const { orderHash, chainId = null, reactor = null, deadline = null } = request;
   if (!isHash(orderHash)) return refusal("uniswap-relay-bad-order", { field: "orderHash" });
   const now = typeof deps.now === "function" ? deps.now : () => Date.now();
-  const sleep = typeof deps.sleep === "function" ? deps.sleep : (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const sleep =
+    typeof deps.sleep === "function" ? deps.sleep : (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const pollMs = Number.isFinite(deps.pollMs) && deps.pollMs > 0 ? deps.pollMs : 5_000;
   const timeoutMs = Number.isFinite(deps.timeoutMs) && deps.timeoutMs > 0 ? deps.timeoutMs : 300_000;
   const startedAt = now();
   let lastStatus = null;
   for (;;) {
     const read = await uniswapRelayStatus({
-      orderHash, chainId, reactor, deadline,
-      driver: deps.driver || null, getLogs: deps.getLogs || null,
+      orderHash,
+      chainId,
+      reactor,
+      deadline,
+      driver: deps.driver || null,
+      getLogs: deps.getLogs || null,
       fromBlock: deps.fromBlock === undefined ? "earliest" : deps.fromBlock,
       toBlock: deps.toBlock === undefined ? "latest" : deps.toBlock,
       nowSec: deps.nowSec === undefined ? null : deps.nowSec,
     });
     if (!read.ok) return read; // unreachable / bad-response / unknown: a named refusal, not silence
     lastStatus = read.status;
-    if (lastStatus === UNISWAPRELAY_SETTLED_STATUS) return { ok: true, done: true, settled: true, status: lastStatus, orderHash };
+    if (lastStatus === UNISWAPRELAY_SETTLED_STATUS)
+      return { ok: true, done: true, settled: true, status: lastStatus, orderHash };
     if (lastStatus === "expired") return { ok: true, done: true, settled: false, status: lastStatus, orderHash };
-    if (now() - startedAt >= timeoutMs) return refusal("uniswap-relay-not-settled", { orderHash, status: lastStatus, waitedMs: now() - startedAt });
+    if (now() - startedAt >= timeoutMs)
+      return refusal("uniswap-relay-not-settled", { orderHash, status: lastStatus, waitedMs: now() - startedAt });
     await sleep(pollMs);
   }
 }
@@ -376,32 +443,64 @@ export async function uniswapRelaySettled(request = {}, deps = {}) {
  * composed by the same summary guard (engine.guards.signingGateVerdict). Pure - no network, no wallet.
  */
 export function uniswapRelayGate({
-  order = null, amountInWei = null, expectedOutWei = null, requiredOutWei = null,
-  tokenUsd = null, referenceNativeUsd = null, tolerated = false, gates = null,
-  sellDecimals = null, buyDecimals = null, buySymbol = null, allowanceWei = null, allowanceConsent = false,
-  tokenIsNative = false, symbol = null, decimals = null,
+  order = null,
+  amountInWei = null,
+  expectedOutWei = null,
+  requiredOutWei = null,
+  tokenUsd = null,
+  referenceNativeUsd = null,
+  tolerated = false,
+  gates = null,
+  sellDecimals = null,
+  buyDecimals = null,
+  buySymbol = null,
+  allowanceWei = null,
+  allowanceConsent = false,
+  tokenIsNative = false,
+  symbol = null,
+  decimals = null,
 } = {}) {
   if (!order) return { ok: false, blocked: true, reason: "uniswap-relay-no-order", checks: [] };
   // THE RELAY ORDER CARRIES ONE AMOUNT (its input); the expected output lives in the calldata's amountOutMinimum, so
   // the caller names both explicitly rather than this gate reading a number the order does not hold.
-  const amountIn = amountInWei === undefined || amountInWei === null ? (order.input ? order.input.amount : null) : amountInWei;
+  const amountIn =
+    amountInWei === undefined || amountInWei === null ? (order.input ? order.input.amount : null) : amountInWei;
   const amountOut = expectedOutWei === undefined || expectedOutWei === null ? null : expectedOutWei;
   const price = engine.dex.priceGateVerdict({
-    amountInWei: amountIn, amountOutWei: amountOut,
-    inDecimals: sellDecimals, outDecimals: buyDecimals,
+    amountInWei: amountIn,
+    amountOutWei: amountOut,
+    inDecimals: sellDecimals,
+    outDecimals: buyDecimals,
     tokenUsd: Number(tokenUsd) > 0 ? Number(tokenUsd) : null,
     referenceUsd: Number(referenceNativeUsd) > 0 ? Number(referenceNativeUsd) : null,
-    stableSteps: [], tolerated: Boolean(tolerated), gates,
+    stableSteps: [],
+    tolerated: Boolean(tolerated),
+    gates,
   });
-  const leg = { ok: true, amountOutWei: amountOut === null ? null : String(amountOut), price, wrapped: { symbol: buySymbol, decimals: buyDecimals } };
-  const coverage = engine.dex.dexLegVerdict(leg, requiredOutWei === undefined || requiredOutWei === null ? amountOut : requiredOutWei);
+  const leg = {
+    ok: true,
+    amountOutWei: amountOut === null ? null : String(amountOut),
+    price,
+    wrapped: { symbol: buySymbol, decimals: buyDecimals },
+  };
+  const coverage = engine.dex.dexLegVerdict(
+    leg,
+    requiredOutWei === undefined || requiredOutWei === null ? amountOut : requiredOutWei,
+  );
   const coverageCheck = {
-    ok: !coverage.blocked, checked: coverage.kind !== "unchecked" && coverage.kind !== "unquoted",
-    blocks: coverage.blocked === true, kind: coverage.kind, reason: coverage.reason,
+    ok: !coverage.blocked,
+    checked: coverage.kind !== "unchecked" && coverage.kind !== "unquoted",
+    blocks: coverage.blocked === true,
+    kind: coverage.kind,
+    reason: coverage.reason,
   };
   const allowance = engine.guards.allowanceVerdict({
-    tokenIsNative, allowanceWei, amountWei: amountIn,
-    consent: allowanceConsent === true, symbol, decimals: Number.isFinite(Number(decimals)) ? Number(decimals) : 18,
+    tokenIsNative,
+    allowanceWei,
+    amountWei: amountIn,
+    consent: allowanceConsent === true,
+    symbol,
+    decimals: Number.isFinite(Number(decimals)) ? Number(decimals) : 18,
   });
   const gate = engine.guards.signingGateVerdict([coverageCheck, allowance]);
   return { ...gate, price, coverage, allowance };

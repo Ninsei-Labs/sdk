@@ -30,7 +30,9 @@ export async function probeMoneroNode({ url, fetchImpl = globalThis.fetch, timeo
   if (typeof fetchImpl !== "function") return { ok: false, why: "no-fetch" };
   const started = Date.now();
   const controller = typeof AbortController === "function" ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), Math.max(1, Number(timeoutMs) || DEFAULT_TIMEOUT_MS)) : null;
+  const timer = controller
+    ? setTimeout(() => controller.abort(), Math.max(1, Number(timeoutMs) || DEFAULT_TIMEOUT_MS))
+    : null;
   let response;
   try {
     response = await fetchImpl(base + "/json_rpc", {
@@ -51,13 +53,20 @@ export async function probeMoneroNode({ url, fetchImpl = globalThis.fetch, timeo
   let body = null;
   // THE TIMER COVERS THE BODY TOO. Clearing it when the headers arrived left a node that sent `{` and stopped
   // holding the whole call forever.
-  try { body = await response.json(); } catch {
+  try {
+    body = await response.json();
+  } catch {
     if (timer) clearTimeout(timer);
     return { ok: false, why: "not-json", ms: Date.now() - started };
   }
   if (timer) clearTimeout(timer);
   if (!body || body.error) {
-    return { ok: false, why: "rpc", rpc: body && body.error ? body.error.code ?? null : null, ms: Date.now() - started };
+    return {
+      ok: false,
+      why: "rpc",
+      rpc: body && body.error ? (body.error.code ?? null) : null,
+      ms: Date.now() - started,
+    };
   }
   const info = body.result || {};
   const height = Number(info.height);

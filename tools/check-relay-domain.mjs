@@ -30,11 +30,18 @@ const hex = (bytes) => "0x" + Buffer.from(bytes).toString("hex");
 
 let pass = 0;
 const fails = [];
-const ok = (message) => { pass += 1; console.log("  ok    " + message); };
-const bad = (message) => { fails.push(message); console.log("  FAIL  " + message); };
+const ok = (message) => {
+  pass += 1;
+  console.log("  ok    " + message);
+};
+const bad = (message) => {
+  fails.push(message);
+  console.log("  FAIL  " + message);
+};
 
 console.log("=== 1) THE DOMAIN CARRIES THE PUBLISHED RELAY KEY ===");
-if (fixture.source && fixture.source.commit && fixture.source.path) ok("the vector names the relay revision it came from");
+if (fixture.source && fixture.source.commit && fixture.source.path)
+  ok("the vector names the relay revision it came from");
 else bad("the vector does not name its relay revision");
 if (hex(relayDomainSeparator({ keccak256 }, relayKey)) === fixture.domain.separator) {
   ok("the domain separator matches the relay vector");
@@ -45,12 +52,18 @@ if (hex(relayQuoteDomainSeparator(relayKey)) === fixture.domain.separator) {
 if (hex(relayDomainSeparator({ keccak256 }, otherRelayKey)) === otherRelay.domain.separator) {
   ok("the other relay's domain separator matches its retry vector");
 } else bad("other relay domain separator: " + hex(relayDomainSeparator({ keccak256 }, otherRelayKey)));
-for (const [label, missing] of [["absent", undefined], ["empty", ""], ["malformed", "0x1234"], ["zero", "0x" + "00".repeat(20)]]) {
+for (const [label, missing] of [
+  ["absent", undefined],
+  ["empty", ""],
+  ["malformed", "0x1234"],
+  ["zero", "0x" + "00".repeat(20)],
+]) {
   try {
     relayDomainSeparator({ keccak256 }, missing);
     bad("the domain accepted a " + label + " relay key");
   } catch (error) {
-    if (error?.code === "bad-input" && error.params?.field === "relayKey") ok("a " + label + " relay key is a named refusal");
+    if (error?.code === "bad-input" && error.params?.field === "relayKey")
+      ok("a " + label + " relay key is a named refusal");
     else bad(label + " relay key gave " + JSON.stringify(error?.code || error?.message));
   }
 }
@@ -82,7 +95,8 @@ try {
   });
   bad("the forwarded request verified under another relay key");
 } catch (error) {
-  if (error?.code === "quote-refused" && error.params?.why === "forwarded-signature") ok("the same request is refused under another relay key");
+  if (error?.code === "quote-refused" && error.params?.why === "forwarded-signature")
+    ok("the same request is refused under another relay key");
   else bad("another relay key gave " + JSON.stringify(error?.code || error?.params));
 }
 
@@ -92,9 +106,15 @@ if (hex(relayQuoteDigest(fixture.answer, relayKey)) === fixture.answerExpected.d
 } else bad("quote digest: " + hex(relayQuoteDigest(fixture.answer, relayKey)));
 {
   const quotePrivate = String(fixture.keys.quote).replace(/^0x/, "");
-  const quoteKey = "0x" + Buffer.from(keccak256(
-    secp256k1.Point.BASE.multiply(BigInt("0x" + quotePrivate)).toBytes(false).slice(1),
-  ).slice(12)).toString("hex");
+  const quoteKey =
+    "0x" +
+    Buffer.from(
+      keccak256(
+        secp256k1.Point.BASE.multiply(BigInt("0x" + quotePrivate))
+          .toBytes(false)
+          .slice(1),
+      ).slice(12),
+    ).toString("hex");
   try {
     verifyRelayQuoteFrame(fixture.answer, quoteKey, relayKey);
     ok("the quote signature recovers the maker's quote key in the relay key's domain");
@@ -105,7 +125,8 @@ if (hex(relayQuoteDigest(fixture.answer, relayKey)) === fixture.answerExpected.d
     verifyRelayQuoteFrame(fixture.answer, quoteKey, otherRelayKey);
     bad("the quote verified under another relay key");
   } catch (error) {
-    if (error?.code === "quote-refused" && error.params?.why === "signature") ok("the same quote is refused under another relay key");
+    if (error?.code === "quote-refused" && error.params?.why === "signature")
+      ok("the same quote is refused under another relay key");
     else bad("another relay key gave " + JSON.stringify(error?.code || error?.params));
   }
 }
@@ -130,5 +151,7 @@ for (const [label, build] of [
 }
 
 console.log("");
-console.log(fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "relay domain: " + pass + " checks passed.");
+console.log(
+  fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "relay domain: " + pass + " checks passed.",
+);
 if (fails.length) process.exit(1);

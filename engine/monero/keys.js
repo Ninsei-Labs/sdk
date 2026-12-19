@@ -78,7 +78,9 @@ function subaddressKeys({ privateView, publicSpend }, index, account) {
   buffer.set(uint32LE(account), SUBADDR_PREFIX.length + SCALAR_BYTES);
   buffer.set(uint32LE(index), SUBADDR_PREFIX.length + SCALAR_BYTES + 4);
   const scalar = reduce(keccak256(buffer));
-  const publicSpendKey = pointOf(publicSpend).add(ed25519.Point.BASE.multiply(toBigIntLE(scalar))).toBytes();
+  const publicSpendKey = pointOf(publicSpend)
+    .add(ed25519.Point.BASE.multiply(toBigIntLE(scalar)))
+    .toBytes();
   const publicViewKey = pointOf(publicSpendKey).multiply(toBigIntLE(privateView)).toBytes();
   return { publicSpendKey, publicViewKey };
 }
@@ -100,10 +102,18 @@ export class Wallet {
     this.#publicView = publicOf(this.#privateView);
   }
 
-  get privateSpendKey() { return this.#privateSpend; }
-  get privateViewKey() { return this.#privateView; }
-  get publicSpendKey() { return this.#publicSpend; }
-  get publicViewKey() { return this.#publicView; }
+  get privateSpendKey() {
+    return this.#privateSpend;
+  }
+  get privateViewKey() {
+    return this.#privateView;
+  }
+  get publicSpendKey() {
+    return this.#publicSpend;
+  }
+  get publicViewKey() {
+    return this.#publicView;
+  }
 
   subaddress(index = 0, account = 0) {
     return subaddressKeys({ privateView: this.#privateView, publicSpend: this.#publicSpend }, index, account);

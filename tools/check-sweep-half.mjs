@@ -20,14 +20,25 @@ const PASSPHRASE = "a long enough passphrase";
 
 const payload = engine.recoveryFile.buildPayload({
   swap: {
-    id: "sweep-half", side: "buy", network: "arbitrum-sepolia", moneroNetwork: "stagenet",
-    createdAt: new Date(0).toISOString(), payToken: "USDC", payAmount: 1, xmrAmount: 0.5,
+    id: "sweep-half",
+    side: "buy",
+    network: "arbitrum-sepolia",
+    moneroNetwork: "stagenet",
+    createdAt: new Date(0).toISOString(),
+    payToken: "USDC",
+    payAmount: 1,
+    xmrAmount: 0.5,
     escrow: { address: "0x00000000000000000000000000000000000000e5", termsHash: null },
   },
   swapWallet: {
-    source: "unit", library: "monero-ts", network: "stagenet", address: ADDRESS,
-    spendHalf: "0x" + "11".repeat(32), viewHalf: "0x" + "22".repeat(32),
-    otherSpendPoint: "0x" + "33".repeat(32), otherViewPoint: "0x" + "44".repeat(32),
+    source: "unit",
+    library: "monero-ts",
+    network: "stagenet",
+    address: ADDRESS,
+    spendHalf: "0x" + "11".repeat(32),
+    viewHalf: "0x" + "22".repeat(32),
+    otherSpendPoint: "0x" + "33".repeat(32),
+    otherViewPoint: "0x" + "44".repeat(32),
     otherViewHalf: "0x" + "55".repeat(32),
   },
   escrow: { address: "0x00000000000000000000000000000000000000e5" },
@@ -38,7 +49,12 @@ engine.recoveryFile.validatePayload(payload);
 const contents = await engine.recoveryFile.createRecoveryFile(payload, PASSPHRASE);
 
 const sweep = createSweep({
-  http: { async json() { return []; } }, config: { route: (name) => name },
+  http: {
+    async json() {
+      return [];
+    },
+  },
+  config: { route: (name) => name },
   call: async () => WORD,
 });
 const plan = await sweep.plan({ file: { contents }, passphrase: PASSPHRASE });
@@ -54,8 +70,16 @@ assert.equal(revealedHalfWord("0x1234"), null, "a short word is not a revealed h
   let calls = 0;
   const known = "0x" + "aa".repeat(32);
   const local = createSweep({
-    http: { async json() { return []; } }, config: { route: (name) => name },
-    call: async () => { calls += 1; return WORD; },
+    http: {
+      async json() {
+        return [];
+      },
+    },
+    config: { route: (name) => name },
+    call: async () => {
+      calls += 1;
+      return WORD;
+    },
   });
   const knownPlan = await local.plan({ file: { contents }, passphrase: PASSPHRASE, revealedHalf: known });
   assert.equal(calls, 0, "a supplied revealed half still made an escrow call");
@@ -79,14 +103,26 @@ assert.equal(revealedHalfWord("0x1234"), null, "a short word is not a revealed h
   const otherPoint = halves.publicHalves(other).ed;
   const knownPayload = engine.recoveryFile.buildPayload({
     swap: {
-      id: "sweep-known-half", side: "buy", network: "arbitrum-sepolia", moneroNetwork: "stagenet",
-      createdAt: new Date(0).toISOString(), payToken: "USDC", payAmount: 1, xmrAmount: 0.5,
+      id: "sweep-known-half",
+      side: "buy",
+      network: "arbitrum-sepolia",
+      moneroNetwork: "stagenet",
+      createdAt: new Date(0).toISOString(),
+      payToken: "USDC",
+      payAmount: 1,
+      xmrAmount: 0.5,
       escrow: { address: "0x00000000000000000000000000000000000000e5", termsHash: null },
     },
     swapWallet: {
-      source: "unit", library: "monero-ts", network: "stagenet", address: ADDRESS,
-      spendHalf: scalar(123n), viewHalf: scalar(789n),
-      otherSpendPoint: otherPoint, otherViewPoint: "0x" + "44".repeat(32), otherViewHalf: scalar(321n),
+      source: "unit",
+      library: "monero-ts",
+      network: "stagenet",
+      address: ADDRESS,
+      spendHalf: scalar(123n),
+      viewHalf: scalar(789n),
+      otherSpendPoint: otherPoint,
+      otherViewPoint: "0x" + "44".repeat(32),
+      otherViewHalf: scalar(321n),
       escrowAddress: "0x00000000000000000000000000000000000000e5",
     },
     escrow: { address: "0x00000000000000000000000000000000000000e5" },
@@ -96,17 +132,32 @@ assert.equal(revealedHalfWord("0x1234"), null, "a short word is not a revealed h
   engine.recoveryFile.validatePayload(knownPayload);
   const knownContents = await engine.recoveryFile.createRecoveryFile(knownPayload, PASSPHRASE);
   const chainSweep = createSweep({
-    http: { async json() { return []; } }, config: { route: (name) => name },
+    http: {
+      async json() {
+        return [];
+      },
+    },
+    config: { route: (name) => name },
     call: async () => otherHalf,
   });
   const chainKeys = await chainSweep.keys({ file: { contents: knownContents }, passphrase: PASSPHRASE });
   let calls = 0;
   const localSweep = createSweep({
-    http: { async json() { return []; } }, config: { route: (name) => name },
-    call: async () => { calls += 1; return otherHalf; },
+    http: {
+      async json() {
+        return [];
+      },
+    },
+    config: { route: (name) => name },
+    call: async () => {
+      calls += 1;
+      return otherHalf;
+    },
   });
   const knownKeys = await localSweep.keys({
-    file: { contents: knownContents }, passphrase: PASSPHRASE, revealedHalf: otherHalf,
+    file: { contents: knownContents },
+    passphrase: PASSPHRASE,
+    revealedHalf: otherHalf,
   });
   assert.equal(calls, 0, "keys with a known half made an escrow call");
   assert.deepEqual(knownKeys, chainKeys, "the keys differ between the chain half and the supplied half");
@@ -119,12 +170,16 @@ assert.equal(revealedHalfWord("0x1234"), null, "a short word is not a revealed h
   );
 }
 
-
 // BREAKING RUN: the old truncation, in a copy with no imports.
 const dir = mkdtempSync(join(tmpdir(), "sdk-sweep-half-"));
 const broken = join(dir, "sweep-half.mjs");
-writeFileSync(broken, readFileSync(join(process.cwd(), "src/sweep-half.mjs"), "utf8")
-  .replace('return "0x" + hex;', 'return "0x" + hex.slice(24);'));
+writeFileSync(
+  broken,
+  readFileSync(join(process.cwd(), "src/sweep-half.mjs"), "utf8").replace(
+    'return "0x" + hex;',
+    'return "0x" + hex.slice(24);',
+  ),
+);
 const mutated = await import(pathToFileURL(broken).href + "?run=" + Date.now());
 assert.notEqual(mutated.revealedHalfWord(WORD), WORD, "the old 20-byte truncation must redden this guard");
 
@@ -135,16 +190,25 @@ assert.notEqual(mutated.revealedHalfWord(WORD), WORD, "the old 20-byte truncatio
   const own = 123n;
   const other = 456n;
   const request = {
-    halves, ownSpendHalf: own, ownViewHalf: 789n,
-    otherSpendPoint: halves.publicHalves(other).ed, otherViewHalf: 999n,
+    halves,
+    ownSpendHalf: own,
+    ownViewHalf: 789n,
+    otherSpendPoint: halves.publicHalves(other).ed,
+    otherViewHalf: 999n,
     revealedHalf: other,
   };
   const real = engine.halvesSweep.spendKeysFromRevealedHalf(request);
   const alias = engine.halvesSweep.spendKeysFromRevealedHalf({ ...request, revealedHalf: other + halves.SECP_ORDER });
-  assert.equal(alias.privateSpendKey, real.privateSpendKey, "the contract's accepted alias h + n must rebuild the same spend key");
+  assert.equal(
+    alias.privateSpendKey,
+    real.privateSpendKey,
+    "the contract's accepted alias h + n must rebuild the same spend key",
+  );
   assert.equal(alias.privateViewKey, real.privateViewKey, "the alias changed the view key");
 }
 
 console.log("  ok    plan/keys use a supplied revealed half without an escrow call");
 console.log("  ok    keys match the chain half; a wrong half is refused at verify");
-console.log("sweep-half: passed (full word, zero/short refused, plan uses the full word, known half, breaking run red)");
+console.log(
+  "sweep-half: passed (full word, zero/short refused, plan uses the full word, known half, breaking run red)",
+);

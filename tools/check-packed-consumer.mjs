@@ -20,14 +20,23 @@ const NPM_CLI = join(dirname(process.execPath), "node_modules", "npm", "bin", "n
 const HAS_NPM_CLI = existsSync(NPM_CLI);
 let pass = 0;
 const fails = [];
-const ok = (m) => { pass += 1; console.log("  ok    " + m); };
-const bad = (m) => { fails.push(m); console.log("  FAIL  " + m); };
-const run = (args, cwd) => execFileSync(HAS_NPM_CLI ? process.execPath : NPM, HAS_NPM_CLI ? [NPM_CLI, ...args] : args, {
-  cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
-  // The fallback exists only for a Node distribution without npm beside it; it keeps the Windows path working.
-  shell: !HAS_NPM_CLI && process.platform === "win32",
-  env: { ...process.env, npm_config_update_notifier: "false" },
-});
+const ok = (m) => {
+  pass += 1;
+  console.log("  ok    " + m);
+};
+const bad = (m) => {
+  fails.push(m);
+  console.log("  FAIL  " + m);
+};
+const run = (args, cwd) =>
+  execFileSync(HAS_NPM_CLI ? process.execPath : NPM, HAS_NPM_CLI ? [NPM_CLI, ...args] : args, {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    // The fallback exists only for a Node distribution without npm beside it; it keeps the Windows path working.
+    shell: !HAS_NPM_CLI && process.platform === "win32",
+    env: { ...process.env, npm_config_update_notifier: "false" },
+  });
 
 const work = mkdtempSync(join(tmpdir(), "ninsei-packed-"));
 try {
@@ -45,7 +54,11 @@ try {
     ok("packed " + tarball);
     const consumer = join(work, "consumer");
     mkdirSync(consumer);
-    writeFileSync(join(consumer, "package.json"), JSON.stringify({ name: "consumer", private: true, type: "module" }), "utf8");
+    writeFileSync(
+      join(consumer, "package.json"),
+      JSON.stringify({ name: "consumer", private: true, type: "module" }),
+      "utf8",
+    );
     try {
       run(["install", "--no-save", "--ignore-scripts", "--no-audit", "--no-fund", join(work, tarball)], consumer);
       ok("the tarball installs in an empty project");
@@ -76,7 +89,10 @@ try {
       console.log(JSON.stringify(seen));
     `;
     try {
-      const output = execFileSync(process.execPath, ["--input-type=module", "-e", code], { cwd: consumer, encoding: "utf8" });
+      const output = execFileSync(process.execPath, ["--input-type=module", "-e", code], {
+        cwd: consumer,
+        encoding: "utf8",
+      });
       const seen = JSON.parse(output.trim().split("\n").pop());
       if (seen.every(([, count]) => count > 0)) ok("all " + seen.length + " public subpaths import and export symbols");
       else bad("an empty subpath: " + JSON.stringify(seen));
@@ -90,35 +106,78 @@ try {
     // with the repository's TypeScript binary and `skipLibCheck: false`.
     const consumerTs = readFileSync(join(ROOT, "tools", "ts-consumer", "consumer.ts"), "utf8");
     writeFileSync(join(consumer, "consumer.ts"), consumerTs, "utf8");
-    writeFileSync(join(consumer, "tsconfig.json"), JSON.stringify({
-      compilerOptions: {
-        target: "ES2022", module: "NodeNext", moduleResolution: "NodeNext", strict: true,
-        noEmit: true, skipLibCheck: false, types: [], lib: ["ES2022", "DOM"],
-      },
-      include: ["consumer.ts"],
-    }, null, 2) + "\n", "utf8");
+    writeFileSync(
+      join(consumer, "tsconfig.json"),
+      JSON.stringify(
+        {
+          compilerOptions: {
+            target: "ES2022",
+            module: "NodeNext",
+            moduleResolution: "NodeNext",
+            strict: true,
+            noEmit: true,
+            skipLibCheck: false,
+            types: [],
+            lib: ["ES2022", "DOM"],
+          },
+          include: ["consumer.ts"],
+        },
+        null,
+        2,
+      ) + "\n",
+      "utf8",
+    );
     try {
-      execFileSync(process.execPath, [join(ROOT, "node_modules", "typescript", "bin", "tsc"), "-p", join(consumer, "tsconfig.json")],
-        { cwd: consumer, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+      execFileSync(
+        process.execPath,
+        [join(ROOT, "node_modules", "typescript", "bin", "tsc"), "-p", join(consumer, "tsconfig.json")],
+        { cwd: consumer, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+      );
       ok("the packed declarations compile for an external consumer");
     } catch (error) {
-      bad("packed TypeScript consumer: " + String(error.stdout || error.stderr || error.message || error).split("\n").slice(0, 4).join(" "));
+      bad(
+        "packed TypeScript consumer: " +
+          String(error.stdout || error.stderr || error.message || error)
+            .split("\n")
+            .slice(0, 4)
+            .join(" "),
+      );
     }
 
     // A DECLARATION THAT COMPILES EVERYTHING IS NOT A USEFUL DECLARATION. Prove the packed types reject a
     // concrete wrong argument; if this compiles, the subpath has fallen back to `any`.
-    writeFileSync(join(consumer, "negative.ts"),
-      'import { moneroFeeEstimate } from "@ninsei-labs/sdk/xmr";\nexport const bad = moneroFeeEstimate({ url: 1 });\n', "utf8");
-    writeFileSync(join(consumer, "tsconfig.negative.json"), JSON.stringify({
-      compilerOptions: {
-        target: "ES2022", module: "NodeNext", moduleResolution: "NodeNext", strict: true,
-        noEmit: true, skipLibCheck: false, types: [], lib: ["ES2022", "DOM"],
-      },
-      include: ["negative.ts"],
-    }, null, 2) + "\n", "utf8");
+    writeFileSync(
+      join(consumer, "negative.ts"),
+      'import { moneroFeeEstimate } from "@ninsei-labs/sdk/xmr";\nexport const bad = moneroFeeEstimate({ url: 1 });\n',
+      "utf8",
+    );
+    writeFileSync(
+      join(consumer, "tsconfig.negative.json"),
+      JSON.stringify(
+        {
+          compilerOptions: {
+            target: "ES2022",
+            module: "NodeNext",
+            moduleResolution: "NodeNext",
+            strict: true,
+            noEmit: true,
+            skipLibCheck: false,
+            types: [],
+            lib: ["ES2022", "DOM"],
+          },
+          include: ["negative.ts"],
+        },
+        null,
+        2,
+      ) + "\n",
+      "utf8",
+    );
     try {
-      execFileSync(process.execPath, [join(ROOT, "node_modules", "typescript", "bin", "tsc"), "-p", join(consumer, "tsconfig.negative.json")],
-        { cwd: consumer, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+      execFileSync(
+        process.execPath,
+        [join(ROOT, "node_modules", "typescript", "bin", "tsc"), "-p", join(consumer, "tsconfig.negative.json")],
+        { cwd: consumer, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+      );
       bad("the packed types accepted a number for a string option");
     } catch {
       ok("the packed types reject a wrong argument");
@@ -133,9 +192,14 @@ try {
     // THE SECOND CRYPTO PATH IS GONE, NOT JUST UNUSED. A worker or its vendored bundle reappearing in the tarball
     // would bring back a verifier that does not check the knowledge proofs.
     // The WalletConnect bundle is host-owned: it must not return to the package either.
-    for (const rel of ["assets/vendors/atomic/atomic-browser.js", "assets/vendors/walletconnect/wc-browser.js",
-      "engine/atomic/order-worker.js", "engine/atomic/order-client.js",
-      "engine/evm/asyncExec.js", "engine/evm/asyncLegs.js"]) {
+    for (const rel of [
+      "assets/vendors/atomic/atomic-browser.js",
+      "assets/vendors/walletconnect/wc-browser.js",
+      "engine/atomic/order-worker.js",
+      "engine/atomic/order-client.js",
+      "engine/evm/asyncExec.js",
+      "engine/evm/asyncLegs.js",
+    ]) {
       if (!existsSync(join(installed, rel))) ok(rel + " is not shipped");
       else bad(rel + " is still shipped");
     }
@@ -145,5 +209,7 @@ try {
 }
 
 console.log("");
-console.log(fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "packed consumer: " + pass + " checks passed.");
+console.log(
+  fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "packed consumer: " + pass + " checks passed.",
+);
 if (fails.length) process.exit(1);

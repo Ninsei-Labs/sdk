@@ -13,17 +13,26 @@ import { signedFeeTotal } from "../sweep-fees.mjs";
 export function moneroWallet({ createWallet, networkType, serverUri, password = "ninsei-sweep-session", fields = {} }) {
   const build = typeof createWallet === "function" ? createWallet : null;
   // Refusals - with CODES, as everywhere in the core: the phrase for a person is said by the interface, not the adapter.
-  const need = () => { if (!wallet) throw new SdkError("bad-input", { field: "wallet", state: "closed" }); };
+  const need = () => {
+    if (!wallet) throw new SdkError("bad-input", { field: "wallet", state: "closed" });
+  };
   let wallet = null;
   let opened = null;
-  const samePlan = (plan) => opened
-    && opened.networkType === (plan.networkType || networkType)
-    && opened.serverUri === serverUri
-    && opened.password === password
-    && opened.restoreHeight === (Number(plan.restoreHeight) || 0)
-    && opened.address === plan.address;
+  const samePlan = (plan) =>
+    opened &&
+    opened.networkType === (plan.networkType || networkType) &&
+    opened.serverUri === serverUri &&
+    opened.password === password &&
+    opened.restoreHeight === (Number(plan.restoreHeight) || 0) &&
+    opened.address === plan.address;
   const closeWallet = async () => {
-    if (wallet) { try { await wallet.close(); } catch { /* closing must not break the report */ } }
+    if (wallet) {
+      try {
+        await wallet.close();
+      } catch {
+        /* closing must not break the report */
+      }
+    }
     wallet = null;
     opened = null;
   };
@@ -46,7 +55,8 @@ export function moneroWallet({ createWallet, networkType, serverUri, password = 
       wallet = next;
       opened = {
         networkType: plan.networkType || networkType,
-        serverUri, password,
+        serverUri,
+        password,
         restoreHeight: Number(plan.restoreHeight) || 0,
         address: plan.address,
       };

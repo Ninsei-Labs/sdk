@@ -21,7 +21,11 @@ const wireText = (value, field) => {
 };
 const wireNumber = (value, field) => {
   let n = null;
-  try { n = Number(value); } catch { n = null; }
+  try {
+    n = Number(value);
+  } catch {
+    n = null;
+  }
   if (!Number.isFinite(n)) throw new SdkError("bad-input", { field });
   return n;
 };
@@ -30,7 +34,10 @@ const concat = (...arrays) => {
   const total = arrays.reduce((n, a) => n + a.length, 0);
   const out = new Uint8Array(total);
   let at = 0;
-  for (const array of arrays) { out.set(array, at); at += array.length; }
+  for (const array of arrays) {
+    out.set(array, at);
+    at += array.length;
+  }
   return out;
 };
 const hexBytes = (value, field, width) => {
@@ -48,27 +55,36 @@ const wordAddress = (value, field) => {
 const wordBytes32 = (value, field) => hexBytes(value, field, 32);
 const wordUint = (value, field) => {
   let n = null;
-  try { n = BigInt(value); } catch { n = null; }
+  try {
+    n = BigInt(value);
+  } catch {
+    n = null;
+  }
   if (n === null || n < 0n) throw new SdkError("bad-input", { field });
   const out = new Uint8Array(32);
-  for (let i = 31; i >= 0 && n > 0n; i -= 1) { out[i] = Number(n & 0xffn); n >>= 8n; }
+  for (let i = 31; i >= 0 && n > 0n; i -= 1) {
+    out[i] = Number(n & 0xffn);
+    n >>= 8n;
+  }
   return out;
 };
 const wordString = (value, field) => keccak256(utf8(value === undefined || value === null ? "" : value, field));
 
 export function relayQuoteStructHash(answer) {
   if (!answer || typeof answer !== "object") throw new SdkError("bad-input", { field: "answer" });
-  return keccak256(concat(
-    keccak256(utf8(RELAY_QUOTE_TYPE)),
-    wordString(answer.relayId, "answer.relayId"),
-    wordAddress(answer.provider, "answer.provider"),
-    wordBytes32(answer.session, "answer.session"),
-    wordBytes32(answer.requestId, "answer.requestId"),
-    wordUint(answer.counter, "answer.counter"),
-    wordBytes32(answer.requestHash, "answer.requestHash"),
-    wordString(answer.payload, "answer.payload"),
-    wordUint(answer.time, "answer.time"),
-  ));
+  return keccak256(
+    concat(
+      keccak256(utf8(RELAY_QUOTE_TYPE)),
+      wordString(answer.relayId, "answer.relayId"),
+      wordAddress(answer.provider, "answer.provider"),
+      wordBytes32(answer.session, "answer.session"),
+      wordBytes32(answer.requestId, "answer.requestId"),
+      wordUint(answer.counter, "answer.counter"),
+      wordBytes32(answer.requestHash, "answer.requestHash"),
+      wordString(answer.payload, "answer.payload"),
+      wordUint(answer.time, "answer.time"),
+    ),
+  );
 }
 
 export function relayQuoteDomainSeparator(relayKey) {
@@ -76,7 +92,9 @@ export function relayQuoteDomainSeparator(relayKey) {
 }
 
 export function relayQuoteDigest(answer, relayKey) {
-  return keccak256(concat(Uint8Array.from([0x19, 0x01]), relayQuoteDomainSeparator(relayKey), relayQuoteStructHash(answer)));
+  return keccak256(
+    concat(Uint8Array.from([0x19, 0x01]), relayQuoteDomainSeparator(relayKey), relayQuoteStructHash(answer)),
+  );
 }
 
 export const RELAY_REQUEST_TYPE =
@@ -84,22 +102,26 @@ export const RELAY_REQUEST_TYPE =
 
 export function relayRequestStructHash(request) {
   if (!request || typeof request !== "object") throw new SdkError("bad-input", { field: "forwarded" });
-  return keccak256(concat(
-    keccak256(utf8(RELAY_REQUEST_TYPE)),
-    wordString(request.relayId, "forwarded.relayId"),
-    wordAddress(request.provider, "forwarded.provider"),
-    wordBytes32(request.session, "forwarded.session"),
-    wordBytes32(request.requestId, "forwarded.requestId"),
-    wordUint(request.counter, "forwarded.counter"),
-    wordUint(request.expiry, "forwarded.expiry"),
-    wordString(request.payload, "forwarded.payload"),
-    wordUint(request.feeBps, "forwarded.feeBps"),
-    wordAddress(request.feeRecipient, "forwarded.feeRecipient"),
-  ));
+  return keccak256(
+    concat(
+      keccak256(utf8(RELAY_REQUEST_TYPE)),
+      wordString(request.relayId, "forwarded.relayId"),
+      wordAddress(request.provider, "forwarded.provider"),
+      wordBytes32(request.session, "forwarded.session"),
+      wordBytes32(request.requestId, "forwarded.requestId"),
+      wordUint(request.counter, "forwarded.counter"),
+      wordUint(request.expiry, "forwarded.expiry"),
+      wordString(request.payload, "forwarded.payload"),
+      wordUint(request.feeBps, "forwarded.feeBps"),
+      wordAddress(request.feeRecipient, "forwarded.feeRecipient"),
+    ),
+  );
 }
 
 export function relayRequestDigest(request, relayKey) {
-  return keccak256(concat(Uint8Array.from([0x19, 0x01]), relayQuoteDomainSeparator(relayKey), relayRequestStructHash(request)));
+  return keccak256(
+    concat(Uint8Array.from([0x19, 0x01]), relayQuoteDomainSeparator(relayKey), relayRequestStructHash(request)),
+  );
 }
 
 /**
@@ -112,15 +134,26 @@ export function relayRequestDigest(request, relayKey) {
  * replayed old frame fails the payload comparison; the hash comparison then rejects a substituted one.
  */
 export function verifyRelayForwarded({ forwarded, relayKey, payload, provider, requestHash = null } = {}) {
-  if (!forwarded || typeof forwarded !== "object" || forwarded.type !== "quote_request" ||
-      wireNumber(forwarded.version, "forwarded.version") !== 1) {
+  if (
+    !forwarded ||
+    typeof forwarded !== "object" ||
+    forwarded.type !== "quote_request" ||
+    wireNumber(forwarded.version, "forwarded.version") !== 1
+  ) {
     throw new SdkError("quote-refused", { step: "answer", why: "forwarded" });
   }
   let key = null;
-  try { key = requireRelayKey(relayKey); }
-  catch { throw new SdkError("quote-refused", { step: "relay-info", why: "key" }); }
-  if (wireText(forwarded.payload === undefined || forwarded.payload === null ? "" : forwarded.payload,
-    "forwarded.payload") !== payload) {
+  try {
+    key = requireRelayKey(relayKey);
+  } catch {
+    throw new SdkError("quote-refused", { step: "relay-info", why: "key" });
+  }
+  if (
+    wireText(
+      forwarded.payload === undefined || forwarded.payload === null ? "" : forwarded.payload,
+      "forwarded.payload",
+    ) !== payload
+  ) {
     throw new SdkError("quote-refused", { step: "answer", why: "forwarded-payload" });
   }
   if (!same(forwarded.provider, provider)) {
@@ -151,10 +184,9 @@ function recoverAddress(digest, signature) {
   if (v >= 27) v -= 27;
   if (v !== 0 && v !== 1) return null;
   try {
-    const signature = secp256k1.Signature.fromBytes(concat(
-      hexBytes(sig.slice(0, 64), "signature", 32),
-      hexBytes(sig.slice(64, 128), "signature", 32),
-    ));
+    const signature = secp256k1.Signature.fromBytes(
+      concat(hexBytes(sig.slice(0, 64), "signature", 32), hexBytes(sig.slice(64, 128), "signature", 32)),
+    );
     // LOW-S IS THE CONTRACT'S RULE FOR EVERY RECOVERED SIGNATURE. A high-s twin recovers the same key only with
     // the flipped recovery bit, and the router rejects it; the relay frame must not admit a signature the order
     // path would refuse.
@@ -168,7 +200,12 @@ function recoverAddress(digest, signature) {
 
 // The outer frame: signed by the quote key in the relay domain.
 export function verifyRelayQuoteFrame(answer, quoteKey, relayKey) {
-  if (!answer || typeof answer !== "object" || answer.type !== "quote" || wireNumber(answer.version, "answer.version") !== 1) {
+  if (
+    !answer ||
+    typeof answer !== "object" ||
+    answer.type !== "quote" ||
+    wireNumber(answer.version, "answer.version") !== 1
+  ) {
     throw new SdkError("quote-refused", { step: "answer", why: "frame" });
   }
   const recovered = recoverAddress(relayQuoteDigest(answer, relayKey), answer.signature);
@@ -205,8 +242,12 @@ export function checkOrderQuote(quote, terms, nowSec) {
   // signs the ETH its current walk yields, and the client checks that it is at least the floor the seller entered.
   let quoteAmount = null;
   let floor = null;
-  try { quoteAmount = BigInt(String(quote.amount)); floor = BigInt(String(order.amount)); }
-  catch { throw new SdkError("quote-refused", { step: "answer", why: "amount" }); }
+  try {
+    quoteAmount = BigInt(String(quote.amount));
+    floor = BigInt(String(order.amount));
+  } catch {
+    throw new SdkError("quote-refused", { step: "answer", why: "amount" });
+  }
   if (bid ? quoteAmount < floor : quoteAmount !== floor) {
     throw new SdkError("quote-refused", { step: "answer", why: "field", field: "amount" });
   }
@@ -220,8 +261,11 @@ export function checkOrderQuote(quote, terms, nowSec) {
   const bps = Number(quote.feeBps);
   let fee = null;
   const feeBase = bid ? quoteAmount : floor;
-  try { fee = BigInt(String(quote.fee)); }
-  catch { throw new SdkError("quote-refused", { step: "answer", why: "fee" }); }
+  try {
+    fee = BigInt(String(quote.fee));
+  } catch {
+    throw new SdkError("quote-refused", { step: "answer", why: "fee" });
+  }
   if (!Number.isSafeInteger(bps) || bps < 0 || bps > 200) {
     throw new SdkError("quote-refused", { step: "answer", why: "fee" });
   }
@@ -249,7 +293,11 @@ export function verifyFirmAnswer({ answer, features, request, now = null, relayK
     throw new SdkError("quote-refused", { step: "answer", why: "relay" });
   }
   let payload = null;
-  try { payload = JSON.parse(answer.payload); } catch { throw new SdkError("quote-refused", { step: "answer", why: "payload" }); }
+  try {
+    payload = JSON.parse(answer.payload);
+  } catch {
+    throw new SdkError("quote-refused", { step: "answer", why: "payload" });
+  }
   if (!payload || typeof payload !== "object" || !payload.quote) {
     throw new SdkError("quote-refused", { step: "answer", why: "payload" });
   }
@@ -274,8 +322,11 @@ export function verifyFirmAnswer({ answer, features, request, now = null, relayK
       side: request.terms.side,
       xmrAmount: request.terms.xmrAmount,
     });
-  } catch { context = null; }
-  if (!context || payload.context !== context) throw new SdkError("quote-refused", { step: "context", why: "other-terms" });
+  } catch {
+    context = null;
+  }
+  if (!context || payload.context !== context)
+    throw new SdkError("quote-refused", { step: "context", why: "other-terms" });
   const recovered = recoverOrderQuoteKey({ ...quote, signature: payload.quoteSignature });
   if (recovered === null) throw new SdkError("quote-refused", { step: "signature", why: "invalid" });
   if (!same(recovered, quote.quoteKey)) throw new SdkError("quote-refused", { step: "signature", why: "key" });

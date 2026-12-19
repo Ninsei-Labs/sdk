@@ -25,22 +25,37 @@ const mixed = G.add(torsionPoint).toHex();
 
 let pass = 0;
 const fails = [];
-const ok = (m) => { pass += 1; console.log("  ok    " + m); };
-const bad = (m) => { fails.push(m); console.log("  FAIL  " + m); };
+const ok = (m) => {
+  pass += 1;
+  console.log("  ok    " + m);
+};
+const bad = (m) => {
+  fails.push(m);
+  console.log("  FAIL  " + m);
+};
 
 function le32(value) {
   const out = new Uint8Array(32);
   let v = BigInt(value);
-  for (let i = 0; i < 32; i++) { out[i] = Number(v & 0xffn); v >>= 8n; }
+  for (let i = 0; i < 32; i++) {
+    out[i] = Number(v & 0xffn);
+    v >>= 8n;
+  }
   return out;
 }
-function hex(bytes) { return Buffer.from(bytes).toString("hex"); }
+function hex(bytes) {
+  return Buffer.from(bytes).toString("hex");
+}
 
 console.log("=== 0) THE SHARED DECODER ACCEPTS VALID PRIME-ORDER POINTS ===");
 {
   for (const point of [G, G.multiply(7n), G.multiply(12345n)]) {
     let decoded = null;
-    try { decoded = decodeEd25519Point(point.toHex()); } catch { decoded = null; }
+    try {
+      decoded = decodeEd25519Point(point.toHex());
+    } catch {
+      decoded = null;
+    }
     if (decoded && decoded.equals(point)) ok("a prime-order point is decoded");
     else bad("a valid point was refused: " + point.toHex());
   }
@@ -50,7 +65,15 @@ console.log("=== 1) EVERY MALFORMED ENCODING HAS A NAMED REFUSAL ===");
 {
   const cases = [
     ["non-canonical y", hex(le32(P)), "non-canonical-y"],
-    ["negative zero", (() => { const b = le32(1n); b[31] |= 0x80; return hex(b); })(), "negative-zero"],
+    [
+      "negative zero",
+      (() => {
+        const b = le32(1n);
+        b[31] |= 0x80;
+        return hex(b);
+      })(),
+      "negative-zero",
+    ],
     ["identity", ed25519.Point.ZERO.toHex(), "identity"],
     ["order-2 torsion", torsion, "not-prime-order"],
     ["mixed-order point", mixed, "not-prime-order"],
@@ -59,7 +82,11 @@ console.log("=== 1) EVERY MALFORMED ENCODING HAS A NAMED REFUSAL ===");
   ];
   for (const [name, value, reason] of cases) {
     let got = null;
-    try { decodeEd25519Point(value); } catch (error) { got = error.reason || error.message; }
+    try {
+      decodeEd25519Point(value);
+    } catch (error) {
+      got = error.reason || error.message;
+    }
     if (got === reason) ok(name + " -> " + reason);
     else bad(name + ": expected " + reason + ", got " + got);
     const verdict = pointVerdict(value);
@@ -70,7 +97,11 @@ console.log("=== 1) EVERY MALFORMED ENCODING HAS A NAMED REFUSAL ===");
 
 console.log("=== 2) THE REAL SCANNER STILL ACCEPTS A STAGENET OUTPUT ===");
 {
-  const hit = matchTransaction(fixture.tx, [{ address: fixture.address, viewSecret: fixture.viewSecret, spendPub: fixture.spendPub }], { height: fixture.height });
+  const hit = matchTransaction(
+    fixture.tx,
+    [{ address: fixture.address, viewSecret: fixture.viewSecret, spendPub: fixture.spendPub }],
+    { height: fixture.height },
+  );
   const out = hit[0] && hit[0].outputs[0];
   if (out && out.amountVerified === true && out.amountAtomic === BigInt(fixture.expectedAtomic)) {
     ok("the real stagenet output and its commitment are accepted");
@@ -80,12 +111,22 @@ console.log("=== 2) THE REAL SCANNER STILL ACCEPTS A STAGENET OUTPUT ===");
 console.log("=== 3) A MALFORMED COMMITMENT CANNOT BECOME VERIFIED MONEY ===");
 {
   const forged = structuredClone(fixture.tx);
-  const owned = matchTransaction(fixture.tx, [{ address: fixture.address, viewSecret: fixture.viewSecret, spendPub: fixture.spendPub }], { height: fixture.height })[0].outputs[0];
+  const owned = matchTransaction(
+    fixture.tx,
+    [{ address: fixture.address, viewSecret: fixture.viewSecret, spendPub: fixture.spendPub }],
+    { height: fixture.height },
+  )[0].outputs[0];
   forged.rct_signatures.outPk[owned.index] = torsion;
-  const hit = matchTransaction(forged, [{ address: fixture.address, viewSecret: fixture.viewSecret, spendPub: fixture.spendPub }], { height: fixture.height });
+  const hit = matchTransaction(
+    forged,
+    [{ address: fixture.address, viewSecret: fixture.viewSecret, spendPub: fixture.spendPub }],
+    { height: fixture.height },
+  );
   const out = hit[0] && hit[0].outputs[0];
-  const named = hit[0] && Array.isArray(hit[0].refusals)
-    && hit[0].refusals.some((r) => r.field === "outPk" && r.reason === "not-prime-order");
+  const named =
+    hit[0] &&
+    Array.isArray(hit[0].refusals) &&
+    hit[0].refusals.some((r) => r.field === "outPk" && r.reason === "not-prime-order");
   if (out && out.amountVerified === false && named) ok("a torsion outPk is left unverified and named");
   else bad("torsion outPk: " + JSON.stringify({ output: out, refusals: hit[0] && hit[0].refusals }));
 }
@@ -93,9 +134,17 @@ console.log("=== 3) A MALFORMED COMMITMENT CANNOT BECOME VERIFIED MONEY ===");
 console.log("=== 4) A MALFORMED OUTPUT KEY CANNOT BE OUR OUTPUT ===");
 {
   const forged = structuredClone(fixture.tx);
-  const owned = matchTransaction(fixture.tx, [{ address: fixture.address, viewSecret: fixture.viewSecret, spendPub: fixture.spendPub }], { height: fixture.height })[0].outputs[0];
+  const owned = matchTransaction(
+    fixture.tx,
+    [{ address: fixture.address, viewSecret: fixture.viewSecret, spendPub: fixture.spendPub }],
+    { height: fixture.height },
+  )[0].outputs[0];
   forged.vout[owned.index].target.tagged_key.key = torsion;
-  const hit = matchTransaction(forged, [{ address: fixture.address, viewSecret: fixture.viewSecret, spendPub: fixture.spendPub }], { height: fixture.height });
+  const hit = matchTransaction(
+    forged,
+    [{ address: fixture.address, viewSecret: fixture.viewSecret, spendPub: fixture.spendPub }],
+    { height: fixture.height },
+  );
   if (hit.length === 0) ok("a torsion output key is not counted as an arrival");
   else bad("torsion output key produced a hit: " + JSON.stringify(hit));
 }
@@ -115,7 +164,11 @@ console.log("=== 5) BREAKING RUN: REMOVING THE SUBGROUP RULE ACCEPTS TORSION ===
     writeFileSync(copy, mutated, "utf8");
     const mod = await import(pathToFileURL(copy).href + "?run=" + Date.now());
     let accepted = null;
-    try { accepted = mod.decodeEd25519Point(torsion); } catch { accepted = null; }
+    try {
+      accepted = mod.decodeEd25519Point(torsion);
+    } catch {
+      accepted = null;
+    }
     if (accepted && accepted.isTorsionFree() === false) ok("the mutated copy accepts a torsion point");
     else bad("the mutated copy still refused torsion: " + (accepted ? "wrong point" : "refused"));
   } finally {
@@ -124,5 +177,7 @@ console.log("=== 5) BREAKING RUN: REMOVING THE SUBGROUP RULE ACCEPTS TORSION ===
 }
 
 console.log("");
-console.log(fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "arrival points: " + pass + " checks passed.");
+console.log(
+  fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "arrival points: " + pass + " checks passed.",
+);
 if (fails.length) process.exit(1);

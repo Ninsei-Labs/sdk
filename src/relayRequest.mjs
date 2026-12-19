@@ -30,20 +30,31 @@ const hex = (bytes) => {
 const normHex = (value, width, field) => hex(hexToBytes(value, field, width));
 const scalar = (value, field) => {
   let n = null;
-  try { n = BigInt(value); } catch { n = null; }
+  try {
+    n = BigInt(value);
+  } catch {
+    n = null;
+  }
   if (n === null || n <= 0n || n >= ed25519.Point.Fn.ORDER) throw new SdkError("bad-input", { field });
   return n;
 };
 const scalarBytes = (value, field) => {
   let n = scalar(value, field);
   const out = new Uint8Array(32);
-  for (let i = 31; i >= 0 && n > 0n; i -= 1) { out[i] = Number(n & 0xffn); n >>= 8n; }
+  for (let i = 31; i >= 0 && n > 0n; i -= 1) {
+    out[i] = Number(n & 0xffn);
+    n >>= 8n;
+  }
   return out;
 };
 const pointOf = (value, field) => hex(ed25519.Point.BASE.multiply(scalar(value, field)).toBytes());
 const assertPoint = (value, field) => {
   const bytes = hexToBytes(value, field, 32);
-  try { ed25519.Point.fromHex(hex(bytes).slice(2)); } catch { throw new SdkError("bad-input", { field }); }
+  try {
+    ed25519.Point.fromHex(hex(bytes).slice(2));
+  } catch {
+    throw new SdkError("bad-input", { field });
+  }
   return hex(bytes);
 };
 
@@ -96,8 +107,15 @@ function normaliseProof(proof) {
  * rebuild the joint view key.
  */
 export async function buildFirmRequest({
-  features, terms, clientHalf, edViewPointClient, edViewPointNode,
-  nodeViewScalar, clientViewScalar = null, side = null, relayKey,
+  features,
+  terms,
+  clientHalf,
+  edViewPointClient,
+  edViewPointNode,
+  nodeViewScalar,
+  clientViewScalar = null,
+  side = null,
+  relayKey,
 } = {}) {
   const key = requireRelayKey(relayKey);
   const verdict = verifyNodeFeatures({ features, terms, relayKey: key });
@@ -107,8 +125,12 @@ export async function buildFirmRequest({
   if (!terms || typeof terms !== "object" || !terms.order || typeof terms.order !== "object") {
     throw new SdkError("bad-input", { field: "terms" });
   }
-  if (terms.featuresHash !== undefined && terms.featuresHash !== null && terms.featuresHash !== ""
-    && String(terms.featuresHash).toLowerCase() !== verdict.featuresHash) {
+  if (
+    terms.featuresHash !== undefined &&
+    terms.featuresHash !== null &&
+    terms.featuresHash !== "" &&
+    String(terms.featuresHash).toLowerCase() !== verdict.featuresHash
+  ) {
     throw new SdkError("quote-refused", { step: "features", why: "hash" });
   }
   const order = terms.order;

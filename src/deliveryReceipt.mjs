@@ -44,11 +44,16 @@ export const DELIVERY_RECEIPT_FIELDS = [
 // not change the bytes of a receipt that is already signed.
 const RECEIPT_FIELDS = Object.freeze(DELIVERY_RECEIPT_FIELDS.map(([name, type]) => Object.freeze([name, type])));
 
-export const DELIVERY_RECEIPT_TYPE = "DeliveryReceipt("
-  + RECEIPT_FIELDS.map(([name, type]) => type + " " + name).join(",")
-  + ")";
+export const DELIVERY_RECEIPT_TYPE =
+  "DeliveryReceipt(" + RECEIPT_FIELDS.map(([name, type]) => type + " " + name).join(",") + ")";
 
-const DOMAIN_TYPE_PARTS = ["EIP712Domain(", "string name,", "string version,", "uint256 chainId,", "address verifyingContract)"];
+const DOMAIN_TYPE_PARTS = [
+  "EIP712Domain(",
+  "string name,",
+  "string version,",
+  "uint256 chainId,",
+  "address verifyingContract)",
+];
 const DOMAIN_TYPE = DOMAIN_TYPE_PARTS.join("");
 
 const ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
@@ -64,7 +69,10 @@ const concat = (...arrays) => {
   const total = arrays.reduce((n, a) => n + a.length, 0);
   const out = new Uint8Array(total);
   let at = 0;
-  for (const a of arrays) { out.set(a, at); at += a.length; }
+  for (const a of arrays) {
+    out.set(a, at);
+    at += a.length;
+  }
   return out;
 };
 const hexToBytes = (value) => {
@@ -84,7 +92,10 @@ const wordUint = (value, bits) => {
   if (n > (bits === 64 ? MAX_UINT64 : MAX_UINT256)) throw bad("overflow");
   const out = new Uint8Array(32);
   let x = n;
-  for (let i = 31; i >= 0 && x > 0n; i -= 1) { out[i] = Number(x & 0xffn); x >>= 8n; }
+  for (let i = 31; i >= 0 && x > 0n; i -= 1) {
+    out[i] = Number(x & 0xffn);
+    x >>= 8n;
+  }
   return out;
 };
 const wordAddress = (value) => {
@@ -186,24 +197,27 @@ export function deliveryReceiptTypedData(facts) {
   };
 }
 
-const fieldsEqual = (actual, expected) => Array.isArray(actual)
-  && actual.length === expected.length
-  && expected.every((field, at) => actual[at]
-    && actual[at].name === field.name
-    && actual[at].type === field.type);
+const fieldsEqual = (actual, expected) =>
+  Array.isArray(actual) &&
+  actual.length === expected.length &&
+  expected.every((field, at) => actual[at] && actual[at].name === field.name && actual[at].type === field.type);
 
 function typedFacts(typedData) {
   if (!typedData || typeof typedData !== "object" || Array.isArray(typedData)) throw bad("typedData");
   if (typedData.primaryType !== "DeliveryReceipt") throw bad("primaryType");
   const types = typedData.types && typeof typedData.types === "object" ? typedData.types : null;
   if (!types || !fieldsEqual(types.EIP712Domain, DOMAIN_FIELDS)) throw bad("types");
-  if (!fieldsEqual(types.DeliveryReceipt, RECEIPT_FIELDS.map(([name, type]) => ({ name, type })))) {
+  if (
+    !fieldsEqual(
+      types.DeliveryReceipt,
+      RECEIPT_FIELDS.map(([name, type]) => ({ name, type })),
+    )
+  ) {
     throw bad("types");
   }
   const domain = typedData.domain && typeof typedData.domain === "object" ? typedData.domain : null;
-  if (!domain
-    || domain.name !== DELIVERY_RECEIPT_DOMAIN_NAME
-    || domain.version !== DELIVERY_RECEIPT_DOMAIN_VERSION) throw bad("domain");
+  if (!domain || domain.name !== DELIVERY_RECEIPT_DOMAIN_NAME || domain.version !== DELIVERY_RECEIPT_DOMAIN_VERSION)
+    throw bad("domain");
   const f = deliveryReceiptFacts(typedData.message);
   if (Number(f.chainId) !== Number(domain.chainId)) throw bad("chainId");
   if (f.factory !== addressOf(domain.verifyingContract, "verifyingContract")) throw bad("factory");
@@ -216,13 +230,15 @@ const factsOf = (input) => {
 };
 
 function domainSeparator(f) {
-  return keccak256(concat(
-    keccak256(utf8(DOMAIN_TYPE)),
-    keccak256(utf8(DELIVERY_RECEIPT_DOMAIN_NAME)),
-    keccak256(utf8(DELIVERY_RECEIPT_DOMAIN_VERSION)),
-    wordUint(BigInt(f.chainId), 256),
-    wordAddress(f.factory),
-  ));
+  return keccak256(
+    concat(
+      keccak256(utf8(DOMAIN_TYPE)),
+      keccak256(utf8(DELIVERY_RECEIPT_DOMAIN_NAME)),
+      keccak256(utf8(DELIVERY_RECEIPT_DOMAIN_VERSION)),
+      wordUint(BigInt(f.chainId), 256),
+      wordAddress(f.factory),
+    ),
+  );
 }
 
 const encodeField = (type, value) => {
@@ -249,7 +265,11 @@ export function deliveryReceiptDigest(input) {
 const signatureOf = (signature) => {
   if (typeof signature !== "string") return null;
   let bytes;
-  try { bytes = hexToBytes(signature); } catch { return null; }
+  try {
+    bytes = hexToBytes(signature);
+  } catch {
+    return null;
+  }
   if (bytes.length !== 65) return null;
   let v = bytes[64];
   if (v >= 27) v -= 27;
@@ -278,7 +298,11 @@ export function signDeliveryReceipt({ typedData, privateKey } = {}) {
   const digest = deliveryReceiptDigest(typedData);
   if (typeof privateKey !== "string") throw bad("privateKey");
   let key;
-  try { key = hexToBytes(privateKey); } catch { throw bad("privateKey"); }
+  try {
+    key = hexToBytes(privateKey);
+  } catch {
+    throw bad("privateKey");
+  }
   if (key.length !== 32) throw bad("privateKey");
   let sig;
   try {
@@ -319,7 +343,13 @@ const sessionBindingOf = (entry) => {
  * is refused with the changed field. `orderKey` and `sessionKey` are optional; when neither is supplied the
  * result still names the recovered signer and leaves the decision to the caller.
  */
-export function verifyDeliveryReceipt({ typedData, signature, expected = null, orderKey = null, sessionKey = null } = {}) {
+export function verifyDeliveryReceipt({
+  typedData,
+  signature,
+  expected = null,
+  orderKey = null,
+  sessionKey = null,
+} = {}) {
   let facts;
   try {
     facts = factsOf(typedData);
@@ -329,9 +359,12 @@ export function verifyDeliveryReceipt({ typedData, signature, expected = null, o
 
   if (expected !== null && expected !== undefined) {
     let want;
-    try { want = deliveryReceiptFacts(expected); }
-    catch (error) {
-      return refusal("delivery-receipt-bad", { field: "expected." + ((error && error.params && error.params.field) || "receipt") });
+    try {
+      want = deliveryReceiptFacts(expected);
+    } catch (error) {
+      return refusal("delivery-receipt-bad", {
+        field: "expected." + ((error && error.params && error.params.field) || "receipt"),
+      });
     }
     for (const [name] of RECEIPT_FIELDS) {
       if (want[name] !== facts[name]) {

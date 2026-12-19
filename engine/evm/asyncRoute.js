@@ -39,7 +39,8 @@ export const ASYNC_SETTLES = Object.freeze({ NATIVE: "native", WRAPPED: "wrapped
 // "a real provider serves this network". Step 5 needs MORE THAN ONE provider at once (a composition), so the seam
 // takes a single record OR a list; the verdict stays a VALUE either way.
 let injectedRoutes = [];
-const injectionValue = () => (injectedRoutes.length === 0 ? null : injectedRoutes.length === 1 ? injectedRoutes[0] : injectedRoutes);
+const injectionValue = () =>
+  injectedRoutes.length === 0 ? null : injectedRoutes.length === 1 ? injectedRoutes[0] : injectedRoutes;
 export const setAsyncRouteInjection = (route = null) => {
   if (Array.isArray(route)) injectedRoutes = route.filter(Boolean);
   else if (route && typeof route === "object") injectedRoutes = [route];
@@ -56,8 +57,11 @@ export const asyncRouteProvider = (id) => (id && ASYNC_ROUTE_PROVIDERS[id]) || n
 export const asyncRouteProviderIds = () => Object.keys(ASYNC_ROUTE_PROVIDERS).sort();
 
 /** The networks (numeric chainIds, ascending) a provider serves, or an empty list. */
-export const asyncRouteChains = (id) => Object.keys((asyncRouteProvider(id) || {}).networks || {})
-  .map(Number).filter(Number.isFinite).sort((a, b) => a - b);
+export const asyncRouteChains = (id) =>
+  Object.keys((asyncRouteProvider(id) || {}).networks || {})
+    .map(Number)
+    .filter(Number.isFinite)
+    .sort((a, b) => a - b);
 
 /** WHAT A PROVIDER SETTLES ("native" | "wrapped"), or null. The table declares it; an injection may override it. */
 export const asyncRouteProviderSettles = (id) => {
@@ -97,8 +101,15 @@ export const asyncRouteProvidersForChain = (chainId) => {
     if (net) byId.set(id, recordFor(id, n, net));
   }
   for (const inj of injectedFor(n)) {
-    byId.set(inj.id, recordFor(inj.id, n, { slug: inj.slug, orderbook: inj.orderbook, contract: inj.contract },
-      { settles: inj.settles, venue: inj.venue, shape: inj.shape }));
+    byId.set(
+      inj.id,
+      recordFor(
+        inj.id,
+        n,
+        { slug: inj.slug, orderbook: inj.orderbook, contract: inj.contract },
+        { settles: inj.settles, venue: inj.venue, shape: inj.shape },
+      ),
+    );
   }
   return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
 };
@@ -112,8 +123,13 @@ export const asyncRouteForChain = (chainId, providerId = null) => {
   const n = Number(chainId);
   if (providerId) {
     const inj = injectedFor(n).find((r) => r.id === providerId);
-    if (inj) return recordFor(inj.id, n, { slug: inj.slug, orderbook: inj.orderbook, contract: inj.contract },
-      { settles: inj.settles, venue: inj.venue, shape: inj.shape });
+    if (inj)
+      return recordFor(
+        inj.id,
+        n,
+        { slug: inj.slug, orderbook: inj.orderbook, contract: inj.contract },
+        { settles: inj.settles, venue: inj.venue, shape: inj.shape },
+      );
     return asyncRouteProvidersForChain(n).find((r) => r.id === providerId) || null;
   }
   const served = asyncRouteProvidersForChain(n);
@@ -143,12 +159,27 @@ export const asyncRouteChoice = ({ chainId = null, providerId = null, need = ASY
   const want = ASYNC_NEEDS.includes(need) ? need : ASYNC_DEFAULT_NEED;
   const served = finite ? asyncRouteProvidersForChain(n) : [];
   if (!served.length) {
-    return { ok: false, reason: "no-async-provider", chainId: finite ? n : null, need: want, provider: providerId || null, known: knownChainsFor(providerId) };
+    return {
+      ok: false,
+      reason: "no-async-provider",
+      chainId: finite ? n : null,
+      need: want,
+      provider: providerId || null,
+      known: knownChainsFor(providerId),
+    };
   }
   let named = null;
   if (providerId) {
     named = served.find((r) => r.id === providerId) || null;
-    if (!named) return { ok: false, reason: "no-async-provider", chainId: n, need: want, provider: providerId, known: served.map((r) => r.id) };
+    if (!named)
+      return {
+        ok: false,
+        reason: "no-async-provider",
+        chainId: n,
+        need: want,
+        provider: providerId,
+        known: served.map((r) => r.id),
+      };
   }
   const considered = named ? [named] : served;
   const direct = considered.filter((r) => r.settles === want);
@@ -162,13 +193,32 @@ export const asyncRouteChoice = ({ chainId = null, providerId = null, need = ASY
   if (want === ASYNC_SETTLES.NATIVE && liquidity.length && native.length) {
     const leg1 = liquidity[0];
     const leg2 = native[0];
-    return { ok: true, kind: "composition", need: want, chainId: n, provider: leg1.id, venue: leg1.venue, shape: "async",
-      orderbook: leg1.orderbook, legs: [leg1, leg2] };
+    return {
+      ok: true,
+      kind: "composition",
+      need: want,
+      chainId: n,
+      provider: leg1.id,
+      venue: leg1.venue,
+      shape: "async",
+      orderbook: leg1.orderbook,
+      legs: [leg1, leg2],
+    };
   }
   // The truthful reason: the network DOES serve asynchronous providers, but none can finish at what the person needs.
-  const reason = want === ASYNC_SETTLES.NATIVE && liquidity.length && !native.length
-    ? "no-native-async-provider" : "no-async-provider";
-  return { ok: false, reason, chainId: n, need: want, missing: want, provider: (named || liquidity[0] || served[0]).id, known: served.map((r) => r.id) };
+  const reason =
+    want === ASYNC_SETTLES.NATIVE && liquidity.length && !native.length
+      ? "no-native-async-provider"
+      : "no-async-provider";
+  return {
+    ok: false,
+    reason,
+    chainId: n,
+    need: want,
+    missing: want,
+    provider: (named || liquidity[0] || served[0]).id,
+    known: served.map((r) => r.id),
+  };
 };
 
 /** The historical name of the same verdict, kept so existing callers (evm/permit.js) see one implementation. */

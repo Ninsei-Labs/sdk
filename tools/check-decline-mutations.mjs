@@ -28,7 +28,9 @@ const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest(
 const guard = () => {
   try {
     const stdout = execFileSync(process.execPath, [p("tools", "check.mjs"), "--only=decline"], {
-      cwd: ROOT, stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
+      cwd: ROOT,
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
     });
     return { code: 0, text: stdout.toString() };
   } catch (error) {
@@ -45,36 +47,44 @@ const CASES = [
     wants: "a) the chain source is load-bearing: cut the topic comparison and the decline stops being read",
     file: "src/decline.mjs",
     expects: "a decline was not read from the escrow's Declined event",
-    patch: (text) => text.replace(
-      /if \(String\(topics\[0\] \|\| ""\)\.toLowerCase\(\) === DECLINED_TOPIC0\) return declineSeen\(\{ source: "event", at \}\);\r?\n/,
-      "// BREAKING RUN A: the topic comparison is cut.\n"),
+    patch: (text) =>
+      text.replace(
+        /if \(String\(topics\[0\] \|\| ""\)\.toLowerCase\(\) === DECLINED_TOPIC0\) return declineSeen\(\{ source: "event", at \}\);\r?\n/,
+        "// BREAKING RUN A: the topic comparison is cut.\n",
+      ),
   },
   {
     name: "the event's identity drifts (the name is not Declined any more)",
     wants: "b) the pinned topic is load-bearing: the event's name cannot move without reddening",
     file: "src/decline.mjs",
     expects: "src/decline.mjs: the Declined topic is",
-    patch: (text) => text.replace(
-      /export const DECLINE_EVENT_NAME = "Declined";/,
-      'export const DECLINE_EVENT_NAME = "DeclinedAgain";'),
+    patch: (text) =>
+      text.replace(
+        /export const DECLINE_EVENT_NAME = "Declined";/,
+        'export const DECLINE_EVENT_NAME = "DeclinedAgain";',
+      ),
   },
   {
     name: "the decline is not written into the record",
     wants: "d) the write-down is load-bearing: nothing that reads the record reports the state",
     file: "src/swaps.mjs",
     expects: "the record of a declined swap does not report the state",
-    patch: (text) => text.replace(
-      / {8}try \{ engine\.swap\.saveSwap\(swap(?:, store)?\); \} catch \{ throw new SdkError\("storage-unavailable", \{ step: "decline" \}\); \}\r?\n/,
-      "        // BREAKING RUN D: the record is not written.\n"),
+    patch: (text) =>
+      text.replace(
+        / {8}try \{ engine\.swap\.saveSwap\(swap(?:, store)?\); \} catch \{ throw new SdkError\("storage-unavailable", \{ step: "decline" \}\); \}\r?\n/,
+        "        // BREAKING RUN D: the record is not written.\n",
+      ),
   },
   {
     name: "a reason travels with the decline",
     wants: "d) the neutrality is enforced: one key named like a reason reddens the guard",
     file: "src/decline.mjs",
     expects: "carries reason",
-    patch: (text) => text.replace(
-      / {2}for \(const key of DECLINE_FIELDS\) out\[key\] = fields\[key\] === undefined \? null : fields\[key\];\r?\n/,
-      "  for (const key of DECLINE_FIELDS) out[key] = fields[key] === undefined ? null : fields[key];\n  out.reason = \"BREAKING RUN E\";\n"),
+    patch: (text) =>
+      text.replace(
+        / {2}for \(const key of DECLINE_FIELDS\) out\[key\] = fields\[key\] === undefined \? null : fields\[key\];\r?\n/,
+        '  for (const key of DECLINE_FIELDS) out[key] = fields[key] === undefined ? null : fields[key];\n  out.reason = "BREAKING RUN E";\n',
+      ),
   },
 ];
 
@@ -83,7 +93,10 @@ const main = () => {
   console.log(`THE GUARD BEFORE ANY PATCH: ${baseline.code === 0 ? "GREEN" : `RED (exit ${baseline.code})`}`);
   if (baseline.code !== 0) {
     console.log("a guard that is already red cannot show a bite: fix the check, then run this again");
-    for (const line of baseline.text.split("\n").filter((l) => l.includes("FAIL") || l.trim().length > 0 && l.startsWith("          ")).slice(0, 12)) {
+    for (const line of baseline.text
+      .split("\n")
+      .filter((l) => l.includes("FAIL") || (l.trim().length > 0 && l.startsWith("          ")))
+      .slice(0, 12)) {
       console.log(`          ${line.trim()}`);
     }
     process.exitCode = 1;
@@ -119,19 +132,31 @@ const main = () => {
     if (!reddened || !named || !restored) failed += 1;
 
     console.log(`  ${reddened && named && restored ? "ok  " : "FAIL"}  ${item.name} - ${item.wants}`);
-    console.log(`          ${item.file}: sha256 ${beforeSha.slice(0, 16)}... patched, guard ran, restored to ${afterSha.slice(0, 16)}... ${restored ? "identical, byte for byte" : "DIFFERENT - THE FILE WAS NOT RESTORED"}`);
-    console.log(`          the guard ${reddened ? `came back RED (exit ${verdict.code})` : `did NOT redden (exit ${verdict.code})`}${named ? `, naming: ${item.expects}` : `, and DID NOT name: ${item.expects}`}`);
+    console.log(
+      `          ${item.file}: sha256 ${beforeSha.slice(0, 16)}... patched, guard ran, restored to ${afterSha.slice(0, 16)}... ${restored ? "identical, byte for byte" : "DIFFERENT - THE FILE WAS NOT RESTORED"}`,
+    );
+    console.log(
+      `          the guard ${reddened ? `came back RED (exit ${verdict.code})` : `did NOT redden (exit ${verdict.code})`}${named ? `, naming: ${item.expects}` : `, and DID NOT name: ${item.expects}`}`,
+    );
     if (!named) {
-      for (const line of verdict.text.split("\n").filter((l) => l.includes("FAIL") || l.startsWith("          ")).slice(0, 8)) console.log(`          it said: ${line.trim()}`);
+      for (const line of verdict.text
+        .split("\n")
+        .filter((l) => l.includes("FAIL") || l.startsWith("          "))
+        .slice(0, 8))
+        console.log(`          it said: ${line.trim()}`);
     }
   }
 
   const after = guard();
-  console.log(`THE GUARD AFTER THE LAST RESTORE: ${after.code === 0 ? "GREEN" : `RED (exit ${after.code}) - a file did not come back`}`);
+  console.log(
+    `THE GUARD AFTER THE LAST RESTORE: ${after.code === 0 ? "GREEN" : `RED (exit ${after.code}) - a file did not come back`}`,
+  );
   if (after.code !== 0) failed += 1;
-  console.log(failed
-    ? `FAILED: ${failed} of ${CASES.length + 1} steps`
-    : `PASSED: ${CASES.length} breaking runs, each RED and each naming its own reason, every file restored byte for byte`);
+  console.log(
+    failed
+      ? `FAILED: ${failed} of ${CASES.length + 1} steps`
+      : `PASSED: ${CASES.length} breaking runs, each RED and each naming its own reason, every file restored byte for byte`,
+  );
   process.exitCode = failed ? 1 : 0;
 };
 

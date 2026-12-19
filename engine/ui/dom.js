@@ -12,8 +12,7 @@ export function h(tag, attrs = {}, children = []) {
     else if (k === "style") {
       if (typeof v === "string") el.style.cssText = v;
       else Object.assign(el.style, v);
-    }
-    else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2).toLowerCase(), v);
+    } else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2).toLowerCase(), v);
     else el.setAttribute(k, v === true ? "" : String(v));
   }
   const list = Array.isArray(children) ? children : [children];
@@ -25,7 +24,10 @@ export function h(tag, attrs = {}, children = []) {
 }
 
 export function esc(s) {
-  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  return String(s ?? "").replace(
+    /[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+  );
 }
 
 export function clear(node) {
@@ -58,7 +60,12 @@ export function copy(text, label = "Copied") {
     ta.value = text;
     document.body.appendChild(ta);
     ta.select();
-    try { document.execCommand("copy"); done(); } catch { toast("Copy failed", "bad"); }
+    try {
+      document.execCommand("copy");
+      done();
+    } catch {
+      toast("Copy failed", "bad");
+    }
     ta.remove();
   }
 }

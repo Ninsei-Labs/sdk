@@ -33,7 +33,11 @@ const response = (body) => ({ ok: true, status: 200, json: async () => body });
 const fakeFetch = async (url, init) => {
   const request = JSON.parse(init.body);
   if (request.method === "eth_getLogs") {
-    return response({ jsonrpc: "2.0", id: 1, error: { code: -32005, message: "query returned more than 10000 results" } });
+    return response({
+      jsonrpc: "2.0",
+      id: 1,
+      error: { code: -32005, message: "query returned more than 10000 results" },
+    });
   }
   return response({ jsonrpc: "2.0", id: 1, error: { code: -32601, message: "method not found" } });
 };
@@ -46,7 +50,11 @@ try {
   } catch (error) {
     realError = error;
   }
-  if (realError instanceof SdkError && realError.code === "recovery-failed" && realError.params.why === "block-receipts") {
+  if (
+    realError instanceof SdkError &&
+    realError.code === "recovery-failed" &&
+    realError.params.why === "block-receipts"
+  ) {
     ok("the shipped reader throws when both the logs and the receipts are refused");
   } else {
     bad("shipped unknown", `got ${realError ? realError.code : "an empty answer"}`);
@@ -82,7 +90,12 @@ try {
   writeFileSync(capPath, capSource, "utf8");
   const capModule = await import(pathToFileURL(capPath).href + "?v=" + process.pid);
   const capSuccess = async () => response({ jsonrpc: "2.0", id: 1, result: [] });
-  const capped = capModule.createSettlementLogReader({ rpcs: [RPC], fetchImpl: capSuccess, maxRequests: 1, pause: async () => {} });
+  const capped = capModule.createSettlementLogReader({
+    rpcs: [RPC],
+    fetchImpl: capSuccess,
+    maxRequests: 1,
+    pause: async () => {},
+  });
   const cappedLogs = await capped({ topics: [[TOPIC]], fromBlock: 0, toBlock: 30_000 });
   if (Array.isArray(cappedLogs) && cappedLogs.length === 0) {
     ok("removing the request cap lets a one-request budget read two windows (the cap is load-bearing)");

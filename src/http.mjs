@@ -23,7 +23,12 @@ export function createHttp({ apiBase, fetchImpl = null, timeoutMs = 20_000 }) {
       const abort = () => ctrl.abort();
       if (signal) signal.addEventListener("abort", abort, { once: true });
       try {
-                const init = { signal: ctrl.signal, method, headers: { accept: "application/json", ...(headers || {}) }, redirect: "error" };
+        const init = {
+          signal: ctrl.signal,
+          method,
+          headers: { accept: "application/json", ...(headers || {}) },
+          redirect: "error",
+        };
         if (body !== null && body !== undefined) init.body = body;
         const res = await impl(apiBase + path, init);
         if (!res || typeof res.ok !== "boolean") throw new SdkError("server-unavailable", { why: "bad-response" });
@@ -55,15 +60,23 @@ export function createHttp({ apiBase, fetchImpl = null, timeoutMs = 20_000 }) {
       const abort = () => ctrl.abort();
       if (signal) signal.addEventListener("abort", abort, { once: true });
       try {
-        const init = { signal: ctrl.signal, method, headers: { accept: "application/json", ...(headers || {}) }, redirect: "error" };
+        const init = {
+          signal: ctrl.signal,
+          method,
+          headers: { accept: "application/json", ...(headers || {}) },
+          redirect: "error",
+        };
         if (body !== null && body !== undefined) init.body = body;
         const res = await impl(apiBase + path, init);
         if (!res || typeof res.ok !== "boolean") throw new SdkError("server-unavailable", { why: "bad-response" });
         let parsed = null;
         // A BODY CUT BY THE TIMEOUT IS NOT AN EMPTY ANSWER. Returning null made a broken response look like a
         // service that answered with no data; the caller then reported the wrong refusal.
-        try { parsed = await res.json(); }
-        catch { throw new SdkError("server-unavailable", { why: "body" }); }
+        try {
+          parsed = await res.json();
+        } catch {
+          throw new SdkError("server-unavailable", { why: "body" });
+        }
         return { ok: res.ok, status: res.status, body: parsed };
       } catch (error) {
         if (error instanceof SdkError) throw error;

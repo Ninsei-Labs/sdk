@@ -29,7 +29,8 @@ export const FIRM_ORDER_FIELDS = [
   ["t1", "uint64"],
   ["salt", "bytes32"],
 ];
-export const FIRM_ORDER_TYPE = "FirmOrder(" + FIRM_ORDER_FIELDS.map(([name, type]) => type + " " + name).join(",") + ")";
+export const FIRM_ORDER_TYPE =
+  "FirmOrder(" + FIRM_ORDER_FIELDS.map(([name, type]) => type + " " + name).join(",") + ")";
 
 export const FIRM_TERMS_FIELDS = [
   ["market", "string"],
@@ -44,14 +45,18 @@ export const FIRM_TERMS_FIELDS = [
 ];
 // EIP-712 appends every referenced struct type to the primary type, sorted by name. `FirmOrder` is the only
 // one, so the type hash covers both strings.
-export const FIRM_TERMS_TYPE = "FirmTerms(" + FIRM_TERMS_FIELDS.map(([name, type]) => type + " " + name).join(",") + ")" + FIRM_ORDER_TYPE;
+export const FIRM_TERMS_TYPE =
+  "FirmTerms(" + FIRM_TERMS_FIELDS.map(([name, type]) => type + " " + name).join(",") + ")" + FIRM_ORDER_TYPE;
 
 const utf8 = (value) => new TextEncoder().encode(String(value));
 const concat = (...arrays) => {
   const total = arrays.reduce((n, a) => n + a.length, 0);
   const out = new Uint8Array(total);
   let at = 0;
-  for (const array of arrays) { out.set(array, at); at += array.length; }
+  for (const array of arrays) {
+    out.set(array, at);
+    at += array.length;
+  }
   return out;
 };
 const hexToBytes = (value, field) => {
@@ -63,10 +68,17 @@ const hexToBytes = (value, field) => {
 };
 const number = (value, field, bits) => {
   let n = null;
-  try { n = BigInt(String(value === undefined || value === null ? "" : value).trim()); } catch { n = null; }
-  if (n === null || n < 0n || n >= (1n << BigInt(bits))) throw new SdkError("bad-input", { field });
+  try {
+    n = BigInt(String(value === undefined || value === null ? "" : value).trim());
+  } catch {
+    n = null;
+  }
+  if (n === null || n < 0n || n >= 1n << BigInt(bits)) throw new SdkError("bad-input", { field });
   const out = new Uint8Array(32);
-  for (let i = 31; i >= 0 && n > 0n; i -= 1) { out[i] = Number(n & 0xffn); n >>= 8n; }
+  for (let i = 31; i >= 0 && n > 0n; i -= 1) {
+    out[i] = Number(n & 0xffn);
+    n >>= 8n;
+  }
   return out;
 };
 const address = (value, field) => {
@@ -120,7 +132,13 @@ export function firmTermsStructHash({ crypto, terms } = {}) {
 
 export function firmTermsDigest({ crypto, terms, relayKey } = {}) {
   if (!crypto || typeof crypto.keccak256 !== "function") throw new SdkError("bad-input", { field: "crypto" });
-  return crypto.keccak256(concat(Uint8Array.from([0x19, 0x01]), firmTermsDomainSeparator(crypto, relayKey), firmTermsStructHash({ crypto, terms })));
+  return crypto.keccak256(
+    concat(
+      Uint8Array.from([0x19, 0x01]),
+      firmTermsDomainSeparator(crypto, relayKey),
+      firmTermsStructHash({ crypto, terms }),
+    ),
+  );
 }
 
 // Absent fields are named, not treated as zero. The relay client builds a request only from a complete set.
@@ -130,10 +148,11 @@ export function firmTermsMissingFields(terms) {
   for (const [name] of FIRM_TERMS_FIELDS) {
     if (name === "order") {
       if (!terms.order || typeof terms.order !== "object") missing.push("order");
-      else for (const [field] of FIRM_ORDER_FIELDS) {
-        const value = terms.order[field];
-        if (value === undefined || value === null || value === "") missing.push("order." + field);
-      }
+      else
+        for (const [field] of FIRM_ORDER_FIELDS) {
+          const value = terms.order[field];
+          if (value === undefined || value === null || value === "") missing.push("order." + field);
+        }
     } else {
       const value = terms[name];
       if (value === undefined || value === null || value === "") missing.push(name);

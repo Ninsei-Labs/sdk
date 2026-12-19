@@ -11,16 +11,34 @@ const ADDRESS = "55naYi3LrxM6gXXwcSE4MugfkAPPNuzNfe9vPDPHi5apfNuzpzLVQxih3F2TCjS
 export const sweepAdapterCheck = async () => {
   const problems = [];
   const notes = [];
-  const check = (condition, message) => { if (!condition) problems.push(message); };
+  const check = (condition, message) => {
+    if (!condition) problems.push(message);
+  };
   const calls = [];
   const library = {
-    async getAddress() { return ADDRESS; },
-    async setRestoreHeight(height) { calls.push(["height", height]); },
-    async getUnlockedBalance() { return 5n; },
-    async sync() { calls.push(["sync"]); },
-    async sweepUnlocked(request) { calls.push(["sweep", request]); return [{ getFee: () => 3n }, { getFee: () => 4n }]; },
-    async relayTxs(signed) { calls.push(["relay", signed]); return ["tx-1"]; },
-    async close() { calls.push(["close"]); },
+    async getAddress() {
+      return ADDRESS;
+    },
+    async setRestoreHeight(height) {
+      calls.push(["height", height]);
+    },
+    async getUnlockedBalance() {
+      return 5n;
+    },
+    async sync() {
+      calls.push(["sync"]);
+    },
+    async sweepUnlocked(request) {
+      calls.push(["sweep", request]);
+      return [{ getFee: () => 3n }, { getFee: () => 4n }];
+    },
+    async relayTxs(signed) {
+      calls.push(["relay", signed]);
+      return ["tx-1"];
+    },
+    async close() {
+      calls.push(["close"]);
+    },
   };
   const adapter = moneroWalletAdapter({
     createWallet: async () => library,
@@ -33,19 +51,31 @@ export const sweepAdapterCheck = async () => {
   check(adapter.driver() === library, "the adapter does not expose the same wallet it opened");
   await adapter.open({ address: ADDRESS, restoreHeight: 100 });
   let wrong = null;
-  try { await adapter.open({ address: "55" + "A".repeat(94), restoreHeight: 100 }); } catch (error) { wrong = error; }
-  check(wrong && wrong.code === "recovery-failed" && wrong.params && wrong.params.step === "address",
-    "open accepted a plan for another address");
+  try {
+    await adapter.open({ address: "55" + "A".repeat(94), restoreHeight: 100 });
+  } catch (error) {
+    wrong = error;
+  }
+  check(
+    wrong && wrong.code === "recovery-failed" && wrong.params && wrong.params.step === "address",
+    "open accepted a plan for another address",
+  );
   const signed = await adapter.sweepUnlocked({ address: ADDRESS, relay: false });
-  check(calls.some((call) => call[0] === "sweep" && call[1].relay === false), "sweepUnlocked did not sign only");
+  check(
+    calls.some((call) => call[0] === "sweep" && call[1].relay === false),
+    "sweepUnlocked did not sign only",
+  );
   check((await adapter.fee(signed)) === "7", "the fee was not summed over every signed transaction");
   for (const missingAt of [0, 1, 2]) {
     for (const unavailable of [null, undefined]) {
-      const split = [3n, 4n, 5n].map((fee, index) => ({ getFee: () => index === missingAt ? unavailable : fee }));
-      check(await adapter.fee(split) === null, `partial signed fee ${missingAt} must be unknown`);
+      const split = [3n, 4n, 5n].map((fee, index) => ({ getFee: () => (index === missingAt ? unavailable : fee) }));
+      check((await adapter.fee(split)) === null, `partial signed fee ${missingAt} must be unknown`);
     }
   }
-  check(JSON.stringify(await adapter.relay(signed)) === JSON.stringify(["tx-1"]), "relay did not send the signed transaction");
+  check(
+    JSON.stringify(await adapter.relay(signed)) === JSON.stringify(["tx-1"]),
+    "relay did not send the signed transaction",
+  );
   notes.push("the wallet adapter carries the restore and the withdrawal surface");
 
   // A NODE'S FEE IS NOT TRUSTED. 0.01 XMR is the absolute ceiling; a percentage-sized charge must be refused
@@ -53,8 +83,12 @@ export const sweepAdapterCheck = async () => {
   const normalFee = sweepFeeVerdict({ feeAtomic: 100_000n, amountAtomic: 2_000_000_000_000n });
   check(normalFee.ok === true && normalFee.checked === true, "a normal withdrawal fee was refused");
   const extortion = sweepFeeVerdict({ feeAtomic: 1_800_000_000_000n, amountAtomic: 2_000_000_000_000n });
-  check(extortion.ok === false && extortion.code === "sweep-fee-too-high" && extortion.limit === String(MAX_SWEEP_FEE_ATOMIC),
-    "a fee near the whole balance was not refused as sweep-fee-too-high");
+  check(
+    extortion.ok === false &&
+      extortion.code === "sweep-fee-too-high" &&
+      extortion.limit === String(MAX_SWEEP_FEE_ATOMIC),
+    "a fee near the whole balance was not refused as sweep-fee-too-high",
+  );
   const atCeiling = sweepFeeVerdict({ feeAtomic: MAX_SWEEP_FEE_ATOMIC, amountAtomic: 2_000_000_000_000n });
   check(atCeiling.ok === true, "the fee exactly at the ceiling was refused");
   const unknown = sweepFeeVerdict({ feeAtomic: null, amountAtomic: 2_000_000_000_000n });
@@ -66,15 +100,25 @@ export const sweepAdapterCheck = async () => {
   // the name mainnet passed and createWallet was called.
   let mainnetConfig = null;
   const mainnet = moneroWalletAdapter({
-    createWallet: async (config) => { mainnetConfig = config; return library; },
+    createWallet: async (config) => {
+      mainnetConfig = config;
+      return library;
+    },
     network: "mainnet",
     serverUri: "https://node.example",
     keys: { seed: "check seed" },
     restoreHeight: 100,
   });
   let wrongChain = null;
-  try { await mainnet.connect(); } catch (error) { wrongChain = error; }
-  check(wrongChain && wrongChain.code === "wrong-chain", "a stagenet address under mainnet is not refused as wrong-chain: " + JSON.stringify(wrongChain && wrongChain.code));
+  try {
+    await mainnet.connect();
+  } catch (error) {
+    wrongChain = error;
+  }
+  check(
+    wrongChain && wrongChain.code === "wrong-chain",
+    "a stagenet address under mainnet is not refused as wrong-chain: " + JSON.stringify(wrongChain && wrongChain.code),
+  );
   check(mainnetConfig && mainnetConfig.networkType === "mainnet", "mainnet did not reach createWallet");
   notes.push("mainnet and testnet are valid Monero networks, not demo-only names");
 
@@ -82,21 +126,37 @@ export const sweepAdapterCheck = async () => {
   // package advertised a wallet that `sweep.restore` refused before it read the chain.
   {
     const library = {
-      async getAddress() { return ADDRESS; },
+      async getAddress() {
+        return ADDRESS;
+      },
       async setRestoreHeight() {},
-      async getBalance() { return 5n; },
-      async getHeight() { return 1000; },
-      async getDaemonHeight() { return 1000; },
+      async getBalance() {
+        return 5n;
+      },
+      async getHeight() {
+        return 1000;
+      },
+      async getDaemonHeight() {
+        return 1000;
+      },
       async rescanBlockchain() {},
       async sync() {},
-      async getUnlockedBalance() { return 5n; },
+      async getUnlockedBalance() {
+        return 5n;
+      },
     };
-    const withdrawal = moneroWallet({ createWallet: async () => library, networkType: "stagenet", serverUri: "https://node.example" });
+    const withdrawal = moneroWallet({
+      createWallet: async () => library,
+      networkType: "stagenet",
+      serverUri: "https://node.example",
+    });
     await withdrawal.open({ address: ADDRESS, restoreHeight: 100 });
     check(withdrawal.driver() === library, "the exported withdrawal adapter does not expose the wallet it opened");
     const restored = await createSweep().restore({ wallet: withdrawal, fromHeight: 100 });
-    check(restored.scanComplete === true && restored.unlocked === "5",
-      `the exported withdrawal adapter did not pass restore: ${JSON.stringify(restored)}`);
+    check(
+      restored.scanComplete === true && restored.unlocked === "5",
+      `the exported withdrawal adapter did not pass restore: ${JSON.stringify(restored)}`,
+    );
   }
 
   return { note: "one wallet adapter serves restore and sign", problems, notes };

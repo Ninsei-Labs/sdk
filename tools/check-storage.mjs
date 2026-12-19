@@ -4,17 +4,36 @@
 // A failed write used to return the record and log a warning; a failed or corrupt read became an empty state,
 // which the next write saved over. The SDK facade now gives every client its own store, so two clients with
 // different adapters coexist; the legacy module-wide binding is still exercised separately.
-import { memoryStorage, setStorage, bindStorage, createStore, loadState, saveState, reset } from "../engine/core/store.js";
+import {
+  memoryStorage,
+  setStorage,
+  bindStorage,
+  createStore,
+  loadState,
+  saveState,
+  reset,
+} from "../engine/core/store.js";
 import * as engine from "../src/engine.mjs";
 import { createNinsei } from "../src/index.mjs";
 import { RECOVERY_KEY_STORE, importRecoveryKey, loadRecoveryKey, saveRecoveryKey } from "../src/recovery-key.mjs";
 
 let pass = 0;
 const fails = [];
-const ok = (m) => { pass += 1; console.log("  ok    " + m); };
-const bad = (m) => { fails.push(m); console.log("  FAIL  " + m); };
+const ok = (m) => {
+  pass += 1;
+  console.log("  ok    " + m);
+};
+const bad = (m) => {
+  fails.push(m);
+  console.log("  FAIL  " + m);
+};
 const codeOf = (fn) => {
-  try { fn(); return null; } catch (error) { return error && error.code ? { code: error.code, params: error.params } : { code: null }; }
+  try {
+    fn();
+    return null;
+  } catch (error) {
+    return error && error.code ? { code: error.code, params: error.params } : { code: null };
+  }
 };
 
 console.log("=== 1) NOTHING STORED IS NOT AN UNREADABLE STORE ===");
@@ -28,9 +47,16 @@ console.log("=== 1) NOTHING STORED IS NOT AN UNREADABLE STORE ===");
 
 console.log("=== 2) A FAILED READ IS NAMED ===");
 {
-  setStorage({ get() { throw new Error("denied"); }, set() {}, remove() {} });
+  setStorage({
+    get() {
+      throw new Error("denied");
+    },
+    set() {},
+    remove() {},
+  });
   const got = codeOf(() => loadState());
-  if (got && got.code === "storage-unavailable" && got.params && got.params.step === "read") ok("a throwing get -> storage-unavailable read");
+  if (got && got.code === "storage-unavailable" && got.params && got.params.step === "read")
+    ok("a throwing get -> storage-unavailable read");
   else bad("throwing get -> " + JSON.stringify(got));
 }
 
@@ -39,15 +65,25 @@ console.log("=== 3) A CORRUPT RECORD IS A REFUSAL, NOT EMPTY ===");
   const store = memoryStorage(new Map([["ninsei.demo.v1", "{not json"]]));
   setStorage(store);
   const got = codeOf(() => loadState());
-  if (got && got.code === "storage-unavailable" && got.params && got.params.step === "parse") ok("invalid JSON -> storage-unavailable parse");
+  if (got && got.code === "storage-unavailable" && got.params && got.params.step === "parse")
+    ok("invalid JSON -> storage-unavailable parse");
   else bad("invalid JSON -> " + JSON.stringify(got));
 }
 
 console.log("=== 4) A FAILED WRITE IS NAMED ===");
 {
-  setStorage({ get() { return null; }, set() { throw new Error("quota"); }, remove() {} });
+  setStorage({
+    get() {
+      return null;
+    },
+    set() {
+      throw new Error("quota");
+    },
+    remove() {},
+  });
   const got = codeOf(() => saveState({ version: 1 }));
-  if (got && got.code === "storage-unavailable" && got.params && got.params.step === "write") ok("a throwing set -> storage-unavailable write");
+  if (got && got.code === "storage-unavailable" && got.params && got.params.step === "write")
+    ok("a throwing set -> storage-unavailable write");
   else bad("throwing set -> " + JSON.stringify(got));
   const removed = codeOf(() => reset());
   if (removed === null) ok("a working remove is unchanged");
@@ -61,7 +97,8 @@ console.log("=== 5) A SECOND DIFFERENT STORE IS REFUSED ===");
   setStorage(a);
   bindStorage(a);
   const got = codeOf(() => bindStorage(b));
-  if (got && got.code === "storage-unavailable" && got.params && got.params.step === "conflict") ok("a second different store -> storage-unavailable conflict");
+  if (got && got.code === "storage-unavailable" && got.params && got.params.step === "conflict")
+    ok("a second different store -> storage-unavailable conflict");
   else bad("second store -> " + JSON.stringify(got));
   setStorage(a);
   const rebound = codeOf(() => bindStorage(b));
@@ -79,22 +116,40 @@ console.log("=== 5b) THE RECOVERY-KEY STORE HAS THE SAME SPLIT ===");
 
   const corrupt = memoryStorage(new Map([[RECOVERY_KEY_STORE, "{not json"]]));
   const parse = codeOf(() => loadRecoveryKey(corrupt));
-  if (parse && parse.code === "storage-unavailable" && parse.params.step === "parse") ok("corrupt recovery key -> storage-unavailable parse");
+  if (parse && parse.code === "storage-unavailable" && parse.params.step === "parse")
+    ok("corrupt recovery key -> storage-unavailable parse");
   else bad("corrupt recovery key -> " + JSON.stringify(parse));
 
   const shape = memoryStorage(new Map([[RECOVERY_KEY_STORE, JSON.stringify({ version: 999, mnemonic: words })]]));
   const wrongShape = codeOf(() => loadRecoveryKey(shape));
-  if (wrongShape && wrongShape.code === "storage-unavailable" && wrongShape.params.step === "parse") ok("an unknown recovery-key record -> storage-unavailable parse");
+  if (wrongShape && wrongShape.code === "storage-unavailable" && wrongShape.params.step === "parse")
+    ok("an unknown recovery-key record -> storage-unavailable parse");
   else bad("unknown recovery-key shape -> " + JSON.stringify(wrongShape));
 
-  const unreadable = { get() { throw new Error("denied"); }, set() {}, remove() {} };
+  const unreadable = {
+    get() {
+      throw new Error("denied");
+    },
+    set() {},
+    remove() {},
+  };
   const read = codeOf(() => loadRecoveryKey(unreadable));
-  if (read && read.code === "storage-unavailable" && read.params.step === "read") ok("a throwing recovery-key read -> storage-unavailable read");
+  if (read && read.code === "storage-unavailable" && read.params.step === "read")
+    ok("a throwing recovery-key read -> storage-unavailable read");
   else bad("throwing recovery-key read -> " + JSON.stringify(read));
 
-  const unwritable = { get() { return null; }, set() { throw new Error("quota"); }, remove() {} };
+  const unwritable = {
+    get() {
+      return null;
+    },
+    set() {
+      throw new Error("quota");
+    },
+    remove() {},
+  };
   const write = codeOf(() => saveRecoveryKey(unwritable, key));
-  if (write && write.code === "storage-unavailable" && write.params.step === "write") ok("a throwing recovery-key write -> storage-unavailable write");
+  if (write && write.code === "storage-unavailable" && write.params.step === "write")
+    ok("a throwing recovery-key write -> storage-unavailable write");
   else bad("throwing recovery-key write -> " + JSON.stringify(write));
 }
 
@@ -107,7 +162,16 @@ console.log("=== 6) TWO CLIENTS WITH DIFFERENT STORES ARE ISOLATED ===");
   const second = createNinsei({ ...config, storage: b });
   const aStore = createStore(a);
   const bStore = createStore(b);
-  const input = { side: "buy", chainMode: "mock", xmrSource: "mock", payToken: "usdc", payAmount: 1, xmrAmount: 1, rate: 1, fee: 0 };
+  const input = {
+    side: "buy",
+    chainMode: "mock",
+    xmrSource: "mock",
+    payToken: "usdc",
+    payAmount: 1,
+    xmrAmount: 1,
+    rate: 1,
+    fee: 0,
+  };
   const aSwap = engine.swap.createSwap(input, aStore);
   const bSwap = engine.swap.createSwap(input, bStore);
   const aList = await first.swaps.list();
@@ -136,5 +200,7 @@ console.log("=== 7) A SECOND CLIENT DOES NOT NEED THE FIRST ONE'S ADAPTER ===");
 }
 
 console.log("");
-console.log(fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "storage: " + pass + " checks passed.");
+console.log(
+  fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "storage: " + pass + " checks passed.",
+);
 if (fails.length) process.exit(1);

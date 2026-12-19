@@ -43,18 +43,22 @@ const historyFixture = (chainRef, network) => ({
 
   const testnet = normalizeHistory(historyFixture("421614", "arbitrum-sepolia"), "test:testnet-history.json");
   const refused = historyVerdict(testnet, { "arbitrum-sepolia": {} });
-  check(refused.ok === false && /mainnet-only/.test(refused.why),
-    "a testnet history was not refused as mainnet-only: " + refused.why);
+  check(
+    refused.ok === false && /mainnet-only/.test(refused.why),
+    "a testnet history was not refused as mainnet-only: " + refused.why,
+  );
 }
 
 function sameEscrow(chainEscrow, pinEscrow) {
   if (!chainEscrow || !pinEscrow) return false;
-  return chainEscrow.address === pinEscrow.address
-    && chainEscrow.mode === pinEscrow.mode
-    && chainEscrow.cashier === pinEscrow.cashier
-    && chainEscrow.registry === pinEscrow.registry
-    && chainEscrow.deploymentBlock === pinEscrow.deploymentBlock
-    && chainEscrow.implementationCodeHash === pinEscrow.implementationCodeHash;
+  return (
+    chainEscrow.address === pinEscrow.address &&
+    chainEscrow.mode === pinEscrow.mode &&
+    chainEscrow.cashier === pinEscrow.cashier &&
+    chainEscrow.registry === pinEscrow.registry &&
+    chainEscrow.deploymentBlock === pinEscrow.deploymentBlock &&
+    chainEscrow.implementationCodeHash === pinEscrow.implementationCodeHash
+  );
 }
 
 // 1. The generated module is current.
@@ -76,7 +80,9 @@ try {
   const runGenerator = () => {
     try {
       execFileSync(process.execPath, [join(ROOT, "tools", "gen-deployment-pins.mjs"), "--check"], {
-        cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+        cwd: ROOT,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
       });
       return { ok: true, text: "current" };
     } catch (error) {
@@ -115,8 +121,10 @@ for (const [network, pin] of Object.entries(DEPLOYMENTS)) {
     continue;
   }
   check(sameEscrow(chain.escrow, pin.escrow), `${network}: CHAINS escrow differs from the generated pin`);
-  check(JSON.stringify(KNOWN_FACTORY_CODES[network]) === JSON.stringify([...pin.knownFactoryCodes]),
-    `${network}: KNOWN_FACTORY_CODES differs from the factory code hash`);
+  check(
+    JSON.stringify(KNOWN_FACTORY_CODES[network]) === JSON.stringify([...pin.knownFactoryCodes]),
+    `${network}: KNOWN_FACTORY_CODES differs from the factory code hash`,
+  );
   check(chain.vm === "evm" && pin.vm === "evm", `${network}: a live pin is not the EVM shape this guard checks`);
 }
 
@@ -131,16 +139,28 @@ for (const [network, pin] of Object.entries(DEPLOYMENTS)) {
   const live = history.filter((entry) => entry.status === "live");
   check(live.length === 1, `${network}: FACTORY_HISTORY has ${live.length} live factories, expected one`);
   if (live.length === 1) {
-    check(live[0].address.toLowerCase() === pin.escrow.address.toLowerCase(),
-      `${network}: the live history entry is not the current factory`);
-    check(live[0].deploymentBlock === pin.escrow.deploymentBlock,
-      `${network}: the live history block is not the pin block`);
+    check(
+      live[0].address.toLowerCase() === pin.escrow.address.toLowerCase(),
+      `${network}: the live history entry is not the current factory`,
+    );
+    check(
+      live[0].deploymentBlock === pin.escrow.deploymentBlock,
+      `${network}: the live history block is not the pin block`,
+    );
   }
   const blocks = history.map((entry) => Number(entry.deploymentBlock));
-  check(blocks.every((block) => Number.isSafeInteger(block) && block > 0), `${network}: a history entry has no block`);
-  check(blocks.every((block, i) => i === 0 || block >= blocks[i - 1]), `${network}: history is not ordered by block`);
-  check(history.filter((entry) => entry.status === "retired").every((entry) => Boolean(entry.release && entry.release.tag)),
-    `${network}: a retired history entry has no release tag`);
+  check(
+    blocks.every((block) => Number.isSafeInteger(block) && block > 0),
+    `${network}: a history entry has no block`,
+  );
+  check(
+    blocks.every((block, i) => i === 0 || block >= blocks[i - 1]),
+    `${network}: history is not ordered by block`,
+  );
+  check(
+    history.filter((entry) => entry.status === "retired").every((entry) => Boolean(entry.release && entry.release.tag)),
+    `${network}: a retired history entry has no release tag`,
+  );
   // HISTORY IS MAINNET ONLY. While a network is in development every factory switch replaces the old one; keeping
   // retired factories there would make recovery search old testnet addresses that no user should depend on.
   const retired = history.filter((entry) => entry.status === "retired");
@@ -152,10 +172,16 @@ for (const network of Object.keys(FACTORY_HISTORY)) {
   check(Boolean(DEPLOYMENTS[network]), `${network}: FACTORY_HISTORY has no deployment pin`);
 }
 
-console.log(problems.length ? `FAILED: ${problems.length}` : `deployment pins: ${Object.keys(DEPLOYMENTS).length} networks current`);
+console.log(
+  problems.length
+    ? `FAILED: ${problems.length}`
+    : `deployment pins: ${Object.keys(DEPLOYMENTS).length} networks current`,
+);
 if (!problems.length) {
   const historyCount = Object.values(FACTORY_HISTORY).reduce((sum, list) => sum + list.length, 0);
-  console.log(`  ok    ${Object.keys(DEPLOYMENTS).length} live pins and ${historyCount} factory history entries are current`);
+  console.log(
+    `  ok    ${Object.keys(DEPLOYMENTS).length} live pins and ${historyCount} factory history entries are current`,
+  );
 }
 for (const problem of problems) console.log(`  FAIL  ${problem}`);
 process.exit(problems.length ? 1 : 0);

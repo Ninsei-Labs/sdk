@@ -46,7 +46,13 @@ export const COW_VAULT_RELAYER = "0xC92E8bdf79f0507f65a392b0ab4667716BFE0110";
 export const COW_BUY_ETH_ADDRESS = "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE";
 
 // The type strings, assembled from their fields so the order is the single source of truth here (as in GPv2Order).
-const DOMAIN_TYPE_PARTS = ["EIP712Domain(", "string name,", "string version,", "uint256 chainId,", "address verifyingContract)"];
+const DOMAIN_TYPE_PARTS = [
+  "EIP712Domain(",
+  "string name,",
+  "string version,",
+  "uint256 chainId,",
+  "address verifyingContract)",
+];
 export const COW_DOMAIN_TYPE = DOMAIN_TYPE_PARTS.join("");
 
 // The message, field by field and IN THIS ORDER - the order is the protocol (GPv2Order.Data). The types match the
@@ -82,14 +88,19 @@ export const cowBalanceMarker = (balance) => bytesToHex(keccak256(String(balance
 
 // Error tokens are SINGLE WORDS (the SDK forbids multi-word literals in sdk/src): the spec names a failure by token
 // and the caller maps it to its own code.
-const boom = (token) => { throw new Error(token); };
+const boom = (token) => {
+  throw new Error(token);
+};
 
 const utf8 = (s) => new TextEncoder().encode(String(s));
 const concat = (...arrays) => {
   const total = arrays.reduce((n, a) => n + a.length, 0);
   const out = new Uint8Array(total);
   let at = 0;
-  for (const a of arrays) { out.set(a, at); at += a.length; }
+  for (const a of arrays) {
+    out.set(a, at);
+    at += a.length;
+  }
   return out;
 };
 const hexToBytes = (hex) => {
@@ -118,10 +129,13 @@ const asBigInt = (v) => {
 const wordUint = (v, bits) => {
   const n = asBigInt(v);
   if (n < 0n) boom("cow-negative");
-  if (n >= (1n << BigInt(bits))) boom("cow-overflow");
+  if (n >= 1n << BigInt(bits)) boom("cow-overflow");
   const out = new Uint8Array(32);
   let x = n;
-  for (let i = 31; i >= 0 && x > 0n; i--) { out[i] = Number(x & 0xffn); x >>= 8n; }
+  for (let i = 31; i >= 0 && x > 0n; i--) {
+    out[i] = Number(x & 0xffn);
+    x >>= 8n;
+  }
   return out;
 };
 const wordAddress = (v) => {
@@ -169,41 +183,53 @@ export const cowOrderMissingFields = (order) => {
 
 // The EIP-712 domain. chainId and verifyingContract come LIVE from the order's context, not cached: the digest must
 // change when either does, else an order could move between networks or settlement contracts.
-export const cowDomainSeparator = ({ chainId, settlement = COW_SETTLEMENT }) => keccak256(concat(
-  keccak256(utf8(COW_DOMAIN_TYPE)),
-  keccak256(utf8(COW_DOMAIN_NAME)),
-  keccak256(utf8(COW_DOMAIN_VERSION)),
-  wordUint(chainId, 256),
-  wordAddress(settlement),
-));
+export const cowDomainSeparator = ({ chainId, settlement = COW_SETTLEMENT }) =>
+  keccak256(
+    concat(
+      keccak256(utf8(COW_DOMAIN_TYPE)),
+      keccak256(utf8(COW_DOMAIN_NAME)),
+      keccak256(utf8(COW_DOMAIN_VERSION)),
+      wordUint(chainId, 256),
+      wordAddress(settlement),
+    ),
+  );
 
 // THE TOKEN'S OWN EIP-2612 DOMAIN. A permit signed for one token, chain or verifying contract must not be accepted
 // for another, so this separator is recomputed from the token's live name/version and compared with the chain's
 // DOMAIN_SEPARATOR before a permit is treated as allowance.
 const EIP2612_DOMAIN_TYPE = "EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)";
-export const cowPermitDomainSeparator = ({ token, name, version, chainId }) => keccak256(concat(
-  keccak256(utf8(EIP2612_DOMAIN_TYPE)),
-  keccak256(utf8(String(name))),
-  keccak256(utf8(String(version))),
-  wordUint(chainId, 256),
-  wordAddress(token),
-));
+export const cowPermitDomainSeparator = ({ token, name, version, chainId }) =>
+  keccak256(
+    concat(
+      keccak256(utf8(EIP2612_DOMAIN_TYPE)),
+      keccak256(utf8(String(name))),
+      keccak256(utf8(String(version))),
+      wordUint(chainId, 256),
+      wordAddress(token),
+    ),
+  );
 
 // The EIP-2612 struct and digest. The permit signature covers owner, spender, value, nonce and deadline; recovering
 // the signer and comparing it with the owner is what tells a well-shaped signature from a valid one.
 const EIP2612_PERMIT_TYPE = "Permit(address owner,address spender,uint256 value,uint256 nonce,uint256 deadline)";
 export const cowPermitDigest = ({ token, name, version, chainId, owner, spender, value, nonce, deadline }) =>
-  keccak256(concat(
-    Uint8Array.from([0x19, 0x01]),
-    cowPermitDomainSeparator({ token, name, version, chainId }),
-    keccak256(concat(
-      keccak256(utf8(EIP2612_PERMIT_TYPE)),
-      wordAddress(owner), wordAddress(spender),
-      wordUint(value, 256), wordUint(nonce, 256), wordUint(deadline, 256),
-    )),
-  ));
+  keccak256(
+    concat(
+      Uint8Array.from([0x19, 0x01]),
+      cowPermitDomainSeparator({ token, name, version, chainId }),
+      keccak256(
+        concat(
+          keccak256(utf8(EIP2612_PERMIT_TYPE)),
+          wordAddress(owner),
+          wordAddress(spender),
+          wordUint(value, 256),
+          wordUint(nonce, 256),
+          wordUint(deadline, 256),
+        ),
+      ),
+    ),
+  );
 export const cowPermitDigestHex = (ctx) => bytesToHex(cowPermitDigest(ctx));
-
 
 export const cowStructHash = (order) => {
   const parts = [keccak256(utf8(COW_ORDER_TYPE))];
@@ -222,11 +248,11 @@ export const cowOrderDigestHex = (ctx) => bytesToHex(cowOrderDigest(ctx));
  * POST /api/v1/orders and addresses the order by it. GPv2Order.packOrderUidParams.
  */
 export const cowOrderUid = ({ digest, owner, validTo }) => {
-  const d = hexToBytes(digest);                      // must be 32 bytes
+  const d = hexToBytes(digest); // must be 32 bytes
   if (d.length !== 32) boom("cow-bad-digest");
-  const o = hexToBytes(owner);                       // must be 20 bytes
+  const o = hexToBytes(owner); // must be 20 bytes
   if (o.length !== 20) boom("cow-bad-owner");
-  const v = wordUint(validTo, 32).slice(28);         // the last 4 bytes of the uint32 word, big-endian
+  const v = wordUint(validTo, 32).slice(28); // the last 4 bytes of the uint32 word, big-endian
   return bytesToHex(concat(d, o, v));
 };
 
@@ -236,7 +262,12 @@ export const cowOrderUid = ({ digest, owner, validTo }) => {
  * replaces them with their keccak256 (see wordString).
  */
 export const cowOrderTypedData = ({ order, chainId, settlement = COW_SETTLEMENT }) => ({
-  domain: { name: COW_DOMAIN_NAME, version: COW_DOMAIN_VERSION, chainId: Number(chainId), verifyingContract: settlement },
+  domain: {
+    name: COW_DOMAIN_NAME,
+    version: COW_DOMAIN_VERSION,
+    chainId: Number(chainId),
+    verifyingContract: settlement,
+  },
   types: {
     EIP712Domain: [
       { name: "name", type: "string" },

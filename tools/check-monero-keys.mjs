@@ -14,7 +14,8 @@ import { WORDLIST } from "../engine/monero/wordlist.en.js";
 import { keccak256 } from "../src/primitives.mjs";
 
 const SEED = Uint8Array.from({ length: 32 }, (_, i) => i);
-const WORDS = "amaze buffet cake entrance symptoms tiger lamb maze nestle python dusted faxed update vague zinger boxes ornament renting glass gained island nabbing afield calamity boxes";
+const WORDS =
+  "amaze buffet cake entrance symptoms tiger lamb maze nestle python dusted faxed update vague zinger boxes ornament renting glass gained island nabbing afield calamity boxes";
 const PRIVATE_SPEND = "132d0ca6e9a1f3ae316c12682d132ffa0f1112131415161718191a1b1c1d1e0f";
 const PRIVATE_VIEW = "73111dc718bf267d0cdf37e4096a051cecb7dac1f487af47d59ecd7b2ae1e00a";
 const PUBLIC_SPEND = "ca4a448c3fc4d04945da9fdf920976c05e9bbe3d8cebb1858ea44d587c5e63c3";
@@ -33,7 +34,9 @@ const problems = [];
 
 export const moneroKeysCheck = async () => {
   problems.length = 0;
-  const check = (condition, message) => { if (!condition) problems.push(message); };
+  const check = (condition, message) => {
+    if (!condition) problems.push(message);
+  };
   const pw = (a, b, label) => check(hex(a) === b, `${label}: ${hex(a)}`);
 
   check(mnemonic.isValid(WORDS), "the fixed mnemonic was refused");
@@ -57,16 +60,28 @@ export const moneroKeysCheck = async () => {
   pw(subAccount.publicViewKey, SUB_ACCOUNT_VIEW, "account subaddress view key");
 
   const mainnet = addressFromKeys({ network: "mainnet", spendPub: PUBLIC_SPEND, viewPub: PUBLIC_VIEW }, { keccak256 });
-  const mainnetSub = addressFromKeys({ network: "mainnet", kind: "subaddress", spendPub: SUB_SPEND, viewPub: SUB_VIEW }, { keccak256 });
-  const stagenet = addressFromKeys({ network: "stagenet", spendPub: PUBLIC_SPEND, viewPub: PUBLIC_VIEW }, { keccak256 });
-  const stagenetSub = addressFromKeys({ network: "stagenet", kind: "subaddress", spendPub: SUB_SPEND, viewPub: SUB_VIEW }, { keccak256 });
+  const mainnetSub = addressFromKeys(
+    { network: "mainnet", kind: "subaddress", spendPub: SUB_SPEND, viewPub: SUB_VIEW },
+    { keccak256 },
+  );
+  const stagenet = addressFromKeys(
+    { network: "stagenet", spendPub: PUBLIC_SPEND, viewPub: PUBLIC_VIEW },
+    { keccak256 },
+  );
+  const stagenetSub = addressFromKeys(
+    { network: "stagenet", kind: "subaddress", spendPub: SUB_SPEND, viewPub: SUB_VIEW },
+    { keccak256 },
+  );
   check(mainnet === MAINNET, `mainnet address: ${mainnet}`);
   check(mainnetSub === MAINNET_SUB, `mainnet subaddress: ${mainnetSub}`);
   check(stagenet === STAGENET, `stagenet address: ${stagenet}`);
   check(stagenetSub === STAGENET_SUB, `stagenet subaddress: ${stagenetSub}`);
 
   const verified = await checkAddress(STAGENET, { expectNetwork: "stagenet" });
-  check(verified.ok === true && verified.verified === true && verified.network === "stagenet", "a valid stagenet address was not verified");
+  check(
+    verified.ok === true && verified.verified === true && verified.network === "stagenet",
+    "a valid stagenet address was not verified",
+  );
   const wrongNetwork = await checkAddress(STAGENET, { expectNetwork: "mainnet" });
   check(wrongNetwork.ok === false, "a stagenet address was accepted as mainnet");
   const broken = STAGENET.slice(0, -1) + (STAGENET.endsWith("B") ? "C" : "B");
@@ -91,7 +106,10 @@ export const moneroKeysCheck = async () => {
   check(refused, "createSwapWallet accepted a mnemonic with a broken checksum");
 
   const generated = mnemonic.generateWithChecksum();
-  check(generated.split(" ").length === 25 && mnemonic.isValid(generated), "a generated mnemonic is not a valid 25-word phrase");
+  check(
+    generated.split(" ").length === 25 && mnemonic.isValid(generated),
+    "a generated mnemonic is not a valid 25-word phrase",
+  );
   return {
     note: "mnemonic, keys, subaddresses and addresses match the pinned Monero vectors",
     problems,

@@ -36,8 +36,8 @@ export function actionMaterialOf({ order = null, chainId = null, half = null } =
   const edPointClaimer = fieldOf(order.edPointClaimer);
   const edViewPointLocker = fieldOf(order.edViewPointLocker);
   const ownHalf = fieldOf(half);
-  const amount = typeof order.amount === "string" ? order.amount
-    : typeof order.amount === "bigint" ? order.amount.toString() : null;
+  const amount =
+    typeof order.amount === "string" ? order.amount : typeof order.amount === "bigint" ? order.amount.toString() : null;
   const readyBy = Number(order.readyBy);
   const t1 = Number(order.t1);
 
@@ -66,8 +66,18 @@ export function actionMaterialOf({ order = null, chainId = null, half = null } =
     claimer,
     expect: Object.freeze({
       chainId: chain,
-      factory, locker, claimer, amount, readyBy, t1, salt,
-      commitHalfLocker, commitHalfClaimer, edPointLocker, edPointClaimer, edViewPointLocker,
+      factory,
+      locker,
+      claimer,
+      amount,
+      readyBy,
+      t1,
+      salt,
+      commitHalfLocker,
+      commitHalfClaimer,
+      edPointLocker,
+      edPointClaimer,
+      edViewPointLocker,
     }),
   });
 }

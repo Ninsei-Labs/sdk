@@ -17,8 +17,11 @@ export async function assertWalletChain(wallet, chainId, step = "send") {
     throw new SdkError("bad-input", { field: "wallet.chainId", step });
   }
   let got = null;
-  try { got = Number(await wallet.chainId()); }
-  catch { throw new SdkError("wrong-chain", { vm: "evm", step, want, got: null, why: "unreadable" }); }
+  try {
+    got = Number(await wallet.chainId());
+  } catch {
+    throw new SdkError("wrong-chain", { vm: "evm", step, want, got: null, why: "unreadable" });
+  }
   if (!Number.isSafeInteger(got) || got <= 0) {
     throw new SdkError("wrong-chain", { vm: "evm", step, want, got: null, why: "unreadable" });
   }

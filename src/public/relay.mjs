@@ -20,12 +20,7 @@ export {
 
 export { firmTermsDigest, firmTermsMissingFields } from "../relayTerms.mjs";
 
-export {
-  RELAY_VIEW_INFO_PREFIX,
-  relayViewInfo,
-  sealViewEnvelope,
-  openViewEnvelope,
-} from "../relayView.mjs";
+export { RELAY_VIEW_INFO_PREFIX, relayViewInfo, sealViewEnvelope, openViewEnvelope } from "../relayView.mjs";
 
 export {
   RELAY_QUOTE_TYPE,

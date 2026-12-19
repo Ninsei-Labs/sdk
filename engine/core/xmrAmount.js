@@ -21,7 +21,8 @@ export function formatXmr(atomic, { trim = true } = {}) {
     throw new RangeError("formatXmr: expected whole atomic units");
   }
   // A fractional input (0.5) silently truncated by BigInt() would be a wrong amount, not a formatting choice.
-  if (typeof atomic === "number" && !Number.isInteger(atomic)) throw new RangeError("formatXmr: expected whole atomic units");
+  if (typeof atomic === "number" && !Number.isInteger(atomic))
+    throw new RangeError("formatXmr: expected whole atomic units");
   const negative = value < 0n;
   const abs = negative ? -value : value;
   const whole = abs / SCALE;
@@ -39,7 +40,9 @@ export function formatXmr(atomic, { trim = true } = {}) {
  * refusing is a question the interface can ask again.
  */
 export function parseXmr(text) {
-  const raw = String(text == null ? "" : text).trim().replace(/\s+/g, "");
+  const raw = String(text == null ? "" : text)
+    .trim()
+    .replace(/\s+/g, "");
   if (!raw) return null;
   if (raw.includes(".") && raw.includes(",")) return null;
   const normalized = raw.replace(",", ".");

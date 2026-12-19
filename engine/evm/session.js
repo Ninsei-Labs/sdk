@@ -144,14 +144,28 @@ function wireProvider(p) {
 // THE "OPTED OUT MANUALLY" MARK. A browser wallet may remember the site even after
 // wallet_revokePermissions is unavailable, so a deliberate disconnect must survive the next load.
 const OPTOUT_KEY = "ninsei.wallet.optOut";
-const isOptedOut = () => { try { return localStorage.getItem(OPTOUT_KEY) === "1"; } catch { return false; } };
-const setOptOut = (on) => { try { on ? localStorage.setItem(OPTOUT_KEY, "1") : localStorage.removeItem(OPTOUT_KEY); } catch {} };
+const isOptedOut = () => {
+  try {
+    return localStorage.getItem(OPTOUT_KEY) === "1";
+  } catch {
+    return false;
+  }
+};
+const setOptOut = (on) => {
+  try {
+    on ? localStorage.setItem(OPTOUT_KEY, "1") : localStorage.removeItem(OPTOUT_KEY);
+  } catch {}
+};
 
 let restoreTried = false;
 
 // Restore the injected wallet without a prompt. The host may pass its own wallet list; otherwise EIP-6963 is used.
 export async function restore() {
-  if (isOptedOut()) { restoreTried = true; console.log("[wallet] restore skipped: wallet disconnected manually"); return publicState(); }
+  if (isOptedOut()) {
+    restoreTried = true;
+    console.log("[wallet] restore skipped: wallet disconnected manually");
+    return publicState();
+  }
   if (restoreTried || state.status === "connected") return publicState();
   restoreTried = true;
   return restoreInjected();
@@ -186,7 +200,7 @@ export async function restoreInjected({ wallets } = {}) {
 
 // Connecting a browser wallet: here the wallet shows a permission window.
 export async function connectInjected({ wallet, chainSlug } = {}) {
-  setOptOut(false);  // a deliberate connect clears the mark
+  setOptOut(false); // a deliberate connect clears the mark
   if (!wallet || !wallet.provider) {
     throw new Error("No wallet extension found in this browser");
   }
@@ -246,7 +260,7 @@ export async function connect({ chainSlug } = {}) {
   if (wallets.length) {
     console.info(
       "[wallet] found in the browser: " +
-        wallets.map((w) => w.name + " [" + w.source + (w.rdns ? " " + w.rdns : "") + "]").join(", ")
+        wallets.map((w) => w.name + " [" + w.source + (w.rdns ? " " + w.rdns : "") + "]").join(", "),
     );
   } else {
     console.info("[wallet] no browser wallets found");
@@ -316,7 +330,8 @@ export async function signMessage(message) {
   // years), while a node refuses: "invalid value: string..., expected a valid hex string". Verified by a call:
   // text - refusal -32602, hex - a signature. The argument order [data, address] is as in MetaMask and WalletConnect.
   // If the wallet answers with an error, we show it AS IS: the cause is visible from the text.
-  const hex = "0x" + Array.from(new TextEncoder().encode(String(message)), (b) => b.toString(16).padStart(2, "0")).join("");
+  const hex =
+    "0x" + Array.from(new TextEncoder().encode(String(message)), (b) => b.toString(16).padStart(2, "0")).join("");
   return await provider.request({ method: "personal_sign", params: [hex, state.address] });
 }
 
@@ -342,7 +357,7 @@ export async function signTypedData(typedData) {
 }
 
 export async function disconnect() {
-  setOptOut(true);   // remember the decision: after a reload the wallet is not picked up
+  setOptOut(true); // remember the decision: after a reload the wallet is not picked up
   const p = provider;
   if (!p) {
     reset("idle", null);
@@ -381,13 +396,15 @@ export async function switchChain(chainSlugOrId) {
     try {
       await provider.request({
         method: "wallet_addEthereumChain",
-        params: [{
-          chainId: hex,
-          chainName: chain.name,
-          nativeCurrency: { name: chain.native.symbol, symbol: chain.native.symbol, decimals: chain.native.decimals },
-          rpcUrls: [chain.rpcUrl],
-          blockExplorerUrls: [chain.explorerAddr],
-        }],
+        params: [
+          {
+            chainId: hex,
+            chainName: chain.name,
+            nativeCurrency: { name: chain.native.symbol, symbol: chain.native.symbol, decimals: chain.native.decimals },
+            rpcUrls: [chain.rpcUrl],
+            blockExplorerUrls: [chain.explorerAddr],
+          },
+        ],
       });
     } catch (e2) {
       if (!/rejected|denied/i.test(String(e2 && e2.message))) {
@@ -444,7 +461,8 @@ export async function readContract({ to, data, block = "latest", value, from } =
 // is read by a DIFFERENT method, hence a separate function.
 export async function readCode({ address } = {}) {
   if (!provider) throw new Error("wallet not connected: nothing to read the contract code with");
-  if (!address || !/^0x[0-9a-fA-F]{40}$/.test(String(address))) throw new Error("not an address for reading code: " + String(address));
+  if (!address || !/^0x[0-9a-fA-F]{40}$/.test(String(address)))
+    throw new Error("not an address for reading code: " + String(address));
   return await provider.request({ method: "eth_getCode", params: [address, "latest"] });
 }
 
@@ -452,7 +470,7 @@ export async function readReceipt({ hash } = {}) {
   if (!provider) throw new Error("wallet not connected: nothing to read the receipt with");
   if (!hash) throw new Error("no transaction hash given");
   const r = await provider.request({ method: "eth_getTransactionReceipt", params: [hash] });
-  if (!r || typeof r !== "object") return null;      // not in a block yet - NOT an error but a wait
+  if (!r || typeof r !== "object") return null; // not in a block yet - NOT an error but a wait
   return r;
 }
 
@@ -477,9 +495,11 @@ export async function sendTransaction({ to, data, value = "0x0", gas } = {}) {
       const gp = await provider.request({ method: "eth_gasPrice", params: [] });
       if (typeof gp === "string" && /^0x[0-9a-fA-F]+$/.test(gp)) {
         const diff = BigInt(gp) - baseFee;
-        if (diff > 0n) priorityFeeWei = diff;      // gasPrice - baseFee is exactly the tip
+        if (diff > 0n) priorityFeeWei = diff; // gasPrice - baseFee is exactly the tip
       }
-    } catch { /* no hint given - the tip stays zero */ }
+    } catch {
+      /* no hint given - the tip stays zero */
+    }
     const maxFee = claimMaxFeePerGasWei({ baseFeeWei: baseFee, priorityFeeWei });
     // maxFee === null means a network without EIP-1559 (baseFee = 0): fields are not set, the wallet decides.
     if (maxFee !== null) {
@@ -507,9 +527,7 @@ export async function refreshBalances() {
   }
   const addr = state.address;
   const next = {};
-  const reads = [
-    [chain.native.symbol, null, chain.native.decimals, "eth_getBalance"],
-  ];
+  const reads = [[chain.native.symbol, null, chain.native.decimals, "eth_getBalance"]];
   for (const t of chain.tokens) reads.push([t.symbol, t.address, t.decimals, null]);
 
   const results = await Promise.all(

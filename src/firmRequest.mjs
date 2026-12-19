@@ -14,9 +14,7 @@ const int = (value) => {
   return Number.isSafeInteger(n) ? n : null;
 };
 
-const inside = (min, max, margin) => (max - min >= 2 * margin
-  ? min + margin
-  : min + Math.floor((max - min) / 2));
+const inside = (min, max, margin) => (max - min >= 2 * margin ? min + margin : min + Math.floor((max - min) / 2));
 
 const readyInside = (min, max) => {
   const room = max - min;
@@ -35,11 +33,17 @@ export function firmWindowFor({ features, side, market, xmrNetwork } = {}) {
   if (typeof market !== "string" || !market) throw new SdkError("bad-input", { field: "market" });
   if (typeof xmrNetwork !== "string" || !xmrNetwork) throw new SdkError("bad-input", { field: "xmrNetwork" });
   if (!Array.isArray(features.firmWindows)) throw new SdkError("bad-input", { field: "features.firmWindows" });
-  const matches = features.firmWindows.filter((entry) => entry && entry.market === market && entry.side === side
-    && entry.xmrNetwork === xmrNetwork);
+  const matches = features.firmWindows.filter(
+    (entry) => entry && entry.market === market && entry.side === side && entry.xmrNetwork === xmrNetwork,
+  );
   if (matches.length !== 1) {
-    throw new SdkError("bad-input", { field: "features.firmWindows",
-      why: matches.length ? "duplicate-window" : "window", market, side, xmrNetwork });
+    throw new SdkError("bad-input", {
+      field: "features.firmWindows",
+      why: matches.length ? "duplicate-window" : "window",
+      market,
+      side,
+      xmrNetwork,
+    });
   }
   return readReadyWindow(matches[0], { side, field: "features.firmWindows" });
 }

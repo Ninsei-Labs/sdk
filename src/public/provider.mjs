@@ -7,12 +7,7 @@
 // key; the node signs tickets with the same key. One implementation in the package means the identity rule and
 // the key-path rule are not re-derived per consumer.
 
-export {
-  PROVIDER_CODE_RE,
-  DISPLAY_NAME_MAX,
-  providerCode,
-  randomDisplayName,
-} from "../provider/identity.mjs";
+export { PROVIDER_CODE_RE, DISPLAY_NAME_MAX, providerCode, randomDisplayName } from "../provider/identity.mjs";
 
 export {
   canonical,

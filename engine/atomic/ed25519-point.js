@@ -60,6 +60,11 @@ export function pointVerdict(hex, field = "point") {
   try {
     return { ok: true, point: decodeEd25519Point(hex, field) };
   } catch (error) {
-    return { ok: false, code: error.code || "xmr-point-invalid", field: error.field || field, reason: error.reason || "invalid" };
+    return {
+      ok: false,
+      code: error.code || "xmr-point-invalid",
+      field: error.field || field,
+      reason: error.reason || "invalid",
+    };
   }
 }

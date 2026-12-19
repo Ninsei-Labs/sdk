@@ -18,13 +18,20 @@ import { ed25519, keccak256, secp256k1 } from "../src/primitives.mjs";
 const DAEMON = process.env.MONERO_DAEMON_URL || "http://127.0.0.1:38181";
 let pass = 0;
 const fails = [];
-const ok = (m) => { pass += 1; console.log("  ok    " + m); };
-const bad = (m) => { fails.push(m); console.log("  FAIL  " + m); };
+const ok = (m) => {
+  pass += 1;
+  console.log("  ok    " + m);
+};
+const bad = (m) => {
+  fails.push(m);
+  console.log("  FAIL  " + m);
+};
 const hex = (n) => n.toString(16).padStart(64, "0");
 
 async function rpc(method, params = {}, path = "/json_rpc") {
   const answer = await fetch(DAEMON + path, {
-    method: "POST", headers: { "content-type": "application/json" },
+    method: "POST",
+    headers: { "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: method, method, params }),
   });
   const body = await answer.json();
@@ -47,12 +54,14 @@ try {
   if (net === "fakechain" || net === "regtest") ok("nettype is " + net + " (height " + info.height + ")");
   else {
     bad("refusing to mine on nettype " + net + ": this check mutates the chain");
-    console.log(""); console.log("FAILED: " + fails.length + " (passed " + pass + ")");
+    console.log("");
+    console.log("FAILED: " + fails.length + " (passed " + pass + ")");
     process.exit(1);
   }
 } catch (error) {
   bad("get_info: " + String(error.message || error));
-  console.log(""); console.log("FAILED: " + fails.length + " (passed " + pass + ")");
+  console.log("");
+  console.log("FAILED: " + fails.length + " (passed " + pass + ")");
   process.exit(1);
 }
 
@@ -70,9 +79,12 @@ try {
 console.log("=== 3) scanRange FINDS THE COINBASE OUTPUTS ON THE REAL CHAIN ===");
 try {
   const result = await scanRange({
-    daemonUrl: DAEMON, fromHeight: 0, toHeight: tip,
+    daemonUrl: DAEMON,
+    fromHeight: 0,
+    toHeight: tip,
     watched: [{ address, viewSecret: "0x" + hex(view), spendPub }],
-    tipHeight: tip, concurrency: 1,
+    tipHeight: tip,
+    concurrency: 1,
   });
   // A COINBASE TRANSACTION IS NOT RINGCT, so the coinbase outputs cannot match the RingCT scanner. What this
   // proves is the wire path: every block was read, every transaction wrapper came back and the range is complete.
@@ -95,5 +107,7 @@ try {
 }
 
 console.log("");
-console.log(fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "monero live: " + pass + " checks passed.");
+console.log(
+  fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "monero live: " + pass + " checks passed.",
+);
 if (fails.length) process.exit(1);

@@ -28,14 +28,25 @@ const MODULE = join(ROOT, "src", "probes.mjs");
 
 let pass = 0;
 const fails = [];
-const ok = (m) => { pass += 1; console.log("  ok    " + m); };
-const bad = (m) => { fails.push(m); console.log("  FAIL  " + m); };
+const ok = (m) => {
+  pass += 1;
+  console.log("  ok    " + m);
+};
+const bad = (m) => {
+  fails.push(m);
+  console.log("  FAIL  " + m);
+};
 
-const respond = (body, { status = 200, json = true } = {}) => async () => ({
-  ok: status >= 200 && status < 300,
-  status,
-  async json() { if (!json) throw new SyntaxError("not json"); return body; },
-});
+const respond =
+  (body, { status = 200, json = true } = {}) =>
+  async () => ({
+    ok: status >= 200 && status < 300,
+    status,
+    async json() {
+      if (!json) throw new SyntaxError("not json");
+      return body;
+    },
+  });
 const getInfo = (result) => respond({ jsonrpc: "2.0", id: "0", result });
 const GOOD = { height: 2_238_123, nettype: "stagenet", synchronized: true, version: "0.18.4.0", status: "OK" };
 
@@ -44,14 +55,28 @@ console.log("=== 1) A GOOD ANSWER ===");
   const r = await probeMoneroNode({ url: "http://node.invalid", fetchImpl: getInfo(GOOD) });
   if (r.ok && r.height === 2_238_123 && r.network === "stagenet") ok("height and network come back");
   else bad("good answer: " + JSON.stringify(r));
-  if (r.synchronized === true && r.version === "0.18.4.0" && typeof r.ms === "number") ok("sync state, version and the round trip are named");
+  if (r.synchronized === true && r.version === "0.18.4.0" && typeof r.ms === "number")
+    ok("sync state, version and the round trip are named");
   else bad("details: " + JSON.stringify(r));
 }
 {
   const calls = [];
-  await probeMoneroNode({ url: "http://node.invalid/", fetchImpl: async (url, init) => { calls.push({ url, init }); return { ok: true, status: 200, async json() { return { result: GOOD }; } }; } });
+  await probeMoneroNode({
+    url: "http://node.invalid/",
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init });
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return { result: GOOD };
+        },
+      };
+    },
+  });
   const call = calls[0] || {};
-  if (call.url === "http://node.invalid/json_rpc" && /get_info/.test(call.init.body)) ok("one POST to /json_rpc with get_info (a trailing slash is trimmed)");
+  if (call.url === "http://node.invalid/json_rpc" && /get_info/.test(call.init.body))
+    ok("one POST to /json_rpc with get_info (a trailing slash is trimmed)");
   else bad("request: " + JSON.stringify(call.url));
 }
 
@@ -61,7 +86,11 @@ console.log("=== 2) WHAT THE NODE SAYS ABOUT ITSELF ===");
   if (r.ok === false && r.why === "nettype") ok("an unknown nettype is a refusal (why: nettype)");
   else bad("unknown nettype: " + JSON.stringify(r));
 }
-for (const [name, result] of [["no height", { ...GOOD, height: undefined }], ["a fractional height", { ...GOOD, height: 1.5 }], ["a negative height", { ...GOOD, height: -1 }]]) {
+for (const [name, result] of [
+  ["no height", { ...GOOD, height: undefined }],
+  ["a fractional height", { ...GOOD, height: 1.5 }],
+  ["a negative height", { ...GOOD, height: -1 }],
+]) {
   const r = await probeMoneroNode({ url: "http://node.invalid", fetchImpl: getInfo(result) });
   if (r.ok === false && r.why === "no-height") ok(name + " is a refusal (why: no-height)");
   else bad(name + ": " + JSON.stringify(r));
@@ -72,9 +101,27 @@ console.log("=== 3) EVERY FAILURE HAS ITS OWN NAME ===");
   const cases = [
     ["HTTP 502", respond({}, { status: 502 }), (r) => r.why === "http" && r.status === 502],
     ["not JSON", respond({}, { json: false }), (r) => r.why === "not-json"],
-    ["an RPC error", respond({ error: { code: -32601, message: "Method not found" } }), (r) => r.why === "rpc" && r.rpc === -32601],
-    ["an unreachable host", async () => { throw new TypeError("fetch failed"); }, (r) => r.why === "unreachable"],
-    ["a timeout", async () => { const e = new Error("aborted"); e.name = "AbortError"; throw e; }, (r) => r.why === "timeout"],
+    [
+      "an RPC error",
+      respond({ error: { code: -32601, message: "Method not found" } }),
+      (r) => r.why === "rpc" && r.rpc === -32601,
+    ],
+    [
+      "an unreachable host",
+      async () => {
+        throw new TypeError("fetch failed");
+      },
+      (r) => r.why === "unreachable",
+    ],
+    [
+      "a timeout",
+      async () => {
+        const e = new Error("aborted");
+        e.name = "AbortError";
+        throw e;
+      },
+      (r) => r.why === "timeout",
+    ],
   ];
   for (const [name, fetchImpl, want] of cases) {
     const r = await probeMoneroNode({ url: "http://node.invalid", fetchImpl });
@@ -83,7 +130,10 @@ console.log("=== 3) EVERY FAILURE HAS ITS OWN NAME ===");
   }
 }
 {
-  for (const [name, options] of [["no url", { url: "" }], ["no fetch", { url: "http://node.invalid", fetchImpl: null }]]) {
+  for (const [name, options] of [
+    ["no url", { url: "" }],
+    ["no fetch", { url: "http://node.invalid", fetchImpl: null }],
+  ]) {
     const r = await probeMoneroNode(options);
     if (r.ok === false && (r.why === "no-url" || r.why === "no-fetch")) ok(name + " -> why: " + r.why);
     else bad(name + ": " + JSON.stringify(r));
@@ -93,7 +143,10 @@ console.log("=== 3) EVERY FAILURE HAS ITS OWN NAME ===");
 function mutated(mutate) {
   const dir = mkdtempSync(join(tmpdir(), "check-node-probe-"));
   const source = mutate(readFileSync(MODULE, "utf8").replace(/\r\n/g, "\n"));
-  const rewritten = source.replace(/from\s+"(\.[^"]+)"/g, (whole, rel) => `from "${pathToFileURL(join(dirname(MODULE), rel)).href}"`);
+  const rewritten = source.replace(
+    /from\s+"(\.[^"]+)"/g,
+    (whole, rel) => `from "${pathToFileURL(join(dirname(MODULE), rel)).href}"`,
+  );
   const file = join(dir, "probes.mjs");
   writeFileSync(file, rewritten, "utf8");
   return { file, dir };
@@ -110,12 +163,19 @@ console.log("=== 4) BREAKING RUN A: an unknown nettype is accepted -> case 2 red
   });
   try {
     const mod = await importFresh(file);
-    const r = await mod.probeMoneroNode({ url: "http://node.invalid", fetchImpl: getInfo({ ...GOOD, nettype: "devnet" }) });
+    const r = await mod.probeMoneroNode({
+      url: "http://node.invalid",
+      fetchImpl: getInfo({ ...GOOD, nettype: "devnet" }),
+    });
     if (r.ok === true) ok("breaking run A REDDENS: an unknown nettype became " + JSON.stringify(r.network));
     else bad("breaking run A does not redden: still refused");
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 console.log("");
-console.log(fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "node probe: " + pass + " checks passed.");
+console.log(
+  fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "node probe: " + pass + " checks passed.",
+);
 if (fails.length) process.exit(1);

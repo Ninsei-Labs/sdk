@@ -30,7 +30,11 @@ export interface SignedPayload {
 }
 
 /** Signs the canonical form of the payload with a PEM private key. */
-export declare function signPayload(payload: Record<string, unknown>, privateKeyPem: string, keyId?: string): SignedPayload;
+export declare function signPayload(
+  payload: Record<string, unknown>,
+  privateKeyPem: string,
+  keyId?: string,
+): SignedPayload;
 
 /** Verifies a signed package against a PEM public key. False means refused, never "probably fine". */
 export declare function verifyPayload(pkg: SignedPayload, publicKeyPem: string): boolean;
@@ -65,7 +69,12 @@ export declare function nodePublicKeyReport(options?: {
   readonly privateKeyPem?: string | null;
   readonly keyFile?: string | null;
   readonly pubFile?: string | null;
-}): { readonly key: string | null; readonly file?: string | null; readonly matches?: boolean | null; readonly why?: string };
+}): {
+  readonly key: string | null;
+  readonly file?: string | null;
+  readonly matches?: boolean | null;
+  readonly why?: string;
+};
 
 /** The settings files looked up, in order, when none is named. */
 export declare const ENV_CANDIDATES: readonly string[];
@@ -81,13 +90,20 @@ export declare function foreignPathProblem(
 ): { readonly file: string; readonly key: string; readonly value: string } | null;
 
 /** The sentence that explains a foreign path to an operator. */
-export declare function foreignPathMessage(problem: { readonly file: string; readonly key: string; readonly value: string }): string;
+export declare function foreignPathMessage(problem: {
+  readonly file: string;
+  readonly key: string;
+  readonly value: string;
+}): string;
 
 /** Reads a settings file into a plain object of its values. */
 export declare function readEnvFile(path: string): Record<string, string>;
 
 /** Substitutes `${STACK_DATA}` and `${ROOT}` in a setting value. */
-export declare function substituteEnvVars(value: unknown, paths: { readonly dataDir: string; readonly root: string }): string;
+export declare function substituteEnvVars(
+  value: unknown,
+  paths: { readonly dataDir: string; readonly root: string },
+): string;
 
 /** Applies a settings file to a target object (the process environment by default) and returns the names set. */
 export declare function applyEnvFile(path: string, target?: Record<string, string | undefined>): string[];

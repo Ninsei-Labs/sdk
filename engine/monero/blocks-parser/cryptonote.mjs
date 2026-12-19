@@ -16,7 +16,10 @@ const concat = (...parts) => {
   for (const p of parts) total += p.length;
   const out = new Uint8Array(total);
   let off = 0;
-  for (const p of parts) { out.set(p, off); off += p.length; }
+  for (const p of parts) {
+    out.set(p, off);
+    off += p.length;
+  }
   return out;
 };
 
@@ -63,7 +66,8 @@ const readVin = (r) => {
   let totalKeyOffsets = 0;
   for (let i = 0; i < count; i++) {
     const tag = r.u8();
-    if (i === 0 && tag === 0xff) { // coinbase txin_gen
+    if (i === 0 && tag === 0xff) {
+      // coinbase txin_gen
       if (count !== 1) fail("bad-input-type", "coinbase transaction must have exactly one input", r.pos - 1);
       vin[i] = { gen: { height: r.varint() } };
       continue;
@@ -94,27 +98,32 @@ const readVout = (r, max = MAX_NON_COINBASE_VOUT_COUNT) => {
     const tag = r.u8();
     let target;
     switch (tag) {
-      case 0x02: { // txout_to_key
+      case 0x02: {
+        // txout_to_key
         target = { key: r.key() };
         break;
       }
-      case 0x03: { // txout_to_tagged_key
+      case 0x03: {
+        // txout_to_tagged_key
         const key = r.key();
         const viewTag = r.u8();
         target = { tagged_key: { key, view_tag: viewTag.toString(16).padStart(2, "0") } };
         break;
       }
-      case 0x01: { // txout_to_scripthash
+      case 0x01: {
+        // txout_to_scripthash
         target = { scripthash: { hash: r.hash() } };
         break;
       }
-      case 0x00: { // txout_to_script
+      case 0x00: {
+        // txout_to_script
         const keys = readKeyVec(r);
         const script = readBytesVec(r);
         target = { script: { keys, script } };
         break;
       }
-      default: fail("bad-output-type", `unknown tx output variant tag 0x${tag.toString(16)}`, r.pos - 1);
+      default:
+        fail("bad-output-type", `unknown tx output variant tag 0x${tag.toString(16)}`, r.pos - 1);
     }
     vout[i] = { amount, target };
   }
@@ -176,8 +185,8 @@ const readClsags = (r, inputs, mixin) => {
 };
 
 const readMgs = (r, type, inputs, mixin) => {
-  const mgElements = (type === 2 || type === 3 || type === 4) ? inputs : 1;
-  const mgSs2Elements = ((type === 2 || type === 3 || type === 4) ? 1 : inputs) + 1;
+  const mgElements = type === 2 || type === 3 || type === 4 ? inputs : 1;
+  const mgSs2Elements = (type === 2 || type === 3 || type === 4 ? 1 : inputs) + 1;
   for (let i = 0; i < mgElements; i++) {
     for (let j = 0; j <= mixin; j++) r.take(mgSs2Elements * 32);
     r.take(32); // cc
@@ -226,7 +235,8 @@ const readRctPrunable = (r, type, inputs, outputs, mixin) => {
 const readTransactionBody = (r, options = {}) => {
   const start = r.pos;
   const version = r.varint();
-  if (version !== 1 && version !== 2) fail("unsupported-tx-version", `unsupported transaction version ${version}`, start);
+  if (version !== 1 && version !== 2)
+    fail("unsupported-tx-version", `unsupported transaction version ${version}`, start);
   const unlockTime = r.varint();
   const { vin } = readVin(r);
   const coinbase = vin.length === 1 && vin[0].gen;
@@ -340,8 +350,13 @@ export function decodeBlockBlob(bytes, options = {}) {
   for (let i = 0; i < txCount; i++) txHashes[i] = r.hash();
   if (r.remaining() !== 0) fail("trailing-bytes", `${r.remaining()} trailing bytes in block`, r.pos);
   const blockJson = {
-    major_version: major, minor_version: minor, timestamp, prev_id: prevId, nonce,
-    miner_tx: miner.json, tx_hashes: txHashes,
+    major_version: major,
+    minor_version: minor,
+    timestamp,
+    prev_id: prevId,
+    nonce,
+    miner_tx: miner.json,
+    tx_hashes: txHashes,
   };
   const allHashes = [hexToKey32(miner.hash), ...txHashes.map(hexToKey32)];
   const root = treeHash(allHashes);

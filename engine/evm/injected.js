@@ -154,7 +154,9 @@ export function explainInjectedError(e, label = "Wallet") {
     );
   }
   if (/no provider|not connected|provider is disconnected|undefined is not a function/i.test(message)) {
-    return label + ": the extension is not responding (the browser may have unloaded it, or the page is not where it works).";
+    return (
+      label + ": the extension is not responding (the browser may have unloaded it, or the page is not where it works)."
+    );
   }
   if (/user rejected|user denied|rejected by user/i.test(message) || code === 4001) {
     return label + ": the request was rejected in the wallet.";

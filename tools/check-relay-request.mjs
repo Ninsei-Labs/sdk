@@ -18,8 +18,14 @@ import { buildOwnSideFromHalves } from "../src/order.mjs";
 
 let pass = 0;
 const fails = [];
-const ok = (message) => { pass += 1; console.log("  ok    " + message); };
-const bad = (message) => { fails.push(message); console.log("  FAIL  " + message); };
+const ok = (message) => {
+  pass += 1;
+  console.log("  ok    " + message);
+};
+const bad = (message) => {
+  fails.push(message);
+  console.log("  FAIL  " + message);
+};
 const hex = (bytes) => "0x" + Buffer.from(bytes).toString("hex");
 
 const suite = new CipherSuite({
@@ -71,13 +77,25 @@ function signedFeatures(changes = {}) {
   const digest = nodeFeaturesDigest(features, relayKey);
   const sig = secp256k1.sign(digest, quotePrivate, { format: "recovered", prehash: false });
   return {
-    features: { ...features, signature: "0x" + Buffer.from(sig.slice(1, 33)).toString("hex") + Buffer.from(sig.slice(33, 65)).toString("hex") + (27 + sig[0]).toString(16) },
+    features: {
+      ...features,
+      signature:
+        "0x" +
+        Buffer.from(sig.slice(1, 33)).toString("hex") +
+        Buffer.from(sig.slice(33, 65)).toString("hex") +
+        (27 + sig[0]).toString(16),
+    },
     digest: hex(digest),
   };
 }
 
 const words = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
-const halves = takerHalvesV2({ mnemonic: words, chainId: 421614, factory: "0x" + "11".repeat(20), salt: "0x" + "44".repeat(32) });
+const halves = takerHalvesV2({
+  mnemonic: words,
+  chainId: 421614,
+  factory: "0x" + "11".repeat(20),
+  salt: "0x" + "44".repeat(32),
+});
 const order = {
   chainId: 421614,
   factory: "0x" + "11".repeat(20),
@@ -90,7 +108,10 @@ const order = {
 };
 const orderFor = (sideName) => ({ ...order, ...(sideName === "ask" ? { claimer: provider } : { locker: provider }) });
 const sideFor = (sideName) => {
-  const side = buildOwnSideFromHalves(orderFor(sideName), { spendHalf: halves.spendHalf, viewHalf: halves.viewHalf }).side;
+  const side = buildOwnSideFromHalves(orderFor(sideName), {
+    spendHalf: halves.spendHalf,
+    viewHalf: halves.viewHalf,
+  }).side;
   const xa = secp256k1.Point.fromHex(side.proof.XA);
   return {
     side,
@@ -140,7 +161,8 @@ function open(payload, _featuresDigest) {
 console.log("=== 1) ASK: BOTH VIEW SCALARS ===");
 const askFeatures = signedFeatures();
 const askClientViewHex = "0x" + askSide.side.viewHalf.toString(16).padStart(64, "0");
-const askRequest = await buildFirmRequest({ relayKey,
+const askRequest = await buildFirmRequest({
+  relayKey,
   features: askFeatures.features,
   terms: baseTerms("ask", askFeatures.digest),
   clientHalf: askSide.clientHalf,
@@ -158,12 +180,15 @@ try {
   const want = Buffer.from(halves.makerViewHalf.replace(/^0x/, "") + askClientViewHex.replace(/^0x/, ""), "hex");
   if (opened.length === 64 && Buffer.from(opened).equals(want)) ok("the ask envelope opens to both view scalars");
   else bad("ask plaintext: " + hex(opened));
-} catch (error) { bad("ask envelope: " + JSON.stringify(error && (error.code || error.message))); }
+} catch (error) {
+  bad("ask envelope: " + JSON.stringify(error && (error.code || error.message)));
+}
 
 console.log("=== 2) BID: TWO VIEW SCALARS ===");
 const bidFeatures = signedFeatures();
 const clientViewHex = "0x" + bidSide.side.viewHalf.toString(16).padStart(64, "0");
-const bidRequest = await buildFirmRequest({ relayKey,
+const bidRequest = await buildFirmRequest({
+  relayKey,
   features: bidFeatures.features,
   terms: baseTerms("bid", bidFeatures.digest),
   clientHalf: bidSide.clientHalf,
@@ -178,59 +203,135 @@ try {
   const want = Buffer.from(halves.makerViewHalf.replace(/^0x/, "") + clientViewHex.replace(/^0x/, ""), "hex");
   if (opened.length === 64 && Buffer.from(opened).equals(want)) ok("the bid envelope opens to both view scalars");
   else bad("bid plaintext: " + hex(opened));
-} catch (error) { bad("bid envelope: " + JSON.stringify(error && (error.code || error.message))); }
+} catch (error) {
+  bad("bid envelope: " + JSON.stringify(error && (error.code || error.message)));
+}
 
 console.log("=== 3) A DIFFERENT VIEW POINT OR FEATURES IS REFUSED ===");
 for (const [label, request] of [
-  ["a view point not derived from its scalar", () => buildFirmRequest({ relayKey,
-    features: askFeatures.features, terms: baseTerms("ask", askFeatures.digest), clientHalf: askSide.clientHalf,
-    edViewPointClient: askSide.side.viewPub, edViewPointNode: "0x" + "00".repeat(32),
-    nodeViewScalar: halves.makerViewHalf, clientViewScalar: askClientViewHex, side: "ask",
-  })],
-  ["a features signature from another key", () => buildFirmRequest({ relayKey,
-    features: { ...askFeatures.features, quoteKey: "0x" + "03".repeat(20) },
-    terms: baseTerms("ask", askFeatures.digest), clientHalf: askSide.clientHalf,
-    edViewPointClient: askSide.side.viewPub, edViewPointNode: halves.makerViewPoint,
-    nodeViewScalar: halves.makerViewHalf, clientViewScalar: askClientViewHex, side: "ask",
-  })],
-  ["a features hash that does not match", () => buildFirmRequest({ relayKey,
-    features: askFeatures.features, terms: baseTerms("ask", "0x" + "00".repeat(32)), clientHalf: askSide.clientHalf,
-    edViewPointClient: askSide.side.viewPub, edViewPointNode: halves.makerViewPoint,
-    nodeViewScalar: halves.makerViewHalf, clientViewScalar: askClientViewHex, side: "ask",
-  })],
-  ["a half whose point is not its proof", () => buildFirmRequest({ relayKey,
-    features: askFeatures.features, terms: baseTerms("ask", askFeatures.digest),
-    clientHalf: { ...askSide.clientHalf, edPoint: "0x" + "00".repeat(32) },
-    edViewPointClient: askSide.side.viewPub, edViewPointNode: halves.makerViewPoint,
-    nodeViewScalar: halves.makerViewHalf, clientViewScalar: askClientViewHex, side: "ask",
-  })],
-  ["an ask whose claimer is not the maker", () => buildFirmRequest({ relayKey,
-    features: askFeatures.features,
-    terms: { ...baseTerms("ask", askFeatures.digest), order: { ...baseTerms("ask", askFeatures.digest).order, claimer: order.claimer } },
-    clientHalf: askSide.clientHalf, edViewPointClient: askSide.side.viewPub,
-    edViewPointNode: halves.makerViewPoint, nodeViewScalar: halves.makerViewHalf, clientViewScalar: askClientViewHex, side: "ask",
-  })],
-  ["a bid whose locker is not the maker", () => buildFirmRequest({ relayKey,
-    features: bidFeatures.features,
-    terms: { ...baseTerms("bid", bidFeatures.digest), order: { ...baseTerms("bid", bidFeatures.digest).order, locker: order.locker } },
-    clientHalf: bidSide.clientHalf, edViewPointClient: bidSide.side.viewPub,
-    edViewPointNode: halves.makerViewPoint, nodeViewScalar: halves.makerViewHalf,
-    clientViewScalar: clientViewHex, side: "bid",
-  })],
-  ["an ask with a claim tip", () => buildFirmRequest({ relayKey,
-    features: askFeatures.features,
-    terms: { ...baseTerms("ask", askFeatures.digest), claimTip: "1" },
-    clientHalf: askSide.clientHalf, edViewPointClient: askSide.side.viewPub,
-    edViewPointNode: halves.makerViewPoint, nodeViewScalar: halves.makerViewHalf, clientViewScalar: askClientViewHex, side: "ask",
-  })],
+  [
+    "a view point not derived from its scalar",
+    () =>
+      buildFirmRequest({
+        relayKey,
+        features: askFeatures.features,
+        terms: baseTerms("ask", askFeatures.digest),
+        clientHalf: askSide.clientHalf,
+        edViewPointClient: askSide.side.viewPub,
+        edViewPointNode: "0x" + "00".repeat(32),
+        nodeViewScalar: halves.makerViewHalf,
+        clientViewScalar: askClientViewHex,
+        side: "ask",
+      }),
+  ],
+  [
+    "a features signature from another key",
+    () =>
+      buildFirmRequest({
+        relayKey,
+        features: { ...askFeatures.features, quoteKey: "0x" + "03".repeat(20) },
+        terms: baseTerms("ask", askFeatures.digest),
+        clientHalf: askSide.clientHalf,
+        edViewPointClient: askSide.side.viewPub,
+        edViewPointNode: halves.makerViewPoint,
+        nodeViewScalar: halves.makerViewHalf,
+        clientViewScalar: askClientViewHex,
+        side: "ask",
+      }),
+  ],
+  [
+    "a features hash that does not match",
+    () =>
+      buildFirmRequest({
+        relayKey,
+        features: askFeatures.features,
+        terms: baseTerms("ask", "0x" + "00".repeat(32)),
+        clientHalf: askSide.clientHalf,
+        edViewPointClient: askSide.side.viewPub,
+        edViewPointNode: halves.makerViewPoint,
+        nodeViewScalar: halves.makerViewHalf,
+        clientViewScalar: askClientViewHex,
+        side: "ask",
+      }),
+  ],
+  [
+    "a half whose point is not its proof",
+    () =>
+      buildFirmRequest({
+        relayKey,
+        features: askFeatures.features,
+        terms: baseTerms("ask", askFeatures.digest),
+        clientHalf: { ...askSide.clientHalf, edPoint: "0x" + "00".repeat(32) },
+        edViewPointClient: askSide.side.viewPub,
+        edViewPointNode: halves.makerViewPoint,
+        nodeViewScalar: halves.makerViewHalf,
+        clientViewScalar: askClientViewHex,
+        side: "ask",
+      }),
+  ],
+  [
+    "an ask whose claimer is not the maker",
+    () =>
+      buildFirmRequest({
+        relayKey,
+        features: askFeatures.features,
+        terms: {
+          ...baseTerms("ask", askFeatures.digest),
+          order: { ...baseTerms("ask", askFeatures.digest).order, claimer: order.claimer },
+        },
+        clientHalf: askSide.clientHalf,
+        edViewPointClient: askSide.side.viewPub,
+        edViewPointNode: halves.makerViewPoint,
+        nodeViewScalar: halves.makerViewHalf,
+        clientViewScalar: askClientViewHex,
+        side: "ask",
+      }),
+  ],
+  [
+    "a bid whose locker is not the maker",
+    () =>
+      buildFirmRequest({
+        relayKey,
+        features: bidFeatures.features,
+        terms: {
+          ...baseTerms("bid", bidFeatures.digest),
+          order: { ...baseTerms("bid", bidFeatures.digest).order, locker: order.locker },
+        },
+        clientHalf: bidSide.clientHalf,
+        edViewPointClient: bidSide.side.viewPub,
+        edViewPointNode: halves.makerViewPoint,
+        nodeViewScalar: halves.makerViewHalf,
+        clientViewScalar: clientViewHex,
+        side: "bid",
+      }),
+  ],
+  [
+    "an ask with a claim tip",
+    () =>
+      buildFirmRequest({
+        relayKey,
+        features: askFeatures.features,
+        terms: { ...baseTerms("ask", askFeatures.digest), claimTip: "1" },
+        clientHalf: askSide.clientHalf,
+        edViewPointClient: askSide.side.viewPub,
+        edViewPointNode: halves.makerViewPoint,
+        nodeViewScalar: halves.makerViewHalf,
+        clientViewScalar: askClientViewHex,
+        side: "ask",
+      }),
+  ],
 ]) {
-  try { await request(); bad(label + " was accepted"); }
-  catch (error) {
+  try {
+    await request();
+    bad(label + " was accepted");
+  } catch (error) {
     if (error && (error.code === "bad-input" || error.code === "quote-refused")) ok(label + " is refused");
     else bad(label + " gave " + JSON.stringify(error && (error.code || error.message)));
   }
 }
 
 console.log("");
-console.log(fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "relay request: " + pass + " checks passed.");
+console.log(
+  fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "relay request: " + pass + " checks passed.",
+);
 if (fails.length) process.exit(1);

@@ -239,7 +239,10 @@ export declare function validatePayload(payload: RecoveryPayload): RecoveryValid
  * and authenticates the header as AAD; a passphrase shorter than 12 characters is refused. An EMPTY passphrase
  * writes the payload in the clear, with the envelope naming that fact.
  */
-export declare function encryptPayload(payload: RecoveryPayload, passphrase: string): Promise<RecoveryEnvelope | RecoveryPlainEnvelope>;
+export declare function encryptPayload(
+  payload: RecoveryPayload,
+  passphrase: string,
+): Promise<RecoveryEnvelope | RecoveryPlainEnvelope>;
 
 /** Whether the file asks for a passphrase. False for an unencrypted envelope. */
 export declare function isEncrypted(fileObject: unknown): boolean;
@@ -259,7 +262,6 @@ export declare function createRecoveryFile(payload: RecoveryPayload, passphrase:
  * yet. Stable, so a repeated download shows up as a second copy of one name rather than a new random file.
  */
 export declare function recoveryFileName(swapId?: string | null): string;
-
 
 // ---------------------------------------------------------------------------------------------------
 // ONE RECOVERY KEY PER BROWSER
@@ -382,7 +384,15 @@ export interface FoundSwap {
   /** The Monero height a withdrawal may start from, derived from the order's block time. Null when the caller did
    * not pass the readers; `startHeightReason` then names why. */
   readonly startHeight: number | null;
-  readonly startHeightReason: "no-block-number" | "no-height-readers" | "monero-nodes-unreachable" | "monero-network-mismatch" | "no-block-time" | "block-time-read" | "monero-header" | null;
+  readonly startHeightReason:
+    | "no-block-number"
+    | "no-height-readers"
+    | "monero-nodes-unreachable"
+    | "monero-network-mismatch"
+    | "no-block-time"
+    | "block-time-read"
+    | "monero-header"
+    | null;
 }
 
 /** A storage adapter: the same shape the SDK store takes. */
@@ -399,13 +409,24 @@ export declare function importRecoveryKey(mnemonic: string, options?: { createdA
 /** The short public fingerprint (four hex characters) of the words. */
 export declare function fingerprintOf(mnemonic: string): string;
 /** The salt-based binding: `ninsei-taker-v2|<chainId>|<factory>|<role>|<salt>`. */
-export declare function recoveryBindingV2(request: { chainId: number; factory: string; role?: string; salt: string }): string;
+export declare function recoveryBindingV2(request: {
+  chainId: number;
+  factory: string;
+  role?: string;
+  salt: string;
+}): string;
 /** Normalises a 32-byte salt from an event word, a hex string, a bigint or a safe integer. */
 export declare function recoverySaltOf(value: string | number | bigint): string;
 /** A fresh 32-byte public salt for one salt-based order. */
 export declare function newRecoverySalt(): string;
 /** Derives the taker halves from a public per-order salt; no index is reserved. */
-export declare function takerHalvesV2(request: { mnemonic: string; chainId: number; factory: string; role?: string; salt: string }): TakerHalvesV2;
+export declare function takerHalvesV2(request: {
+  mnemonic: string;
+  chainId: number;
+  factory: string;
+  role?: string;
+  salt: string;
+}): TakerHalvesV2;
 /**
  * Derives a 32-byte key from the one recovery root, bound to a purpose and a public order scope. The same words
  * and scope reproduce the same key; another purpose, chain, factory, order or role produces a different key.
@@ -421,18 +442,31 @@ export declare function recoverySubkey(request: {
   role?: string;
 }): RecoverySubkey;
 /** The stable backup name, with `DO-NOT-DELETE` in it on purpose. */
-export declare function recoveryKeyFileName(request: { mnemonic?: string; fingerprint?: string; createdAt?: string | Date }): string;
+export declare function recoveryKeyFileName(request: {
+  mnemonic?: string;
+  fingerprint?: string;
+  createdAt?: string | Date;
+}): string;
 /** A plain backup file: readable header above the words. */
 export declare function recoveryKeyText(request: { mnemonic: string; createdAt?: string | Date }): string;
 /** A backup file, optionally encrypted with a passphrase of at least 12 characters. */
-export declare function createRecoveryKeyFile(request: { mnemonic: string; createdAt?: string | Date; passphrase?: string }): Promise<string>;
+export declare function createRecoveryKeyFile(request: {
+  mnemonic: string;
+  createdAt?: string | Date;
+  passphrase?: string;
+}): Promise<string>;
 /** Reads a plain or encrypted backup file and validates the words. `createdAt` is the file's date: the plain
  *  header day at 00:00 UTC, the password envelope's sealed time. */
 export declare function openRecoveryKeyFile(contents: string, passphrase?: string): Promise<RecoveryKey>;
 /** Saves the key through a storage adapter. */
-export declare function saveRecoveryKey(storage: RecoveryKeyStorage, key: RecoveryKey & { backupConfirmed?: boolean }): RecoveryKey;
+export declare function saveRecoveryKey(
+  storage: RecoveryKeyStorage,
+  key: RecoveryKey & { backupConfirmed?: boolean },
+): RecoveryKey;
 /** Reads the key from a storage adapter, or null. */
-export declare function loadRecoveryKey(storage: RecoveryKeyStorage): (RecoveryKey & { backupConfirmed?: boolean }) | null;
+export declare function loadRecoveryKey(
+  storage: RecoveryKeyStorage,
+): (RecoveryKey & { backupConfirmed?: boolean }) | null;
 
 /** One settlement event read in bulk; the escrow is named by its address. */
 export interface EscrowEvent {
@@ -461,7 +495,13 @@ export declare const ESCROW_EVENT_TOPICS: {
  * current (non-removed) logs are returned. */
 export declare function readEscrowEvents(request: {
   escrows: readonly string[];
-  evmLogs: (request: { address: readonly string[]; topics: (string | null)[][]; fromBlock: number | string; toBlock: number | string; onSpan?: (fromBlock: number, toBlock: number) => void }) => Promise<unknown[]>;
+  evmLogs: (request: {
+    address: readonly string[];
+    topics: (string | null)[][];
+    fromBlock: number | string;
+    toBlock: number | string;
+    onSpan?: (fromBlock: number, toBlock: number) => void;
+  }) => Promise<unknown[]>;
   evmBlockTimes?: (blocks: readonly number[]) => Promise<ReadonlyMap<number, number>>;
   fromBlock?: number | string;
   toBlock?: number | string;
@@ -476,7 +516,12 @@ export declare function readEscrowEvents(request: {
  * `escrow`. This is the privacy-preserving path for a recovery page.
  */
 export declare function readEscrowEventsByTopic(request: {
-  evmLogs: (request: { topics: (string | null)[][]; fromBlock: number | string; toBlock: number | string; onSpan?: (fromBlock: number, toBlock: number) => void }) => Promise<unknown[]>;
+  evmLogs: (request: {
+    topics: (string | null)[][];
+    fromBlock: number | string;
+    toBlock: number | string;
+    onSpan?: (fromBlock: number, toBlock: number) => void;
+  }) => Promise<unknown[]>;
   evmBlockTimes?: (blocks: readonly number[]) => Promise<ReadonlyMap<number, number>>;
   fromBlock?: number | string;
   toBlock?: number | string;
@@ -556,9 +601,19 @@ export declare function findSwaps(request: {
   /** One factory. When omitted, `factories` must name the chain's history. */
   factory?: string | null;
   /** Every factory of the chain, with its own deployment block; older orders stay searchable. */
-  factories?: readonly (string | { readonly address?: string; readonly factory?: string; readonly deploymentBlock?: number | null })[] | null;
+  factories?:
+    | readonly (
+        string | { readonly address?: string; readonly factory?: string; readonly deploymentBlock?: number | null }
+      )[]
+    | null;
   address?: string | null;
-  evmLogs: (request: { address: string; topics: (string | null)[]; fromBlock: number | string; toBlock: number | string; onSpan?: (fromBlock: number, toBlock: number) => void }) => Promise<unknown[]>;
+  evmLogs: (request: {
+    address: string;
+    topics: (string | null)[];
+    fromBlock: number | string;
+    toBlock: number | string;
+    onSpan?: (fromBlock: number, toBlock: number) => void;
+  }) => Promise<unknown[]>;
   fromBlock?: number | string;
   /** The factory's deployment block from the chain registry; used when `fromBlock` is omitted. */
   deploymentBlock?: number | null;
@@ -590,13 +645,22 @@ export declare function findSwaps(request: {
   moneroBlockTimestamp?: (height: number) => Promise<number>;
   /** A full Monero header, including the hash: (height) -> { height, timestamp, hash }. The hash is kept with a
    * cached start height; without this reader the search still works, but the cache cannot validate a block. */
-  moneroHeader?: (height: number) => Promise<{ readonly height: number; readonly timestamp: number; readonly hash: string | null }>;
+  moneroHeader?: (
+    height: number,
+  ) => Promise<{ readonly height: number; readonly timestamp: number; readonly hash: string | null }>;
   /** A range of headers, one request: (fromHeight, toHeight) -> headers. A range request counts as one round trip;
    * the SDK uses it when the range covers the target. A timestamp that goes backwards is handled by a conservative
    * crossing, not by discarding the range. */
-  moneroHeaderRange?: (fromHeight: number, toHeight: number) => Promise<readonly {
-    readonly height: number; readonly timestamp: number; readonly hash: string | null;
-  }[]>;
+  moneroHeaderRange?: (
+    fromHeight: number,
+    toHeight: number,
+  ) => Promise<
+    readonly {
+      readonly height: number;
+      readonly timestamp: number;
+      readonly hash: string | null;
+    }[]
+  >;
   /** The caller's store for the start height of each found order. The same adapter shape as the recovery-key store;
    * a missing, corrupt or differently-keyed record falls back to the search. */
   storage?: RecoveryKeyStorage | null;
@@ -614,7 +678,6 @@ export declare function findSwaps(request: {
   /** True when every order in the logs was read. There is no index range to exhaust. */
   complete: boolean;
 }>;
-
 
 /** The day-grid line for a key made at `madeBlock`; never below deployment. */
 export declare function recoverySearchStart(request?: { madeBlock?: number | null; deploymentBlock?: number }): number;
@@ -653,28 +716,54 @@ export interface EscrowHistoryTerms {
 export interface EscrowHistoryEntry {
   readonly escrow: string;
   readonly terms: EscrowHistoryTerms | null;
-  readonly status: { readonly isFunded: boolean; readonly isClaimed: boolean; readonly isRefunded: boolean; readonly ready: boolean; readonly declined: boolean };
+  readonly status: {
+    readonly isFunded: boolean;
+    readonly isClaimed: boolean;
+    readonly isRefunded: boolean;
+    readonly ready: boolean;
+    readonly declined: boolean;
+  };
   readonly events: readonly EscrowEvent[];
 }
 
 /** Terms and settlement state for a set of escrows, with a resumable block checkpoint. */
 export declare function readEscrowHistory(request: {
   escrows: readonly string[];
-  evmLogs: (request: { address: readonly string[]; topics: (string | null)[][]; fromBlock: number | string; toBlock: number | string }) => Promise<unknown[]>;
+  evmLogs: (request: {
+    address: readonly string[];
+    topics: (string | null)[][];
+    fromBlock: number | string;
+    toBlock: number | string;
+  }) => Promise<unknown[]>;
   fromBlock?: number | string;
   toBlock?: number | string;
   checkpoint?: { readonly number: number; readonly hash: string } | null;
   /** The previous result's `escrows`; ignored when the checkpoint hash no longer matches. */
   previous?: readonly EscrowHistoryEntry[] | null;
-  evmBlock?: (tag?: string | number) => Promise<{ readonly number?: number | string; readonly hash?: string; readonly timestamp?: number | string } | null>;
+  evmBlock?: (tag?: string | number) => Promise<{
+    readonly number?: number | string;
+    readonly hash?: string;
+    readonly timestamp?: number | string;
+  } | null>;
   evmBlockTimes?: (blocks: readonly number[]) => Promise<ReadonlyMap<number, number>>;
-}): Promise<{ escrows: EscrowHistoryEntry[]; checkpoint: { number: number; hash: string } | null; replayed: boolean; fromBlock: number | string; toBlock: number | string }>;
+}): Promise<{
+  escrows: EscrowHistoryEntry[];
+  checkpoint: { number: number; hash: string } | null;
+  replayed: boolean;
+  fromBlock: number | string;
+  toBlock: number | string;
+}>;
 
 /** The creation event and block for one escrow, or null when it is outside the range. */
 export declare function findOrderByEscrow(request: {
   escrow: string;
   factory: string;
   deploymentBlock?: number;
-  evmLogs: (request: { address: string; topics: (string | null)[]; fromBlock: number | string; toBlock: number | string }) => Promise<unknown[]>;
+  evmLogs: (request: {
+    address: string;
+    topics: (string | null)[];
+    fromBlock: number | string;
+    toBlock: number | string;
+  }) => Promise<unknown[]>;
   toBlock?: number | string;
 }): Promise<{ order: FoundSwap; creationBlock: number | null; creationBlockHash: string | null } | null>;

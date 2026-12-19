@@ -17,7 +17,10 @@ const concat = (...arrays) => {
   const total = arrays.reduce((n, a) => n + a.length, 0);
   const out = new Uint8Array(total);
   let at = 0;
-  for (const array of arrays) { out.set(array, at); at += array.length; }
+  for (const array of arrays) {
+    out.set(array, at);
+    at += array.length;
+  }
   return out;
 };
 
@@ -42,10 +45,12 @@ export function relayDomainSeparator(crypto, relayKey) {
   for (let i = 0; i < 20; i += 1) {
     address[12 + i] = parseInt(key.slice(2 + i * 2, 4 + i * 2), 16);
   }
-  return crypto.keccak256(concat(
-    crypto.keccak256(utf8(RELAY_DOMAIN_TYPE)),
-    crypto.keccak256(utf8(RELAY_DOMAIN_NAME)),
-    crypto.keccak256(utf8(RELAY_DOMAIN_VERSION)),
-    address,
-  ));
+  return crypto.keccak256(
+    concat(
+      crypto.keccak256(utf8(RELAY_DOMAIN_TYPE)),
+      crypto.keccak256(utf8(RELAY_DOMAIN_NAME)),
+      crypto.keccak256(utf8(RELAY_DOMAIN_VERSION)),
+      address,
+    ),
+  );
 }

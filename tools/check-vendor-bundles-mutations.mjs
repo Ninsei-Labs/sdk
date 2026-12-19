@@ -16,33 +16,44 @@ mkdirSync(join(vendors, "a"), { recursive: true });
 writeFileSync(join(vendors, "a", "one.js"), "one");
 writeFileSync(join(vendors, "two.js"), "two");
 const manifest = join(vendors, "MANIFEST.json");
-writeFileSync(manifest, JSON.stringify({
-  version: 1,
-  bundles: { "a/one.js": { sha256: hash("one") }, "two.js": { sha256: hash("two") } },
-}));
+writeFileSync(
+  manifest,
+  JSON.stringify({
+    version: 1,
+    bundles: { "a/one.js": { sha256: hash("one") }, "two.js": { sha256: hash("two") } },
+  }),
+);
 const session = join(root, "session.js");
 writeFileSync(session, "export const session = true;\n");
 
 const problems = [];
-const expect = (condition, message) => { if (!condition) problems.push(message); };
+const expect = (condition, message) => {
+  if (!condition) problems.push(message);
+};
 try {
   const green = vendorBundlesCheck({ vendorsDir: vendors, manifestPath: manifest, sessionPath: session });
   expect(green.problems.length === 0, `the baseline is red: ${green.problems.join("; ")}`);
 
   writeFileSync(join(vendors, "three.js"), "three");
   const extra = vendorBundlesCheck({ vendorsDir: vendors, manifestPath: manifest, sessionPath: session });
-  expect(extra.problems.some((line) => line.includes("three.js") && line.includes("absent")),
-    `an unlisted bundle is not named: ${extra.problems.join("; ")}`);
+  expect(
+    extra.problems.some((line) => line.includes("three.js") && line.includes("absent")),
+    `an unlisted bundle is not named: ${extra.problems.join("; ")}`,
+  );
 
   writeFileSync(join(vendors, "two.js"), "changed");
   const changed = vendorBundlesCheck({ vendorsDir: vendors, manifestPath: manifest, sessionPath: session });
-  expect(changed.problems.some((line) => line.includes("two.js") && line.includes("sha256")),
-    `a changed bundle is not named: ${changed.problems.join("; ")}`);
+  expect(
+    changed.problems.some((line) => line.includes("two.js") && line.includes("sha256")),
+    `a changed bundle is not named: ${changed.problems.join("; ")}`,
+  );
 
-  writeFileSync(session, "const lib = import(\"../../assets/vendors/walletconnect/wc-browser.js\");\n");
+  writeFileSync(session, 'const lib = import("../../assets/vendors/walletconnect/wc-browser.js");\n');
   const connector = vendorBundlesCheck({ vendorsDir: vendors, manifestPath: manifest, sessionPath: session });
-  expect(connector.problems.some((line) => line.includes("WalletConnect connector")),
-    `a returning WalletConnect connector is not named: ${connector.problems.join("; ")}`);
+  expect(
+    connector.problems.some((line) => line.includes("WalletConnect connector")),
+    `a returning WalletConnect connector is not named: ${connector.problems.join("; ")}`,
+  );
 } finally {
   rmSync(root, { recursive: true, force: true });
 }

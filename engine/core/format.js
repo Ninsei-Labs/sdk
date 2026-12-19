@@ -12,11 +12,13 @@ export function amount(v, dp = 2) {
   // non-zero value, and never more than 18 (the wei precision limit).
   if (n !== 0 && Math.abs(n) < Math.pow(10, -max)) {
     const need = Math.min(18, Math.max(max + 1, -Math.floor(Math.log10(Math.abs(n)))));
-    return nf(need, need).format(n).replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
+    return nf(need, need)
+      .format(n)
+      .replace(/(\.\d*?)0+$/, "$1")
+      .replace(/\.$/, "");
   }
   return nf(max, max).format(n);
 }
-
 
 export function usd(v) {
   const n = Number(v);
@@ -105,7 +107,9 @@ export function toHex(bytes) {
 // Returns a CANONICAL string (digits and at most one dot). It is exactly what is shown in the field and exactly
 // what the rest of the code parses - so "what is written" and "what is computed" cannot diverge.
 export function normalizeAmountInput(raw) {
-  let s = String(raw == null ? "" : raw).trim().replace(/[^0-9.,]/g, "");
+  let s = String(raw == null ? "" : raw)
+    .trim()
+    .replace(/[^0-9.,]/g, "");
   if (s.includes(".")) {
     // A dot is present - commas separate thousands ("1,234.5" -> "1234.5").
     s = s.replace(/,/g, "");
@@ -124,7 +128,7 @@ export function normalizeAmountInput(raw) {
     const cut = rest.indexOf(".");
     s = s.slice(0, dot + 1) + (cut < 0 ? rest : rest.slice(0, cut));
   }
-  s = s.replace(/^0+(?=\d)/, "");                     // "005" -> "5", but "0.5" is left alone
+  s = s.replace(/^0+(?=\d)/, ""); // "005" -> "5", but "0.5" is left alone
   if (!/[0-9]/.test(s)) return "";
   return s;
 }
@@ -160,4 +164,3 @@ export function looksLikeMoneroAddress(addr) {
   if (!/^[1-9A-HJ-NP-Za-km-z]+$/.test(a)) return false;
   return ["4", "5", "7", "8", "9", "A", "B"].includes(a[0]);
 }
-

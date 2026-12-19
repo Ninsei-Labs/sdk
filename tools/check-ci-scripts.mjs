@@ -30,14 +30,19 @@ function registryCheckNames() {
   const begin = source.indexOf("const CHECKS = {");
   const end = source.indexOf("};", begin);
   if (begin < 0 || end < 0) return [];
-  return [...source.slice(begin, end).matchAll(/^\s*(?:"([^"]+)"|([a-z][a-z0-9-]*))\s*:/gm)]
-    .map((m) => m[1] || m[2]);
+  return [...source.slice(begin, end).matchAll(/^\s*(?:"([^"]+)"|([a-z][a-z0-9-]*))\s*:/gm)].map((m) => m[1] || m[2]);
 }
 
 let pass = 0;
 const fails = [];
-const ok = (m) => { pass += 1; console.log("  ok    " + m); };
-const bad = (m) => { fails.push(m); console.log("  FAIL  " + m); };
+const ok = (m) => {
+  pass += 1;
+  console.log("  ok    " + m);
+};
+const bad = (m) => {
+  fails.push(m);
+  console.log("  FAIL  " + m);
+};
 
 /** Every `pnpm run <name>` in the given workflow texts, as { where, name }. */
 export function namedScripts(files) {
@@ -61,17 +66,20 @@ export function unrunCheckScripts(scripts, files) {
   if (coverageRuns) {
     for (const key of registryCheckNames()) named.add("check:" + key);
   }
-  return Object.keys(scripts).filter((name) => {
-    if (!name.startsWith("check:") || named.has(name)) return false;
-    if (coverageRuns && registryKeysForScript(name).length) return false;
-    return true;
-  }).sort();
+  return Object.keys(scripts)
+    .filter((name) => {
+      if (!name.startsWith("check:") || named.has(name)) return false;
+      if (coverageRuns && registryKeysForScript(name).length) return false;
+      return true;
+    })
+    .sort();
 }
 
 const scripts = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).scripts || {};
 const files = {};
 for (const entry of readdirSync(WORKFLOWS)) {
-  if (entry.endsWith(".yml") || entry.endsWith(".yaml")) files[".github/workflows/" + entry] = readFileSync(join(WORKFLOWS, entry), "utf8");
+  if (entry.endsWith(".yml") || entry.endsWith(".yaml"))
+    files[".github/workflows/" + entry] = readFileSync(join(WORKFLOWS, entry), "utf8");
 }
 
 // A NAMED STEP FOR A REGISTERED CHECK RUNS IT TWICE: once here and once under `coverage`. The registry is the
@@ -101,7 +109,8 @@ export function registryNamedSteps(files) {
 console.log("=== EVERY pnpm run IN CI NAMES A SCRIPT ===");
 const named = namedScripts(files);
 const missing = named.filter((n) => !(n.name in scripts));
-if (named.length) ok(named.length + " workflow step(s) name a script across " + Object.keys(files).length + " workflow file(s)");
+if (named.length)
+  ok(named.length + " workflow step(s) name a script across " + Object.keys(files).length + " workflow file(s)");
 else bad("no `pnpm run` steps were found at all - the scanner is looking at nothing");
 if (!missing.length) ok("every one of them exists in package.json");
 else bad("missing from package.json: " + JSON.stringify(missing));
@@ -118,7 +127,11 @@ else bad("named steps repeat registered checks: " + JSON.stringify(duplicates));
 
 console.log("=== BREAKING RUN: a named registered check reddens ===");
 {
-  const broken = { ...files, ".github/workflows/ci.yml": (files[".github/workflows/ci.yml"] || "") + "\n      - run: pnpm run check:deployment-pins\n" };
+  const broken = {
+    ...files,
+    ".github/workflows/ci.yml":
+      (files[".github/workflows/ci.yml"] || "") + "\n      - run: pnpm run check:deployment-pins\n",
+  };
   if (registryNamedSteps(broken).some((step) => step.name === "check:deployment-pins")) {
     ok("breaking run REDDENS: a named deployment-pins step is caught");
   } else bad("breaking run does not catch a named registered check");
@@ -134,19 +147,25 @@ console.log("=== BREAKING RUN: a dropped script reddens ===");
     writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: copy }, null, 2), "utf8");
     const reread = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).scripts;
     const wouldMiss = named.filter((n) => !(n.name in reread));
-    if (wouldMiss.some((n) => n.name === target.name)) ok("breaking run REDDENS: dropping " + JSON.stringify(target.name) + " is caught");
+    if (wouldMiss.some((n) => n.name === target.name))
+      ok("breaking run REDDENS: dropping " + JSON.stringify(target.name) + " is caught");
     else bad("breaking run does not redden");
 
     // A guard can exist and still be unrun: remove the only workflow line that names a check script and require it.
     const unrunTarget = "check:live-contract";
-    const without = Object.fromEntries(Object.entries(files).map(([name, text]) => [
-      name,
-      text.replace(/^.*pnpm run check:live-contract.*(?:\r?\n|$)/gm, ""),
-    ]));
+    const without = Object.fromEntries(
+      Object.entries(files).map(([name, text]) => [
+        name,
+        text.replace(/^.*pnpm run check:live-contract.*(?:\r?\n|$)/gm, ""),
+      ]),
+    );
     const wouldMissUnrun = unrunCheckScripts(scripts, without);
-    if (wouldMissUnrun.includes(unrunTarget)) ok("breaking run REDDENS: an unrun " + JSON.stringify(unrunTarget) + " is caught");
+    if (wouldMissUnrun.includes(unrunTarget))
+      ok("breaking run REDDENS: an unrun " + JSON.stringify(unrunTarget) + " is caught");
     else bad("breaking run does not catch an unrun check script");
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 // EVERY PULL REQUEST WORKFLOW MUST HAVE THE DRAFT GATE. A new workflow that listens to pull_request but omits the
@@ -160,7 +179,9 @@ export function draftGateMisses(files) {
 }
 
 console.log("=== EVERY PULL REQUEST WORKFLOW HAS THE DRAFT GATE ===");
-const prWorkflows = Object.keys(files).filter((name) => /^\s{2}pull_request:/m.test(files[name].replace(/\r\n/g, "\n")));
+const prWorkflows = Object.keys(files).filter((name) =>
+  /^\s{2}pull_request:/m.test(files[name].replace(/\r\n/g, "\n")),
+);
 const ungated = draftGateMisses(files);
 if (prWorkflows.length) ok(prWorkflows.length + " pull request workflow(s) are scanned");
 else bad("no pull request workflow was found - the scanner is looking at nothing");
@@ -169,11 +190,13 @@ else bad("pull request workflows without the draft gate: " + JSON.stringify(unga
 
 console.log("=== BREAKING RUN: a removed draft condition reddens ===");
 {
-  const [name, text] = Object.entries(files).find(([, body]) => (body.match(/github\.event\.pull_request\.draft == false/g) || []).length === 1) || [];
-  const broken = name
-    ? { ...files, [name]: text.replace(/^\s*if:.*draft == false.*(?:\r?\n|$)/m, "") }
-    : files;
-  if (name && draftGateMisses(broken).includes(name)) ok("breaking run REDDENS: a workflow without the draft condition is caught");
+  const [name, text] =
+    Object.entries(files).find(
+      ([, body]) => (body.match(/github\.event\.pull_request\.draft == false/g) || []).length === 1,
+    ) || [];
+  const broken = name ? { ...files, [name]: text.replace(/^\s*if:.*draft == false.*(?:\r?\n|$)/m, "") } : files;
+  if (name && draftGateMisses(broken).includes(name))
+    ok("breaking run REDDENS: a workflow without the draft condition is caught");
   else bad("breaking run does not catch a missing draft condition");
 }
 
@@ -197,7 +220,8 @@ export function foundryPinMisses(files) {
   if (!/FOUNDRY_ASSET_ID:\s*\d+/.test(text)) misses.push("asset-id");
   if (!/FOUNDRY_SHA256:\s*[0-9a-f]{64}/.test(text)) misses.push("sha256");
   if (!/foundry_\$\{FOUNDRY_VERSION\}_linux_amd64\.tar\.gz/.test(text)) misses.push("asset");
-  if (!/api\.github\.com\/repos\/foundry-rs\/foundry\/releases\/assets\/\$\{FOUNDRY_ASSET_ID\}/.test(text)) misses.push("asset-url");
+  if (!/api\.github\.com\/repos\/foundry-rs\/foundry\/releases\/assets\/\$\{FOUNDRY_ASSET_ID\}/.test(text))
+    misses.push("asset-url");
   return misses;
 }
 
@@ -211,14 +235,23 @@ else bad("the SDK workflow is missing the Foundry pin: " + JSON.stringify(missin
 
 console.log("=== BREAKING RUN: a Foundry installer or an unpinned release reddens ===");
 {
-  const brokenInstaller = { ...files, ".github/workflows/ci.yml": (files[".github/workflows/ci.yml"] || "") + "\n      - uses: foundry-rs/foundry-toolchain@v1\n" };
+  const brokenInstaller = {
+    ...files,
+    ".github/workflows/ci.yml":
+      (files[".github/workflows/ci.yml"] || "") + "\n      - uses: foundry-rs/foundry-toolchain@v1\n",
+  };
   if (foundryInstallerMisses(brokenInstaller).length) ok("breaking run REDDENS: a foundryup installer is caught");
   else bad("breaking run does not catch a Foundry installer");
-  const brokenPin = { ...files, ".github/workflows/ci.yml": (files[".github/workflows/ci.yml"] || "").replace(/FOUNDRY_SHA256:.*\r?\n/g, "") };
+  const brokenPin = {
+    ...files,
+    ".github/workflows/ci.yml": (files[".github/workflows/ci.yml"] || "").replace(/FOUNDRY_SHA256:.*\r?\n/g, ""),
+  };
   if (foundryPinMisses(brokenPin).includes("sha256")) ok("breaking run REDDENS: a missing Foundry SHA-256 is caught");
   else bad("breaking run does not catch a missing Foundry SHA-256");
 }
 
 console.log("");
-console.log(fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "ci scripts: " + pass + " checks passed.");
+console.log(
+  fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "ci scripts: " + pass + " checks passed.",
+);
 if (fails.length) process.exit(1);

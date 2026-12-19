@@ -25,26 +25,59 @@ const log = (overrides = {}) => ({
 
 let passed = 0;
 let failed = 0;
-const ok = (name) => { passed += 1; console.log("  ok    " + name); };
-const bad = (name) => { failed += 1; console.log("  FAIL  " + name); };
+const ok = (name) => {
+  passed += 1;
+  console.log("  ok    " + name);
+};
+const bad = (name) => {
+  failed += 1;
+  console.log("  FAIL  " + name);
+};
 
-function fixture({ status = statusAnswer(false), logs = [], receipt: _receipt = null, nonce = null, escrowPatch = {} } = {}) {
+function fixture({
+  status = statusAnswer(false),
+  logs = [],
+  receipt: _receipt = null,
+  nonce = null,
+  escrowPatch = {},
+} = {}) {
   const store = createStore(memoryStorage());
   const swap = {
     id: "funding-reconcile-1",
     side: "buy",
-    escrow: { address: escrow, factory, fundingPending: true, fundingReason: "not-sent",
-      sendAttempted: true, sendNonce: 5, ...escrowPatch },
+    escrow: {
+      address: escrow,
+      factory,
+      fundingPending: true,
+      fundingReason: "not-sent",
+      sendAttempted: true,
+      sendNonce: 5,
+      ...escrowPatch,
+    },
     order: { factory, locker },
     quote: { factory },
   };
   engine.swap.saveSwap(swap, store);
-  const api = createSwaps({ store, mode: "live",
+  const api = createSwaps({
+    store,
+    mode: "live",
     call: async () => status,
     logs: typeof logs === "function" ? logs : async () => logs,
   });
-  return { api, store, swap, wallet: nonce === null ? null
-    : { nonce: async (_block, account) => { if (account !== locker) throw new Error("wrong nonce account"); return nonce; } } };
+  return {
+    api,
+    store,
+    swap,
+    wallet:
+      nonce === null
+        ? null
+        : {
+            nonce: async (_block, account) => {
+              if (account !== locker) throw new Error("wrong nonce account");
+              return nonce;
+            },
+          },
+  };
 }
 
 const check = async (name, body) => {
@@ -53,7 +86,7 @@ const check = async (name, body) => {
     if (result === true) ok(name);
     else bad(name + ": " + JSON.stringify(result));
   } catch (error) {
-    bad(name + ": threw " + String(error && error.stack || error));
+    bad(name + ": threw " + String((error && error.stack) || error));
   }
 };
 
@@ -61,34 +94,49 @@ await check("a funded escrow recovers a row even when the hash was never recorde
   const { api, store } = fixture({ status: statusAnswer(true) });
   const result = await api.reconcileFunding({ id: "funding-reconcile-1" });
   const saved = engine.swap.getSwap("funding-reconcile-1", store);
-  return result.state === "funded" && result.evidence === "escrow-status"
-    && result.fundTx === null && saved && saved.escrow.funded === true
-    && saved.escrow.fundingPending === false;
+  return (
+    result.state === "funded" &&
+    result.evidence === "escrow-status" &&
+    result.fundTx === null &&
+    saved &&
+    saved.escrow.funded === true &&
+    saved.escrow.fundingPending === false
+  );
 });
 
 await check("OrderCreated recovers the transaction hash and block", async () => {
   const { api, store } = fixture({ logs: [log()] });
   const result = await api.reconcileFunding({ id: "funding-reconcile-1" });
   const saved = engine.swap.getSwap("funding-reconcile-1", store);
-  return result.state === "funded" && result.evidence === "order-created"
-    && result.fundTx === txHash && result.blockNumber === 42
-    && saved && saved.escrow.fundTx === txHash && saved.escrow.funded === true;
+  return (
+    result.state === "funded" &&
+    result.evidence === "order-created" &&
+    result.fundTx === txHash &&
+    result.blockNumber === 42 &&
+    saved &&
+    saved.escrow.fundTx === txHash &&
+    saved.escrow.funded === true
+  );
 });
 
 await check("an empty chain with a send attempt stays unknown and never sends", async () => {
   const { api, store } = fixture();
   const result = await api.reconcileFunding({ id: "funding-reconcile-1" });
   const saved = engine.swap.getSwap("funding-reconcile-1", store);
-  return result.state === "unknown" && result.reason === "hash-unrecorded"
-    && result.fundTx === null && saved && saved.escrow.fundTx === undefined
-    && saved.escrow.fundingPending === true;
+  return (
+    result.state === "unknown" &&
+    result.reason === "hash-unrecorded" &&
+    result.fundTx === null &&
+    saved &&
+    saved.escrow.fundTx === undefined &&
+    saved.escrow.fundingPending === true
+  );
 });
 
 await check("an unrecorded hash with a moved nonce reports the nonce evidence", async () => {
   const { api, wallet } = fixture({ nonce: 6 });
   const result = await api.reconcileFunding({ id: "funding-reconcile-1", wallet });
-  return result.state === "unknown" && result.nonceBefore === 5 && result.nonceNow === 6
-    && result.nonceMoved === true;
+  return result.state === "unknown" && result.nonceBefore === 5 && result.nonceNow === 6 && result.nonceMoved === true;
 });
 
 await check("an unchanged nonce is evidence, not permission to retry", async () => {
@@ -113,13 +161,24 @@ await check("a record without a send attempt and without a hash is not-found", a
 await check("a newer Forget is not overwritten by an older reconcile", async () => {
   const { api, store } = fixture({
     status: statusAnswer(true),
-    logs: async () => { engine.swap.forgetSwap("funding-reconcile-1", store); return []; },
+    logs: async () => {
+      engine.swap.forgetSwap("funding-reconcile-1", store);
+      return [];
+    },
   });
   let error = null;
-  try { await api.reconcileFunding({ id: "funding-reconcile-1" }); }
-  catch (caught) { error = caught; }
-  return error && error.code === "bad-input" && error.params && error.params.why === "swap-forgotten"
-    && engine.swap.getSwap("funding-reconcile-1", store) === null;
+  try {
+    await api.reconcileFunding({ id: "funding-reconcile-1" });
+  } catch (caught) {
+    error = caught;
+  }
+  return (
+    error &&
+    error.code === "bad-input" &&
+    error.params &&
+    error.params.why === "swap-forgotten" &&
+    engine.swap.getSwap("funding-reconcile-1", store) === null
+  );
 });
 
 console.log(failed ? `FAILED: ${failed} funding reconcile checks` : `PASSED: ${passed} funding reconcile checks`);

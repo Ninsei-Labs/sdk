@@ -72,15 +72,23 @@ function judge(methods, fields) {
     problems.push("predict is " + methods.predict + ", the tuple computes " + computed.predict);
   }
   if (computed.createOrderAndFund !== methods.createOrderAndFund) {
-    problems.push("createOrderAndFund is " + methods.createOrderAndFund + ", the tuple computes " + computed.createOrderAndFund);
+    problems.push(
+      "createOrderAndFund is " + methods.createOrderAndFund + ", the tuple computes " + computed.createOrderAndFund,
+    );
   }
   return problems;
 }
 
 let passed = 0;
 const failures = [];
-const ok = (m) => { passed += 1; console.log("  ok    " + m); };
-const bad = (m) => { failures.push(m); console.log("  FAIL  " + m); };
+const ok = (m) => {
+  passed += 1;
+  console.log("  ok    " + m);
+};
+const bad = (m) => {
+  failures.push(m);
+  console.log("  FAIL  " + m);
+};
 
 console.log("=== 1) THE TUPLE AND THE SELECTORS ===");
 {

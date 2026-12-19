@@ -25,8 +25,8 @@ const pow = (b, e) => {
   let base = mod(b);
   let exponent = e;
   while (exponent > 0n) {
-    if (exponent & 1n) result = result * base % P;
-    base = base * base % P;
+    if (exponent & 1n) result = (result * base) % P;
+    base = (base * base) % P;
     exponent >>= 1n;
   }
   return result;
@@ -40,7 +40,10 @@ const FFFB2 = 348388977457483978713741370874053488320696284066130128047934476312
 const FFFB3 = 46719087769223307720043111813545796356806574765024592941723029582131464514662n;
 const FFFB4 = 11880190023474909848668974726140447524736946358411580136929581950889876492678n;
 
-const pointHex = (value) => String(value == null ? "" : value).replace(/^0x/i, "").toLowerCase();
+const pointHex = (value) =>
+  String(value == null ? "" : value)
+    .replace(/^0x/i, "")
+    .toLowerCase();
 const isPoint = (value) => /^[0-9a-f]{64}$/.test(pointHex(value));
 
 /** ref10 `ge_fromfe_frombytes_vartime`, returning the compressed Edwards point. */
@@ -48,11 +51,11 @@ export function hashToPoint(input) {
   const bytes = typeof input === "string" ? hexToBytes(input) : Uint8Array.from(input);
   if (bytes.length !== 32) throw new Error("hashToPoint: expected 32 bytes");
   const u = BigInt("0x" + bytesToHex(Uint8Array.from(bytes).reverse()));
-  const v = 2n * u % P * u % P;
+  const v = (((2n * u) % P) * u) % P;
   const w = (v + 1n) % P;
   let x = mod(w * w + MA2 * v);
   let X = pow(w * invert(x), (P + 3n) / 8n);
-  x = X * X % P * x % P;
+  x = (((X * X) % P) * x) % P;
   let y = mod(w - x);
   let z = MA;
   let sign;
@@ -61,18 +64,18 @@ export function hashToPoint(input) {
     const sum = (w + x) % P;
     if (sum !== 0n) {
       // The square root was the other one. Multiply by sqrt(-1) and look again.
-      x = x * SQRT_M1 % P;
+      x = (x * SQRT_M1) % P;
       y = mod(w - x);
-      X = X * (y !== 0n ? FFFB3 : FFFB4) % P;
+      X = (X * (y !== 0n ? FFFB3 : FFFB4)) % P;
       sign = 1;
     } else {
-      X = X * FFFB1 % P * u % P;
-      z = z * v % P;
+      X = (((X * FFFB1) % P) * u) % P;
+      z = (z * v) % P;
       sign = 0;
     }
   } else {
-    X = X * FFFB2 % P * u % P;
-    z = z * v % P;
+    X = (((X * FFFB2) % P) * u) % P;
+    z = (z * v) % P;
     sign = 0;
   }
 
@@ -81,10 +84,10 @@ export function hashToPoint(input) {
   if ((X & 1n) !== BigInt(sign)) X = mod(-X);
   const Z = (z + w) % P;
   const Y = (z - w + P) % P;
-  X = X * Z % P;
+  X = (X * Z) % P;
   const inverseZ = invert(Z);
-  const affineX = X * inverseZ % P;
-  const affineY = Y * inverseZ % P;
+  const affineX = (X * inverseZ) % P;
+  const affineY = (Y * inverseZ) % P;
   const out = scalarToBytes(affineY);
   out[31] |= Number(affineX & 1n) << 7;
   return bytesToHex(out);
@@ -104,7 +107,8 @@ function scalarToBytes(value, width = 32) {
 export function biasedHashToEc(publicKey) {
   if (!isPoint(publicKey)) throw new Error("biasedHashToEc: expected a compressed point");
   return ed25519.Point.fromHex(hashToPoint(keccak_256(hexToBytes(pointHex(publicKey)))))
-    .multiply(8n).toHex();
+    .multiply(8n)
+    .toHex();
 }
 
 /**

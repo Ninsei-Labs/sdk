@@ -102,7 +102,9 @@ function recoveryKeyOf(mnemonic, createdAt) {
 export function fingerprintOf(mnemonic) {
   const words = typeof mnemonic === "string" ? mnemonic.trim().toLowerCase().replace(/\s+/g, " ") : "";
   if (!words) throw bad("mnemonic");
-  return Array.from(keccak256(te.encode(words)), (b) => b.toString(16).padStart(2, "0")).join("").slice(0, 4);
+  return Array.from(keccak256(te.encode(words)), (b) => b.toString(16).padStart(2, "0"))
+    .join("")
+    .slice(0, 4);
 }
 
 function seedOf(mnemonic) {
@@ -204,7 +206,9 @@ export function recoverySaltOf(value) {
 }
 
 function saltField(value) {
-  const salt = String(value == null ? "" : value).trim().toLowerCase();
+  const salt = String(value == null ? "" : value)
+    .trim()
+    .toLowerCase();
   if (!/^0x[0-9a-f]{64}$/.test(salt)) throw bad("salt");
   return salt;
 }
@@ -246,19 +250,20 @@ async function deriveKey(passphrase, salt, iter) {
     material,
     { name: "AES-GCM", length: 256 },
     false,
-    ["encrypt", "decrypt"]
+    ["encrypt", "decrypt"],
   );
 }
 
-const aadOf = (header) => JSON.stringify({
-  kind: "ninsei-recovery-key",
-  v: header.v,
-  alg: header.alg,
-  iter: header.iter,
-  salt: header.salt,
-  iv: header.iv,
-  meta: header.meta,
-});
+const aadOf = (header) =>
+  JSON.stringify({
+    kind: "ninsei-recovery-key",
+    v: header.v,
+    alg: header.alg,
+    iter: header.iter,
+    salt: header.salt,
+    iv: header.iv,
+    meta: header.meta,
+  });
 
 /**
  * The backup file, optionally protected by a password. An empty password is a choice, not an omission: the
@@ -289,7 +294,7 @@ export async function createRecoveryKeyFile({ mnemonic, createdAt, passphrase = 
   const ciphertext = await crypto.subtle.encrypt(
     { name: "AES-GCM", iv, tagLength: 128, additionalData: te.encode(aadOf(header)) },
     aes,
-    te.encode(JSON.stringify({ mnemonic: key.mnemonic }))
+    te.encode(JSON.stringify({ mnemonic: key.mnemonic })),
   );
   return JSON.stringify({ ...header, ciphertext: b64(new Uint8Array(ciphertext)) }, null, 2);
 }
@@ -305,11 +310,16 @@ export async function openRecoveryKeyFile(contents, passphrase = "") {
     // not be mistaken for a key.
     const lines = text.split(/\r?\n/);
     if (lines[0].trim() !== RECOVERY_KEY_FILE_MAGIC) throw failed("parse");
-    const words = lines.slice(1).map((line) => line.trim()).find((line) => line && validateMnemonic(line.toLowerCase(), wordlist));
+    const words = lines
+      .slice(1)
+      .map((line) => line.trim())
+      .find((line) => line && validateMnemonic(line.toLowerCase(), wordlist));
     if (!words) throw failed("parse");
     // THE HEADER DATE IS PART OF THE FILE. The header carries a day, not a time, so the opened key gets that day
     // at 00:00 UTC; a caller can then search from the key's creation instead of parsing the file itself.
-    const stamp = lines.map((line) => line.trim()).find((line) => /^Key [0-9a-f]{4}, created \d{4}-\d{2}-\d{2}$/.test(line));
+    const stamp = lines
+      .map((line) => line.trim())
+      .find((line) => /^Key [0-9a-f]{4}, created \d{4}-\d{2}-\d{2}$/.test(line));
     const createdAt = stamp ? stamp.slice(stamp.lastIndexOf(" ") + 1) : undefined;
     return recoveryKeyOf(words, createdAt);
   }
@@ -320,11 +330,21 @@ export async function openRecoveryKeyFile(contents, passphrase = "") {
   } catch {
     throw failed("parse");
   }
-  if (!envelope || (envelope.kind !== undefined && envelope.kind !== "ninsei-recovery-key")
-      || envelope.v !== RECOVERY_KEY_ENVELOPE_VERSION || envelope.alg !== RECOVERY_KEY_ALG) throw failed("parse");
-  for (const field of ["salt", "iv", "ciphertext"]) if (typeof envelope[field] !== "string" || !envelope[field]) throw failed("parse");
+  if (
+    !envelope ||
+    (envelope.kind !== undefined && envelope.kind !== "ninsei-recovery-key") ||
+    envelope.v !== RECOVERY_KEY_ENVELOPE_VERSION ||
+    envelope.alg !== RECOVERY_KEY_ALG
+  )
+    throw failed("parse");
+  for (const field of ["salt", "iv", "ciphertext"])
+    if (typeof envelope[field] !== "string" || !envelope[field]) throw failed("parse");
   let iter = null;
-  try { iter = Number(envelope.iter); } catch { iter = null; }
+  try {
+    iter = Number(envelope.iter);
+  } catch {
+    iter = null;
+  }
   if (!Number.isInteger(iter) || iter < ITER_MIN || iter > ITER_MAX) throw failed("parse");
   if (passphrase.length < 12) throw failed("passphrase");
 
@@ -334,7 +354,7 @@ export async function openRecoveryKeyFile(contents, passphrase = "") {
     const plain = await crypto.subtle.decrypt(
       { name: "AES-GCM", iv: unb64(envelope.iv), tagLength: 128, additionalData: te.encode(aadOf(envelope)) },
       aes,
-      unb64(envelope.ciphertext)
+      unb64(envelope.ciphertext),
     );
     payload = JSON.parse(td.decode(plain));
   } catch {
@@ -343,9 +363,13 @@ export async function openRecoveryKeyFile(contents, passphrase = "") {
   // THE SEALED METADATA IS AUTHENTICATED BY THE AAD. Keep its full creation time; the password file promised
   // more precision than the plain header and the opener must not replace it with the time of opening.
   let key;
-  try { key = recoveryKeyOf(payload && payload.mnemonic, envelope.meta && envelope.meta.createdAt); }
-  catch { throw failed("parse"); }
-  if (envelope.meta && envelope.meta.fingerprint && envelope.meta.fingerprint !== key.fingerprint) throw failed("fingerprint");
+  try {
+    key = recoveryKeyOf(payload && payload.mnemonic, envelope.meta && envelope.meta.createdAt);
+  } catch {
+    throw failed("parse");
+  }
+  if (envelope.meta && envelope.meta.fingerprint && envelope.meta.fingerprint !== key.fingerprint)
+    throw failed("fingerprint");
   return key;
 }
 
@@ -355,22 +379,45 @@ export async function openRecoveryKeyFile(contents, passphrase = "") {
 
 const storageFailure = (step) => new SdkError("storage-unavailable", { step });
 const readStore = (storage) => {
-  if (!storage || typeof storage.get !== "function" || typeof storage.set !== "function" || typeof storage.remove !== "function") throw bad("storage");
+  if (
+    !storage ||
+    typeof storage.get !== "function" ||
+    typeof storage.set !== "function" ||
+    typeof storage.remove !== "function"
+  )
+    throw bad("storage");
   let raw;
-  try { raw = storage.get(RECOVERY_KEY_STORE); } catch { throw storageFailure("read"); }
+  try {
+    raw = storage.get(RECOVERY_KEY_STORE);
+  } catch {
+    throw storageFailure("read");
+  }
   // NOTHING STORED IS NOT AN UNREADABLE STORE. `null`/absent means no key yet; a throwing read or a corrupt
   // record must be named, because the next start would otherwise overwrite a key it could not read.
   if (raw === undefined || raw === null || raw === "") return null;
   let value;
-  try { value = JSON.parse(raw); } catch { throw storageFailure("parse"); }
-  if (!value || value.version !== RECOVERY_KEY_VERSION || typeof value.mnemonic !== "string") throw storageFailure("parse");
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    throw storageFailure("parse");
+  }
+  if (!value || value.version !== RECOVERY_KEY_VERSION || typeof value.mnemonic !== "string")
+    throw storageFailure("parse");
   return value;
 };
 
 const writeStore = (storage, value) => {
   let text;
-  try { text = JSON.stringify(value); } catch { throw storageFailure("serialize"); }
-  try { storage.set(RECOVERY_KEY_STORE, text); } catch { throw storageFailure("write"); }
+  try {
+    text = JSON.stringify(value);
+  } catch {
+    throw storageFailure("serialize");
+  }
+  try {
+    storage.set(RECOVERY_KEY_STORE, text);
+  } catch {
+    throw storageFailure("write");
+  }
 };
 
 /** Save the key next to the swap records. The words are the secret; the store is the caller's. */
@@ -402,16 +449,30 @@ function decodeOrderLog(log, factory = null) {
     if (typeof log.address === "string" && log.address.toLowerCase() !== factory.toLowerCase()) return null;
   }
   const topics = Array.isArray(log.topics) ? log.topics : [];
-  if (topics.length < 4 || topics.some((topic) => typeof topic !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(topic))) return null;
+  if (topics.length < 4 || topics.some((topic) => typeof topic !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(topic)))
+    return null;
   const topic0 = topics[0].toLowerCase();
   if (!ORDER_CREATED_TOPICS.includes(topic0)) return null;
   if (typeof log.data !== "string" || !/^0x[0-9a-fA-F]*$/.test(log.data)) return null;
   const data = log.data.slice(2);
   const modern = topic0 === ORDER_CREATED_TOPIC;
   if (data.length < 64 * (modern ? 13 : 12) || data.length % 64 !== 0) return null;
-  if (log.transactionHash !== undefined && log.transactionHash !== null && typeof log.transactionHash !== "string") return null;
-  if (log.blockNumber !== undefined && log.blockNumber !== null && typeof log.blockNumber !== "number" && typeof log.blockNumber !== "string") return null;
-  if (log.logIndex !== undefined && log.logIndex !== null && typeof log.logIndex !== "number" && typeof log.logIndex !== "string") return null;
+  if (log.transactionHash !== undefined && log.transactionHash !== null && typeof log.transactionHash !== "string")
+    return null;
+  if (
+    log.blockNumber !== undefined &&
+    log.blockNumber !== null &&
+    typeof log.blockNumber !== "number" &&
+    typeof log.blockNumber !== "string"
+  )
+    return null;
+  if (
+    log.logIndex !== undefined &&
+    log.logIndex !== null &&
+    typeof log.logIndex !== "number" &&
+    typeof log.logIndex !== "string"
+  )
+    return null;
   const word = (i) => "0x" + data.slice(i * 64, (i + 1) * 64).toLowerCase();
   // THE FIELD OFFSETS MOVED WHEN `xmrAmount` JOINED THE EVENT. The old topic has no XMR amount; its orders fall
   // back to the clone read, and a caller can still tell why from `xmrAmountReason`.
@@ -468,7 +529,12 @@ async function readLogs(evmLogs, request) {
   } catch (error) {
     // THE TRANSPORT'S NODE REPORT IS PART OF THE ANSWER. Wrapping every failure in a bare `logs` error would
     // hide which providers were asked and how each answered, which is exactly what a recovery screen needs.
-    if (error instanceof SdkError && error.code === "recovery-failed" && error.params && error.params.stage === "logs") {
+    if (
+      error instanceof SdkError &&
+      error.code === "recovery-failed" &&
+      error.params &&
+      error.params.stage === "logs"
+    ) {
       throw error;
     }
     throw failed("logs");
@@ -480,8 +546,9 @@ async function readLogs(evmLogs, request) {
 // THE SETTLEMENT EVENTS A RECOVERY PAGE NEEDS, READ IN ONE RPC. Asking status() and revealedHalf() per order
 // names every escrow to the public RPC operator next to the visitor's IP. One eth_getLogs with an address list and
 // the three event topics returns the same facts without the per-order calls.
-const eventTopic = (signature) => "0x" + Array.from(keccak256(new TextEncoder().encode(signature)),
-  (byte) => byte.toString(16).padStart(2, "0")).join("");
+const eventTopic = (signature) =>
+  "0x" +
+  Array.from(keccak256(new TextEncoder().encode(signature)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 export const ESCROW_EVENT_TOPICS = Object.freeze({
   halfRevealed: eventTopic("HalfRevealed(bytes32,bool)"),
   ready: eventTopic("Ready(address)"),
@@ -508,9 +575,11 @@ const addressTopic = (topic) => {
  * `null` and a named reason; the event itself stays.
  */
 async function withEventBlockTimes(events, logs, evmBlockTimes) {
-  const blocks = [...new Set(logs
-    .filter((log) => log && Number.isSafeInteger(Number(log.blockNumber)))
-    .map((log) => Number(log.blockNumber)))].sort((a, b) => a - b);
+  const blocks = [
+    ...new Set(
+      logs.filter((log) => log && Number.isSafeInteger(Number(log.blockNumber))).map((log) => Number(log.blockNumber)),
+    ),
+  ].sort((a, b) => a - b);
   const attach = (blockTime, blockTimeReason) => (event) => ({ ...event, blockTime, blockTimeReason });
   if (typeof evmBlockTimes !== "function") return events.map(attach(null, "no-block-reader"));
   if (!blocks.length) return events.map(attach(null, "no-block-number"));
@@ -519,7 +588,9 @@ async function withEventBlockTimes(events, logs, evmBlockTimes) {
   try {
     times = await evmBlockTimes(blocks);
     if (!times || typeof times.get !== "function") failed = true;
-  } catch { failed = true; }
+  } catch {
+    failed = true;
+  }
   if (failed) return events.map(attach(null, "block-time-read"));
   return events.map((event) => {
     const block = Number(event.blockNumber);
@@ -539,7 +610,14 @@ async function withEventBlockTimes(events, logs, evmBlockTimes) {
  * `evmBlockTimes` is an optional batch reader `(blocks) => Map<block, seconds>`; it is asked for every block in
  * the log answer, not only the events this call returns.
  */
-export async function readEscrowEvents({ escrows, evmLogs, evmBlockTimes = null, fromBlock = "earliest", toBlock = "latest", onSpan = null } = {}) {
+export async function readEscrowEvents({
+  escrows,
+  evmLogs,
+  evmBlockTimes = null,
+  fromBlock = "earliest",
+  toBlock = "latest",
+  onSpan = null,
+} = {}) {
   if (!Array.isArray(escrows) || !escrows.length) throw bad("escrows");
   for (const escrow of escrows) {
     if (typeof escrow !== "string" || !ADDRESS_RE.test(escrow)) throw bad("escrows");
@@ -552,7 +630,11 @@ export async function readEscrowEvents({ escrows, evmLogs, evmBlockTimes = null,
     ...(typeof onSpan === "function" ? { onSpan } : {}),
   });
   // The address filter is a request, not a guarantee. Keep only the escrows this call asked for.
-  return withEventBlockTimes(decodeEscrowEvents(logs, new Set(escrows.map((escrow) => escrow.toLowerCase()))), logs, evmBlockTimes);
+  return withEventBlockTimes(
+    decodeEscrowEvents(logs, new Set(escrows.map((escrow) => escrow.toLowerCase()))),
+    logs,
+    evmBlockTimes,
+  );
 }
 
 /**
@@ -562,7 +644,13 @@ export async function readEscrowEvents({ escrows, evmLogs, evmBlockTimes = null,
  * visitor can ask for the topics over a block range and filter the returned events locally by `escrow`. The
  * decoder is the same one `readEscrowEvents` uses; this function only builds a request without an address filter.
  */
-export async function readEscrowEventsByTopic({ evmLogs, evmBlockTimes = null, fromBlock = "earliest", toBlock = "latest", onSpan = null } = {}) {
+export async function readEscrowEventsByTopic({
+  evmLogs,
+  evmBlockTimes = null,
+  fromBlock = "earliest",
+  toBlock = "latest",
+  onSpan = null,
+} = {}) {
   const logs = await readLogs(evmLogs, {
     topics: [[ESCROW_EVENT_TOPICS.halfRevealed, ESCROW_EVENT_TOPICS.ready, ESCROW_EVENT_TOPICS.declined]],
     fromBlock,
@@ -585,10 +673,14 @@ function decodeEscrowEvents(logs, allowedEscrows = null) {
     const escrow = String(log.address || "").toLowerCase();
     if (!ADDRESS_RE.test(escrow)) continue;
     if (allowedEscrows !== null && !allowedEscrows.has(escrow)) continue;
-    const common = { escrow, event: name, blockNumber: log.blockNumber ?? null,
+    const common = {
+      escrow,
+      event: name,
+      blockNumber: log.blockNumber ?? null,
       blockHash: typeof log.blockHash === "string" ? log.blockHash.toLowerCase() : null,
       transactionHash: log.transactionHash || null,
-      logIndex: log.logIndex ?? null };
+      logIndex: log.logIndex ?? null,
+    };
     if (name === "HalfRevealed") {
       const half = wordOf(log.data, 0);
       const flag = wordOf(log.data, 1);
@@ -599,7 +691,10 @@ function decodeEscrowEvents(logs, allowedEscrows = null) {
       if (by) events.push({ ...common, by });
     }
   }
-  return events.sort((a, b) => Number(a.blockNumber || 0) - Number(b.blockNumber || 0) || Number(a.logIndex || 0) - Number(b.logIndex || 0));
+  return events.sort(
+    (a, b) =>
+      Number(a.blockNumber || 0) - Number(b.blockNumber || 0) || Number(a.logIndex || 0) - Number(b.logIndex || 0),
+  );
 }
 
 // TWO LOGS WITHOUT RPC IDENTIFIERS ARE NOT THE SAME LOG. A standard `eth_getLogs` answer carries
@@ -612,9 +707,10 @@ function escrowEventKey(event) {
   const index = event.logIndex === null || event.logIndex === undefined ? "" : String(event.logIndex);
   if (tx && index !== "") return `tx:${tx}:${index}`;
   const block = event.blockNumber === null || event.blockNumber === undefined ? "" : String(event.blockNumber);
-  const payload = event.event === "HalfRevealed"
-    ? `${event.half || ""}:${event.byClaimer === true ? "1" : "0"}`
-    : String(event.by || "").toLowerCase();
+  const payload =
+    event.event === "HalfRevealed"
+      ? `${event.half || ""}:${event.byClaimer === true ? "1" : "0"}`
+      : String(event.by || "").toLowerCase();
   return `log:${tx}:${index}:${block}:${event.event}:${payload}`;
 }
 
@@ -626,14 +722,17 @@ const ORDER_TERMS_WORDS = 15;
 const searchStartBlock = (madeBlock, deploymentBlock) => {
   const made = Number(madeBlock);
   const deployment = Number(deploymentBlock);
-  if (!Number.isSafeInteger(made) || made < 0) return Number.isSafeInteger(deployment) && deployment > 0 ? deployment : 0;
+  if (!Number.isSafeInteger(made) || made < 0)
+    return Number.isSafeInteger(deployment) && deployment > 0 ? deployment : 0;
   // THE DAY GRID IS A PRIVACY BOUNDARY, NOT AN OPTIMISATION. Every key made in one window starts at the same
   // line, so the RPC cannot infer the key's creation block from the range a client asks for. The margin below the
   // line covers a reorganisation that moved the creation block.
   const grid = 360_000;
   const margin = 15_000;
-  return Math.max(Number.isSafeInteger(deployment) && deployment > 0 ? deployment : 0,
-    Math.floor(Math.max(0, made - margin) / grid) * grid);
+  return Math.max(
+    Number.isSafeInteger(deployment) && deployment > 0 ? deployment : 0,
+    Math.floor(Math.max(0, made - margin) / grid) * grid,
+  );
 };
 
 /** The day-grid line for a key made at `madeBlock`; never below the deployment. */
@@ -648,23 +747,34 @@ export function recoverySearchStart({ madeBlock = null, deploymentBlock = 0 } = 
  * neither, the factory deployment is the floor. `blockAt` is the caller's block-by-time reader; its failure is a
  * deployment floor, not a made-up block.
  */
-export async function recoveryStartBlock({ madeBlock = null, deploymentBlock = 0, startAt = null, head = null,
-  blockAt = null } = {}) {
-  const deployment = Number.isSafeInteger(Number(deploymentBlock)) && Number(deploymentBlock) > 0 ? Number(deploymentBlock) : 0;
-  const made = madeBlock !== null && madeBlock !== undefined
-    && Number.isSafeInteger(Number(madeBlock)) && Number(madeBlock) >= 0 ? Number(madeBlock) : null;
+export async function recoveryStartBlock({
+  madeBlock = null,
+  deploymentBlock = 0,
+  startAt = null,
+  head = null,
+  blockAt = null,
+} = {}) {
+  const deployment =
+    Number.isSafeInteger(Number(deploymentBlock)) && Number(deploymentBlock) > 0 ? Number(deploymentBlock) : 0;
+  const made =
+    madeBlock !== null && madeBlock !== undefined && Number.isSafeInteger(Number(madeBlock)) && Number(madeBlock) >= 0
+      ? Number(madeBlock)
+      : null;
   const hasHead = head !== null && head !== undefined && Number.isSafeInteger(Number(head));
   if (made !== null) {
     const floor = searchStartBlock(made, deployment);
     // A key's own line is used only when the node has reached it. Without a head the line is the best available
     // answer, unless the caller also supplied a start date: then the site's month rule is the safer floor.
-    if (hasHead ? floor <= Number(head) : startAt === null || startAt === undefined) return { block: floor, source: "made" };
+    if (hasHead ? floor <= Number(head) : startAt === null || startAt === undefined)
+      return { block: floor, source: "made" };
   }
   if (startAt !== null && startAt !== undefined && typeof blockAt === "function") {
     try {
       const at = Number(await blockAt(Number(startAt), hasHead ? Number(head) : null));
       if (Number.isSafeInteger(at) && at >= 0) return { block: Math.max(deployment, at), source: "month" };
-    } catch { /* the deployment is the floor when the time cannot be placed */ }
+    } catch {
+      /* the deployment is the floor when the time cannot be placed */
+    }
   }
   return { block: deployment, source: "deployment" };
 }
@@ -684,14 +794,28 @@ function decodeOrderTerms(log) {
     amount = BigInt(word(5)).toString();
     fee = BigInt(word(12)).toString();
     claimTip = BigInt(word(14)).toString();
-  } catch { return null; }
+  } catch {
+    return null;
+  }
   return {
-    escrow, locker: addressTopic(topics[2]), claimer: addressTopic(topics[3]),
-    commitHalfLocker: word(0), commitHalfClaimer: word(1), edPointLocker: word(2),
-    edPointClaimer: word(3), edViewPointLocker: word(4), amount,
-    readyBy: Number(BigInt(word(6))), t1: Number(BigInt(word(7))),
-    registry: addressTopic(word(8)), provider: addressTopic(word(9)), quoteKey: addressTopic(word(10)),
-    feeBps: Number(BigInt(word(11))), fee, feeRecipient: addressTopic(word(13)), claimTip,
+    escrow,
+    locker: addressTopic(topics[2]),
+    claimer: addressTopic(topics[3]),
+    commitHalfLocker: word(0),
+    commitHalfClaimer: word(1),
+    edPointLocker: word(2),
+    edPointClaimer: word(3),
+    edViewPointLocker: word(4),
+    amount,
+    readyBy: Number(BigInt(word(6))),
+    t1: Number(BigInt(word(7))),
+    registry: addressTopic(word(8)),
+    provider: addressTopic(word(9)),
+    quoteKey: addressTopic(word(10)),
+    feeBps: Number(BigInt(word(11))),
+    fee,
+    feeRecipient: addressTopic(word(13)),
+    claimTip,
     blockNumber: log.blockNumber == null ? null : Number(log.blockNumber),
     blockHash: typeof log.blockHash === "string" ? log.blockHash.toLowerCase() : null,
     transactionHash: typeof log.transactionHash === "string" ? log.transactionHash : null,
@@ -706,13 +830,26 @@ function decodeOrderTerms(log) {
  * With `privateRead`, the log request carries no address filter and the answer is filtered locally; an empty set
  * still sends the request so a key with no orders is indistinguishable from one with orders.
  */
-export async function readEscrowHistory({ escrows, evmLogs, fromBlock = 0, toBlock = "latest", checkpoint = null,
-  previous = null, evmBlock = null, evmBlockTimes = null, privateRead = false } = {}) {
+export async function readEscrowHistory({
+  escrows,
+  evmLogs,
+  fromBlock = 0,
+  toBlock = "latest",
+  checkpoint = null,
+  previous = null,
+  evmBlock = null,
+  evmBlockTimes = null,
+  privateRead = false,
+} = {}) {
   if (!Array.isArray(escrows)) throw bad("escrows");
-  const addresses = [...new Set(escrows.map((escrow) => {
-    if (typeof escrow !== "string" || !ADDRESS_RE.test(escrow)) throw bad("escrows");
-    return escrow.toLowerCase();
-  }))];
+  const addresses = [
+    ...new Set(
+      escrows.map((escrow) => {
+        if (typeof escrow !== "string" || !ADDRESS_RE.test(escrow)) throw bad("escrows");
+        return escrow.toLowerCase();
+      }),
+    ),
+  ];
   let effectiveFrom = fromBlock;
   let replayed = false;
   let endBlock = null;
@@ -720,26 +857,34 @@ export async function readEscrowHistory({ escrows, evmLogs, fromBlock = 0, toBlo
     try {
       endBlock = await evmBlock(toBlock);
       if (endBlock && endBlock.number !== undefined) toBlock = Number(endBlock.number);
-    } catch { endBlock = null; }
+    } catch {
+      endBlock = null;
+    }
     if (checkpoint && Number.isSafeInteger(Number(checkpoint.number)) && typeof checkpoint.hash === "string") {
       try {
         const anchored = await evmBlock(Number(checkpoint.number));
         const expected = String(checkpoint.hash).replace(/^0x/i, "").toLowerCase();
-        const got = String(anchored && anchored.hash || "").replace(/^0x/i, "").toLowerCase();
+        const got = String((anchored && anchored.hash) || "")
+          .replace(/^0x/i, "")
+          .toLowerCase();
         if (anchored && got && got === expected) {
           // Replay the whole caller range: the previous answer may have lagged the block it anchored by any
           // distance. The previous rows are merged below and the event keys deduplicate the replay.
           const floor = Number(fromBlock);
           effectiveFrom = Number.isSafeInteger(floor) ? Math.max(0, floor) : 0;
         } else replayed = true;
-      } catch { replayed = true; }
+      } catch {
+        replayed = true;
+      }
     }
   } else if (checkpoint) replayed = true;
   // An empty set is a valid history: a key with no orders must get an empty answer, not a refusal. It still resolves
   // and returns a block checkpoint so the caller can resume the next read. A private key history still sends its
   // topic-only request when the key has no escrows, so the RPC sees the same sequence for an empty key.
   const request = {
-    topics: [[ORDER_TERMS_TOPIC, ESCROW_EVENT_TOPICS.halfRevealed, ESCROW_EVENT_TOPICS.ready, ESCROW_EVENT_TOPICS.declined]],
+    topics: [
+      [ORDER_TERMS_TOPIC, ESCROW_EVENT_TOPICS.halfRevealed, ESCROW_EVENT_TOPICS.ready, ESCROW_EVENT_TOPICS.declined],
+    ],
     fromBlock: effectiveFrom,
     toBlock,
   };
@@ -761,30 +906,50 @@ export async function readEscrowHistory({ escrows, evmLogs, fromBlock = 0, toBlo
       const escrow = row.escrow.toLowerCase();
       if (!addresses.includes(escrow)) continue;
       previousRows.set(escrow, {
-        escrow, terms: row.terms && typeof row.terms === "object" ? { ...row.terms } : null,
-        status: { isFunded: false, isClaimed: false, isRefunded: false, ready: false, declined: false,
-          ...(row.status && typeof row.status === "object" ? row.status : {}) },
-        events: Array.isArray(row.events) ? row.events.filter((event) => event && typeof event === "object").map((event) => ({
-          ...event,
-          blockTime: event.blockTime === undefined ? null : event.blockTime,
-          blockTimeReason: event.blockTimeReason === undefined ? "no-block-reader" : event.blockTimeReason,
-        })) : [],
+        escrow,
+        terms: row.terms && typeof row.terms === "object" ? { ...row.terms } : null,
+        status: {
+          isFunded: false,
+          isClaimed: false,
+          isRefunded: false,
+          ready: false,
+          declined: false,
+          ...(row.status && typeof row.status === "object" ? row.status : {}),
+        },
+        events: Array.isArray(row.events)
+          ? row.events
+              .filter((event) => event && typeof event === "object")
+              .map((event) => ({
+                ...event,
+                blockTime: event.blockTime === undefined ? null : event.blockTime,
+                blockTimeReason: event.blockTimeReason === undefined ? "no-block-reader" : event.blockTimeReason,
+              }))
+          : [],
       });
     }
   }
-  const byEscrow = new Map(addresses.map((escrow) => {
-    const old = previousRows.get(escrow);
-    if (old) return [escrow, old];
-    return [escrow, {
-      escrow, terms: terms.get(escrow) || null,
-      status: { isFunded: terms.has(escrow), isClaimed: false, isRefunded: false, ready: false, declined: false },
-      events: [],
-    }];
-  }));
+  const byEscrow = new Map(
+    addresses.map((escrow) => {
+      const old = previousRows.get(escrow);
+      if (old) return [escrow, old];
+      return [
+        escrow,
+        {
+          escrow,
+          terms: terms.get(escrow) || null,
+          status: { isFunded: terms.has(escrow), isClaimed: false, isRefunded: false, ready: false, declined: false },
+          events: [],
+        },
+      ];
+    }),
+  );
   for (const [escrow, row] of byEscrow) {
     if (row.terms) continue;
     const decoded = terms.get(escrow);
-    if (decoded) { row.terms = decoded; row.status.isFunded = true; }
+    if (decoded) {
+      row.terms = decoded;
+      row.status.isFunded = true;
+    }
   }
   // AN UNREAD ORDER IS NOT AN UNFUNDED ONE. A range above the creation block, a resume without the previous row,
   // or an answer that omitted OrderTerms leaves the row without terms. Reporting `isFunded: false` there would hide
@@ -814,15 +979,37 @@ export async function readEscrowHistory({ escrows, evmLogs, fromBlock = 0, toBlo
     }
   }
   for (const row of byEscrow.values()) {
-    row.events.sort((a, b) => Number(a.blockNumber || 0) - Number(b.blockNumber || 0) || Number(a.logIndex || 0) - Number(b.logIndex || 0));
+    row.events.sort(
+      (a, b) =>
+        Number(a.blockNumber || 0) - Number(b.blockNumber || 0) || Number(a.logIndex || 0) - Number(b.logIndex || 0),
+    );
   }
   let checkpointOut = null;
-  if (endBlock && Number.isSafeInteger(Number(endBlock.number)) && /^[0-9a-f]{64}$/i.test(String(endBlock.hash || "").replace(/^0x/i, ""))) {
-    checkpointOut = { number: Number(endBlock.number), hash: "0x" + String(endBlock.hash).replace(/^0x/i, "").toLowerCase() };
+  if (
+    endBlock &&
+    Number.isSafeInteger(Number(endBlock.number)) &&
+    /^[0-9a-f]{64}$/i.test(String(endBlock.hash || "").replace(/^0x/i, ""))
+  ) {
+    checkpointOut = {
+      number: Number(endBlock.number),
+      hash: "0x" + String(endBlock.hash).replace(/^0x/i, "").toLowerCase(),
+    };
   } else {
-    const last = logs.filter((log) => log && log.removed !== true && Number.isSafeInteger(Number(log.blockNumber)) && typeof log.blockHash === "string")
-      .sort((a, b) => Number(a.blockNumber) - Number(b.blockNumber)) .at(-1);
-    if (last) checkpointOut = { number: Number(last.blockNumber), hash: "0x" + last.blockHash.replace(/^0x/i, "").toLowerCase() };
+    const last = logs
+      .filter(
+        (log) =>
+          log &&
+          log.removed !== true &&
+          Number.isSafeInteger(Number(log.blockNumber)) &&
+          typeof log.blockHash === "string",
+      )
+      .sort((a, b) => Number(a.blockNumber) - Number(b.blockNumber))
+      .at(-1);
+    if (last)
+      checkpointOut = {
+        number: Number(last.blockNumber),
+        hash: "0x" + last.blockHash.replace(/^0x/i, "").toLowerCase(),
+      };
   }
   return { escrows: [...byEscrow.values()], checkpoint: checkpointOut, replayed, fromBlock: effectiveFrom, toBlock };
 }
@@ -832,13 +1019,20 @@ export async function findOrderByEscrow({ escrow, factory, deploymentBlock = 0, 
   if (typeof escrow !== "string" || !ADDRESS_RE.test(escrow)) throw bad("escrow");
   if (typeof factory !== "string" || !ADDRESS_RE.test(factory)) throw bad("factory");
   const logs = await readLogs(evmLogs, {
-    address: factory, topics: [ORDER_CREATED_TOPICS, pad32(escrow)], fromBlock: deploymentBlock, toBlock,
+    address: factory,
+    topics: [ORDER_CREATED_TOPICS, pad32(escrow)],
+    fromBlock: deploymentBlock,
+    toBlock,
   });
   for (const log of logs) {
     if (!log || typeof log !== "object" || log.removed === true) continue;
     const order = decodeOrderLog(log, factory);
     if (order && order.escrow.toLowerCase() === escrow.toLowerCase()) {
-      return { order, creationBlock: order.blockNumber, creationBlockHash: typeof log.blockHash === "string" ? log.blockHash : null };
+      return {
+        order,
+        creationBlock: order.blockNumber,
+        creationBlockHash: typeof log.blockHash === "string" ? log.blockHash : null,
+      };
     }
   }
   return null;
@@ -852,12 +1046,19 @@ function headerFromRpc(result, height) {
   const timestamp = Number(raw && raw.timestamp);
   // GENESIS HAS TIMESTAMP 0. A `<= 0` refusal turned a legitimate genesis answer into "monero-header" and every
   // old order lost its height.
-  if (!raw || !Number.isSafeInteger(actualHeight) || actualHeight !== Number(height)
-      || !Number.isSafeInteger(timestamp) || timestamp < 0) {
+  if (
+    !raw ||
+    !Number.isSafeInteger(actualHeight) ||
+    actualHeight !== Number(height) ||
+    !Number.isSafeInteger(timestamp) ||
+    timestamp < 0
+  ) {
     throw new Error("monero-header");
   }
-  const hash = typeof raw.hash === "string" && /^[0-9a-f]{64}$/i.test(raw.hash.replace(/^0x/i, ""))
-    ? raw.hash.replace(/^0x/i, "").toLowerCase() : null;
+  const hash =
+    typeof raw.hash === "string" && /^[0-9a-f]{64}$/i.test(raw.hash.replace(/^0x/i, ""))
+      ? raw.hash.replace(/^0x/i, "").toLowerCase()
+      : null;
   return { height: actualHeight, timestamp, hash };
 }
 
@@ -871,14 +1072,18 @@ function headerFromRpc(result, height) {
 // search rule and its exact fallback; only the transport is borrowed.
 async function moneroReadersFromNodes({ nodes = [], network = null, fetchImpl = globalThis.fetch } = {}) {
   const urls = (Array.isArray(nodes) ? nodes : [])
-    .map((entry) => typeof entry === "string" ? entry : entry && entry.url).filter(Boolean);
+    .map((entry) => (typeof entry === "string" ? entry : entry && entry.url))
+    .filter(Boolean);
   if (!urls.length) return { readers: null, reason: "no-height-readers" };
   // ONLY THE NODE THE CALLER NAMED AS TRUSTED MAY ANSWER THE HEADER SEARCH. A third-party witness must never learn
   // the exact start height; if the first node is down the search is unavailable, not moved to another operator.
   const url = urls[0];
   let node;
-  try { node = { ...(await probeMoneroNode({ url, fetchImpl })), url }; }
-  catch { node = { ok: false, why: "unreachable", url }; }
+  try {
+    node = { ...(await probeMoneroNode({ url, fetchImpl })), url };
+  } catch {
+    node = { ok: false, why: "unreachable", url };
+  }
   if (node.ok !== true || (network && node.network !== network)) {
     // TWO DIFFERENT FAILURES, TWO DIFFERENT REASONS. A node that answered but runs another network is not the
     // same as no node answering at all; a page must be able to tell the person which one to fix.
@@ -889,14 +1094,21 @@ async function moneroReadersFromNodes({ nodes = [], network = null, fetchImpl = 
     let response;
     try {
       response = await fetchImpl(node.url + "/json_rpc", {
-        method: "POST", headers: { "content-type": "application/json" },
+        method: "POST",
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({ jsonrpc: "2.0", id: method, method, params }),
         signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined,
       });
-    } catch { throw new Error("monero-unreachable"); }
+    } catch {
+      throw new Error("monero-unreachable");
+    }
     if (!response || response.ok !== true) throw new Error("monero-http");
     let body = null;
-    try { body = await response.json(); } catch { throw new Error("monero-json"); }
+    try {
+      body = await response.json();
+    } catch {
+      throw new Error("monero-json");
+    }
     if (!body || body.error || !body.result) throw new Error("monero-rpc");
     return body.result;
   };
@@ -908,8 +1120,8 @@ async function moneroReadersFromNodes({ nodes = [], network = null, fetchImpl = 
       // answers "greater than current top block"; the tip reader must name the top block itself.
       tip: async () => Math.max(0, Number(node.height) - 1),
       header: async (height) => headerFromRpc(await call("get_block_header_by_height", { height }), height),
-      headerTimestamp: async (height) => (await headerFromRpc(
-        await call("get_block_header_by_height", { height }), height)).timestamp,
+      headerTimestamp: async (height) =>
+        (await headerFromRpc(await call("get_block_header_by_height", { height }), height)).timestamp,
       // ONE RANGE REQUEST INSTEAD OF TWO DOZEN HEADER REQUESTS. The hashes stay available for the start-height cache.
       range: async (from, to) => {
         const result = await call("get_block_headers_range", { start_height: from, end_height: to });
@@ -930,13 +1142,26 @@ const startHeightStoreKey = ({ chainId, network, factory, escrow }) =>
 function readStartHeightRecord(storage, key) {
   if (!storage || typeof storage.get !== "function") return null;
   let raw;
-  try { raw = storage.get(key); } catch { return null; }
+  try {
+    raw = storage.get(key);
+  } catch {
+    return null;
+  }
   if (raw === null || raw === undefined || raw === "") return null;
   let value;
-  try { value = typeof raw === "string" ? JSON.parse(raw) : raw; } catch { return null; }
-  if (!value || value.version !== 1
-      || !Number.isSafeInteger(Number(value.height)) || Number(value.height) < 0
-      || typeof value.hash !== "string" || !/^[0-9a-f]{64}$/i.test(value.hash.replace(/^0x/i, ""))) {
+  try {
+    value = typeof raw === "string" ? JSON.parse(raw) : raw;
+  } catch {
+    return null;
+  }
+  if (
+    !value ||
+    value.version !== 1 ||
+    !Number.isSafeInteger(Number(value.height)) ||
+    Number(value.height) < 0 ||
+    typeof value.hash !== "string" ||
+    !/^[0-9a-f]{64}$/i.test(value.hash.replace(/^0x/i, ""))
+  ) {
     return null;
   }
   return { height: Number(value.height), hash: value.hash.replace(/^0x/i, "").toLowerCase() };
@@ -946,7 +1171,9 @@ function writeStartHeightRecord(storage, key, record) {
   if (!storage || typeof storage.set !== "function" || !record || record.height === null || !record.hash) return;
   try {
     storage.set(key, JSON.stringify({ version: 1, height: record.height, hash: record.hash }));
-  } catch { /* a cache is not a reason to fail a search */ }
+  } catch {
+    /* a cache is not a reason to fail a search */
+  }
 }
 
 async function cachedStartHeight({ storage, key, timestamp, header }) {
@@ -954,24 +1181,49 @@ async function cachedStartHeight({ storage, key, timestamp, header }) {
   const record = readStartHeightRecord(storage, key);
   if (!record) return null;
   let block;
-  try { block = await header(record.height); }
-  catch { return null; }
-  if (!block || Number(block.height) !== record.height
-      || typeof block.hash !== "string" || block.hash.replace(/^0x/i, "").toLowerCase() !== record.hash
-      || !Number.isSafeInteger(Number(block.timestamp)) || Number(block.timestamp) > timestamp) {
+  try {
+    block = await header(record.height);
+  } catch {
+    return null;
+  }
+  if (
+    !block ||
+    Number(block.height) !== record.height ||
+    typeof block.hash !== "string" ||
+    block.hash.replace(/^0x/i, "").toLowerCase() !== record.hash ||
+    !Number.isSafeInteger(Number(block.timestamp)) ||
+    Number(block.timestamp) > timestamp
+  ) {
     return null;
   }
   return { startHeight: record.height, startHeightReason: null, blockTime: timestamp };
 }
 
-async function recoveredStartHeight(order, { evmBlockTime, moneroTip, moneroBlockTimestamp, moneroHeader, moneroHeaderRange,
-  cache, storage = null, network = null, chainId = null, readersReason = "no-height-readers" }) {
+async function recoveredStartHeight(
+  order,
+  {
+    evmBlockTime,
+    moneroTip,
+    moneroBlockTimestamp,
+    moneroHeader,
+    moneroHeaderRange,
+    cache,
+    storage = null,
+    network = null,
+    chainId = null,
+    readersReason = "no-height-readers",
+  },
+) {
   if (order.blockNumber === null || order.blockNumber === undefined) {
     return { startHeight: null, startHeightReason: "no-block-number", blockTime: null };
   }
   // NOTHING TO READ WITH: no settlement block time and no Monero readers. That is a missing seam, not a missing date.
-  if (typeof evmBlockTime !== "function" && typeof moneroTip !== "function"
-      && typeof moneroBlockTimestamp !== "function" && typeof moneroHeader !== "function") {
+  if (
+    typeof evmBlockTime !== "function" &&
+    typeof moneroTip !== "function" &&
+    typeof moneroBlockTimestamp !== "function" &&
+    typeof moneroHeader !== "function"
+  ) {
     return { startHeight: null, startHeightReason: readersReason || "no-height-readers", blockTime: null };
   }
   // THE BLOCK TIME IS PART OF THE FOUND ORDER. The page used to read the block again just to show a date; the
@@ -988,21 +1240,32 @@ async function recoveredStartHeight(order, { evmBlockTime, moneroTip, moneroBloc
     if (timestamp === null) return { startHeight: null, startHeightReason: "no-block-time", blockTime: null };
     cache.set(order.blockNumber, timestamp);
   }
-  if (typeof moneroTip !== "function" || (typeof moneroHeader !== "function" && typeof moneroBlockTimestamp !== "function")) {
+  if (
+    typeof moneroTip !== "function" ||
+    (typeof moneroHeader !== "function" && typeof moneroBlockTimestamp !== "function")
+  ) {
     return { startHeight: null, startHeightReason: readersReason || "no-height-readers", blockTime: timestamp };
   }
   const key = startHeightStoreKey({ chainId, network, factory: order.factory, escrow: order.escrow });
   const cached = await cachedStartHeight({ storage, key, timestamp, header: moneroHeader });
   if (cached) return cached;
   try {
-    const searched = await heightAtOrBefore(timestamp, { tip: moneroTip, header: moneroHeader,
-      headerTimestamp: moneroBlockTimestamp, range: moneroHeaderRange });
+    const searched = await heightAtOrBefore(timestamp, {
+      tip: moneroTip,
+      header: moneroHeader,
+      headerTimestamp: moneroBlockTimestamp,
+      range: moneroHeaderRange,
+    });
     const startHeight = Math.max(0, searched.height - MONERO_HEIGHT_SAFETY_BLOCKS);
     let block = searched.block;
     // THE CACHE KEEPS THE HEIGHT THE SCAN USES, NOT THE EXACT TRANSITION. If the safety margin moved the height,
     // read that header once; the range answer usually carries it already when the margin is zero.
     if (block && block.height !== startHeight && typeof moneroHeader === "function") {
-      try { block = await moneroHeader(startHeight); } catch { block = null; }
+      try {
+        block = await moneroHeader(startHeight);
+      } catch {
+        block = null;
+      }
     }
     if (block && block.height !== startHeight) block = null;
     writeStartHeightRecord(storage, key, block ? { height: startHeight, hash: block.hash } : null);
@@ -1049,11 +1312,34 @@ export async function factoryEscrow({ factory, salt, evmCall } = {}) {
  * across two positions). Without one, every OrderCreated of the factory is read and matched locally. The two forms
  * are separate requests so a provider's one-topic span is not reduced to its two-topic span.
  */
-export async function findSwaps({ mnemonic, chainId, factory = null, factories = null, address = null, evmLogs,
-  fromBlock = null, deploymentBlock = null, madeBlock = null, startAt = null, head = null, blockAt = null, toBlock = "latest",
-  evmBlockTime = null, evmBlockTimes = null, evmCode = null, evmCall = null, moneroTip = null, moneroBlockTimestamp = null,
-  moneroHeader = null, moneroHeaderRange = null, storage = null, onSpan = null,
-  xmrNodes = null, moneroNetwork = null, fetchImpl = globalThis.fetch } = {}) {
+export async function findSwaps({
+  mnemonic,
+  chainId,
+  factory = null,
+  factories = null,
+  address = null,
+  evmLogs,
+  fromBlock = null,
+  deploymentBlock = null,
+  madeBlock = null,
+  startAt = null,
+  head = null,
+  blockAt = null,
+  toBlock = "latest",
+  evmBlockTime = null,
+  evmBlockTimes = null,
+  evmCode = null,
+  evmCall = null,
+  moneroTip = null,
+  moneroBlockTimestamp = null,
+  moneroHeader = null,
+  moneroHeaderRange = null,
+  storage = null,
+  onSpan = null,
+  xmrNodes = null,
+  moneroNetwork = null,
+  fetchImpl = globalThis.fetch,
+} = {}) {
   // FACTORY HISTORY IS PART OF THE SEARCH. A chain can have more than one factory after a contract change;
   // searching only the newest one hides every older order. Callers may pass `factories` as addresses or as
   // `{ address|factory, deploymentBlock }`; a single `factory`/`deploymentBlock` remains the compatible form.
@@ -1063,7 +1349,8 @@ export async function findSwaps({ mnemonic, chainId, factory = null, factories =
       const target = typeof entry === "string" ? entry : entry && (entry.factory || entry.address);
       if (typeof target !== "string" || !ADDRESS_RE.test(target)) throw bad("factories");
       const block = typeof entry === "object" && entry ? entry.deploymentBlock : null;
-      if (block !== null && block !== undefined && !Number.isSafeInteger(Number(block))) throw bad("factories.deploymentBlock");
+      if (block !== null && block !== undefined && !Number.isSafeInteger(Number(block)))
+        throw bad("factories.deploymentBlock");
       return { factory: target, deploymentBlock: block === null || block === undefined ? null : Number(block) };
     });
   } else {
@@ -1071,7 +1358,12 @@ export async function findSwaps({ mnemonic, chainId, factory = null, factories =
     if (deploymentBlock !== null && deploymentBlock !== undefined && !Number.isSafeInteger(Number(deploymentBlock))) {
       throw bad("deploymentBlock");
     }
-    targets = [{ factory, deploymentBlock: deploymentBlock === null || deploymentBlock === undefined ? null : Number(deploymentBlock) }];
+    targets = [
+      {
+        factory,
+        deploymentBlock: deploymentBlock === null || deploymentBlock === undefined ? null : Number(deploymentBlock),
+      },
+    ];
   }
   const chain = numberField(chainId, "chainId");
   const orders = [];
@@ -1079,40 +1371,60 @@ export async function findSwaps({ mnemonic, chainId, factory = null, factories =
   // ONE BLOCK IS REPORTED ONCE, even when the two OrderCreated forms are read separately or when factories share
   // part of their range. A screen that adds span lengths must not count an overlap twice.
   let covered = [];
-  const reportSpan = typeof onSpan === "function" ? (from, at) => {
-    let pieces = [[from, at]];
-    for (const [coveredFrom, coveredTo] of covered) {
-      const next = [];
-      for (const [pieceFrom, pieceTo] of pieces) {
-        if (coveredTo < pieceFrom || coveredFrom > pieceTo) next.push([pieceFrom, pieceTo]);
-        else {
-          if (pieceFrom < coveredFrom) next.push([pieceFrom, coveredFrom - 1]);
-          if (coveredTo < pieceTo) next.push([coveredTo + 1, pieceTo]);
+  const reportSpan =
+    typeof onSpan === "function"
+      ? (from, at) => {
+          let pieces = [[from, at]];
+          for (const [coveredFrom, coveredTo] of covered) {
+            const next = [];
+            for (const [pieceFrom, pieceTo] of pieces) {
+              if (coveredTo < pieceFrom || coveredFrom > pieceTo) next.push([pieceFrom, pieceTo]);
+              else {
+                if (pieceFrom < coveredFrom) next.push([pieceFrom, coveredFrom - 1]);
+                if (coveredTo < pieceTo) next.push([coveredTo + 1, pieceTo]);
+              }
+            }
+            pieces = next;
+          }
+          covered.push([from, at]);
+          covered.sort((a, b) => a[0] - b[0]);
+          const merged = [];
+          for (const interval of covered) {
+            const last = merged[merged.length - 1];
+            if (last && interval[0] <= last[1] + 1) last[1] = Math.max(last[1], interval[1]);
+            else merged.push([interval[0], interval[1]]);
+          }
+          covered = merged;
+          for (const [pieceFrom, pieceTo] of pieces) {
+            try {
+              onSpan(pieceFrom, pieceTo);
+            } catch {
+              /* progress is presentation, not correctness */
+            }
+          }
         }
-      }
-      pieces = next;
-    }
-    covered.push([from, at]);
-    covered.sort((a, b) => a[0] - b[0]);
-    const merged = [];
-    for (const interval of covered) {
-      const last = merged[merged.length - 1];
-      if (last && interval[0] <= last[1] + 1) last[1] = Math.max(last[1], interval[1]);
-      else merged.push([interval[0], interval[1]]);
-    }
-    covered = merged;
-    for (const [pieceFrom, pieceTo] of pieces) {
-      try { onSpan(pieceFrom, pieceTo); } catch { /* progress is presentation, not correctness */ }
-    }
-  } : null;
+      : null;
   for (const target of targets) {
     // THE CHAIN SAYS WHERE ITS ORDERS CAN START. An explicit fromBlock wins; otherwise the factory's own
     // deployment block is used. Zero remains the last resort for a caller that knows the factory existed at genesis.
-    const startBlock = fromBlock === null || fromBlock === undefined
-      ? (await recoveryStartBlock({ madeBlock, deploymentBlock: target.deploymentBlock === null ? 0 : target.deploymentBlock,
-        startAt, head, blockAt })).block
-      : fromBlock;
-    const base = { address: target.factory, fromBlock: startBlock, toBlock, ...(reportSpan ? { onSpan: reportSpan } : {}) };
+    const startBlock =
+      fromBlock === null || fromBlock === undefined
+        ? (
+            await recoveryStartBlock({
+              madeBlock,
+              deploymentBlock: target.deploymentBlock === null ? 0 : target.deploymentBlock,
+              startAt,
+              head,
+              blockAt,
+            })
+          ).block
+        : fromBlock;
+    const base = {
+      address: target.factory,
+      fromBlock: startBlock,
+      toBlock,
+      ...(reportSpan ? { onSpan: reportSpan } : {}),
+    };
     let logs = [];
     // TWO EVENT FORMS ARE TWO REQUEST SHAPES. A topic array with both forms in one position turns a provider's
     // 10-million-block limit into its 100-thousand-block limit. Asking for one form at a time keeps the larger
@@ -1135,7 +1447,11 @@ export async function findSwaps({ mnemonic, chainId, factory = null, factories =
       // search must do the same, or a reorged OrderCreated can resurrect an escrow that never existed.
       if (log.removed === true) continue;
       let order = null;
-      try { order = decodeOrderLog(log, target.factory); } catch { order = null; }
+      try {
+        order = decodeOrderLog(log, target.factory);
+      } catch {
+        order = null;
+      }
       if (!order) continue;
       // THE ESCROW IS THE ORDER'S IDENTITY. `transactionHash`/`logIndex` are optional in a log object; when a
       // provider omits them, the old `factory:tx:index` key made every creation log the same order. An escrow can
@@ -1157,7 +1473,12 @@ export async function findSwaps({ mnemonic, chainId, factory = null, factories =
   for (const order of orders) {
     let commitment;
     try {
-      commitment = spendCommitmentFromSeedV2(seed, { chainId: chain, factory: order.factory, role: "taker", salt: order.salt });
+      commitment = spendCommitmentFromSeedV2(seed, {
+        chainId: chain,
+        factory: order.factory,
+        role: "taker",
+        salt: order.salt,
+      });
     } catch {
       continue;
     }
@@ -1192,7 +1513,9 @@ export async function findSwaps({ mnemonic, chainId, factory = null, factories =
       try {
         const read = await factoryEscrow({ factory: order.factory, salt: order.salt, evmCall });
         owner = read.ok ? read.address : null;
-      } catch { owner = null; }
+      } catch {
+        owner = null;
+      }
       saltOwners.set(key, owner);
     }
   }
@@ -1219,7 +1542,9 @@ export async function findSwaps({ mnemonic, chainId, factory = null, factories =
   if (typeof evmBlockTimes === "function") {
     // THE BATCH ASKS FOR EVERY ORDER CREATION IN THE ANSWER, NOT ONLY THE ONES THIS KEY MATCHED. The request
     // then looks the same for a key with no orders and one with many; only the local match decides what is returned.
-    const blocks = [...new Set(orders.map((order) => order.blockNumber).filter((block) => block !== null && block !== undefined))];
+    const blocks = [
+      ...new Set(orders.map((order) => order.blockNumber).filter((block) => block !== null && block !== undefined)),
+    ];
     let timestamps;
     try {
       timestamps = blocks.length ? await evmBlockTimes(blocks) : new Map();
@@ -1240,7 +1565,11 @@ export async function findSwaps({ mnemonic, chainId, factory = null, factories =
   let range = moneroHeaderRange;
   let network = moneroNetwork;
   let readersReason = "no-height-readers";
-  if ((typeof tip !== "function" || (typeof header !== "function" && typeof headerInfo !== "function")) && Array.isArray(xmrNodes) && xmrNodes.length) {
+  if (
+    (typeof tip !== "function" || (typeof header !== "function" && typeof headerInfo !== "function")) &&
+    Array.isArray(xmrNodes) &&
+    xmrNodes.length
+  ) {
     const probed = await moneroReadersFromNodes({ nodes: xmrNodes, network: moneroNetwork, fetchImpl });
     if (probed.readers) {
       tip = tip || probed.readers.tip;
@@ -1260,11 +1589,21 @@ export async function findSwaps({ mnemonic, chainId, factory = null, factories =
     order.payTokenReason = "not-on-chain";
   }
   for (const order of found) {
-    Object.assign(order, await recoveredStartHeight(order, {
-      evmBlockTime: readBlockTime, moneroTip: tip, moneroBlockTimestamp: header,
-      moneroHeader: headerInfo, moneroHeaderRange: range,
-      cache, storage, network, chainId, readersReason,
-    }));
+    Object.assign(
+      order,
+      await recoveredStartHeight(order, {
+        evmBlockTime: readBlockTime,
+        moneroTip: tip,
+        moneroBlockTimestamp: header,
+        moneroHeader: headerInfo,
+        moneroHeaderRange: range,
+        cache,
+        storage,
+        network,
+        chainId,
+        readersReason,
+      }),
+    );
   }
   // THE XMR AMOUNT COMES FROM THE EVENT IN THE CURRENT FACTORY. The previous event has no field; those orders fall
   // back to the clone read, where word 18 is read only from a clone of the exact shape. This is data, not a

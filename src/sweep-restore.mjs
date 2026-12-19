@@ -66,7 +66,10 @@ const heightOf = async (driver, name) => {
 // that refuses block downloads leaves a wallet at height 0, and a caller that only reads `unlocked` shows "no
 // XMR". For a full scan the heights and the sync error decide the verdict here, so the page does not have to guess;
 // a bounded window uses its trusted spent answer instead, as the branch below explains.
-const scanCompleteness = async (driver, { syncError = null, rescanError = null, spentChecked = true, window = false } = {}) => {
+const scanCompleteness = async (
+  driver,
+  { syncError = null, rescanError = null, spentChecked = true, window = false } = {},
+) => {
   const walletHeight = await heightOf(driver, "getHeight");
   const nodeHeight = await heightOf(driver, "getDaemonHeight");
   let reason = null;
@@ -82,12 +85,24 @@ const scanCompleteness = async (driver, { syncError = null, rescanError = null, 
   else if (!window && (walletHeight === null || nodeHeight === null)) reason = "no-heights";
   else if (!window && walletHeight < nodeHeight) reason = "behind-node";
   else if (!spentChecked) reason = "spent-status-unavailable";
-  return { scanComplete: reason === null, ...(reason === null ? {} : { scanIncompleteReason: reason }), walletHeight, nodeHeight };
+  return {
+    scanComplete: reason === null,
+    ...(reason === null ? {} : { scanIncompleteReason: reason }),
+    walletHeight,
+    nodeHeight,
+  };
 };
 
 // THE BLOCK WINDOW AROUND THE LOCK. A full rescan of mainnet takes hours; the lock can only be in the blocks from
 // the order's start to just after its t1. The caller may pass the hashes, or a node URL and the SDK asks for them.
-export async function windowTxHashes({ nodeUrl, fromHeight, toHeight, fetchImpl = globalThis.fetch, sleep = defaultSleep, attempts = 3 } = {}) {
+export async function windowTxHashes({
+  nodeUrl,
+  fromHeight,
+  toHeight,
+  fetchImpl = globalThis.fetch,
+  sleep = defaultSleep,
+  attempts = 3,
+} = {}) {
   let base = typeof nodeUrl === "string" ? nodeUrl.trim() : "";
   while (base.endsWith("/")) base = base.slice(0, -1);
   const from = Number(fromHeight);
@@ -104,7 +119,8 @@ export async function windowTxHashes({ nodeUrl, fromHeight, toHeight, fetchImpl 
     for (let attempt = 1; attempt <= tries; attempt += 1) {
       try {
         response = await fetchImpl(base + "/json_rpc", {
-          method: "POST", headers: { "content-type": "application/json" },
+          method: "POST",
+          headers: { "content-type": "application/json" },
           body: JSON.stringify({ jsonrpc: "2.0", id: "block", method: "get_block", params: { height } }),
           signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined,
         });
@@ -114,10 +130,16 @@ export async function windowTxHashes({ nodeUrl, fromHeight, toHeight, fetchImpl 
         // happen (the page's measured failure: 93 of 150 parallel reads answered 429).
         response = null;
         last = new SdkError("wallet-rejected", { surface: "window-blocks", height, why: "transport" });
-        if (attempt < tries) { await sleep(backoffMs(attempt)); continue; }
+        if (attempt < tries) {
+          await sleep(backoffMs(attempt));
+          continue;
+        }
         throw last;
       }
-      if (response && response.ok === true) { last = null; break; }
+      if (response && response.ok === true) {
+        last = null;
+        break;
+      }
       const status = response ? response.status : null;
       last = new SdkError("wallet-rejected", { surface: "window-blocks", height, status });
       // ONLY A RATE LIMIT AND A SERVER FAULT ARE WORTH ANOTHER READ. A 404 or a bad request will answer the same
@@ -128,17 +150,25 @@ export async function windowTxHashes({ nodeUrl, fromHeight, toHeight, fetchImpl 
       }
       throw last;
     }
-    if (!response || response.ok !== true) throw last || new SdkError("wallet-rejected", { surface: "window-blocks", height });
+    if (!response || response.ok !== true)
+      throw last || new SdkError("wallet-rejected", { surface: "window-blocks", height });
     let body = null;
-    try { body = await response.json(); } catch { throw new SdkError("wallet-rejected", { surface: "window-blocks", height, why: "not-json" }); }
-    if (!body || body.error || !body.result) throw new SdkError("wallet-rejected", { surface: "window-blocks", height, why: "rpc" });
+    try {
+      body = await response.json();
+    } catch {
+      throw new SdkError("wallet-rejected", { surface: "window-blocks", height, why: "not-json" });
+    }
+    if (!body || body.error || !body.result)
+      throw new SdkError("wallet-rejected", { surface: "window-blocks", height, why: "rpc" });
     const result = body.result;
     let list = Array.isArray(result.tx_hashes) ? result.tx_hashes : null;
     if (!list && typeof result.json === "string") {
       try {
         const json = JSON.parse(result.json);
         list = Array.isArray(json.tx_hashes) ? json.tx_hashes : null;
-      } catch { list = null; }
+      } catch {
+        list = null;
+      }
     }
     if (!list) throw new SdkError("wallet-rejected", { surface: "window-blocks", height, why: "no-tx-hashes" });
     hashes.push(...list.map(String));
@@ -147,17 +177,21 @@ export async function windowTxHashes({ nodeUrl, fromHeight, toHeight, fetchImpl 
 }
 
 const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const backoffMs = (attempt) => Math.min(4000, 250 * (2 ** Math.max(0, attempt - 1)));
+const backoffMs = (attempt) => Math.min(4000, 250 * 2 ** Math.max(0, attempt - 1));
 function retryAfterMs(response) {
   try {
-    const value = response && response.headers && typeof response.headers.get === "function"
-      ? response.headers.get("retry-after") : null;
+    const value =
+      response && response.headers && typeof response.headers.get === "function"
+        ? response.headers.get("retry-after")
+        : null;
     if (value === null || value === undefined || value === "") return null;
     const seconds = Number(value);
     if (Number.isFinite(seconds) && seconds >= 0) return Math.min(5000, Math.floor(seconds * 1000));
     const date = Date.parse(String(value));
     if (Number.isFinite(date)) return Math.min(5000, Math.max(0, date - Date.now()));
-  } catch { /* a bad header is not a reason to stop */ }
+  } catch {
+    /* a bad header is not a reason to stop */
+  }
   return null;
 }
 
@@ -174,13 +208,11 @@ const scanReporter = (onProgress, from, to) => {
     // when it is inside the range; otherwise derive the reached height from the library's share done. The caller
     // still gets a height in the requested range, never a jump below its start.
     if (!Number.isFinite(at) || at < from || at > to) {
-      at = Number.isFinite(ratio) && ratio >= 0 && ratio <= 1
-        ? from + Math.round(ratio * (to - from))
-        : from;
+      at = Number.isFinite(ratio) && ratio >= 0 && ratio <= 1 ? from + Math.round(ratio * (to - from)) : from;
     }
     at = Math.max(from, Math.min(to, Math.floor(at)));
     if (!force && at <= lastAt) return;
-    const done = final ? 1 : (to > from ? (at - from) / (to - from) : 0);
+    const done = final ? 1 : to > from ? (at - from) / (to - from) : 0;
     const percent = Math.floor(done * 100);
     if (!force && percent === lastPercent) return;
     lastPercent = percent;
@@ -188,7 +220,9 @@ const scanReporter = (onProgress, from, to) => {
     try {
       const pending = onProgress({ from, to, at, ratio: done });
       if (pending && typeof pending.catch === "function") pending.catch(() => {});
-    } catch { /* progress is presentation, not correctness */ }
+    } catch {
+      /* progress is presentation, not correctness */
+    }
   };
   report(from, 0, true, false);
   return report;
@@ -199,7 +233,9 @@ const scanReporter = (onProgress, from, to) => {
 // and the numeric start height is passed to `sync` separately. The other methods are no-ops: the SDK subscribes
 // only to block progress.
 const syncProgressListener = (report) => ({
-  onSyncProgress(height, _start, _end, percent) { report(height, percent); },
+  onSyncProgress(height, _start, _end, percent) {
+    report(height, percent);
+  },
   async onNewBlock() {},
   async onBalancesChanged() {},
   async onOutputReceived() {},
@@ -227,9 +263,10 @@ export async function restoreWallet(request = {}) {
   const fromHeight = Number(request.fromHeight);
   if (!Number.isFinite(fromHeight) || fromHeight <= 0) throw new SdkError("bad-input", { field: "restoreHeight" });
 
-  const scanBack = Number.isFinite(Number(request.scanBack)) && Number(request.scanBack) >= 0
-    ? Math.floor(Number(request.scanBack))
-    : SCAN_BACK;
+  const scanBack =
+    Number.isFinite(Number(request.scanBack)) && Number(request.scanBack) >= 0
+      ? Math.floor(Number(request.scanBack))
+      : SCAN_BACK;
   const scanHeight = Math.max(0, Math.floor(fromHeight) - scanBack);
   const driver = driverOf(wallet);
 
@@ -241,14 +278,25 @@ export async function restoreWallet(request = {}) {
   let windowUnlocked = 0n;
   if (requestWindow) {
     const tipHeight = Number(requestWindow.tipHeight);
-    if (!Number.isSafeInteger(tipHeight) || tipHeight <= 0) throw new SdkError("bad-input", { field: "window.tipHeight" });
-    windowReport = { used: false, skipped: null, fallback: false, fromHeight, toHeight: Number(requestWindow.toHeight),
-      blocks: Math.max(0, Number(requestWindow.toHeight) - fromHeight + 1), txs: 0 };
+    if (!Number.isSafeInteger(tipHeight) || tipHeight <= 0)
+      throw new SdkError("bad-input", { field: "window.tipHeight" });
+    windowReport = {
+      used: false,
+      skipped: null,
+      fallback: false,
+      fromHeight,
+      toHeight: Number(requestWindow.toHeight),
+      blocks: Math.max(0, Number(requestWindow.toHeight) - fromHeight + 1),
+      txs: 0,
+    };
     let hashes = Array.isArray(requestWindow.txHashes) ? requestWindow.txHashes.map(String) : null;
     if (hashes === null) {
       try {
         hashes = await windowTxHashes({
-          nodeUrl: requestWindow.nodeUrl, fromHeight, toHeight: requestWindow.toHeight, fetchImpl: request.fetchImpl,
+          nodeUrl: requestWindow.nodeUrl,
+          fromHeight,
+          toHeight: requestWindow.toHeight,
+          fetchImpl: request.fetchImpl,
         });
       } catch (e) {
         // A MALFORMED WINDOW IS NOT A BUSY NODE. A bad height or a missing URL is the caller's error and is
@@ -275,7 +323,11 @@ export async function restoreWallet(request = {}) {
       try {
         await step("setRestoreHeight", () => driver.setRestoreHeight(tipHeight));
         await step("scanTxs", () => driver.scanTxs(hashes));
-        try { await wallet.sync(); } catch (error) { windowSyncError = error; }
+        try {
+          await wallet.sync();
+        } catch (error) {
+          windowSyncError = error;
+        }
         windowTotal = asAmount(await step("getBalance", () => driver.getBalance()), "balance");
         windowUnlocked = asAmount(await step("unlockedBalance", () => wallet.unlockedBalance()), "unlockedBalance");
         windowReport.used = true;
@@ -301,24 +353,40 @@ export async function restoreWallet(request = {}) {
       // spends. The window path must not leak them by default. A trusted-node caller opts in with
       // `window.trustedNode: true`; otherwise the pass reports spent status as unavailable and the full-scan path
       // (which uses the wallet's own spent check) remains available.
-      if (windowReport.used && requestWindow.nodeUrl && requestWindow.trustedNode === true
-          && (typeof driver.exportKeyImages === "function" || typeof driver.getKeyImages === "function")) {
+      if (
+        windowReport.used &&
+        requestWindow.nodeUrl &&
+        requestWindow.trustedNode === true &&
+        (typeof driver.exportKeyImages === "function" || typeof driver.getKeyImages === "function")
+      ) {
         try {
           // THE LIBRARY'S OWN EXPORT IS `exportKeyImages(all)`, and `all: true` is the set the spent answer must
           // cover. `getKeyImages()` remains for older adapters that exposed the result directly.
-          const exported = typeof driver.exportKeyImages === "function"
-            ? await driver.exportKeyImages(true)
-            : await driver.getKeyImages();
-          const images = Array.isArray(exported) ? exported
-            : (exported && typeof exported.getKeyImages === "function" ? exported.getKeyImages() : []);
-          const hexes = images.map((image) => typeof image === "string" ? image
-            : (image && typeof image.getHex === "function" ? image.getHex() : image && image.hex))
-            .filter(Boolean).map((hex) => String(hex).replace(/^0x/i, "").toLowerCase());
+          const exported =
+            typeof driver.exportKeyImages === "function"
+              ? await driver.exportKeyImages(true)
+              : await driver.getKeyImages();
+          const images = Array.isArray(exported)
+            ? exported
+            : exported && typeof exported.getKeyImages === "function"
+              ? exported.getKeyImages()
+              : [];
+          const hexes = images
+            .map((image) =>
+              typeof image === "string"
+                ? image
+                : image && typeof image.getHex === "function"
+                  ? image.getHex()
+                  : image && image.hex,
+            )
+            .filter(Boolean)
+            .map((hex) => String(hex).replace(/^0x/i, "").toLowerCase());
           if (hexes.length) {
             let base = String(requestWindow.nodeUrl);
             while (base.endsWith("/")) base = base.slice(0, -1);
             const response = await (request.fetchImpl || globalThis.fetch)(base + "/is_key_image_spent", {
-              method: "POST", headers: { "content-type": "application/json" },
+              method: "POST",
+              headers: { "content-type": "application/json" },
               body: JSON.stringify({ key_images: hexes }),
               signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined,
             });
@@ -328,9 +396,11 @@ export async function restoreWallet(request = {}) {
               // The node must answer for every key image, and only 0, 1 or 2 are known, and it must be a trusted
               // answer. A short, long, non-integer or untrusted list is not a spent count.
               const statuses = body.spent_status;
-              const valid = body.status === "OK" && body.untrusted !== true
-                && statuses.length === hexes.length
-                && statuses.every((value) => Number.isInteger(value) && value >= 0 && value <= 2);
+              const valid =
+                body.status === "OK" &&
+                body.untrusted !== true &&
+                statuses.length === hexes.length &&
+                statuses.every((value) => Number.isInteger(value) && value >= 0 && value <= 2);
               if (valid) {
                 windowReport.spent = statuses.filter((value) => value === 1 || value === 2).length;
                 // THE WALLET'S OUTPUTS ARE THE AMOUNTS, THE NODE'S STATUSES ARE THE SPEND. The wallet balance alone
@@ -347,19 +417,39 @@ export async function restoreWallet(request = {}) {
                     let removedUnlocked = 0n;
                     let pending = 0;
                     for (const output of outputs) {
-                      const rawImage = output && typeof output.getKeyImage === "function" ? output.getKeyImage()
-                        : output && output.keyImage;
-                      const image = rawImage && typeof rawImage.getHex === "function" ? rawImage.getHex()
-                        : (rawImage && rawImage.hex !== undefined ? rawImage.hex : rawImage);
-                      const key = String(image == null ? "" : image).replace(/^0x/i, "").toLowerCase();
+                      const rawImage =
+                        output && typeof output.getKeyImage === "function"
+                          ? output.getKeyImage()
+                          : output && output.keyImage;
+                      const image =
+                        rawImage && typeof rawImage.getHex === "function"
+                          ? rawImage.getHex()
+                          : rawImage && rawImage.hex !== undefined
+                            ? rawImage.hex
+                            : rawImage;
+                      const key = String(image == null ? "" : image)
+                        .replace(/^0x/i, "")
+                        .toLowerCase();
                       const status = byImage.get(key);
-                      const rawAmount = output && typeof output.getAmount === "function" ? output.getAmount()
-                        : output && output.amount;
+                      const rawAmount =
+                        output && typeof output.getAmount === "function" ? output.getAmount() : output && output.amount;
                       let amount;
-                      try { amount = BigInt(rawAmount); } catch { amount = null; }
-                      if (status === undefined || amount === null) { covered = false; break; }
-                      if (status === 1) { removedTotal += amount; removedUnlocked += amount; }
-                      else if (status === 2) { removedUnlocked += amount; pending += 1; }
+                      try {
+                        amount = BigInt(rawAmount);
+                      } catch {
+                        amount = null;
+                      }
+                      if (status === undefined || amount === null) {
+                        covered = false;
+                        break;
+                      }
+                      if (status === 1) {
+                        removedTotal += amount;
+                        removedUnlocked += amount;
+                      } else if (status === 2) {
+                        removedUnlocked += amount;
+                        pending += 1;
+                      }
                     }
                     if (!covered) {
                       windowReport.spent = null;
@@ -375,15 +465,24 @@ export async function restoreWallet(request = {}) {
                           const beforeTotal = windowTotal;
                           const beforeUnlocked = windowUnlocked;
                           await step("rescanSpent", () => driver.rescanSpent());
-                          try { await wallet.sync(); } catch { /* the balances below decide */ }
+                          try {
+                            await wallet.sync();
+                          } catch {
+                            /* the balances below decide */
+                          }
                           const afterTotal = asAmount(await step("getBalance", () => driver.getBalance()), "balance");
-                          const afterUnlocked = asAmount(await step("unlockedBalance", () => wallet.unlockedBalance()), "unlockedBalance");
+                          const afterUnlocked = asAmount(
+                            await step("unlockedBalance", () => wallet.unlockedBalance()),
+                            "unlockedBalance",
+                          );
                           if (afterTotal < beforeTotal || afterUnlocked < beforeUnlocked) {
                             windowTotal = afterTotal;
                             windowUnlocked = afterUnlocked;
                             walletUpdated = true;
                           }
-                        } catch { /* the trusted answer remains; subtract below */ }
+                        } catch {
+                          /* the trusted answer remains; subtract below */
+                        }
                       }
                       if (!walletUpdated) {
                         windowTotal = windowTotal > removedTotal ? windowTotal - removedTotal : 0n;
@@ -398,15 +497,25 @@ export async function restoreWallet(request = {}) {
                 }
               } else {
                 windowReport.spent = null;
-                windowReport.spentWhy = body.untrusted === true ? "untrusted"
-                  : (body.status !== "OK" ? "spent-status" : "spent-status-invalid");
+                windowReport.spentWhy =
+                  body.untrusted === true
+                    ? "untrusted"
+                    : body.status !== "OK"
+                      ? "spent-status"
+                      : "spent-status-invalid";
               }
             } else {
               windowReport.spent = null;
               windowReport.spentWhy = "spent-status-unreadable";
             }
-          } else { windowReport.spent = null; windowReport.spentWhy = "no-key-images"; }
-        } catch { windowReport.spent = null; windowReport.spentWhy = "check-failed"; }
+          } else {
+            windowReport.spent = null;
+            windowReport.spentWhy = "no-key-images";
+          }
+        } catch {
+          windowReport.spent = null;
+          windowReport.spentWhy = "check-failed";
+        }
       } else if (windowReport.used && requestWindow.nodeUrl) {
         windowReport.spent = null;
         windowReport.spentWhy = requestWindow.trustedNode === true ? "no-key-images" : "untrusted-node";
@@ -414,14 +523,26 @@ export async function restoreWallet(request = {}) {
       // A WINDOW WITH COINS IS THE ANSWER. A window with none falls through to the full scan unless the caller
       // explicitly turned the fallback off. A window whose every coin was spent still had coins: its zero balances
       // are the answer, not an empty window.
-      if (windowReport.used && (windowTotal > 0n || windowUnlocked > 0n
-          || (windowReport.spent !== null && windowReport.spent !== undefined)
-          || requestWindow.fallback === false)) {
-        const completeness = await scanCompleteness(driver, { syncError: windowSyncError,
-          spentChecked: windowReport.spent !== null && windowReport.spent !== undefined, window: true });
+      if (
+        windowReport.used &&
+        (windowTotal > 0n ||
+          windowUnlocked > 0n ||
+          (windowReport.spent !== null && windowReport.spent !== undefined) ||
+          requestWindow.fallback === false)
+      ) {
+        const completeness = await scanCompleteness(driver, {
+          syncError: windowSyncError,
+          spentChecked: windowReport.spent !== null && windowReport.spent !== undefined,
+          window: true,
+        });
         return {
-          total: windowTotal.toString(), unlocked: windowUnlocked.toString(), scanHeight,
-          ...completeness, passes: 1, lockedPass: false, window: windowReport,
+          total: windowTotal.toString(),
+          unlocked: windowUnlocked.toString(),
+          scanHeight,
+          ...completeness,
+          passes: 1,
+          lockedPass: false,
+          window: windowReport,
         };
       }
     } else if (hashes.length) {
@@ -446,19 +567,22 @@ export async function restoreWallet(request = {}) {
   // wallet-only height would look like a complete scan; the progress path below uses the library's sync from that
   // height, while a driver without the progress surface falls back to `rescanBlockchain`. A driver that cannot
   // rescan is the caller's mistake, named here.
-  if (typeof driver.rescanBlockchain !== "function") throw new SdkError("bad-input", { field: "wallet.driver.rescanBlockchain" });
+  if (typeof driver.rescanBlockchain !== "function")
+    throw new SdkError("bad-input", { field: "wallet.driver.rescanBlockchain" });
   // A RESCAN IS BEST-EFFORT, LIKE THE SYNC BELOW. A wallet built from keys already carries the height it was opened
   // with, and a library that cannot rescan a chain (monero-ts against a regtest node answers "failed to get hashes")
   // would otherwise stop a withdrawal the sync can still serve. The balance below is the verdict, not the rescan.
   let rescanError = null;
   let syncError = null;
   let progressScan = false;
-  const canWatchProgress = onProgress !== null
-    && Number.isSafeInteger(progressTop) && progressTop >= scanHeight
-    && (walletHeightAtStart === null || walletHeightAtStart <= scanHeight)
-    && typeof driver.addListener === "function"
-    && typeof driver.removeListener === "function"
-    && typeof driver.sync === "function";
+  const canWatchProgress =
+    onProgress !== null &&
+    Number.isSafeInteger(progressTop) &&
+    progressTop >= scanHeight &&
+    (walletHeightAtStart === null || walletHeightAtStart <= scanHeight) &&
+    typeof driver.addListener === "function" &&
+    typeof driver.removeListener === "function" &&
+    typeof driver.sync === "function";
   if (canWatchProgress) {
     const report = scanReporter(onProgress, scanHeight, progressTop);
     const listener = syncProgressListener(report);
@@ -476,17 +600,29 @@ export async function restoreWallet(request = {}) {
       // still reads the wallet; a listening caller only loses the bar, not the withdrawal.
     } finally {
       if (listening) {
-        try { await driver.removeListener(listener); } catch { /* the wallet may already be closing */ }
+        try {
+          await driver.removeListener(listener);
+        } catch {
+          /* the wallet may already be closing */
+        }
       }
     }
   }
   if (!progressScan) {
-    try { await step("rescanBlockchain", () => driver.rescanBlockchain()); } catch (error) { rescanError = error; }
+    try {
+      await step("rescanBlockchain", () => driver.rescanBlockchain());
+    } catch (error) {
+      rescanError = error;
+    }
 
     // A FAILED SYNC IS BEST-EFFORT, exactly as in the signing step: what blocks a withdrawal is the spendable
     // remainder, and it is read below. The library throws low-level while scanning a chain it cannot read; that must
     // not pre-empt the verdict. The error is remembered and named in `scanIncompleteReason`.
-    try { await wallet.sync(); } catch (error) { syncError = error; }
+    try {
+      await wallet.sync();
+    } catch (error) {
+      syncError = error;
+    }
   }
 
   let total = asAmount(await step("getBalance", () => driver.getBalance()), "balance");
@@ -514,7 +650,11 @@ export async function restoreWallet(request = {}) {
         spentChecked = false;
       }
       if (spentChecked) {
-        try { await wallet.sync(); } catch (error) { syncError = error; }
+        try {
+          await wallet.sync();
+        } catch (error) {
+          syncError = error;
+        }
         total = asAmount(await step("getBalance", () => driver.getBalance()), "balance");
         unlocked = asAmount(await step("unlockedBalance", () => wallet.unlockedBalance()), "unlockedBalance");
         passes += 1;

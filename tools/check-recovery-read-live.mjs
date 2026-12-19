@@ -17,23 +17,31 @@ if (!url) {
   process.exit(0);
 }
 const wallet = fromSeed(Uint8Array.from({ length: 32 }, (_, i) => i + 9));
-const address = addressFromKeys({
-  network: process.env.RECOVERY_LIVE_NETWORK || "testnet",
-  spendPub: Buffer.from(wallet.publicSpendKey).toString("hex"),
-  viewPub: Buffer.from(wallet.publicViewKey).toString("hex"),
-}, { keccak256 });
-const info = await (await fetch(url.replace(/\/+$/, "") + "/json_rpc", {
-  method: "POST", headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ jsonrpc: "2.0", id: "live", method: "get_info" }),
-})).json();
+const address = addressFromKeys(
+  {
+    network: process.env.RECOVERY_LIVE_NETWORK || "testnet",
+    spendPub: Buffer.from(wallet.publicSpendKey).toString("hex"),
+    viewPub: Buffer.from(wallet.publicViewKey).toString("hex"),
+  },
+  { keccak256 },
+);
+const info = await (
+  await fetch(url.replace(/\/+$/, "") + "/json_rpc", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: "live", method: "get_info" }),
+  })
+).json();
 const tip = Number(info.result && info.result.height);
 if (!Number.isSafeInteger(tip) || tip < 2) throw new Error("the live node has no usable height");
 const progress = [];
 const result = await readRecovery({
-  node: { url, operator: "live" }, address,
+  node: { url, operator: "live" },
+  address,
   viewSecret: Buffer.from(wallet.privateViewKey).toString("hex"),
   spendPub: Buffer.from(wallet.publicSpendKey).toString("hex"),
-  fromHeight: Math.max(0, tip - 2), idleTimeoutMs: 8000,
+  fromHeight: Math.max(0, tip - 2),
+  idleTimeoutMs: 8000,
   onProgress: (event) => progress.push(event),
 });
 if (result.complete !== true || result.transfers.length !== 0) {

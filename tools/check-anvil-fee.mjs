@@ -19,7 +19,11 @@ const REGISTRY = (process.env.ANVIL_REGISTRY || PIN.registry).toLowerCase();
 const CASHIER = (process.env.ANVIL_CASHIER || PIN.cashier).toLowerCase();
 
 const PROVIDER_KEY = "0x" + randomBytes(32).toString("hex");
-const PROVIDER = "0x" + Buffer.from(keccak256(secp256k1.getPublicKey(Buffer.from(PROVIDER_KEY.slice(2), "hex"), false).slice(1))).subarray(-20).toString("hex");
+const PROVIDER =
+  "0x" +
+  Buffer.from(keccak256(secp256k1.getPublicKey(Buffer.from(PROVIDER_KEY.slice(2), "hex"), false).slice(1)))
+    .subarray(-20)
+    .toString("hex");
 const LOCKER = "0x70997970c51812dc3a010c7d01b50e0d17dc79c8";
 const RELAYER = "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc";
 const FEE_RECIPIENT = "0x90f79bf6eb2c4f870365e785982e1f101e93b906";
@@ -31,8 +35,11 @@ const XMR_AMOUNT = 1_000_000_000_000n;
 
 let nextId = 1;
 async function rpc(method, params = []) {
-  const answer = await fetch(RPC, { method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: nextId++, method, params }) });
+  const answer = await fetch(RPC, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: nextId++, method, params }),
+  });
   const body = await answer.json();
   if (body.error) throw new Error(method + ": " + JSON.stringify(body.error));
   return body.result;
@@ -41,9 +48,13 @@ const call = (to, data) => rpc("eth_call", [{ to, data }, "latest"]);
 const balance = async (address) => BigInt(await rpc("eth_getBalance", [address, "latest"]));
 const word = (value) => BigInt(value).toString(16).padStart(64, "0");
 const addrWord = (address) => address.toLowerCase().replace(/^0x/, "").padStart(64, "0");
-const selector = (signature) => "0x" + Buffer.from(keccak256(new TextEncoder().encode(signature))).subarray(0, 4).toString("hex");
-const send = (from, to, data, value = 0n) => rpc("eth_sendTransaction", [{ from, to, data,
-  value: "0x" + BigInt(value).toString(16), gas: "0xc3500" }]);
+const selector = (signature) =>
+  "0x" +
+  Buffer.from(keccak256(new TextEncoder().encode(signature)))
+    .subarray(0, 4)
+    .toString("hex");
+const send = (from, to, data, value = 0n) =>
+  rpc("eth_sendTransaction", [{ from, to, data, value: "0x" + BigInt(value).toString(16), gas: "0xc3500" }]);
 
 async function receipt(hash) {
   for (let i = 0; i < 60; i += 1) {
@@ -90,16 +101,32 @@ async function main() {
     edViewPointLocker: ed25519.Point.BASE.multiply(22n).toHex(),
   };
   const quote = {
-    provider: PROVIDER, quoteKey: PROVIDER, registry: REGISTRY, cashier: CASHIER,
-    locker: LOCKER, claimer: PROVIDER, amount: AMOUNT.toString(),
-    readyBy: now + 3600, t1: now + 7200, salt, chainId: 421614,
-    feeBps: FEE_BPS, fee: FEE.toString(), feeRecipient: FEE_RECIPIENT,
-    validUntil: now + 600, nonce: 1,
-    xmrAmount: XMR_AMOUNT.toString(), claimTip: "0",
-    factory: FACTORY, ...halves,
+    provider: PROVIDER,
+    quoteKey: PROVIDER,
+    registry: REGISTRY,
+    cashier: CASHIER,
+    locker: LOCKER,
+    claimer: PROVIDER,
+    amount: AMOUNT.toString(),
+    readyBy: now + 3600,
+    t1: now + 7200,
+    salt,
+    chainId: 421614,
+    feeBps: FEE_BPS,
+    fee: FEE.toString(),
+    feeRecipient: FEE_RECIPIENT,
+    validUntil: now + 600,
+    nonce: 1,
+    xmrAmount: XMR_AMOUNT.toString(),
+    claimTip: "0",
+    factory: FACTORY,
+    ...halves,
   };
-  quote.signature = signQuoteDigest({ crypto: { secp256k1 },
-    digest: quoteDigest({ crypto: { secp256k1, keccak256 }, quote }), privateKey: PROVIDER_KEY });
+  quote.signature = signQuoteDigest({
+    crypto: { secp256k1 },
+    digest: quoteDigest({ crypto: { secp256k1, keccak256 }, quote }),
+    privateKey: PROVIDER_KEY,
+  });
 
   const predicted = decodeAddress(await call(FACTORY, encodePredict(quote)));
   const createHash = await send(LOCKER, FACTORY, encodeCreateOrderAndFund(quote), DEPOSIT);
@@ -125,12 +152,21 @@ async function main() {
   const feeAfterClaim = BigInt(await call(CASHIER, "0x70a08231" + addrWord(FEE_RECIPIENT)));
   const escrowAfterClaim = await balance(escrow);
 
-  if (afterClaim - beforeClaim !== AMOUNT) throw new Error("claimer delta " + (afterClaim - beforeClaim) + ", expected " + AMOUNT);
+  if (afterClaim - beforeClaim !== AMOUNT)
+    throw new Error("claimer delta " + (afterClaim - beforeClaim) + ", expected " + AMOUNT);
   if (feeAfterClaim !== FEE) throw new Error("fee vault credit " + feeAfterClaim + ", expected " + FEE);
   if (escrowAfterClaim !== 0n) throw new Error("escrow retained " + escrowAfterClaim);
 
-  console.log("PASSED: feeBps 30 sent " + DEPOSIT + " wei, escrow held principal+fee at birth, " +
-    "the claimer received " + AMOUNT + " and the fee vault credited " + FEE + " wei");
+  console.log(
+    "PASSED: feeBps 30 sent " +
+      DEPOSIT +
+      " wei, escrow held principal+fee at birth, " +
+      "the claimer received " +
+      AMOUNT +
+      " and the fee vault credited " +
+      FEE +
+      " wei",
+  );
 }
 
 main().catch((error) => {

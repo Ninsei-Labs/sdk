@@ -29,8 +29,14 @@ const MODULE = join(ROOT, "engine", "monero", "daemonAddress.js");
 
 let pass = 0;
 const fails = [];
-const ok = (m) => { pass += 1; console.log("  ok    " + m); };
-const bad = (m) => { fails.push(m); console.log("  FAIL  " + m); };
+const ok = (m) => {
+  pass += 1;
+  console.log("  ok    " + m);
+};
+const bad = (m) => {
+  fails.push(m);
+  console.log("  FAIL  " + m);
+};
 const judge = (url, options) => judgeDaemonAddress(url, options);
 
 console.log("=== 1) https IS ACCEPTED ANYWHERE ===");
@@ -45,7 +51,8 @@ console.log("=== 1) https IS ACCEPTED ANYWHERE ===");
 console.log("=== 2) http ON LOOPBACK ===");
 {
   const r = judge("http://127.0.0.1:38081");
-  if (r.ok && r.loopback && !r.plainHttpAccepted) ok("loopback http accepted, not reported as a remote plain-http accept");
+  if (r.ok && r.loopback && !r.plainHttpAccepted)
+    ok("loopback http accepted, not reported as a remote plain-http accept");
   else bad("loopback: " + JSON.stringify(r));
   for (const host of ["localhost", "[::1]"]) {
     const v = judge("http://" + host + ":38081");
@@ -87,7 +94,17 @@ console.log("=== 4) REFUSALS AND THE EMPTY VALUE ===");
 
 console.log("=== 5) THE SETTING FORM ===");
 {
-  const cases = [[undefined, true], ["", true], ["1", true], ["yes", true], ["maybe", true], ["0", false], ["false", false], ["NO", false], ["off", false]];
+  const cases = [
+    [undefined, true],
+    ["", true],
+    ["1", true],
+    ["yes", true],
+    ["maybe", true],
+    ["0", false],
+    ["false", false],
+    ["NO", false],
+    ["off", false],
+  ];
   const wrong = cases.filter(([raw, want]) => plainLoopbackAllowed(raw) !== want);
   if (!wrong.length) ok("0/false/no/off switch off, anything else leaves it on (" + cases.length + " cases)");
   else bad("setting form: " + JSON.stringify(wrong));
@@ -106,7 +123,7 @@ console.log("=== 6) BREAKING RUN A: plain http accepted everywhere -> case 3 red
 {
   const { file, dir } = mutated((src) => {
     const before = src;
-    src = src.replace('if (DAEMON_PLAIN_HTTP_NETWORKS.includes(net)) {', "if (true) {");
+    src = src.replace("if (DAEMON_PLAIN_HTTP_NETWORKS.includes(net)) {", "if (true) {");
     if (src === before) throw new Error("mutation A did not apply");
     return src;
   }, "a");
@@ -115,7 +132,9 @@ console.log("=== 6) BREAKING RUN A: plain http accepted everywhere -> case 3 red
     const r = mod.judgeDaemonAddress("http://node.example:18081", { network: "mainnet" });
     if (r.ok) ok("breaking run A REDDENS: mainnet plain http accepted");
     else bad("breaking run A does not redden");
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 console.log("=== 7) BREAKING RUN B: loopback treated as remote -> case 2 reddens ===");
@@ -131,9 +150,13 @@ console.log("=== 7) BREAKING RUN B: loopback treated as remote -> case 2 reddens
     const r = mod.judgeDaemonAddress("http://127.0.0.1:38081", { network: "mainnet" });
     if (!r.ok) ok("breaking run B REDDENS: loopback http refused on mainnet");
     else bad("breaking run B does not redden");
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 console.log("");
-console.log(fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "daemon address: " + pass + " checks passed.");
+console.log(
+  fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "daemon address: " + pass + " checks passed.",
+);
 if (fails.length) process.exit(1);

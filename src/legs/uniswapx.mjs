@@ -1,4 +1,3 @@
-
 // UNISWAPX - THE THIRD CONCRETE ASYNCHRONOUS ROUTE PROVIDER, A SIBLING OF cow.mjs AND kyber.mjs.
 //
 // WHAT IT IS. UniswapX is an intent auction: the swapper signs an EIP-712 order (gasless) and fillers compete to
@@ -49,8 +48,12 @@
 // through the wallet adapter / the repository's signer, and the transport is the repository's own createHttp.
 import { ASYNC } from "./shape.mjs";
 import {
-  UNISWAPX_PERMIT2, UNISWAPX_NATIVE, UNISWAPX_ORDER_FIELDS,
-  uniswapxOrderMissingFields, uniswapxOrderHashHex, uniswapxOrderTypedData,
+  UNISWAPX_PERMIT2,
+  UNISWAPX_NATIVE,
+  UNISWAPX_ORDER_FIELDS,
+  uniswapxOrderMissingFields,
+  uniswapxOrderHashHex,
+  uniswapxOrderTypedData,
 } from "./uniswapx-spec.mjs";
 import { createHttp } from "../http.mjs";
 import * as engine from "../engine.mjs";
@@ -89,14 +92,14 @@ export const UNISWAPX_OPEN_STATUSES = ["open"];
 // ("uniswapx-no-submitter") from every other refusal - publishing is blocked one way here, and it is named.
 export const UNISWAPX_REFUSAL_CODES = [
   "uniswapx-unknown-network", // the chain has no V2 Dutch reactor here
-  "uniswapx-bad-order",      // the order is incomplete or malformed - nothing to sign
-  "uniswapx-sign-failed",    // the wallet did not produce a signature
-  "uniswapx-no-submitter",   // no submitter URL was configured - publishing is refused, never guessed
-  "uniswapx-unreachable",    // no answer from the order service (connection or timeout)
-  "uniswapx-order-unknown",  // the service does not know this order hash
-  "uniswapx-refused",        // the service answered and did not accept (it carries the status and its reason)
-  "uniswapx-bad-response",   // the answer is not the shape we know
-  "uniswapx-not-settled",    // the order stayed open until the timeout - "not yet", not "broken"
+  "uniswapx-bad-order", // the order is incomplete or malformed - nothing to sign
+  "uniswapx-sign-failed", // the wallet did not produce a signature
+  "uniswapx-no-submitter", // no submitter URL was configured - publishing is refused, never guessed
+  "uniswapx-unreachable", // no answer from the order service (connection or timeout)
+  "uniswapx-order-unknown", // the service does not know this order hash
+  "uniswapx-refused", // the service answered and did not accept (it carries the status and its reason)
+  "uniswapx-bad-response", // the answer is not the shape we know
+  "uniswapx-not-settled", // the order stayed open until the timeout - "not yet", not "broken"
 ];
 
 const refusal = (code, params = {}) => ({ ok: false, code, params });
@@ -113,7 +116,13 @@ export const uniswapxOrderbook = (chainId) => {
 };
 
 const isAddress = (v) => /^0x[0-9a-fA-F]{40}$/.test(String(v || ""));
-const isPositive = (v) => { try { return BigInt(String(v)) > 0n; } catch { return false; } };
+const isPositive = (v) => {
+  try {
+    return BigInt(String(v)) > 0n;
+  } catch {
+    return false;
+  }
+};
 const isHash = (v) => /^0x[0-9a-fA-F]{64}$/.test(String(v || ""));
 
 /**
@@ -125,7 +134,11 @@ const isHash = (v) => /^0x[0-9a-fA-F]{64}$/.test(String(v || ""));
 export function buildUniswapxIntent(request = {}) {
   const chainId = Number(request.chainId);
   const net = UNISWAPX_NETWORKS[chainId];
-  if (!net) return { ...refusal("uniswapx-unknown-network", { chainId: Number.isFinite(chainId) ? chainId : null }), known: Object.keys(UNISWAPX_NETWORKS).map(Number) };
+  if (!net)
+    return {
+      ...refusal("uniswapx-unknown-network", { chainId: Number.isFinite(chainId) ? chainId : null }),
+      known: Object.keys(UNISWAPX_NETWORKS).map(Number),
+    };
   const swapper = request.swapper;
   const recipient = request.recipient === undefined || request.recipient === null ? swapper : request.recipient;
   const reactor = request.reactor === undefined || request.reactor === null ? net.reactor : request.reactor;
@@ -139,18 +152,32 @@ export function buildUniswapxIntent(request = {}) {
     swapper,
     nonce: request.nonce,
     deadline: request.deadline,
-    additionalValidationContract: request.additionalValidationContract === undefined || request.additionalValidationContract === null ? UNISWAPX_ZERO : request.additionalValidationContract,
-    additionalValidationData: request.additionalValidationData === undefined || request.additionalValidationData === null ? "0x" : request.additionalValidationData,
+    additionalValidationContract:
+      request.additionalValidationContract === undefined || request.additionalValidationContract === null
+        ? UNISWAPX_ZERO
+        : request.additionalValidationContract,
+    additionalValidationData:
+      request.additionalValidationData === undefined || request.additionalValidationData === null
+        ? "0x"
+        : request.additionalValidationData,
     cosigner: request.cosigner === undefined || request.cosigner === null ? UNISWAPX_COSIGNER : request.cosigner,
     baseInputToken: request.sellToken,
     baseInputStartAmount: request.sellAmountWei,
-    baseInputEndAmount: request.sellAmountEndWei === undefined || request.sellAmountEndWei === null ? request.sellAmountWei : request.sellAmountEndWei,
-    baseOutputs: [{
-      token: request.buyToken,
-      startAmount: request.buyAmountWei,
-      endAmount: request.buyAmountEndWei === undefined || request.buyAmountEndWei === null ? request.buyAmountWei : request.buyAmountEndWei,
-      recipient,
-    }],
+    baseInputEndAmount:
+      request.sellAmountEndWei === undefined || request.sellAmountEndWei === null
+        ? request.sellAmountWei
+        : request.sellAmountEndWei,
+    baseOutputs: [
+      {
+        token: request.buyToken,
+        startAmount: request.buyAmountWei,
+        endAmount:
+          request.buyAmountEndWei === undefined || request.buyAmountEndWei === null
+            ? request.buyAmountWei
+            : request.buyAmountEndWei,
+        recipient,
+      },
+    ],
   };
   const missing = uniswapxOrderMissingFields(order);
   if (!isAddress(swapper)) missing.push("swapper");
@@ -158,7 +185,8 @@ export function buildUniswapxIntent(request = {}) {
   if (!isAddress(order.cosigner)) missing.push("cosigner");
   if (!isAddress(order.baseInputToken)) missing.push("sellToken");
   if (!isPositive(order.baseInputStartAmount) || !isPositive(order.baseInputEndAmount)) missing.push("sellAmountWei");
-  if (!isPositive(order.baseOutputs[0].startAmount) || !isPositive(order.baseOutputs[0].endAmount)) missing.push("buyAmountWei");
+  if (!isPositive(order.baseOutputs[0].startAmount) || !isPositive(order.baseOutputs[0].endAmount))
+    missing.push("buyAmountWei");
   if (!isAddress(order.baseOutputs[0].token) || !isAddress(order.baseOutputs[0].recipient)) missing.push("buyToken");
   if (!Number.isInteger(Number(order.deadline))) missing.push("deadline");
   if (missing.length) return refusal("uniswapx-bad-order", { missing: [...new Set(missing)] });
@@ -190,7 +218,12 @@ export function uniswapxPlan(request = {}) {
     owner: intent.owner,
     reactor: intent.reactor,
     nativeOutput: String(output.token).toLowerCase() === UNISWAPX_NATIVE,
-    endsWith: { kind: "order-status", settledWhen: UNISWAPX_SETTLED_STATUS, final: [...UNISWAPX_FINAL_STATUSES], endpoint: UNISWAPX_ORDER_PATH },
+    endsWith: {
+      kind: "order-status",
+      settledWhen: UNISWAPX_SETTLED_STATUS,
+      final: [...UNISWAPX_FINAL_STATUSES],
+      endpoint: UNISWAPX_ORDER_PATH,
+    },
   };
 }
 
@@ -204,14 +237,19 @@ export async function uniswapxSignOrder({ typedData, wallet, address = null } = 
   try {
     if (wallet && typeof wallet.signTypedData === "function") {
       const signature = await wallet.signTypedData(typedData);
-      if (typeof signature !== "string" || !/^0x[0-9a-fA-F]{130}$/.test(signature)) return refusal("uniswapx-sign-failed", { why: "bad-signature-shape" });
+      if (typeof signature !== "string" || !/^0x[0-9a-fA-F]{130}$/.test(signature))
+        return refusal("uniswapx-sign-failed", { why: "bad-signature-shape" });
       return { ok: true, signature };
     }
     const driver = wallet && typeof wallet.driver === "function" ? wallet.driver() : null;
     if (driver && typeof driver.request === "function") {
       const from = address || (typeof wallet.address === "function" ? await wallet.address() : null);
-      const signature = await driver.request({ method: "eth_signTypedData_v4", params: [from, JSON.stringify(typedData)] });
-      if (typeof signature !== "string" || !/^0x[0-9a-fA-F]{130}$/.test(signature)) return refusal("uniswapx-sign-failed", { why: "bad-signature-shape" });
+      const signature = await driver.request({
+        method: "eth_signTypedData_v4",
+        params: [from, JSON.stringify(typedData)],
+      });
+      if (typeof signature !== "string" || !/^0x[0-9a-fA-F]{130}$/.test(signature))
+        return refusal("uniswapx-sign-failed", { why: "bad-signature-shape" });
       return { ok: true, signature };
     }
     return refusal("uniswapx-sign-failed", { why: "no-wallet" });
@@ -228,10 +266,20 @@ export async function uniswapxSignOrder({ typedData, wallet, address = null } = 
  * quote call - this provider does not fabricate it, and the cosigner is Uniswap Labs' (see the header). With no
  * submitter URL it refuses by name ("uniswapx-no-submitter"). The endpoint is NEVER guessed.
  */
-export async function submitUniswapxOrder({ quote = null, signature = null, routing = "DUTCH_V2", submitter = null, fetchImpl = null, timeoutMs = 20_000, orderHash = null } = {}) {
-  if (typeof signature !== "string" || !/^0x[0-9a-fA-F]{130}$/.test(signature)) return refusal("uniswapx-bad-order", { field: "signature" });
+export async function submitUniswapxOrder({
+  quote = null,
+  signature = null,
+  routing = "DUTCH_V2",
+  submitter = null,
+  fetchImpl = null,
+  timeoutMs = 20_000,
+  orderHash = null,
+} = {}) {
+  if (typeof signature !== "string" || !/^0x[0-9a-fA-F]{130}$/.test(signature))
+    return refusal("uniswapx-bad-order", { field: "signature" });
   if (!quote || typeof quote !== "object") return refusal("uniswapx-bad-order", { field: "quote" });
-  if (orderHash !== null && orderHash !== undefined && !isHash(orderHash)) return refusal("uniswapx-bad-order", { field: "orderHash" });
+  if (orderHash !== null && orderHash !== undefined && !isHash(orderHash))
+    return refusal("uniswapx-bad-order", { field: "orderHash" });
   const target = submitter === undefined || submitter === null || submitter === "" ? null : String(submitter);
   if (!target) return refusal("uniswapx-no-submitter", { field: "submitter" });
   const http = createHttp({ apiBase: target, fetchImpl, timeoutMs });
@@ -241,21 +289,33 @@ export async function submitUniswapxOrder({ quote = null, signature = null, rout
   try {
     res = await http.tryJson("", { method: "POST", headers: { "content-type": "application/json" }, body });
   } catch (error) {
-    return refusal("uniswapx-unreachable", { why: String((error && error.params && error.params.why) || (error && error.code) || error) });
+    return refusal("uniswapx-unreachable", {
+      why: String((error && error.params && error.params.why) || (error && error.code) || error),
+    });
   }
   if (!res || typeof res.ok !== "boolean") return refusal("uniswapx-bad-response", { where: "submit" });
   if (!res.ok) return refusal("uniswapx-refused", { status: res.status, stage: "submit" });
   const data = res.body && typeof res.body === "object" ? res.body : null;
-  if (!data || typeof data.orderId !== "string" || data.orderId === "") return refusal("uniswapx-bad-response", { where: "submit", field: "orderId" });
+  if (!data || typeof data.orderId !== "string" || data.orderId === "")
+    return refusal("uniswapx-bad-response", { where: "submit", field: "orderId" });
   // A SUBMITTER THAT RETURNS ANOTHER ORDER ID DID NOT PUBLISH OUR ORDER. The caller may pass the hash it signed;
   // when it does, the service answer must name that exact order.
-  if (orderHash !== null && orderHash !== undefined
-    && String(data.orderId).toLowerCase() !== String(orderHash).toLowerCase()) {
+  if (
+    orderHash !== null &&
+    orderHash !== undefined &&
+    String(data.orderId).toLowerCase() !== String(orderHash).toLowerCase()
+  ) {
     return refusal("uniswapx-bad-response", { where: "submit", field: "orderId", expected: orderHash });
   }
   const status = data.orderStatus;
-  if (typeof status !== "string" || !UNISWAPX_STATUSES.includes(status)) return refusal("uniswapx-bad-response", { where: "submit", field: "orderStatus" });
-  return { ok: true, orderId: data.orderId, orderStatus: status, requestId: typeof data.requestId === "string" ? data.requestId : null };
+  if (typeof status !== "string" || !UNISWAPX_STATUSES.includes(status))
+    return refusal("uniswapx-bad-response", { where: "submit", field: "orderStatus" });
+  return {
+    ok: true,
+    orderId: data.orderId,
+    orderStatus: status,
+    requestId: typeof data.requestId === "string" ? data.requestId : null,
+  };
 }
 
 /**
@@ -263,9 +323,15 @@ export async function submitUniswapxOrder({ quote = null, signature = null, rout
  * a known status word (else "uniswapx-bad-response"); an empty list means the service does not know the order
  * ("uniswapx-order-unknown") - never silence, never null.
  */
-export async function uniswapxOrderStatus({ orderHash, chainId = null, fetchImpl = null, timeoutMs = 20_000, api = null } = {}) {
+export async function uniswapxOrderStatus({
+  orderHash,
+  chainId = null,
+  fetchImpl = null,
+  timeoutMs = 20_000,
+  api = null,
+} = {}) {
   const chain = Number(chainId);
-  const base = api ? String(api) : (Number.isFinite(chain) ? uniswapxOrderbook(chain) : null);
+  const base = api ? String(api) : Number.isFinite(chain) ? uniswapxOrderbook(chain) : null;
   if (!base) return refusal("uniswapx-unknown-network", { chainId: Number.isFinite(chain) ? chain : null });
   if (!isHash(orderHash)) return refusal("uniswapx-bad-order", { field: "orderHash" });
   const http = createHttp({ apiBase: base, fetchImpl, timeoutMs });
@@ -273,13 +339,17 @@ export async function uniswapxOrderStatus({ orderHash, chainId = null, fetchImpl
   try {
     res = await http.tryJson(UNISWAPX_ORDER_PATH + "?orderHash=" + orderHash);
   } catch (error) {
-    return refusal("uniswapx-unreachable", { why: String((error && error.params && error.params.why) || (error && error.code) || error) });
+    return refusal("uniswapx-unreachable", {
+      why: String((error && error.params && error.params.why) || (error && error.code) || error),
+    });
   }
   if (!res || typeof res.ok !== "boolean") return refusal("uniswapx-bad-response", { where: "orders" });
   if (!res.ok) return refusal("uniswapx-refused", { status: res.status, stage: "orders" });
   const orders = res.body && res.body.orders;
   if (!Array.isArray(orders)) return refusal("uniswapx-bad-response", { where: "orders" });
-  const matches = orders.filter((o) => o && String(o.orderHash || "").toLowerCase() === String(orderHash).toLowerCase());
+  const matches = orders.filter(
+    (o) => o && String(o.orderHash || "").toLowerCase() === String(orderHash).toLowerCase(),
+  );
   // AN ANSWER WITH ANOTHER ORDER IS NOT OUR ORDER. The service can return a non-empty list with a different hash;
   // falling back to orders[0] would turn that order's final status into ours. An empty list stays "unknown", but a
   // non-empty list whose hashes do not match is a malformed answer.
@@ -291,7 +361,8 @@ export async function uniswapxOrderStatus({ orderHash, chainId = null, fetchImpl
   if (matches.length > 1) return refusal("uniswapx-bad-response", { where: "orders", detail: "ambiguous-order-hash" });
   const found = matches[0];
   const status = found.orderStatus;
-  if (typeof status !== "string" || !UNISWAPX_STATUSES.includes(status)) return refusal("uniswapx-bad-response", { where: "orderStatus", got: typeof status === "string" ? status : null });
+  if (typeof status !== "string" || !UNISWAPX_STATUSES.includes(status))
+    return refusal("uniswapx-bad-response", { where: "orderStatus", got: typeof status === "string" ? status : null });
   return { ok: true, status, order: found };
 }
 
@@ -308,19 +379,27 @@ export async function uniswapxSettled(request = {}, deps = {}) {
   const { orderHash, chainId = null } = request;
   if (!isHash(orderHash)) return refusal("uniswapx-bad-order", { field: "orderHash" });
   const now = typeof deps.now === "function" ? deps.now : () => Date.now();
-  const sleep = typeof deps.sleep === "function" ? deps.sleep : (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const sleep =
+    typeof deps.sleep === "function" ? deps.sleep : (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const pollMs = Number.isFinite(deps.pollMs) && deps.pollMs > 0 ? deps.pollMs : 5_000;
   const timeoutMs = Number.isFinite(deps.timeoutMs) && deps.timeoutMs > 0 ? deps.timeoutMs : 300_000;
   const startedAt = now();
   let lastStatus = null;
   for (;;) {
-    const read = await uniswapxOrderStatus({ orderHash, chainId, fetchImpl: deps.fetchImpl, timeoutMs: deps.requestTimeoutMs, api: deps.api });
+    const read = await uniswapxOrderStatus({
+      orderHash,
+      chainId,
+      fetchImpl: deps.fetchImpl,
+      timeoutMs: deps.requestTimeoutMs,
+      api: deps.api,
+    });
     if (!read.ok) return read; // unreachable / bad-response / unknown: a named refusal, not silence
     lastStatus = read.status;
     if (UNISWAPX_FINAL_STATUSES.includes(lastStatus)) {
       return { ok: true, done: true, settled: lastStatus === UNISWAPX_SETTLED_STATUS, status: lastStatus, orderHash };
     }
-    if (now() - startedAt >= timeoutMs) return refusal("uniswapx-not-settled", { orderHash, status: lastStatus, waitedMs: now() - startedAt });
+    if (now() - startedAt >= timeoutMs)
+      return refusal("uniswapx-not-settled", { orderHash, status: lastStatus, waitedMs: now() - startedAt });
     await sleep(pollMs);
   }
 }
@@ -331,29 +410,56 @@ export async function uniswapxSettled(request = {}, deps = {}) {
  * composed by the same summary guard (engine.guards.signingGateVerdict). Pure - no network, no wallet.
  */
 export function uniswapxGate({
-  order = null, requiredOutWei = null, tokenUsd = null, referenceNativeUsd = null, tolerated = false, gates = null,
-  sellDecimals = null, buyDecimals = null, buySymbol = null, allowanceWei = null, allowanceConsent = false,
-  tokenIsNative = false, symbol = null, decimals = null,
+  order = null,
+  requiredOutWei = null,
+  tokenUsd = null,
+  referenceNativeUsd = null,
+  tolerated = false,
+  gates = null,
+  sellDecimals = null,
+  buyDecimals = null,
+  buySymbol = null,
+  allowanceWei = null,
+  allowanceConsent = false,
+  tokenIsNative = false,
+  symbol = null,
+  decimals = null,
 } = {}) {
   if (!order) return { ok: false, blocked: true, reason: "uniswapx-no-order", checks: [] };
   const output = Array.isArray(order.baseOutputs) && order.baseOutputs.length ? order.baseOutputs[0] : null;
   const amountOut = output ? output.endAmount : null;
   const price = engine.dex.priceGateVerdict({
-    amountInWei: order.baseInputEndAmount, amountOutWei: amountOut,
-    inDecimals: sellDecimals, outDecimals: buyDecimals,
+    amountInWei: order.baseInputEndAmount,
+    amountOutWei: amountOut,
+    inDecimals: sellDecimals,
+    outDecimals: buyDecimals,
     tokenUsd: Number(tokenUsd) > 0 ? Number(tokenUsd) : null,
     referenceUsd: Number(referenceNativeUsd) > 0 ? Number(referenceNativeUsd) : null,
-    stableSteps: [], tolerated: Boolean(tolerated), gates,
+    stableSteps: [],
+    tolerated: Boolean(tolerated),
+    gates,
   });
-  const leg = { ok: true, amountOutWei: amountOut === null ? null : String(amountOut), price, wrapped: { symbol: buySymbol, decimals: buyDecimals } };
+  const leg = {
+    ok: true,
+    amountOutWei: amountOut === null ? null : String(amountOut),
+    price,
+    wrapped: { symbol: buySymbol, decimals: buyDecimals },
+  };
   const coverage = engine.dex.dexLegVerdict(leg, requiredOutWei);
   const coverageCheck = {
-    ok: !coverage.blocked, checked: coverage.kind !== "unchecked" && coverage.kind !== "unquoted",
-    blocks: coverage.blocked === true, kind: coverage.kind, reason: coverage.reason,
+    ok: !coverage.blocked,
+    checked: coverage.kind !== "unchecked" && coverage.kind !== "unquoted",
+    blocks: coverage.blocked === true,
+    kind: coverage.kind,
+    reason: coverage.reason,
   };
   const allowance = engine.guards.allowanceVerdict({
-    tokenIsNative, allowanceWei, amountWei: order.baseInputEndAmount,
-    consent: allowanceConsent === true, symbol, decimals: Number.isFinite(Number(decimals)) ? Number(decimals) : 18,
+    tokenIsNative,
+    allowanceWei,
+    amountWei: order.baseInputEndAmount,
+    consent: allowanceConsent === true,
+    symbol,
+    decimals: Number.isFinite(Number(decimals)) ? Number(decimals) : 18,
   });
   const gate = engine.guards.signingGateVerdict([coverageCheck, allowance]);
   return { ...gate, price, coverage, allowance };

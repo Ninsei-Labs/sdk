@@ -37,11 +37,12 @@ const DEFAULT_RETRIES = 2;
 const DEFAULT_MIN_WINDOW = 1_000;
 
 const bad = (field) => new SdkError("bad-input", { field });
-const failed = (why, providers = []) => new SdkError("recovery-failed", {
-  stage: "logs",
-  why,
-  ...(providers.length ? { providers } : {}),
-});
+const failed = (why, providers = []) =>
+  new SdkError("recovery-failed", {
+    stage: "logs",
+    why,
+    ...(providers.length ? { providers } : {}),
+  });
 
 // A range refusal is an internal signal only. It is deliberately not an `SdkError`: it never crosses the public
 // boundary, so it cannot become an unregistered error code. `readRange` turns it into a split or a named
@@ -81,18 +82,19 @@ const blockNumber = (value) => {
   return null;
 };
 
-const topicCount = (topics) => topics.reduce((count, topic) => {
-  if (topic === null) return count;
-  return count + (Array.isArray(topic) ? topic.length : 1);
-}, 0);
+const topicCount = (topics) =>
+  topics.reduce((count, topic) => {
+    if (topic === null) return count;
+    return count + (Array.isArray(topic) ? topic.length : 1);
+  }, 0);
 
 /**
  * The public provider limit for this filter shape. A single address with one topic gets the 10M span; every
  * other shape is bounded by the table in the issue. A caller may lower the span with `maxWindow`, never raise it.
  */
 const shapeLimit = (filter) => {
-  const addresses = filter.address === undefined ? []
-    : (Array.isArray(filter.address) ? filter.address : [filter.address]);
+  const addresses =
+    filter.address === undefined ? [] : Array.isArray(filter.address) ? filter.address : [filter.address];
   if (addresses.length === 0) return SHAPE_LIMITS.noAddress;
   if (addresses.length > 1) return SHAPE_LIMITS.severalAddresses;
   return topicCount(filter.topics) > 1 ? SHAPE_LIMITS.oneAddressTwoTopics : SHAPE_LIMITS.oneAddressOneTopic;
@@ -108,17 +110,23 @@ const failureOf = (url, method, outcome = {}) => ({
 
 const rangeFailure = (failure) => {
   const message = String(failure.message || "");
-  if (Number(failure.code) === -32005 && !/rate|too many requests|busy|retry|request limit|limit reached/i.test(message)) return true;
-  return /(?:block\s*range|range\s+too|too\s+many\s+(?:blocks|results)|more\s+than\s+\d+\s+results|too\s+wide|maximum.*(?:block|range)|max\s*results|response\s+size|narrow the block range|exceed(?:s|ed)?\s+(?:the\s+)?(?:range|maximum|max))/i
-    .test(message);
+  if (
+    Number(failure.code) === -32005 &&
+    !/rate|too many requests|busy|retry|request limit|limit reached/i.test(message)
+  )
+    return true;
+  return /(?:block\s*range|range\s+too|too\s+many\s+(?:blocks|results)|more\s+than\s+\d+\s+results|too\s+wide|maximum.*(?:block|range)|max\s*results|response\s+size|narrow the block range|exceed(?:s|ed)?\s+(?:the\s+)?(?:range|maximum|max))/i.test(
+    message,
+  );
 };
 
 /** The span a provider names in its refusal, when it names one. */
 const namedLimit = (failure) => {
   const message = String(failure.message || "");
-  const match = /only (\d+) (?:blocks )?are allowed/i.exec(message)
-    ?? /ranges over (\d+) blocks are not supported/i.exec(message)
-    ?? /limit(?:ed)? (?:to )?(\d+) (?:blocks|results)/i.exec(message);
+  const match =
+    /only (\d+) (?:blocks )?are allowed/i.exec(message) ??
+    /ranges over (\d+) blocks are not supported/i.exec(message) ??
+    /limit(?:ed)? (?:to )?(\d+) (?:blocks|results)/i.exec(message);
   if (!match) return null;
   const limit = Number(match[1]);
   return Number.isSafeInteger(limit) && limit > 0 ? limit : null;
@@ -129,13 +137,16 @@ const busyFailure = (failure) => {
   if (status === 408 || status === 429 || (status >= 500 && status <= 599)) return true;
   if (Number(failure.code) === 429) return true;
   if (Number(failure.code) === -32005) return true;
-  return /rate limit|too many requests|busy|timeout|timed out|temporarily unavailable|request limit|limit reached|retry/i
-    .test(String(failure.message || ""));
+  return /rate limit|too many requests|busy|timeout|timed out|temporarily unavailable|request limit|limit reached|retry/i.test(
+    String(failure.message || ""),
+  );
 };
 
 const matchesFilter = (log, filter) => {
   if (filter.address !== undefined) {
-    const wanted = (Array.isArray(filter.address) ? filter.address : [filter.address]).map((entry) => entry.toLowerCase());
+    const wanted = (Array.isArray(filter.address) ? filter.address : [filter.address]).map((entry) =>
+      entry.toLowerCase(),
+    );
     if (!wanted.includes(String(log.address || "").toLowerCase())) return false;
   }
   const topics = Array.isArray(log.topics) ? log.topics : [];
@@ -185,7 +196,10 @@ export function createSettlementLogReader(options = {}) {
   if (!Number.isSafeInteger(minWindow) || minWindow <= 0) throw bad("minWindow");
   if (!Number.isSafeInteger(concurrency) || concurrency <= 0) throw bad("concurrency");
   if (!Number.isSafeInteger(retries) || retries < 0) throw bad("retries");
-  if (configuredMaxRequests !== undefined && (!Number.isSafeInteger(configuredMaxRequests) || configuredMaxRequests <= 0)) {
+  if (
+    configuredMaxRequests !== undefined &&
+    (!Number.isSafeInteger(configuredMaxRequests) || configuredMaxRequests <= 0)
+  ) {
     throw bad("maxRequests");
   }
   if (typeof pause !== "function") throw bad("pause");
@@ -203,17 +217,27 @@ export function createSettlementLogReader(options = {}) {
       return { failure: failureOf(url, method, { message: error && error.message ? error.message : "no answer" }) };
     }
     if (!response || !response.ok) {
-      return { failure: failureOf(url, method, { status: response && response.status, message: "HTTP " + (response && response.status) }) };
+      return {
+        failure: failureOf(url, method, {
+          status: response && response.status,
+          message: "HTTP " + (response && response.status),
+        }),
+      };
     }
     let body;
-    try { body = await response.json(); }
-    catch { return { failure: failureOf(url, method, { status: response.status, message: "bad JSON" }) }; }
+    try {
+      body = await response.json();
+    } catch {
+      return { failure: failureOf(url, method, { status: response.status, message: "bad JSON" }) };
+    }
     if (body && body.error) {
-      return { failure: failureOf(url, method, {
-        status: response.status,
-        code: body.error.code,
-        message: body.error.message || "provider error",
-      }) };
+      return {
+        failure: failureOf(url, method, {
+          status: response.status,
+          code: body.error.code,
+          message: body.error.message || "provider error",
+        }),
+      };
     }
     if (body === null || body === undefined) {
       return { failure: failureOf(url, method, { status: response.status, message: "empty answer" }) };
@@ -338,14 +362,19 @@ export function createSettlementLogReader(options = {}) {
       }
       covered = merged;
       for (const [pieceFrom, pieceTo] of pieces) {
-        try { onSpan(pieceFrom, pieceTo); } catch { /* progress is presentation, not correctness */ }
+        try {
+          onSpan(pieceFrom, pieceTo);
+        } catch {
+          /* progress is presentation, not correctness */
+        }
       }
     };
 
     const from = blockTag(request.fromBlock, "earliest", "fromBlock");
     const to = blockTag(request.toBlock, "latest", "toBlock");
     const filter = { topics: request.topics };
-    if (address !== undefined) filter.address = Array.isArray(address) ? address.map((entry) => entry.toLowerCase()) : address.toLowerCase();
+    if (address !== undefined)
+      filter.address = Array.isArray(address) ? address.map((entry) => entry.toLowerCase()) : address.toLowerCase();
 
     // NUMERIC RANGES CAN BE SPLIT AND COUNTED. A tag range cannot: `earliest` and `latest` are names, not heights.
     // Resolve `latest` once so the reader can report progress and the caller can see the exact range it covered.
@@ -355,8 +384,7 @@ export function createSettlementLogReader(options = {}) {
     if (numericFrom === null || numericTo === null) {
       // A provider that cannot answer `eth_blockNumber` still gets the tag request. If that range is refused, it
       // remains a named unknown rather than a raw BigInt error from the split branch.
-      const answer = await readFromProviders({ ...filter, fromBlock: from, toBlock: to })
-        .catch((error) => error);
+      const answer = await readFromProviders({ ...filter, fromBlock: from, toBlock: to }).catch((error) => error);
       if (answer instanceof RangeTooWide) throw failed("range-too-wide", answer.providers);
       if (answer instanceof ProviderFailure) throw failed("providers", answer.providers);
       if (answer instanceof Error) throw answer;
@@ -364,16 +392,20 @@ export function createSettlementLogReader(options = {}) {
     }
     if (numericTo < numericFrom) throw bad("toBlock");
 
-    const initialSpan = Math.min(configuredWindow === undefined ? shapeLimit(filter) : configuredWindow, shapeLimit(filter));
+    const initialSpan = Math.min(
+      configuredWindow === undefined ? shapeLimit(filter) : configuredWindow,
+      shapeLimit(filter),
+    );
     let span = initialSpan;
     const total = numericTo - numericFrom + 1;
     // A CALLER CANNOT MAKE THE READ UNBOUNDED. The cap follows the work the initial span implies, with room for
     // splitting and retries. A node with a 100-block limit therefore fails this cap instead of asking 180,000 times.
     const budget = {
       requests: 0,
-      max: configuredMaxRequests === undefined
-        ? Math.max(100, Math.ceil(total / initialSpan) * 2 + concurrency)
-        : configuredMaxRequests,
+      max:
+        configuredMaxRequests === undefined
+          ? Math.max(100, Math.ceil(total / initialSpan) * 2 + concurrency)
+          : configuredMaxRequests,
     };
     const waiting = [];
     for (let at = numericFrom; at <= numericTo; at += span) {
@@ -383,7 +415,9 @@ export function createSettlementLogReader(options = {}) {
     let active = 0;
     let failure = null;
     const waiters = [];
-    const wake = () => { while (waiters.length) waiters.shift()(); };
+    const wake = () => {
+      while (waiters.length) waiters.shift()();
+    };
     const enqueue = (start, end) => {
       if (failure) return;
       waiting.push([start, end]);
@@ -397,7 +431,11 @@ export function createSettlementLogReader(options = {}) {
         for (let at = start; at <= end; at += span) enqueue(at, Math.min(end, at + span - 1));
         return;
       }
-      const providerFilter = { ...filter, fromBlock: blockTag(start, null, "fromBlock"), toBlock: blockTag(end, null, "toBlock") };
+      const providerFilter = {
+        ...filter,
+        fromBlock: blockTag(start, null, "fromBlock"),
+        toBlock: blockTag(end, null, "toBlock"),
+      };
       try {
         const logs = await readFromProviders(providerFilter, budget);
         report(start, end);

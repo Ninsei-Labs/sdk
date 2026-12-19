@@ -20,8 +20,14 @@ const receipt = (status, logs, blockNumber = 42) => ({ status, logs, blockNumber
 
 let pass = 0;
 const fails = [];
-const ok = (m) => { pass += 1; console.log("  ok    " + m); };
-const bad = (m) => { fails.push(m); console.log("  FAIL  " + m); };
+const ok = (m) => {
+  pass += 1;
+  console.log("  ok    " + m);
+};
+const bad = (m) => {
+  fails.push(m);
+  console.log("  FAIL  " + m);
+};
 
 console.log("=== 1) A MISSING RECEIPT IS PENDING ===");
 {
@@ -42,18 +48,27 @@ console.log("=== 3) A RECEIPT WITHOUT THE EXPECTED EVENT IS PENDING ===");
   const empty = fundingReceiptVerdict(receipt("0x1", []), { factory, expectedEscrow: escrow });
   if (empty.status === "pending" && empty.reason === "no-order-created") ok("status 1, no OrderCreated -> pending");
   else bad("empty receipt -> " + JSON.stringify(empty));
-  const wrongFactory = fundingReceiptVerdict(receipt("0x1", [event("0x" + "44".repeat(20))]), { factory, expectedEscrow: escrow });
-  if (wrongFactory.status === "pending" && wrongFactory.reason === "no-order-created") ok("an event from another factory is not this order");
+  const wrongFactory = fundingReceiptVerdict(receipt("0x1", [event("0x" + "44".repeat(20))]), {
+    factory,
+    expectedEscrow: escrow,
+  });
+  if (wrongFactory.status === "pending" && wrongFactory.reason === "no-order-created")
+    ok("an event from another factory is not this order");
   else bad("wrong factory -> " + JSON.stringify(wrongFactory));
-  const wrongEscrow = fundingReceiptVerdict(receipt("0x1", [event(factory, other)]), { factory, expectedEscrow: escrow });
-  if (wrongEscrow.status === "pending" && wrongEscrow.reason === "no-order-created") ok("an event for another escrow is not this order");
+  const wrongEscrow = fundingReceiptVerdict(receipt("0x1", [event(factory, other)]), {
+    factory,
+    expectedEscrow: escrow,
+  });
+  if (wrongEscrow.status === "pending" && wrongEscrow.reason === "no-order-created")
+    ok("an event for another escrow is not this order");
   else bad("wrong escrow -> " + JSON.stringify(wrongEscrow));
 }
 
 console.log("=== 4) ONLY STATUS 1 WITH THE EXPECTED EVENT IS FUNDED ===");
 {
   const v = fundingReceiptVerdict(receipt("0x1", [event()]), { factory, expectedEscrow: escrow });
-  if (v.status === "funded" && v.escrow === escrow && v.birthBlock === 42) ok("status 1 + factory + escrow -> funded with the birth block");
+  if (v.status === "funded" && v.escrow === escrow && v.birthBlock === 42)
+    ok("status 1 + factory + escrow -> funded with the birth block");
   else bad("funded receipt -> " + JSON.stringify(v));
   const direct = escrowFromReceipt(receipt("0x1", [event()]), { factory, expectedEscrow: escrow });
   if (direct === escrow) ok("escrowFromReceipt keeps the expected address");
@@ -65,8 +80,12 @@ console.log("=== 5) A PENDING FUNDING IS RESUMED ONLY FOR THE SAME ORDER ===");
   const chainId = 42161;
   const identity = { salt: "aa".repeat(32), chainId, factory, escrow };
   const otherIdentity = { ...identity, escrow: other };
-  const pending = { fundingPending: true, orderQuoteId: "q", order: { chainId, factory },
-    escrow: { salt: "aa".repeat(32), address: escrow, fundingPending: true } };
+  const pending = {
+    fundingPending: true,
+    orderQuoteId: "q",
+    order: { chainId, factory },
+    escrow: { salt: "aa".repeat(32), address: escrow, fundingPending: true },
+  };
   if (samePendingFunding(pending, identity)) ok("the same salt, chain, factory and escrow resumes");
   else bad("the same identity did not resume");
   if (!samePendingFunding(pending, { ...identity, salt: "bb".repeat(32) })) ok("another salt is a different order");
@@ -77,7 +96,12 @@ console.log("=== 5) A PENDING FUNDING IS RESUMED ONLY FOR THE SAME ORDER ===");
   else bad("another factory resumed");
   if (!samePendingFunding(pending, otherIdentity)) ok("another predicted escrow is a different order");
   else bad("another escrow resumed");
-  if (!samePendingFunding({ ...pending, fundingPending: false, escrow: { ...pending.escrow, fundingPending: false } }, identity)) {
+  if (
+    !samePendingFunding(
+      { ...pending, fundingPending: false, escrow: { ...pending.escrow, fundingPending: false } },
+      identity,
+    )
+  ) {
     ok("a non-pending record is not resumed");
   } else bad("a non-pending record resumed");
   if (pendingFundingVerdict(pending, {}) === "salt-required") {
@@ -94,5 +118,7 @@ console.log("=== 5) A PENDING FUNDING IS RESUMED ONLY FOR THE SAME ORDER ===");
 }
 
 console.log("");
-console.log(fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "funding receipt: " + pass + " checks passed.");
+console.log(
+  fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "funding receipt: " + pass + " checks passed.",
+);
 if (fails.length) process.exit(1);

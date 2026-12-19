@@ -13,16 +13,33 @@ export class BinaryReader {
     this.pos = 0;
     this.limits = { maxBlob: limits.maxBlob ?? MAX_BLOCK_BYTES, maxItems: limits.maxItems ?? 1_000_000 };
   }
-  remaining() { return this.bytes.length - this.pos; }
+  remaining() {
+    return this.bytes.length - this.pos;
+  }
   need(n, what = "bytes") {
     if (n < 0 || n > this.remaining()) fail("truncated", `need ${n} ${what}, have ${this.remaining()}`, this.pos);
   }
-  take(n) { this.need(n); const out = this.bytes.subarray(this.pos, this.pos + n); this.pos += n; return out; }
-  u8() { this.need(1); return this.bytes[this.pos++]; }
-  u16() { const b = this.take(2); return b[0] | (b[1] << 8); }
-  u32() { const b = this.take(4); return (b[0] | (b[1] << 8) | (b[2] << 16) | (b[3] << 24)) >>> 0; }
+  take(n) {
+    this.need(n);
+    const out = this.bytes.subarray(this.pos, this.pos + n);
+    this.pos += n;
+    return out;
+  }
+  u8() {
+    this.need(1);
+    return this.bytes[this.pos++];
+  }
+  u16() {
+    const b = this.take(2);
+    return b[0] | (b[1] << 8);
+  }
+  u32() {
+    const b = this.take(4);
+    return (b[0] | (b[1] << 8) | (b[2] << 16) | (b[3] << 24)) >>> 0;
+  }
   u64() {
-    let v = 0n; const b = this.take(8);
+    let v = 0n;
+    const b = this.take(8);
     for (let i = 7; i >= 0; i--) v = (v << 8n) | BigInt(b[i]);
     return v <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(v) : v.toString();
   }
@@ -53,7 +70,13 @@ export class BinaryReader {
     if (typeof n !== "number" || n > max) fail("limits", `count ${n} exceeds ${max}`, this.pos);
     return n;
   }
-  hash() { return toHex(this.take(32)); }
-  key() { return toHex(this.take(32)); }
-  hex(n) { return toHex(this.take(n)); }
+  hash() {
+    return toHex(this.take(32));
+  }
+  key() {
+    return toHex(this.take(32));
+  }
+  hex(n) {
+    return toHex(this.take(n));
+  }
 }

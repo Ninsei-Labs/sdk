@@ -22,8 +22,6 @@ export function simWall(swap, simMs) {
   return swap.simStartWall + simMs;
 }
 
-
-
 // Rescale the base point when the speed changes: sim-progress is preserved,
 // after that the swap runs at the new speed.
 export function rescaleStart(swap, newSpeed, now = nowReal()) {
@@ -32,4 +30,3 @@ export function rescaleStart(swap, newSpeed, now = nowReal()) {
   swap.realStart = now - elapsed / newSpeed;
   return swap;
 }
-

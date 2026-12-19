@@ -40,8 +40,11 @@ export async function prepareRecoveryWorker(options = {}) {
   const settings = options && typeof options === "object" ? options : {};
   preparingWorker = (async () => {
     let worker;
-    try { worker = createWorker(settings.workerUrl); }
-    catch { return false; }
+    try {
+      worker = createWorker(settings.workerUrl);
+    } catch {
+      return false;
+    }
     const ready = await new Promise((resolve) => {
       let timer = null;
       const cleanup = () => {
@@ -50,25 +53,48 @@ export async function prepareRecoveryWorker(options = {}) {
         worker.onerror = null;
         worker.onmessageerror = null;
       };
-      timer = setTimeout(() => { cleanup(); worker.terminate(); resolve(false); }, 15000);
-      worker.onmessage = ({ data }) => { if (data && data.type === "ready") { cleanup(); resolve(true); } };
-      worker.onerror = () => { cleanup(); worker.terminate(); resolve(false); };
-      worker.onmessageerror = () => { cleanup(); worker.terminate(); resolve(false); };
+      timer = setTimeout(() => {
+        cleanup();
+        worker.terminate();
+        resolve(false);
+      }, 15000);
+      worker.onmessage = ({ data }) => {
+        if (data && data.type === "ready") {
+          cleanup();
+          resolve(true);
+        }
+      };
+      worker.onerror = () => {
+        cleanup();
+        worker.terminate();
+        resolve(false);
+      };
+      worker.onmessageerror = () => {
+        cleanup();
+        worker.terminate();
+        resolve(false);
+      };
     });
     if (!ready) return false;
     preparedWorker = worker;
     return true;
-  })().finally(() => { preparingWorker = null; });
+  })().finally(() => {
+    preparingWorker = null;
+  });
   return preparingWorker;
 }
 
-const takePreparedWorker = () => { const worker = preparedWorker; preparedWorker = null; return worker; };
+const takePreparedWorker = () => {
+  const worker = preparedWorker;
+  preparedWorker = null;
+  return worker;
+};
 
 const errorFrom = (error) => {
   if (error && typeof error === "object" && typeof error.code === "string") {
     return new SdkError(error.code, error.params || {});
   }
-  return new Error(String(error && error.message || error || "recovery worker failed"));
+  return new Error(String((error && error.message) || error || "recovery worker failed"));
 };
 
 // A CALLER BUG IS A BAD INPUT, NOT A NODE FAILURE. The direct path wraps a throwing progress or checkpoint
@@ -93,8 +119,11 @@ export function readRecoveryWithWorker(request) {
   const checkpoint = request.checkpoint && typeof request.checkpoint === "object" ? request.checkpoint : null;
   let checkpointRecord = null;
   if (checkpoint && typeof checkpoint.read === "function") {
-    try { checkpointRecord = checkpoint.read(); }
-    catch { return readRecovery(request); }
+    try {
+      checkpointRecord = checkpoint.read();
+    } catch {
+      return readRecovery(request);
+    }
   }
   const { fetch: fetchImpl, checkpoint: _checkpoint, onProgress, signal, workerUrl, ...wire } = request;
   const requestId = `recovery-${++requestSequence}`;
@@ -116,7 +145,8 @@ export function readRecoveryWithWorker(request) {
   }
   return new Promise((resolve, reject) => {
     const clearCallerSignal = () => {
-      if (signal && typeof signal.removeEventListener === "function") signal.removeEventListener("abort", onCallerAbort);
+      if (signal && typeof signal.removeEventListener === "function")
+        signal.removeEventListener("abort", onCallerAbort);
     };
     const finish = (fn, value) => {
       if (settled) return;
@@ -137,8 +167,11 @@ export function readRecoveryWithWorker(request) {
     const onCallerAbort = () => {
       for (const controller of fetchControllers.values()) controller.abort();
       if (ready) {
-        try { worker.postMessage({ type: "caller-abort", requestId }); }
-        catch { fallbackDirect(); }
+        try {
+          worker.postMessage({ type: "caller-abort", requestId });
+        } catch {
+          fallbackDirect();
+        }
       }
     };
     const fallbackDirect = () => {
@@ -154,13 +187,19 @@ export function readRecoveryWithWorker(request) {
       if (settled) return;
       ready = true;
       try {
-        worker.postMessage({ type: "read", requestId, request: wire,
+        worker.postMessage({
+          type: "read",
+          requestId,
+          request: wire,
           // A PAGE FETCH IS ONLY NEEDED WHEN THE CALLER OWNS A TRANSPORT. Without one the worker uses its own
           // native fetch, which keeps the 292 request round-trips off the page entirely.
           usePageFetch: typeof fetchImpl === "function",
           hasProgress: typeof onProgress === "function",
-          hasCheckpoint: Boolean(checkpoint), checkpoint: checkpointRecord,
-          hasSignal: Boolean(signal), signalAborted: Boolean(signal && signal.aborted) });
+          hasCheckpoint: Boolean(checkpoint),
+          checkpoint: checkpointRecord,
+          hasSignal: Boolean(signal),
+          signalAborted: Boolean(signal && signal.aborted),
+        });
       } catch {
         // A REQUEST THAT CANNOT CROSS IS NOT A READ FAILURE. The direct path still has the original functions.
         fallbackDirect();
@@ -179,10 +218,18 @@ export function readRecoveryWithWorker(request) {
         const fetchFn = typeof fetchImpl === "function" ? fetchImpl : globalThis.fetch;
         if (typeof fetchFn !== "function") throw new Error("fetch is not available");
         const response = await fetchFn(data.url, { ...data.init, signal: controller.signal });
-        const message = (body) => ({ type: "fetch-result", requestId, fetchId: data.fetchId,
-          ok: response.ok === true, status: Number(response.status || 0), statusText: String(response.statusText || ""),
-          headers: [...(response.headers && typeof response.headers.entries === "function" ? response.headers.entries() : [])],
-          body });
+        const message = (body) => ({
+          type: "fetch-result",
+          requestId,
+          fetchId: data.fetchId,
+          ok: response.ok === true,
+          status: Number(response.status || 0),
+          statusText: String(response.statusText || ""),
+          headers: [
+            ...(response.headers && typeof response.headers.entries === "function" ? response.headers.entries() : []),
+          ],
+          body,
+        });
         // THE BODY IS A STREAM, NOT A BUFFER. The worker's idle bound resets on every chunk; buffering here would
         // make it count the whole download and turn a slow but healthy response into a timeout. A ReadableStream is
         // transferable in every browser that runs a module worker; the buffer below is only for a transport that
@@ -193,17 +240,25 @@ export function readRecoveryWithWorker(request) {
             // work on the thread this change exists to keep free.
             worker.postMessage(message(response.body), [response.body]);
             return;
-          } catch { /* the stream did not cross; use the buffered fallback */ }
+          } catch {
+            /* the stream did not cross; use the buffered fallback */
+          }
         }
-        const body = typeof response.arrayBuffer === "function"
-          ? await response.arrayBuffer()
-          : new TextEncoder().encode(await response.text()).buffer;
+        const body =
+          typeof response.arrayBuffer === "function"
+            ? await response.arrayBuffer()
+            : new TextEncoder().encode(await response.text()).buffer;
         if (settled) return;
         worker.postMessage(message(body), [body]);
       } catch (error) {
         if (settled) return;
-        worker.postMessage({ type: "fetch-error", requestId, fetchId: data.fetchId,
-          name: String(error && error.name || "Error"), message: String(error && error.message || error) });
+        worker.postMessage({
+          type: "fetch-error",
+          requestId,
+          fetchId: data.fetchId,
+          name: String((error && error.name) || "Error"),
+          message: String((error && error.message) || error),
+        });
       } finally {
         // THE CONTROLLER STAYS UNTIL THE READ FINISHES. After headers have crossed, the worker may still consume a
         // transferred stream; a later fetch-abort must find this controller to abort the fetch and release its
@@ -213,9 +268,15 @@ export function readRecoveryWithWorker(request) {
     };
     worker.onmessage = async ({ data }) => {
       if (!data) return;
-      if (data.type === "ready") { sendRead(); return; }
+      if (data.type === "ready") {
+        sendRead();
+        return;
+      }
       if (data.requestId !== requestId) return;
-      if (data.type === "fetch") { void fetchFromPage(data); return; }
+      if (data.type === "fetch") {
+        void fetchFromPage(data);
+        return;
+      }
       if (data.type === "fetch-abort") {
         const controller = fetchControllers.get(data.fetchId);
         if (controller) controller.abort();
@@ -224,22 +285,31 @@ export function readRecoveryWithWorker(request) {
       if (data.type === "progress") {
         started = true;
         if (typeof onProgress !== "function") return;
-        try { track("onProgress", onProgress(data.progress)); }
-        catch (error) { callbackError("onProgress", error); }
+        try {
+          track("onProgress", onProgress(data.progress));
+        } catch (error) {
+          callbackError("onProgress", error);
+        }
         return;
       }
       if (data.type === "checkpoint-save") {
         started = true;
         if (!checkpoint || typeof checkpoint.save !== "function") return;
-        try { track("checkpoint.save", checkpoint.save(data.record)); }
-        catch (error) { callbackError("checkpoint.save", error); }
+        try {
+          track("checkpoint.save", checkpoint.save(data.record));
+        } catch (error) {
+          callbackError("checkpoint.save", error);
+        }
         return;
       }
       if (data.type === "checkpoint-discard") {
         started = true;
         if (!checkpoint || typeof checkpoint.discard !== "function") return;
-        try { track("checkpoint.discard", checkpoint.discard()); }
-        catch (error) { callbackError("checkpoint.discard", error); }
+        try {
+          track("checkpoint.discard", checkpoint.discard());
+        } catch (error) {
+          callbackError("checkpoint.discard", error);
+        }
         return;
       }
       if (data.type === "result") {
@@ -257,7 +327,7 @@ export function readRecoveryWithWorker(request) {
         fallbackDirect();
         return;
       }
-      finish(reject, new Error(String(event && event.message || "recovery worker failed")));
+      finish(reject, new Error(String((event && event.message) || "recovery worker failed")));
     };
     worker.onmessageerror = () => {
       if (!started) {

@@ -28,14 +28,27 @@ const hex = (bytes) => "0x" + Buffer.from(bytes).toString("hex");
 
 let pass = 0;
 const fails = [];
-const ok = (message) => { pass += 1; console.log("  ok    " + message); };
-const bad = (message) => { fails.push(message); console.log("  FAIL  " + message); };
+const ok = (message) => {
+  pass += 1;
+  console.log("  ok    " + message);
+};
+const bad = (message) => {
+  fails.push(message);
+  console.log("  FAIL  " + message);
+};
 
 console.log("=== 1) THE TYPE STRINGS NAME THE NESTED ORDER ===");
-if (FIRM_ORDER_TYPE === "FirmOrder(uint256 chainId,address factory,address locker,address claimer,uint256 amount,uint64 readyBy,uint64 t1,bytes32 salt)") {
+if (
+  FIRM_ORDER_TYPE ===
+  "FirmOrder(uint256 chainId,address factory,address locker,address claimer,uint256 amount,uint64 readyBy,uint64 t1,bytes32 salt)"
+) {
   ok("the order type is the wire type");
 } else bad("order type: " + FIRM_ORDER_TYPE);
-if (FIRM_TERMS_TYPE === "FirmTerms(string market,string side,address maker,address registry,bytes32 featuresHash,string xmrNetwork,FirmOrder order,uint256 xmrAmount,uint256 claimTip)" + FIRM_ORDER_TYPE) {
+if (
+  FIRM_TERMS_TYPE ===
+  "FirmTerms(string market,string side,address maker,address registry,bytes32 featuresHash,string xmrNetwork,FirmOrder order,uint256 xmrAmount,uint256 claimTip)" +
+    FIRM_ORDER_TYPE
+) {
   ok("the terms type appends the referenced order type");
 } else bad("terms type: " + FIRM_TERMS_TYPE);
 
@@ -56,12 +69,18 @@ console.log("=== 2b) THE DOMAIN USES THE SELECTED RELAY KEY ===");
   const baseline = hex(firmTermsDigest({ crypto, terms: fixture.terms, relayKey }));
   if (other !== baseline) ok("another relay key changes the terms digest");
   else bad("another relay key did NOT change the terms digest");
-  for (const [label, missing] of [["absent", undefined], ["empty", ""], ["malformed", "0x1234"], ["zero", "0x" + "00".repeat(20)]]) {
+  for (const [label, missing] of [
+    ["absent", undefined],
+    ["empty", ""],
+    ["malformed", "0x1234"],
+    ["zero", "0x" + "00".repeat(20)],
+  ]) {
     try {
       firmTermsDigest({ crypto, terms: fixture.terms, relayKey: missing });
       bad("terms digest used a " + label + " relay key");
     } catch (error) {
-      if (error?.code === "bad-input" && error.params?.field === "relayKey") ok("a " + label + " relay key is a named refusal");
+      if (error?.code === "bad-input" && error.params?.field === "relayKey")
+        ok("a " + label + " relay key is a named refusal");
       else bad(label + " relay key gave " + JSON.stringify(error?.code || error?.message));
     }
   }
@@ -118,5 +137,7 @@ if (firmTermsMissingFields({ ...fixture.terms, order: undefined }).includes("ord
 else bad("an absent order is not named");
 
 console.log("");
-console.log(fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "relay terms: " + pass + " checks passed.");
+console.log(
+  fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "relay terms: " + pass + " checks passed.",
+);
 if (fails.length) process.exit(1);

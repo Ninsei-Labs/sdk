@@ -4,12 +4,7 @@
 // the two Monero wallet roles. The declarations name exactly what src/adapters/index.mjs re-exports; the test-only
 // Node wallet is intentionally not exported here (it lives in tools/ and is not part of the package contract).
 
-import type {
-  Eip1193Provider,
-  MoneroWalletAdapter,
-  StorageAdapter,
-  WalletAdapter,
-} from "@ninsei-labs/sdk";
+import type { Eip1193Provider, MoneroWalletAdapter, StorageAdapter, WalletAdapter } from "@ninsei-labs/sdk";
 
 export interface EvmWalletOptions {
   /** A short adapter name for the interface; not user-facing text. */
@@ -40,7 +35,9 @@ export interface MoneroWalletOptions {
 
 /** The XMR withdrawal role: sign separately from relay. */
 export interface MoneroWithdrawalWallet {
-  open(plan: { readonly address?: string; readonly restoreHeight?: number; readonly networkType?: string } | unknown): Promise<void>;
+  open(
+    plan: { readonly address?: string; readonly restoreHeight?: number; readonly networkType?: string } | unknown,
+  ): Promise<void>;
   sync(): Promise<void>;
   /** The library wallet behind the adapter, for the restore pass (`scanTxs`, outputs and key images). */
   driver(): unknown;
@@ -65,4 +62,6 @@ export interface MoneroWalletAdapterOptions {
 }
 
 /** Build the SDK wallet adapter over a Monero wallet; it also carries the withdrawal methods. */
-export declare function moneroWalletAdapter(options?: MoneroWalletAdapterOptions): WalletAdapter & Partial<MoneroWalletAdapter>;
+export declare function moneroWalletAdapter(
+  options?: MoneroWalletAdapterOptions,
+): WalletAdapter & Partial<MoneroWalletAdapter>;

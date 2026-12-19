@@ -14,7 +14,13 @@ const EMPTY = {
   version: 1,
   // payToken - the chosen payment asset. Stored next to the network: otherwise the form on reload returned
   // the native token and the user's choice was lost.
-  settings: { speed: DEMO.defaultSpeed, scenario: DEMO.defaultScenario, chainMode: DEMO.defaultChainMode, chain: DEMO.defaultChain, payToken: "" },
+  settings: {
+    speed: DEMO.defaultSpeed,
+    scenario: DEMO.defaultScenario,
+    chainMode: DEMO.defaultChainMode,
+    chain: DEMO.defaultChain,
+    payToken: "",
+  },
   wallet: { connected: false, address: null, balances: {} },
   swaps: {},
   activeSwapId: null,
@@ -48,7 +54,8 @@ let adapter = webStorage("localStorage") || memoryStorage();
 let bound = null;
 
 const checkAdapter = (next) => {
-  const ok = next && typeof next.get === "function" && typeof next.set === "function" && typeof next.remove === "function";
+  const ok =
+    next && typeof next.get === "function" && typeof next.set === "function" && typeof next.remove === "function";
   if (!ok) throw new Error("storage must support get/set/remove");
 };
 

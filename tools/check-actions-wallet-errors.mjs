@@ -27,7 +27,9 @@ const words = (...values) => "0x" + values.map(word).join("");
 const walletFor = (failure) => ({
   address: async () => ADDRESS,
   chainId: async () => CHAIN_ID,
-  send: async () => { throw failure; },
+  send: async () => {
+    throw failure;
+  },
   receipt: async () => null,
 });
 
@@ -66,32 +68,110 @@ const expect = {
 };
 
 const actions = [
-  ["mark-ready", "markReady", { now: 1_000, ready: 0 }, { escrow: ESCROW, expect,
-    arrival: { state: "arrived", amountAtomic: "1000" } }],
+  [
+    "mark-ready",
+    "markReady",
+    { now: 1_000, ready: 0 },
+    { escrow: ESCROW, expect, arrival: { state: "arrived", amountAtomic: "1000" } },
+  ],
   ["claim", "claim", { now: 1_000, ready: 1 }, { escrow: ESCROW, halfClaimer: HALF, claimer: ADDRESS, expect }],
-  ["refund", "refund", { now: 20_000, ready: 0 }, { escrow: ESCROW, halfLocker: HALF, expect,
-    arrival: { state: "short", amountAtomic: "1" } }],
+  [
+    "refund",
+    "refund",
+    { now: 20_000, ready: 0 },
+    { escrow: ESCROW, halfLocker: HALF, expect, arrival: { state: "short", amountAtomic: "1" } },
+  ],
 ];
 
 const cases = [
   ["4001", Object.assign(new Error("User rejected the request."), { code: 4001 }), "wallet-rejected"],
-  ["4100", Object.assign(new Error("The requested account has not been authorized."), { code: 4100 }), "wallet-not-connected", "unauthorized"],
+  [
+    "4100",
+    Object.assign(new Error("The requested account has not been authorized."), { code: 4100 }),
+    "wallet-not-connected",
+    "unauthorized",
+  ],
   ["4902", Object.assign(new Error("Unrecognized chain ID."), { code: 4902 }), "wrong-chain", "unknown-chain"],
-  ["-32002", Object.assign(new Error("A request is already pending."), { code: -32002 }), "wallet-not-connected", "request-pending"],
+  [
+    "-32002",
+    Object.assign(new Error("A request is already pending."), { code: -32002 }),
+    "wallet-not-connected",
+    "request-pending",
+  ],
   ["dropped RPC", Object.assign(new Error("fetch failed"), { code: -32603 }), "wallet-not-connected", "transport"],
-  ["plain revert", Object.assign(new Error("execution reverted"), { code: "CALL_EXCEPTION", data: "0x08c379a0" }), "contract-reverted", "revert"],
-  ["status-0 receipt", Object.assign(new Error("transaction failed"), { receipt: { status: 0 } }), "contract-reverted", "revert"],
+  [
+    "plain revert",
+    Object.assign(new Error("execution reverted"), { code: "CALL_EXCEPTION", data: "0x08c379a0" }),
+    "contract-reverted",
+    "revert",
+  ],
+  [
+    "status-0 receipt",
+    Object.assign(new Error("transaction failed"), { receipt: { status: 0 } }),
+    "contract-reverted",
+    "revert",
+  ],
   ["ACTION_REJECTED", Object.assign(new Error("Wallet declined"), { code: "ACTION_REJECTED" }), "wallet-rejected"],
-  ["4001 with revert text", Object.assign(new Error("request cannot be reverted"), { code: 4001, data: "0x1234" }), "wallet-rejected"],
-  ["insufficient funds", Object.assign(new Error("insufficient funds for gas * price + value"), { code: "INSUFFICIENT_FUNDS" }), "insufficient-funds"],
-  ["nested 4100", Object.assign(new Error("not authorized"), { data: { originalError: { code: 4100 } } }), "wallet-not-connected", "unauthorized"],
-  ["caller operation-changed", Object.assign(new Error("the recovery key changed"), { code: "operation-changed" }), "caller-refused", undefined, "operation-changed"],
-  ["caller wallet-unsupported-testnet", Object.assign(new Error("the wallet cannot sign on this testnet"), { code: "wallet-unsupported-testnet" }), "caller-refused", undefined, "wallet-unsupported-testnet"],
-  ["provider NETWORK_ERROR", Object.assign(new Error("network error"), { code: "NETWORK_ERROR" }), "wallet-not-connected", "transport"],
-  ["provider INVALID_ARGUMENT", Object.assign(new Error("invalid argument"), { code: "INVALID_ARGUMENT" }), "wallet-not-connected", "transport"],
-  ["provider ECONNRESET", Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }), "wallet-not-connected", "transport"],
-  ["provider ETIMEDOUT", Object.assign(new Error("connect timed out"), { code: "ETIMEDOUT" }), "wallet-not-connected", "transport"],
-  ["provider UND_ERR_SOCKET", Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" }), "wallet-not-connected", "transport"],
+  [
+    "4001 with revert text",
+    Object.assign(new Error("request cannot be reverted"), { code: 4001, data: "0x1234" }),
+    "wallet-rejected",
+  ],
+  [
+    "insufficient funds",
+    Object.assign(new Error("insufficient funds for gas * price + value"), { code: "INSUFFICIENT_FUNDS" }),
+    "insufficient-funds",
+  ],
+  [
+    "nested 4100",
+    Object.assign(new Error("not authorized"), { data: { originalError: { code: 4100 } } }),
+    "wallet-not-connected",
+    "unauthorized",
+  ],
+  [
+    "caller operation-changed",
+    Object.assign(new Error("the recovery key changed"), { code: "operation-changed" }),
+    "caller-refused",
+    undefined,
+    "operation-changed",
+  ],
+  [
+    "caller wallet-unsupported-testnet",
+    Object.assign(new Error("the wallet cannot sign on this testnet"), { code: "wallet-unsupported-testnet" }),
+    "caller-refused",
+    undefined,
+    "wallet-unsupported-testnet",
+  ],
+  [
+    "provider NETWORK_ERROR",
+    Object.assign(new Error("network error"), { code: "NETWORK_ERROR" }),
+    "wallet-not-connected",
+    "transport",
+  ],
+  [
+    "provider INVALID_ARGUMENT",
+    Object.assign(new Error("invalid argument"), { code: "INVALID_ARGUMENT" }),
+    "wallet-not-connected",
+    "transport",
+  ],
+  [
+    "provider ECONNRESET",
+    Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }),
+    "wallet-not-connected",
+    "transport",
+  ],
+  [
+    "provider ETIMEDOUT",
+    Object.assign(new Error("connect timed out"), { code: "ETIMEDOUT" }),
+    "wallet-not-connected",
+    "transport",
+  ],
+  [
+    "provider UND_ERR_SOCKET",
+    Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" }),
+    "wallet-not-connected",
+    "transport",
+  ],
   ["ambiguous request rejected", new Error("Request rejected"), "unknown", "unclassified"],
   ["unclassified", new Error("boom"), "unknown", "unclassified"],
 ];
@@ -99,20 +179,32 @@ const cases = [
 export const actionsWalletErrorsCheck = async () => {
   const problems = [];
   const ok = (message) => console.log("  ok    " + message);
-  const bad = (message) => { problems.push(message); console.log("  FAIL  " + message); };
+  const bad = (message) => {
+    problems.push(message);
+    console.log("  FAIL  " + message);
+  };
 
   console.log("=== EVERY ACTION KEEPS THE WALLET'S OWN REFUSAL ===");
   for (const [label, method, scenario, request] of actions) {
     for (const [errorLabel, failure, code, why, callerCode] of cases) {
-      const api = createActions({ call: chainFor(scenario), blockTime: async () => scenario.now, deviceTime: async () => scenario.now });
+      const api = createActions({
+        call: chainFor(scenario),
+        blockTime: async () => scenario.now,
+        deviceTime: async () => scenario.now,
+      });
       let caught = null;
       try {
         await api[method](request, walletFor(failure));
-      } catch (error) { caught = error; }
-      const good = caught && caught.code === code
-        && caught.params && caught.params.step === label
-        && (why === undefined || caught.params.why === why)
-        && (callerCode === undefined || caught.params.callerCode === callerCode);
+      } catch (error) {
+        caught = error;
+      }
+      const good =
+        caught &&
+        caught.code === code &&
+        caught.params &&
+        caught.params.step === label &&
+        (why === undefined || caught.params.why === why) &&
+        (callerCode === undefined || caught.params.callerCode === callerCode);
       if (good) ok(`${label}: ${errorLabel} -> ${code}${why ? "/" + why : ""}`);
       else bad(`${label}: ${errorLabel} -> ` + JSON.stringify(caught && { code: caught.code, params: caught.params }));
     }
@@ -122,17 +214,23 @@ export const actionsWalletErrorsCheck = async () => {
   // `unknown/bad-answer` is the honest code, and this path is exercised without an explicit `call` seam.
   const readWallet = {
     ...walletFor(new Error("send must not run")),
-    driver: () => ({ request: async ({ method }) => {
-      if (method === "eth_getBlockByNumber") return { number: "0x1", timestamp: "0x3e8", hash: "0x" + "11".repeat(32) };
-      return "not-hex";
-    } }),
+    driver: () => ({
+      request: async ({ method }) => {
+        if (method === "eth_getBlockByNumber")
+          return { number: "0x1", timestamp: "0x3e8", hash: "0x" + "11".repeat(32) };
+        return "not-hex";
+      },
+    }),
   };
   let readCaught = null;
   try {
     await createActions({ blockTime: async () => 1_000 }).markReady(
-      { escrow: ESCROW, expect, arrival: { state: "arrived", amountAtomic: "1000" } }, readWallet,
+      { escrow: ESCROW, expect, arrival: { state: "arrived", amountAtomic: "1000" } },
+      readWallet,
     );
-  } catch (error) { readCaught = error; }
+  } catch (error) {
+    readCaught = error;
+  }
   if (readCaught && readCaught.code === "unknown" && readCaught.params && readCaught.params.why === "bad-answer") {
     ok("a malformed eth_call answer is unknown/bad-answer");
   } else {
@@ -142,7 +240,12 @@ export const actionsWalletErrorsCheck = async () => {
   // FUNDING USES THE SAME CLASSIFIER. `swaps.start` catches the lock send and rethrows this value; a numeric
   // provider failure must not become `server-unavailable` on the way out.
   const lockFailure = walletError(Object.assign(new Error("fetch failed"), { code: -32603 }), "lock");
-  if (lockFailure && lockFailure.code === "wallet-not-connected" && lockFailure.params && lockFailure.params.step === "lock") {
+  if (
+    lockFailure &&
+    lockFailure.code === "wallet-not-connected" &&
+    lockFailure.params &&
+    lockFailure.params.step === "lock"
+  ) {
     ok("the lock path reuses the wallet classifier");
   } else {
     bad("lock classifier: " + JSON.stringify(lockFailure && { code: lockFailure.code, params: lockFailure.params }));
@@ -151,7 +254,11 @@ export const actionsWalletErrorsCheck = async () => {
   return {
     note: "wallet refusals keep their wallet-side codes and caller refusals stay caller-refused",
     problems,
-    notes: problems.length ? [] : ["4001, 4100, 4902, -32002, a dropped RPC, a plain revert and a caller refusal are distinguished at the send boundary"],
+    notes: problems.length
+      ? []
+      : [
+          "4001, 4100, 4902, -32002, a dropped RPC, a plain revert and a caller refusal are distinguished at the send boundary",
+        ],
   };
 };
 

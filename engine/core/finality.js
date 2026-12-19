@@ -8,20 +8,32 @@
 export const FINALITY = {
   // A MEANINGFUL TAG: the lag is measured and named.
   "arbitrum-sepolia": { mode: "tag", tag: "safe", costSec: 520, reason: "tag is meaningful: lag ~8.6 min (measured)" },
-  "arbitrum": { mode: "tag", tag: "safe", costSec: 760, reason: "tag is meaningful: lag ~12.6 min (measured)" },
-  "mainnet": { mode: "tag", tag: "safe", costSec: 710, reason: "tag is meaningful: lag ~11.8 min (measured)" },
-  "base": { mode: "tag", tag: "safe", costSec: 25, reason: "safe is both meaningful and fast: ~25 s (measured)" },
+  arbitrum: { mode: "tag", tag: "safe", costSec: 760, reason: "tag is meaningful: lag ~12.6 min (measured)" },
+  mainnet: { mode: "tag", tag: "safe", costSec: 710, reason: "tag is meaningful: lag ~11.8 min (measured)" },
+  base: { mode: "tag", tag: "safe", costSec: 25, reason: "safe is both meaningful and fast: ~25 s (measured)" },
 
   // A FORMAL TAG: it answers, but there is no lag. A numeric depth with a named risk cost.
-  "bsc": { mode: "depth", depth: 15, costSec: 7, reason: "tags are formal (lag 0-1 block, measured): the depth is CHOSEN, not measured - risk named" },
-  "monad": { mode: "depth", depth: 12, costSec: 4, reason: "tags are formal (lag 0-1 block, measured): depth chosen" },
-  "hyperevm": { mode: "depth", depth: 12, costSec: 12, reason: "tags are formal (lag 0-1 block, measured): depth chosen" },
+  bsc: {
+    mode: "depth",
+    depth: 15,
+    costSec: 7,
+    reason: "tags are formal (lag 0-1 block, measured): the depth is CHOSEN, not measured - risk named",
+  },
+  monad: { mode: "depth", depth: 12, costSec: 4, reason: "tags are formal (lag 0-1 block, measured): depth chosen" },
+  hyperevm: {
+    mode: "depth",
+    depth: 12,
+    costSec: 12,
+    reason: "tags are formal (lag 0-1 block, measured): depth chosen",
+  },
 };
 
 // NETWORK NOT DESCRIBED - WE SAY SO, NOT PASTE SILENTLY. Depth 12 is the old common value and is more
 // honest than a blank: a decision is made, but the risk cost is named as unmeasured.
 export const DEFAULT_FINALITY = {
-  mode: "depth", depth: 12, costSec: 0,
+  mode: "depth",
+  depth: 12,
+  costSec: 0,
   reason: "network not described in the table: using the common depth, risk not measured",
 };
 
@@ -52,7 +64,9 @@ export function finalityBadge(policy) {
   if (policy.mode === "tag") {
     const known = Object.values(FINALITY).find((f) => f.mode === "tag" && f.tag === policy.tag);
     const cost = Number(policy.costSec || (known && known.costSec) || 0);
-    return cost >= 60 ? policy.tag + " · ~" + Math.round(cost / 60) + " min" : policy.tag + " · ~" + Math.round(cost) + " s";
+    return cost >= 60
+      ? policy.tag + " · ~" + Math.round(cost / 60) + " min"
+      : policy.tag + " · ~" + Math.round(cost) + " s";
   }
   const d = Number(policy.depth || 0);
   const cost = Number(policy.costSec || d * (FINALITY[Object.keys(FINALITY)[0]] ? 0.3 : 0.3) || 0);
@@ -65,6 +79,6 @@ export function finalityBadge(policy) {
 // readyBy is 1 hour - the formula below keeps exactly that: claim one hour after ready. On a sell the node sets the deadlines.
 export function orderWindows(policy, base = { readyWindowSeconds: 14400, claimWindowSeconds: 3600 }) {
   const wait = Number((policy && policy.costSec) || 0);
-  const ready = Math.max(base.readyWindowSeconds, wait + 900);         // margin for the deposit and tx travel
+  const ready = Math.max(base.readyWindowSeconds, wait + 900); // margin for the deposit and tx travel
   return { readyWindowSeconds: ready, claimWindowSeconds: Math.max(base.claimWindowSeconds, ready + 3600) };
 }

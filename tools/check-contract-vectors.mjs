@@ -23,8 +23,14 @@ const FIXTURE = JSON.parse(readFileSync(join(ROOT, "tools", "fixtures", "contrac
 
 let pass = 0;
 const fails = [];
-const ok = (m) => { pass += 1; console.log("  ok    " + m); };
-const bad = (m) => { fails.push(m); console.log("  FAIL  " + m); };
+const ok = (m) => {
+  pass += 1;
+  console.log("  ok    " + m);
+};
+const bad = (m) => {
+  fails.push(m);
+  console.log("  FAIL  " + m);
+};
 const norm = (v) => String(v).toLowerCase().replace(/^0x/, "");
 
 console.log("=== 1) HALF COMMITMENTS COME FROM THE CONTRACT'S POINT, NOT FROM A HASH OF THE NUMBER ===");
@@ -69,5 +75,7 @@ console.log("=== 4) A COPY THAT HASHES THE NUMBER INSTEAD OF THE POINT REDDENS =
 }
 
 console.log("");
-console.log(fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "contract vectors: " + pass + " checks passed.");
+console.log(
+  fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "contract vectors: " + pass + " checks passed.",
+);
 if (fails.length) process.exit(1);

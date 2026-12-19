@@ -16,14 +16,25 @@ const PASSPHRASE = "sweep-inputs-pass";
 async function planRequest(keyImages = [IMAGE_A]) {
   const payload = engine.recoveryFile.buildPayload({
     swap: {
-      id: "sweep-inputs", side: "buy", network: "arbitrum-sepolia", moneroNetwork: "stagenet",
-      createdAt: new Date(0).toISOString(), payToken: "USDC", payAmount: 1, xmrAmount: 0.5,
+      id: "sweep-inputs",
+      side: "buy",
+      network: "arbitrum-sepolia",
+      moneroNetwork: "stagenet",
+      createdAt: new Date(0).toISOString(),
+      payToken: "USDC",
+      payAmount: 1,
+      xmrAmount: 0.5,
       escrow: { address: "0x00000000000000000000000000000000000000e5", termsHash: null },
     },
     swapWallet: {
-      source: "unit", library: "monero-ts", network: "stagenet", address: ADDRESS,
-      spendHalf: "0x" + "11".repeat(32), viewHalf: "0x" + "22".repeat(32),
-      otherSpendPoint: "0x" + "33".repeat(32), otherViewPoint: "0x" + "44".repeat(32),
+      source: "unit",
+      library: "monero-ts",
+      network: "stagenet",
+      address: ADDRESS,
+      spendHalf: "0x" + "11".repeat(32),
+      viewHalf: "0x" + "22".repeat(32),
+      otherSpendPoint: "0x" + "33".repeat(32),
+      otherViewPoint: "0x" + "44".repeat(32),
       otherViewHalf: "0x" + "55".repeat(32),
     },
     escrow: { address: "0x00000000000000000000000000000000000000e5" },
@@ -33,7 +44,9 @@ async function planRequest(keyImages = [IMAGE_A]) {
   engine.recoveryFile.validatePayload(payload);
   return {
     file: { contents: await engine.recoveryFile.createRecoveryFile(payload, PASSPHRASE) },
-    passphrase: PASSPHRASE, to: ADDRESS, keyImages,
+    passphrase: PASSPHRASE,
+    to: ADDRESS,
+    keyImages,
   };
 }
 
@@ -44,16 +57,37 @@ const signedTx = (images) => ({
 function wallet({ signed = signedTx([IMAGE_A]), walletHeight = 200, nodeHeight = 200 } = {}) {
   const calls = { sweepUnlocked: 0, relay: 0 };
   const driver = {
-    async setRestoreHeight() {}, async rescanBlockchain() {},
-    async getBalance() { return 5_000_000_000_000n; },
-    async getHeight() { return walletHeight; }, async getDaemonHeight() { return nodeHeight; },
+    async setRestoreHeight() {},
+    async rescanBlockchain() {},
+    async getBalance() {
+      return 5_000_000_000_000n;
+    },
+    async getHeight() {
+      return walletHeight;
+    },
+    async getDaemonHeight() {
+      return nodeHeight;
+    },
   };
   return {
     calls,
-    async open() {}, async sync() {}, async unlockedBalance() { return 5_000_000_000_000n; },
-    async sweepUnlocked() { calls.sweepUnlocked += 1; return signed; },
-    async relay() { calls.relay += 1; return ["tx-1"]; },
-    async close() {}, async fee() { return 30_000_000n; },
+    async open() {},
+    async sync() {},
+    async unlockedBalance() {
+      return 5_000_000_000_000n;
+    },
+    async sweepUnlocked() {
+      calls.sweepUnlocked += 1;
+      return signed;
+    },
+    async relay() {
+      calls.relay += 1;
+      return ["tx-1"];
+    },
+    async close() {},
+    async fee() {
+      return 30_000_000n;
+    },
     driver: () => driver,
   };
 }
@@ -75,7 +109,10 @@ test("sign accepts key-image records from sweep.keyImages", async () => {
   const sweep = createSweep({});
   const adapter = wallet();
   await restored(sweep, adapter);
-  const result = await sweep.sign({ ...(await planRequest([{ keyImage: IMAGE_A, outputKey: "cc".repeat(32) }])), wallet: adapter });
+  const result = await sweep.sign({
+    ...(await planRequest([{ keyImage: IMAGE_A, outputKey: "cc".repeat(32) }])),
+    wallet: adapter,
+  });
   assert.equal(typeof result.token, "string");
 });
 

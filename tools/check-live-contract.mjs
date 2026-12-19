@@ -22,21 +22,27 @@ const PIN = deploymentFor("arbitrum-sepolia");
 const RPC = process.env.RPC_URL || "https://sepolia-rollup.arbitrum.io/rpc";
 const FACTORY = (process.env.FACTORY || PIN.escrow.address).toLowerCase();
 const CASHIER = (process.env.CASHIER || PIN.escrow.cashier).toLowerCase();
-const EXPECTED_CODEHASH = (process.env.IMPLEMENTATION_CODEHASH
-  || PIN.escrow.implementationCodeHash).toLowerCase();
+const EXPECTED_CODEHASH = (process.env.IMPLEMENTATION_CODEHASH || PIN.escrow.implementationCodeHash).toLowerCase();
 const CHAIN_ID = Number(PIN.chainRef);
 
 let pass = 0;
 const fails = [];
-const ok = (m) => { pass += 1; console.log("  ok    " + m); };
-const bad = (m) => { fails.push(m); console.log("  FAIL  " + m); };
+const ok = (m) => {
+  pass += 1;
+  console.log("  ok    " + m);
+};
+const bad = (m) => {
+  fails.push(m);
+  console.log("  FAIL  " + m);
+};
 let nextId = 1;
 async function rpc(method, params = []) {
   let last = null;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
       const answer = await fetch(RPC, {
-        method: "POST", headers: { "content-type": "application/json" },
+        method: "POST",
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({ jsonrpc: "2.0", id: nextId++, method, params }),
       });
       if (!answer.ok) throw new Error("HTTP " + answer.status);
@@ -51,7 +57,11 @@ async function rpc(method, params = []) {
   throw last;
 }
 const codeOf = (address) => rpc("eth_getCode", [address, "latest"]);
-const selector = (signature) => "0x" + Buffer.from(keccak256(new TextEncoder().encode(signature))).subarray(0, 4).toString("hex");
+const selector = (signature) =>
+  "0x" +
+  Buffer.from(keccak256(new TextEncoder().encode(signature)))
+    .subarray(0, 4)
+    .toString("hex");
 
 console.log("=== 1) THE RPC IS THE CONFIGURED CHAIN ===");
 try {
@@ -63,10 +73,14 @@ try {
 }
 
 console.log("=== 2) THE FACTORY AND CASHIER HAVE CODE ===");
-for (const [label, address] of [["factory", FACTORY], ["cashier", CASHIER]]) {
+for (const [label, address] of [
+  ["factory", FACTORY],
+  ["cashier", CASHIER],
+]) {
   try {
     const code = await codeOf(address);
-    if (typeof code === "string" && code !== "0x" && code.length > 2) ok(`${label} ${address} has ${(code.length - 2) / 2} bytes of code`);
+    if (typeof code === "string" && code !== "0x" && code.length > 2)
+      ok(`${label} ${address} has ${(code.length - 2) / 2} bytes of code`);
     else bad(`${label} ${address} has no code`);
   } catch (error) {
     bad(`${label} code: ` + String(error.message || error));
@@ -75,7 +89,9 @@ for (const [label, address] of [["factory", FACTORY], ["cashier", CASHIER]]) {
 
 console.log("=== 3) implementation() AND ITS CODE HASH ARE THE RELEASE ===");
 try {
-  const implementation = decodeAddress(await rpc("eth_call", [{ to: FACTORY, data: selector("implementation()") }, "latest"]));
+  const implementation = decodeAddress(
+    await rpc("eth_call", [{ to: FACTORY, data: selector("implementation()") }, "latest"]),
+  );
   const code = await codeOf(implementation);
   if (typeof code !== "string" || code === "0x") throw new Error("implementation has no code: " + implementation);
   const digest = "0x" + Buffer.from(keccak256(Uint8Array.from(Buffer.from(code.slice(2), "hex")))).toString("hex");
@@ -86,5 +102,7 @@ try {
 }
 
 console.log("");
-console.log(fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "live contract: " + pass + " checks passed.");
+console.log(
+  fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "live contract: " + pass + " checks passed.",
+);
 if (fails.length) process.exit(1);

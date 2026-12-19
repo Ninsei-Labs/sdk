@@ -54,7 +54,8 @@ const normalizeOptions = (options) => {
   }
   if (o.routing !== undefined) {
     const r = o.routing;
-    if (!r || typeof r !== "object" || (r.prefer !== undefined && !Array.isArray(r.prefer))) fail("bad-input", { field: "routing" });
+    if (!r || typeof r !== "object" || (r.prefer !== undefined && !Array.isArray(r.prefer)))
+      fail("bad-input", { field: "routing" });
   }
   // PATHS AND ADDRESSES: only ADDRESSES remain configurable. The retired node routes are not part of the SDK any
   // more; `endpoints` is checked here and resolved in the configuration.
@@ -103,27 +104,34 @@ const normalizeOptions = (options) => {
   // implementationCodeHash) the factory carries, exactly as the factory does at creation; this list pins WHICH
   // builds the interface accepts. Same rule as knownFactoryCodes: a POLICY list, empty/absent means "no policy"
   // (then the pair is still read and the code at the implementation's address must be non-empty).
-  if (o.knownImplementationCodes !== undefined && o.knownImplementationCodes !== null && !Array.isArray(o.knownImplementationCodes)) {
+  if (
+    o.knownImplementationCodes !== undefined &&
+    o.knownImplementationCodes !== null &&
+    !Array.isArray(o.knownImplementationCodes)
+  ) {
     fail("bad-input", { field: "knownImplementationCodes" });
   }
   // THE INTERFACE'S ADDRESS DENYLIST: policy, like allowedProviders - addresses the interface will not
   // trade to or from. An empty/absent list means "no check"; an entry that is not a string is a typo, not a silent
   // no-op. The SDK fetches nothing: the interface brings the list in.
   if (o.denylist !== undefined && o.denylist !== null) {
-    if (!Array.isArray(o.denylist) || o.denylist.some((a) => typeof a !== "string")) fail("bad-input", { field: "denylist" });
+    if (!Array.isArray(o.denylist) || o.denylist.some((a) => typeof a !== "string"))
+      fail("bad-input", { field: "denylist" });
   }
   // YOUR OWN SWAP RECORD - A CAPABILITY, NOT A REQUIREMENT. By default the core builds the record and the order
   // side itself (record.mjs + order.mjs) and uses that side both for the record and for the lock terms. The
   // function is for whoever wants to bring THEIR OWN side; it must be a function, otherwise it is a typo, not a
   // setting.
-  if (o.createRecord !== undefined && typeof o.createRecord !== "function") fail("bad-input", { field: "createRecord" });
+  if (o.createRecord !== undefined && typeof o.createRecord !== "function")
+    fail("bad-input", { field: "createRecord" });
   // WATCHING THE MONERO ADDRESS: the rate and the timeout. They are checked here by shape, and their meaning is
   // worked out when the configuration is built (where the engine settings' defaults live).
   if (o.watch !== undefined) {
     const w = o.watch;
     if (!w || typeof w !== "object" || Array.isArray(w)) fail("bad-input", { field: "watch" });
     for (const name of ["pollMs", "timeoutMs"]) {
-      if (w[name] !== undefined && !(Number.isFinite(Number(w[name])) && Number(w[name]) > 0)) fail("bad-input", { field: "watch." + name });
+      if (w[name] !== undefined && !(Number.isFinite(Number(w[name])) && Number(w[name]) > 0))
+        fail("bad-input", { field: "watch." + name });
     }
   }
   return {
@@ -163,14 +171,24 @@ export function createNinsei(options) {
     watch: o.watch,
     nodes: o.nodes,
     addNodes: o.addNodes,
-});
+  });
   // The network pins reach the core. An explicit caller list wins.
-  const knownFactoryCodes = factoryCodesForChain({ chain: config.settlement.chain, knownFactoryCodes: o.knownFactoryCodes });
-  const knownImplementationCodes = implementationCodesForChain({ chain: config.settlement.chain, knownImplementationCodes: o.knownImplementationCodes });
+  const knownFactoryCodes = factoryCodesForChain({
+    chain: config.settlement.chain,
+    knownFactoryCodes: o.knownFactoryCodes,
+  });
+  const knownImplementationCodes = implementationCodesForChain({
+    chain: config.settlement.chain,
+    knownImplementationCodes: o.knownImplementationCodes,
+  });
   const leg = legFor(config.settlement.vm);
   const wallet = createWallet({ settlement: config.settlement.chain, leg });
   // The guards read the network as evmNetwork. Pass the same network under both names.
-  const preflight = createPreflight({ config: { ...config, evmNetwork: config.settlement.chain }, wallet, limits: config.limits });
+  const preflight = createPreflight({
+    config: { ...config, evmNetwork: config.settlement.chain },
+    wallet,
+    limits: config.limits,
+  });
   const sim = o.mode === "sim" ? createSim() : null;
   // The storage option becomes the core's storage. Without it the core uses web storage or memory.
   // One client, one store: each facade gets a store over its own adapter.
@@ -187,13 +205,20 @@ export function createNinsei(options) {
   // THE DENYLIST IS LOWER-CASED ONCE HERE, so the comparison rule (case-insensitive membership) lives in ONE
   // place and BOTH the quote check (`firmRelay`) and the lock check (`swaps.start`) use it. An empty list is
   // "no policy" (null), not an empty check.
-  const denylist = Array.isArray(o.denylist) && o.denylist.length
-    ? new Set(o.denylist.map((a) => String(a).toLowerCase()))
-    : null;
-  const quotes = createQuotes({ config, now: o.now || (() => Date.now()), evmCall: o.evmCall || null,
-    evmCode: o.evmCode || null, evmBlock: o.evmBlock || null,
-    providerAllowed, knownFactoryCodes, knownImplementationCodes,
-    denylist, fetchImpl: o.fetch || null });
+  const denylist =
+    Array.isArray(o.denylist) && o.denylist.length ? new Set(o.denylist.map((a) => String(a).toLowerCase())) : null;
+  const quotes = createQuotes({
+    config,
+    now: o.now || (() => Date.now()),
+    evmCall: o.evmCall || null,
+    evmCode: o.evmCode || null,
+    evmBlock: o.evmBlock || null,
+    providerAllowed,
+    knownFactoryCodes,
+    knownImplementationCodes,
+    denylist,
+    fetchImpl: o.fetch || null,
+  });
   // THE SAME CHAIN-READ SEAM AS THE LOCK AND THE CORE: checking the slots and signing must go one way, otherwise
   // part of the check goes past the wallet and part does not.
   const actions = createActions({ call: o.evmCall, block: o.evmBlock });
@@ -233,16 +258,25 @@ export function createNinsei(options) {
       // ONE BLOCK: state, ready mark and both deadlines together with the block's identity.
       read: (escrow, deps = {}) => orderFlow.orderRead(escrow, { ...orderDeps, ...(deps || {}) }),
       // THE HISTORY AND THE LOOKUP read terms and settlement events from logs; funding is a verdict at one finality.
-      history: (request = {}) => orderHistory({ ...request,
-        evmLogs: typeof request.evmLogs === "function" ? request.evmLogs : (o.evmLogs || undefined),
-        evmBlock: typeof request.evmBlock === "function" ? request.evmBlock : (o.evmBlock || undefined) }),
-      lookup: (escrow, request = {}) => orderLookup(escrow, { ...request,
-        evmLogs: typeof request.evmLogs === "function" ? request.evmLogs : (o.evmLogs || undefined),
-        evmBlock: typeof request.evmBlock === "function" ? request.evmBlock : (o.evmBlock || undefined) }),
-      funding: (request = {}) => orderFunding({ ...request,
-        network: request.network || config.settlement.chain,
-        call: typeof request.call === "function" ? request.call : (o.evmCall || undefined),
-        block: typeof request.block === "function" ? request.block : (o.evmBlock || undefined) }),
+      history: (request = {}) =>
+        orderHistory({
+          ...request,
+          evmLogs: typeof request.evmLogs === "function" ? request.evmLogs : o.evmLogs || undefined,
+          evmBlock: typeof request.evmBlock === "function" ? request.evmBlock : o.evmBlock || undefined,
+        }),
+      lookup: (escrow, request = {}) =>
+        orderLookup(escrow, {
+          ...request,
+          evmLogs: typeof request.evmLogs === "function" ? request.evmLogs : o.evmLogs || undefined,
+          evmBlock: typeof request.evmBlock === "function" ? request.evmBlock : o.evmBlock || undefined,
+        }),
+      funding: (request = {}) =>
+        orderFunding({
+          ...request,
+          network: request.network || config.settlement.chain,
+          call: typeof request.call === "function" ? request.call : o.evmCall || undefined,
+          block: typeof request.block === "function" ? request.block : o.evmBlock || undefined,
+        }),
       // THE ORDER DEADLINES (t1, readyBy, termsHash) from the chain: the screen needs them to say whether the
       // person is in the dead zone.
       deadlines: (escrow) => orderFlow.orderDeadlines(escrow, orderDeps),
@@ -266,13 +300,24 @@ export function createNinsei(options) {
     // non-existent side), and the network is needed to build the shared Monero address.
     // The chain reader goes into the swap start. It checks the escrow address, the order state and the fee before
     // signing. The Monero watch uses the same seam; there is no backend watcher.
-    swaps: createSwaps({ preflight, mode: o.mode, xmrNetwork: o.xmrNetwork, call: o.evmCall, fetchImpl: o.fetch || null, now: o.now || null, evmBlock: o.evmBlock || null, store,
+    swaps: createSwaps({
+      preflight,
+      mode: o.mode,
+      xmrNetwork: o.xmrNetwork,
+      call: o.evmCall,
+      fetchImpl: o.fetch || null,
+      now: o.now || null,
+      evmBlock: o.evmBlock || null,
+      store,
       // THE LOG SEAM FOR THE DECLINE CHECK: the watch asks the escrow for its `Declined` event on every tick, so
       // a declined order stops the wait at once instead of running to `xmr-timeout`.
       logs: o.evmLogs || null,
-      config, denylist, watch: o.watch,
+      config,
+      denylist,
+      watch: o.watch,
       // THE RECORD IS BUILT HERE ITSELF, and one brought from outside is only the caller's preference.
-      createRecord: o.createRecord }),
+      createRecord: o.createRecord,
+    }),
     // XMR WITHDRAWAL: parsing the file and requesting data work; the withdrawal itself is named (the Monero
     // wallet as an adapter).
     sweep: createSweep({ call: o.evmCall, fetchImpl: o.fetch || null }),

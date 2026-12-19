@@ -18,10 +18,15 @@ try {
     cpSync(join(ROOT, dir), join(temp, dir), { recursive: true });
   }
   cpSync(join(ROOT, "tools", "check-recovery-batch.mjs"), join(temp, "tools", "check-recovery-batch.mjs"));
-  cpSync(join(ROOT, "tools", "fixtures", "monero-blocks-parser"), join(temp, "tools", "fixtures", "monero-blocks-parser"), { recursive: true });
+  cpSync(
+    join(ROOT, "tools", "fixtures", "monero-blocks-parser"),
+    join(temp, "tools", "fixtures", "monero-blocks-parser"),
+    { recursive: true },
+  );
   cpSync(join(ROOT, "package.json"), join(temp, "package.json"));
   const modules = join(ROOT, "node_modules");
-  if (existsSync(modules)) symlinkSync(modules, join(temp, "node_modules"), process.platform === "win32" ? "junction" : "dir");
+  if (existsSync(modules))
+    symlinkSync(modules, join(temp, "node_modules"), process.platform === "win32" ? "junction" : "dir");
 
   const sourcePath = join(temp, "src", "xmr-arrival.mjs");
   const guardPath = join(temp, "tools", "check-recovery-batch.mjs");
@@ -29,7 +34,10 @@ try {
   const runGuard = () => {
     try {
       const stdout = execFileSync(process.execPath, [guardPath], {
-        cwd: temp, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
+        cwd: temp,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
       });
       return { code: 0, output: stdout };
     } catch (error) {
@@ -44,8 +52,8 @@ try {
   const CASES = [
     {
       name: "the cross-batch parent-link check",
-      from: "if (previousHash && (!block.parent || normalizedHash(block.parent) !== previousHash)) throw new Error(\"reorg\");",
-      to: "if (false) throw new Error(\"reorg\");",
+      from: 'if (previousHash && (!block.parent || normalizedHash(block.parent) !== previousHash)) throw new Error("reorg");',
+      to: 'if (false) throw new Error("reorg");',
     },
     {
       name: "the partial-batch length check",

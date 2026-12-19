@@ -11,7 +11,13 @@
 // Canonical form: all fields except signature, keys sorted, no spaces. The order of serialisation is part of
 // the contract: if it diverges, the signatures stop matching for everyone at once.
 
-import { generateKeyPairSync, sign as nodeSign, verify as nodeVerify, createPrivateKey, createPublicKey } from "node:crypto";
+import {
+  generateKeyPairSync,
+  sign as nodeSign,
+  verify as nodeVerify,
+  createPrivateKey,
+  createPublicKey,
+} from "node:crypto";
 import { readFileSync, writeFileSync, chmodSync, existsSync, statSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 
@@ -21,10 +27,12 @@ export function canonical(payload) {
   const sortKeys = (v) => {
     if (Array.isArray(v)) return v.map(sortKeys);
     if (v && typeof v === "object") {
-      return Object.keys(v).sort().reduce((acc, k) => {
-        acc[k] = sortKeys(v[k]);
-        return acc;
-      }, {});
+      return Object.keys(v)
+        .sort()
+        .reduce((acc, k) => {
+          acc[k] = sortKeys(v[k]);
+          return acc;
+        }, {});
     }
     return v;
   };
@@ -36,7 +44,9 @@ export function signPayload(payload, privateKeyPem, keyId) {
   // bytes while the check is over another (the check sees keyId in the packet), and one's own signature does not match.
   // Verified by a round-trip test: before this fix 'own packet' gave false.
   const pkg = { ...payload, keyId };
-  const signature = nodeSign(null, Buffer.from(canonical(pkg), "utf8"), createPrivateKey(privateKeyPem)).toString("base64");
+  const signature = nodeSign(null, Buffer.from(canonical(pkg), "utf8"), createPrivateKey(privateKeyPem)).toString(
+    "base64",
+  );
   return { ...pkg, signature };
 }
 
@@ -46,7 +56,12 @@ export function verifyPayload(payload, publicKeyPem) {
   const { signature, ...rest } = payload || {};
   if (!signature) return false;
   try {
-    return nodeVerify(null, Buffer.from(canonical(rest), "utf8"), createPublicKey(publicKeyPem), Buffer.from(signature, "base64"));
+    return nodeVerify(
+      null,
+      Buffer.from(canonical(rest), "utf8"),
+      createPublicKey(publicKeyPem),
+      Buffer.from(signature, "base64"),
+    );
   } catch {
     return false;
   }
@@ -72,12 +87,20 @@ export function generateKeyFiles({ keyFile, force = false } = {}) {
     throw e;
   }
   // We create the keys directory ourselves: the keys lie apart from the code (keys/), and it may be absent on a fresh install.
-  try { mkdirSync(dirname(keyFile), { recursive: true }); } catch { /* it is already there - not a reason to fall */ }
+  try {
+    mkdirSync(dirname(keyFile), { recursive: true });
+  } catch {
+    /* it is already there - not a reason to fall */
+  }
   const { privateKey, publicKey } = generateKeyPairSync("ed25519");
   const priv = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
   const pub = publicKey.export({ type: "spki", format: "pem" }).toString();
   writeFileSync(keyFile, priv, { mode: 0o600 });
-  try { chmodSync(keyFile, 0o600); } catch { /* on some file systems there are no permissions - not a reason to fall */ }
+  try {
+    chmodSync(keyFile, 0o600);
+  } catch {
+    /* on some file systems there are no permissions - not a reason to fall */
+  }
   const pubFile = publicKeyPath(keyFile);
   writeFileSync(pubFile, pub, { mode: 0o644 });
   return { keyFile, pubFile, publicKeyPem: pub };
@@ -136,8 +159,11 @@ export function signingPublicKeyBase64(privateKeyPem) {
 export function publicKeyFileBase64(pubFile) {
   if (!pubFile) return { key: null, why: "the path of the public key file is not known" };
   if (!existsSync(pubFile)) return { key: null, why: "the public key file is missing: " + pubFile };
-  try { return { key: publicKeyBase64From(readFileSync(pubFile, "utf8")), why: null }; }
-  catch (e) { return { key: null, why: "the public key file could not be read: " + String((e && e.message) || e).slice(0, 140) }; }
+  try {
+    return { key: publicKeyBase64From(readFileSync(pubFile, "utf8")), why: null };
+  } catch (e) {
+    return { key: null, why: "the public key file could not be read: " + String((e && e.message) || e).slice(0, 140) };
+  }
 }
 
 // THE REPORT FOR THE nodePublicKey FIELD IN GET /v1/info. The shape is assembled by ONE place - here; the listener only
@@ -150,12 +176,18 @@ export function nodePublicKeyReport({ privateKeyPem = null, keyFile = null, pubF
   const why = {};
   if (file.why) why.nodePublicKeyFile = file.why;
   if (!privateKeyPem) {
-    why.nodePublicKey = "the node has no signing key it could read" + (keyFile ? " (" + keyFile + ")" : "") + ", so the key it signs with is unknown";
+    why.nodePublicKey =
+      "the node has no signing key it could read" +
+      (keyFile ? " (" + keyFile + ")" : "") +
+      ", so the key it signs with is unknown";
     return { key: null, file: file.key, matches: null, why };
   }
   let key = null;
-  try { key = signingPublicKeyBase64(privateKeyPem); }
-  catch (e) { why.nodePublicKey = "the signing key could not be read: " + String((e && e.message) || e).slice(0, 140); }
+  try {
+    key = signingPublicKeyBase64(privateKeyPem);
+  } catch (e) {
+    why.nodePublicKey = "the signing key could not be read: " + String((e && e.message) || e).slice(0, 140);
+  }
   // A DIVERGENCE IS A NAMED STATE, NOT SILENCE: false is the name of the state, and both keys stand side by side,
   // so that one can sort it out without third-party tools. The node works with ITS OWN key meanwhile - it is loaded and
   // the packets are signed with it; the file does not replace the signature.

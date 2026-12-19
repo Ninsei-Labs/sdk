@@ -55,9 +55,15 @@ export const DEX_METHOD = {
   //   - the multi-step on a two-leg path also answers, but ITS PATH IS SET IN REVERSE - from the received token
   //     to the paid one (a forward path fails: "Unexpected error"). This is measured, not deduced: getting the
   //     direction wrong here costs a call refusal.
-  quoteExactOutputSingle: { hex: "0xbd21704a", signature: "quoteExactOutputSingle((address,address,uint256,uint24,uint160))" },
+  quoteExactOutputSingle: {
+    hex: "0xbd21704a",
+    signature: "quoteExactOutputSingle((address,address,uint256,uint24,uint160))",
+  },
   quoteExactOutput: { hex: "0x2f80bb1d", signature: "quoteExactOutput(bytes,uint256)" },
-  quoteExactInputSingle: { hex: "0xc6a5026a", signature: "quoteExactInputSingle((address,address,uint256,uint24,uint160))" },
+  quoteExactInputSingle: {
+    hex: "0xc6a5026a",
+    signature: "quoteExactInputSingle((address,address,uint256,uint24,uint160))",
+  },
   // The multi-step shape: the path is passed PACKED (token|fee|token|fee|token), the argument is dynamic, so the
   // offset is 0x40 here (see encodeQuoteExactInput), unlike the single shape.
   quoteExactInput: { hex: "0xcdca1753", signature: "quoteExactInput(bytes,uint256)" },
@@ -91,7 +97,9 @@ export function declaredRoutePath({ token, tokens = [], wrapped, route }) {
     const a = addrOf(step.to);
     if (!a) return { error: `declared route names a token that this network has no address for: ${step.to}` };
     addresses.push(a);
-    symbols.push(String(step.to).toUpperCase() === String(wrapped && wrapped.symbol).toUpperCase() ? wrapped.symbol : step.to);
+    symbols.push(
+      String(step.to).toUpperCase() === String(wrapped && wrapped.symbol).toUpperCase() ? wrapped.symbol : step.to,
+    );
     fees.push(Number(step.fee));
     pools.push(step.pool || null);
   }
@@ -110,7 +118,12 @@ export function routeLabel(route) {
 // Split the path into steps: [{from, to, fee, feeLabel}] - for the step-by-step line in the interface and report.
 export function routeSteps(route) {
   if (!route || !route.symbols) return [];
-  return route.fees.map((fee, i) => ({ from: route.symbols[i], to: route.symbols[i + 1], fee, feeLabel: feeTierLabel(fee) }));
+  return route.fees.map((fee, i) => ({
+    from: route.symbols[i],
+    to: route.symbols[i + 1],
+    fee,
+    feeLabel: feeTierLabel(fee),
+  }));
 }
 
 const CACHE_MS = 20_000; // a quote lives 20 s: holding it longer is unsafe (the pool price moves), asking more often is needless
@@ -149,7 +162,10 @@ async function rpc(chain, method, params = [], { timeoutMs = 15_000 } = {}) {
     return { ok: true, result: json.result };
   } catch (e) {
     const aborted = e && e.name === "AbortError";
-    return { ok: false, why: method + ": " + (aborted ? "no answer in " + timeoutMs + " ms" : String((e && e.message) || e)) };
+    return {
+      ok: false,
+      why: method + ": " + (aborted ? "no answer in " + timeoutMs + " ms" : String((e && e.message) || e)),
+    };
   } finally {
     if (timer) clearTimeout(timer);
   }
@@ -197,8 +213,14 @@ export function encodeGetPool({ tokenA, tokenB, fee }) {
 // single input shape (the static struct goes INSIDE, with no offset word): address, address, amount, fee, price
 // limit. Confirmed by a call, see DEX_METHOD.quoteExactOutputSingle.
 export function encodeQuoteExactOutputSingle({ tokenIn, tokenOut, amountOutWei, fee, sqrtPriceLimitX96 = 0 }) {
-  return DEX_METHOD.quoteExactOutputSingle.hex +
-    addrWord(tokenIn) + addrWord(tokenOut) + uintWord(amountOutWei) + uintWord(fee) + uintWord(sqrtPriceLimitX96);
+  return (
+    DEX_METHOD.quoteExactOutputSingle.hex +
+    addrWord(tokenIn) +
+    addrWord(tokenOut) +
+    uintWord(amountOutWei) +
+    uintWord(fee) +
+    uintWord(sqrtPriceLimitX96)
+  );
 }
 
 // EITHER HOW MUCH COMES OUT, OR WHY NOT - same as the input shape. Here this is NOT a forecast but the answer to
@@ -233,7 +255,11 @@ export async function quoteExactOutPath(chain, { route, amountOutWei }, opts = {
   const fees = (route.fees || []).slice().reverse();
   const path = encodePath({ tokens, fees });
   // A dynamic argument (bytes) goes with an offset word: 0x40, then the exact output amount, then the path itself.
-  const data = DEX_METHOD.quoteExactOutput.hex + uintWord(0x40) + uintWord(amountOutWei) + uintWord(path.bytes) +
+  const data =
+    DEX_METHOD.quoteExactOutput.hex +
+    uintWord(0x40) +
+    uintWord(amountOutWei) +
+    uintWord(path.bytes) +
     path.packed.padEnd(Math.ceil(path.packed.length / 64) * 64, "0");
   const res = await rpc(chain, "eth_call", [{ to: u.quoter, data }, "latest"], opts);
   if (!res.ok) return { ok: false, why: res.why };
@@ -298,7 +324,12 @@ export function feeTierLabel(fee) {
 export async function poolAddress(chain, { tokenIn, tokenOut, fee }, opts = {}) {
   const u = chain && chain.uniswap;
   if (!u || !u.factory) return { ok: false, why: "no verified Uniswap factory for this network" };
-  const res = await rpc(chain, "eth_call", [{ to: u.factory, data: encodeGetPool({ tokenA: tokenIn, tokenB: tokenOut, fee }) }, "latest"], opts);
+  const res = await rpc(
+    chain,
+    "eth_call",
+    [{ to: u.factory, data: encodeGetPool({ tokenA: tokenIn, tokenB: tokenOut, fee }) }, "latest"],
+    opts,
+  );
   if (!res.ok) return { ok: false, why: res.why };
   const words = decodeWords(res.result);
   const pool = wordToAddress(words[0]);
@@ -316,9 +347,9 @@ export async function poolState(chain, pool, { tokenIn, tokenOut }, opts = {}) {
     rpc(chain, "eth_call", [{ to: tokenIn, data: DEX_METHOD.balanceOf.hex + addrWord(pool) }, "latest"], opts),
     rpc(chain, "eth_call", [{ to: tokenOut, data: DEX_METHOD.balanceOf.hex + addrWord(pool) }, "latest"], opts),
   ]);
-  const one = (r) => (r.ok ? decodeWords(r.result)[0] ?? null : null);
+  const one = (r) => (r.ok ? (decodeWords(r.result)[0] ?? null) : null);
   return {
-    liquidity: liq.ok ? (BigInt(decodeWords(liq.result)[0] ?? 0n)).toString() : null,
+    liquidity: liq.ok ? BigInt(decodeWords(liq.result)[0] ?? 0n).toString() : null,
     reserveInWei: balIn.ok && one(balIn) !== null ? one(balIn).toString() : null,
     reserveOutWei: balOut.ok && one(balOut) !== null ? one(balOut).toString() : null,
   };
@@ -397,7 +428,9 @@ export async function quotePath(chain, { route, amountInWei }, opts = {}) {
 // declaration changed (another fee, another hub), the old answer does not fit the new question.
 export function routeSignature(route) {
   if (!route || !Array.isArray(route.steps) || !route.steps.length) return route && route.unwrap ? "unwrap" : "none";
-  return route.steps.map((s) => String(s.to).toUpperCase() + ":" + Number(s.fee) + (s.pool ? ":" + String(s.pool).toLowerCase() : "")).join("+");
+  return route.steps
+    .map((s) => String(s.to).toUpperCase() + ":" + Number(s.fee) + (s.pool ? ":" + String(s.pool).toLowerCase() : ""))
+    .join("+");
 }
 
 // ---------------------------------------------------------------------------
@@ -425,19 +458,41 @@ export function routeSignature(route) {
 // numbers without a network - which is how the guard is proven to go red (the DEX gate check).
 // ---------------------------------------------------------------------------
 export function priceGateVerdict({
-  amountInWei = null, amountOutWei = null, inDecimals = null, outDecimals = null,
-  tokenUsd = null, referenceUsd = null, stableSteps = [], tolerated = false, gates = null,
+  amountInWei = null,
+  amountOutWei = null,
+  inDecimals = null,
+  outDecimals = null,
+  tokenUsd = null,
+  referenceUsd = null,
+  stableSteps = [],
+  tolerated = false,
+  gates = null,
 } = {}) {
-  const maxDev = gates && Number.isFinite(Number(gates.maxDeviationPct)) && Number(gates.maxDeviationPct) > 0 ? Number(gates.maxDeviationPct) : null;
-  const band = gates && Number.isFinite(Number(gates.stableBandPct)) && Number(gates.stableBandPct) >= 0 ? Number(gates.stableBandPct) : null;
+  const maxDev =
+    gates && Number.isFinite(Number(gates.maxDeviationPct)) && Number(gates.maxDeviationPct) > 0
+      ? Number(gates.maxDeviationPct)
+      : null;
+  const band =
+    gates && Number.isFinite(Number(gates.stableBandPct)) && Number(gates.stableBandPct) >= 0
+      ? Number(gates.stableBandPct)
+      : null;
   const why = [];
 
   // (1) STEPS BETWEEN STABLES: near 1:1, no oracle.
   const stable = (Array.isArray(stableSteps) ? stableSteps : []).map((s) => {
     const row = {
-      from: s.from, to: s.to, fee: s.fee, feeLabel: feeTierLabel(s.fee),
-      inWei: s.inWei || null, outWei: s.outWei || null, exactAmount: Boolean(s.exact),
-      quoted: Boolean(s.ok), ok: false, ratio: null, deviationPct: null, why: null,
+      from: s.from,
+      to: s.to,
+      fee: s.fee,
+      feeLabel: feeTierLabel(s.fee),
+      inWei: s.inWei || null,
+      outWei: s.outWei || null,
+      exactAmount: Boolean(s.exact),
+      quoted: Boolean(s.ok),
+      ok: false,
+      ratio: null,
+      deviationPct: null,
+      why: null,
     };
     if (!s.ok) {
       // A STABLE-STABLE STEP DID NOT ANSWER - AND THAT IS NAMED, NOT SKIPPED: an unmeasured price does not pass
@@ -455,7 +510,11 @@ export function priceGateVerdict({
     }
     row.ratio = outUnits / inUnits;
     row.deviationPct = Math.abs(1 - row.ratio) * 100;
-    if (band === null) { row.why = "the 1:1 band is not declared for this step, so this step cannot be checked"; why.push(row.why); return row; }
+    if (band === null) {
+      row.why = "the 1:1 band is not declared for this step, so this step cannot be checked";
+      why.push(row.why);
+      return row;
+    }
     if (row.deviationPct > band) {
       row.why = `${row.from}→${row.to} at ${row.feeLabel} pays ${row.ratio.toFixed(6)} ${row.to} per 1 ${row.from} - ${row.deviationPct.toFixed(2)}% off 1:1, and the band is ${band}%`;
       why.push(row.why);
@@ -466,20 +525,30 @@ export function priceGateVerdict({
   });
 
   // (2) THE IMPLIED NATIVE PRICE AGAINST THE REFERENCE.
-  const inUnits = Number.isFinite(Number(inDecimals)) && Number(amountInWei) > 0 ? Number(amountInWei) / 10 ** Number(inDecimals) : null;
-  const outUnits = Number.isFinite(Number(outDecimals)) && Number(amountOutWei) > 0 ? Number(amountOutWei) / 10 ** Number(outDecimals) : null;
+  const inUnits =
+    Number.isFinite(Number(inDecimals)) && Number(amountInWei) > 0
+      ? Number(amountInWei) / 10 ** Number(inDecimals)
+      : null;
+  const outUnits =
+    Number.isFinite(Number(outDecimals)) && Number(amountOutWei) > 0
+      ? Number(amountOutWei) / 10 ** Number(outDecimals)
+      : null;
   const valueUsd = inUnits !== null && Number(tokenUsd) > 0 ? inUnits * Number(tokenUsd) : null;
   const impliedUsd = valueUsd !== null && outUnits !== null && outUnits > 0 ? valueUsd / outUnits : null;
   const ref = Number(referenceUsd) > 0 ? Number(referenceUsd) : null;
-  const deviationPct = impliedUsd !== null && ref !== null ? Math.abs(impliedUsd - ref) / ref * 100 : null;
+  const deviationPct = impliedUsd !== null && ref !== null ? (Math.abs(impliedUsd - ref) / ref) * 100 : null;
   const nativeBad = deviationPct !== null && maxDev !== null && deviationPct > maxDev;
   if (nativeBad) {
-    why.push(`the route implies the native coin at $${impliedUsd.toFixed(2)} while the reference price is $${ref.toFixed(2)} - ${deviationPct.toFixed(1)}% apart, and the limit is ${maxDev}%: this is not the market price`);
+    why.push(
+      `the route implies the native coin at $${impliedUsd.toFixed(2)} while the reference price is $${ref.toFixed(2)} - ${deviationPct.toFixed(1)}% apart, and the limit is ${maxDev}%: this is not the market price`,
+    );
   } else if (deviationPct === null) {
     // NOT CHECKED IS NOT "ALL GOOD". We name the cause that made the check impossible.
-    why.push(ref === null
-      ? "the reference price of the native coin is not known, so the price cannot be checked"
-      : "the price of the token being paid is not known, so the price cannot be checked");
+    why.push(
+      ref === null
+        ? "the reference price of the native coin is not known, so the price cannot be checked"
+        : "the price of the token being paid is not known, so the price cannot be checked",
+    );
   } else if (maxDev === null) {
     why.push("the price limit is not declared for this route, so the price cannot be checked");
   }
@@ -492,12 +561,18 @@ export function priceGateVerdict({
   // DOES IT BLOCK: a wrong price - yes (except a network marked tolerated); an unchecked price - also yes, by the
   // same logic that blocks an unknown required amount: "we did not check" must not be shown as "checked and fine".
   // On a testnet neither blocks.
-  const blocks = tolerated ? false : (bad || !checked);
+  const blocks = tolerated ? false : bad || !checked;
   return {
-    checked, bad, tolerated: Boolean(tolerated), blocks,
+    checked,
+    bad,
+    tolerated: Boolean(tolerated),
+    blocks,
     why: why.length ? why.join("; ") : null,
-    impliedUsd, referenceUsd: ref, deviationPct,
-    maxDeviationPct: maxDev, stableBandPct: band,
+    impliedUsd,
+    referenceUsd: ref,
+    deviationPct,
+    maxDeviationPct: maxDev,
+    stableBandPct: band,
     tokenUsd: Number(tokenUsd) > 0 ? Number(tokenUsd) : null,
     stable,
   };
@@ -517,9 +592,10 @@ export function noRouteWords({ paySymbol, wrappedSymbol, chainName, route = null
   const why = route && route.why ? String(route.why) : null;
   // THE VISIBLE TEXT HAS NEITHER "registry" NOR "DEX_ROUTES": those are names of OUR machinery, not what a person
   // needs to understand. The meaning is the same: a route is not found by brute force, it is declared by a person.
-  return why ? head + ": " + why : head + ": no route for " + paySymbol + " is declared - routes are declared by hand, not searched";
+  return why
+    ? head + ": " + why
+    : head + ": no route for " + paySymbol + " is declared - routes are declared by hand, not searched";
 }
-
 
 // ---------------------------------------------------------------------------
 // THE LEG VERDICT: MAY ONE SIGN ON IT. Two guards OF ONE FAMILY, both BLOCKING signing:
@@ -566,12 +642,20 @@ export function dexLegVerdict(leg, requiredOutWei = null) {
   // while the person can change the order size at any moment. If we took the required amount from the cached
   // answer, the verdict would lag behind what the person sees in the form - exactly the case where a guard "exists
   // but does not fire".
-  const need = requiredOutWei !== null && requiredOutWei !== undefined && Number(requiredOutWei) > 0 ? BigInt(requiredOutWei) : null;
+  const need =
+    requiredOutWei !== null && requiredOutWei !== undefined && Number(requiredOutWei) > 0
+      ? BigInt(requiredOutWei)
+      : null;
   const gets = BigInt(leg.amountOutWei);
-  const coverage = need === null ? null : {
-    needWei: need.toString(), getsWei: gets.toString(), covers: gets >= need,
-    shortfallWei: (gets >= need ? 0n : need - gets).toString(),
-  };
+  const coverage =
+    need === null
+      ? null
+      : {
+          needWei: need.toString(),
+          getsWei: gets.toString(),
+          covers: gets >= need,
+          shortfallWei: (gets >= need ? 0n : need - gets).toString(),
+        };
   const base = {
     ...(coverage || {}),
     price,
@@ -582,11 +666,18 @@ export function dexLegVerdict(leg, requiredOutWei = null) {
   // ORDER OF CAUSES: first "signing is impossible at all" (no route - above; price unchecked; price wrong), then
   // "the amount is short", then "all agrees". It matters: with a wrong price, the coverage numbers can no longer
   // be believed.
-  if (priceBlocks) return { blocked: true, ...base, kind: priceBad ? "bad-price" : "price-unchecked", reason: price.why };
+  if (priceBlocks)
+    return { blocked: true, ...base, kind: priceBad ? "bad-price" : "price-unchecked", reason: price.why };
   if (coverage === null) {
-    return { blocked: true, ...base, kind: "unchecked", reason: "the required escrow amount is not known yet, so coverage cannot be checked" };
+    return {
+      blocked: true,
+      ...base,
+      kind: "unchecked",
+      reason: "the required escrow amount is not known yet, so coverage cannot be checked",
+    };
   }
-  if (!coverage.covers) return { blocked: true, ...base, kind: "short", reason: "the declared route returns less than the order needs" };
+  if (!coverage.covers)
+    return { blocked: true, ...base, kind: "short", reason: "the declared route returns less than the order needs" };
   if (priceBad) return { blocked: false, ...base, kind: "bad-price-tolerated", reason: price.why };
   return { blocked: false, ...base, kind: "covers", reason: null };
 }
@@ -614,10 +705,19 @@ export function dexLegVerdict(leg, requiredOutWei = null) {
 // not" are not returned together: showing a person both means asking him to guess which of the two answers to
 // believe.
 // ---------------------------------------------------------------------------
-export async function quoteDexOut(chain, { token, amountWei, requiredOutWei = null, route = null, tokens = [], referenceNativeUsd = null, gates = null } = {}, opts = {}) {
+export async function quoteDexOut(
+  chain,
+  { token, amountWei, requiredOutWei = null, route = null, tokens = [], referenceNativeUsd = null, gates = null } = {},
+  opts = {},
+) {
   const u = chain && chain.uniswap;
-  if (!token || !token.address) return { ok: false, why: token && token.native ? "paying the native coin needs no DEX leg" : "no token address" };
-  if (!u || !u.quoter || !u.wrapped) return { ok: false, why: "no verified Uniswap addresses for " + (chain && chain.name ? chain.name : "this network") };
+  if (!token || !token.address)
+    return { ok: false, why: token && token.native ? "paying the native coin needs no DEX leg" : "no token address" };
+  if (!u || !u.quoter || !u.wrapped)
+    return {
+      ok: false,
+      why: "no verified Uniswap addresses for " + (chain && chain.name ? chain.name : "this network"),
+    };
   const amount = BigInt(amountWei || 0);
   if (amount <= 0n) return { ok: false, why: "amount not entered" };
   const wrapped = u.wrapped;
@@ -634,26 +734,52 @@ export async function quoteDexOut(chain, { token, amountWei, requiredOutWei = nu
   // report must name not only WHAT came out but WHAT it was declared from.
   const declaration = declared
     ? {
-        steps: (Array.isArray(declared.steps) ? declared.steps : []).map((s) => ({ to: s.to, fee: s.fee, pool: s.pool || null, verified: s.verified || null })),
-        why: declared.why || null, unwrap: Boolean(declared.unwrap),
+        steps: (Array.isArray(declared.steps) ? declared.steps : []).map((s) => ({
+          to: s.to,
+          fee: s.fee,
+          pool: s.pool || null,
+          verified: s.verified || null,
+        })),
+        why: declared.why || null,
+        unwrap: Boolean(declared.unwrap),
       }
     : null;
   // (1) NO ROUTE IS AN ANSWER FROM THE DATA, NOT AN ERROR. Empty steps means "no declared route": why there is
   // none is in route.why, and those words go to both the interface and the report (the same ones).
   if (!declared || !Array.isArray(declared.steps) || !declared.steps.length) {
-    if (declared && declared.unwrap) return { ok: false, why: "this is the wrapped native coin: no pool needed, it unwraps 1:1", unwrap: true };
-    return { ok: false, why: noRouteWords({ paySymbol: token.symbol, wrappedSymbol: wrapped.symbol, chainName, route: declared }), declared: true, declaration, steps: [] };
+    if (declared && declared.unwrap)
+      return { ok: false, why: "this is the wrapped native coin: no pool needed, it unwraps 1:1", unwrap: true };
+    return {
+      ok: false,
+      why: noRouteWords({ paySymbol: token.symbol, wrappedSymbol: wrapped.symbol, chainName, route: declared }),
+      declared: true,
+      declaration,
+      steps: [],
+    };
   }
   // (2) A PATH FROM THE DECLARED STEPS. Failing to assemble the declaration (a step names a token this network
   // lacks) is a DATA error and must be named differently from "no route": it shows the registry needs an edit.
   const path = declaredRoutePath({ token, tokens, wrapped, route: declared });
   if (!path || path.error) {
     return {
-      ok: false, declared: true, dataError: true, declaration,
-      why: "the declared route for " + token.symbol + " on " + chainName + " cannot be built: " + ((path && path.error) || "unknown reason"),
+      ok: false,
+      declared: true,
+      dataError: true,
+      declaration,
+      why:
+        "the declared route for " +
+        token.symbol +
+        " on " +
+        chainName +
+        " cannot be built: " +
+        ((path && path.error) || "unknown reason"),
     };
   }
-  const byAddr = new Map((Array.isArray(tokens) ? tokens : []).filter((t) => t && t.address).map((t) => [String(t.address).toLowerCase(), t]));
+  const byAddr = new Map(
+    (Array.isArray(tokens) ? tokens : [])
+      .filter((t) => t && t.address)
+      .map((t) => [String(t.address).toLowerCase(), t]),
+  );
   const dec = (addr) => {
     if (String(addr).toLowerCase() === String(token.address).toLowerCase()) return token.decimals;
     if (String(addr).toLowerCase() === String(wrapped.address).toLowerCase()) return wrapped.decimals;
@@ -668,7 +794,11 @@ export async function quoteDexOut(chain, { token, amountWei, requiredOutWei = nu
   if (base === undefined) {
     // ONE CALL FOR THE WHOLE PATH. There is no chain of "step 1 quote, then step 2 from its output" here and
     // there must not be: such a chain prices both steps against one pool state and gives an optimistically wrong number.
-    const quote = await quotePath(chain, { route: { tokens: path.tokens, fees: path.fees, symbols: path.symbols, via: null }, amountInWei: amount }, opts);
+    const quote = await quotePath(
+      chain,
+      { route: { tokens: path.tokens, fees: path.fees, symbols: path.symbols, via: null }, amountInWei: amount },
+      opts,
+    );
     if (!quote.ok) return put(key, { ok: false, why: quote.why, declared: true });
     base = { ok: true, quote };
     put(key, base);
@@ -683,19 +813,25 @@ export async function quoteDexOut(chain, { token, amountWei, requiredOutWei = nu
     const hops = [];
     for (let i = 0; i < path.fees.length; i++) {
       const fee = path.fees[i];
-      const from = path.tokens[i], to = path.tokens[i + 1];
+      const from = path.tokens[i],
+        to = path.tokens[i + 1];
       const declaredStep = (declared.steps && declared.steps[i]) || {};
       const poolRes = await poolAddress(chain, { tokenIn: from, tokenOut: to, fee }, opts);
       const pool = poolRes.ok ? poolRes.pool : null;
       const declaredPool = declaredStep.pool || null;
       hops.push({
-        step: i + 1, from: path.symbols[i], to: path.symbols[i + 1], fee, feeLabel: feeTierLabel(fee),
+        step: i + 1,
+        from: path.symbols[i],
+        to: path.symbols[i + 1],
+        fee,
+        feeLabel: feeTierLabel(fee),
         decimals: [dec(from), dec(to)],
         pool,
         // CHECKING THE DECLARED POOL ADDRESS AGAINST THE CHAIN. If the factory answers another pool, the
         // declaration is stale: in the tool's report that is a failure, here a fact next to the number (a person decides).
         declaredPool,
-        poolMatchesDeclared: pool && declaredPool ? String(pool).toLowerCase() === String(declaredPool).toLowerCase() : null,
+        poolMatchesDeclared:
+          pool && declaredPool ? String(pool).toLowerCase() === String(declaredPool).toLowerCase() : null,
         verified: declaredStep.verified || null,
         // POOL STATE IS NO LONGER READ HERE. Three eth_call calls per leg (liquidity(), balanceOf(tokenIn),
         // balanceOf(tokenOut)) were gathered for one line in the interface - liquidity, pool reserves - and that
@@ -714,14 +850,25 @@ export async function quoteDexOut(chain, { token, amountWei, requiredOutWei = nu
     const stables = (gates && Array.isArray(gates.stables) ? gates.stables : []).map((s) => String(s).toUpperCase());
     const steps = [];
     for (let i = 0; i < path.fees.length; i++) {
-      const fromSym = String(path.symbols[i]).toUpperCase(), toSym = String(path.symbols[i + 1]).toUpperCase();
+      const fromSym = String(path.symbols[i]).toUpperCase(),
+        toSym = String(path.symbols[i + 1]).toUpperCase();
       if (!stables.includes(fromSym) || !stables.includes(toSym)) continue;
-      const stepQuote = await quoteTier(chain, { tokenIn: path.tokens[i], tokenOut: path.tokens[i + 1], amountInWei: amount, fee: path.fees[i] }, opts);
+      const stepQuote = await quoteTier(
+        chain,
+        { tokenIn: path.tokens[i], tokenOut: path.tokens[i + 1], amountInWei: amount, fee: path.fees[i] },
+        opts,
+      );
       steps.push({
-        from: path.symbols[i], to: path.symbols[i + 1], fee: path.fees[i],
-        inWei: amount.toString(), outWei: stepQuote.ok ? stepQuote.amountOutWei : null,
-        inDecimals: dec(path.tokens[i]), outDecimals: dec(path.tokens[i + 1]),
-        ok: Boolean(stepQuote.ok), why: stepQuote.ok ? null : stepQuote.why, exact: i === 0,
+        from: path.symbols[i],
+        to: path.symbols[i + 1],
+        fee: path.fees[i],
+        inWei: amount.toString(),
+        outWei: stepQuote.ok ? stepQuote.amountOutWei : null,
+        inDecimals: dec(path.tokens[i]),
+        outDecimals: dec(path.tokens[i + 1]),
+        ok: Boolean(stepQuote.ok),
+        why: stepQuote.ok ? null : stepQuote.why,
+        exact: i === 0,
       });
     }
     base.stableSteps = steps;
@@ -730,11 +877,15 @@ export async function quoteDexOut(chain, { token, amountWei, requiredOutWei = nu
   // separately and may appear later than the pool answer - exactly the same reason the coverage verdict is not
   // cached here either.
   const price = priceGateVerdict({
-    amountInWei: amount, amountOutWei: q.amountOutWei,
-    inDecimals: token.decimals, outDecimals: wrapped.decimals,
+    amountInWei: amount,
+    amountOutWei: q.amountOutWei,
+    inDecimals: token.decimals,
+    outDecimals: wrapped.decimals,
     tokenUsd: Number(token.usd) > 0 ? Number(token.usd) : null,
     referenceUsd: referenceNativeUsd,
-    stableSteps: base.stableSteps, tolerated, gates,
+    stableSteps: base.stableSteps,
+    tolerated,
+    gates,
   });
   // THE PREFERRED SHAPE: "receive EXACTLY the required amount, spending no more than entered". It is asked on the
   // same winning path but IN REVERSE - the contract requires exactly that. The answer matters not only as a
@@ -746,7 +897,9 @@ export async function quoteDexOut(chain, { token, amountWei, requiredOutWei = nu
     const eo = await quoteExactOutPath(chain, { route: q, amountOutWei: BigInt(requiredOutWei) }, opts);
     exactOut = eo.ok
       ? {
-          ok: true, amountInWei: eo.amountInWei, gasEstimate: eo.gasEstimate,
+          ok: true,
+          amountInWei: eo.amountInWei,
+          gasEstimate: eo.gasEstimate,
           // IS THE ENTERED AMOUNT ENOUGH: the input amount is compared, because with this shape the answer is
           // exactly "how much to give". Any surplus stays with the user: no conversion of the remainder in the code.
           enough: BigInt(eo.amountInWei) <= amount,
@@ -759,18 +912,19 @@ export async function quoteDexOut(chain, { token, amountWei, requiredOutWei = nu
   // COVERAGE IS COMPUTED HERE, NOT TAKEN FROM THE CACHE: the pool and input amount are cached for 20 s, but the
   // required amount comes from the order and may change (the person adjusted the XMR size) - and then coverage
   // must be recomputed, not left stale. Computed in whole wei.
-  const required = requiredOutWei !== null && requiredOutWei !== undefined && Number(requiredOutWei) > 0
-    ? (() => {
-        const need = BigInt(requiredOutWei);
-        const gets = BigInt(q.amountOutWei);
-        return {
-          outWei: need.toString(),
-          getsWei: gets.toString(),
-          covers: gets >= need,
-          shortfallWei: (gets >= need ? 0n : need - gets).toString(),
-        };
-      })()
-    : null;
+  const required =
+    requiredOutWei !== null && requiredOutWei !== undefined && Number(requiredOutWei) > 0
+      ? (() => {
+          const need = BigInt(requiredOutWei);
+          const gets = BigInt(q.amountOutWei);
+          return {
+            outWei: need.toString(),
+            getsWei: gets.toString(),
+            covers: gets >= need,
+            shortfallWei: (gets >= need ? 0n : need - gets).toString(),
+          };
+        })()
+      : null;
   return {
     ok: true,
     leg: "pool",
@@ -781,7 +935,13 @@ export async function quoteDexOut(chain, { token, amountWei, requiredOutWei = nu
     // The interface must show not only WHAT came out but WHAT it was declared from.
     declaredRoute: declaration,
     // THE PATH IS THE STEPS WITH FEES, not one step: a declared detour via a stable has two.
-    route: { symbols: q.symbols.slice(), fees: q.fees.slice(), pools: path.pools.slice(), via: null, hops: q.fees.length },
+    route: {
+      symbols: q.symbols.slice(),
+      fees: q.fees.slice(),
+      pools: path.pools.slice(),
+      via: null,
+      hops: q.fees.length,
+    },
     routeLabel: routeLabel(q),
     steps: routeSteps(q),
     fee: q.fees[q.fees.length - 1],

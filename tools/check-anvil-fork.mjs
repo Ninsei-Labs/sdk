@@ -24,7 +24,11 @@ const CASHIER = (process.env.ANVIL_CASHIER || PIN.cashier).toLowerCase();
 // THE PROVIDER IS BORN WITH THE RUN. A committed private key, even Anvil's public default, trips push
 // protection; this key signs the quote and Anvil impersonates its address for the registry and decline calls.
 const PROVIDER_KEY = "0x" + randomBytes(32).toString("hex");
-const PROVIDER = "0x" + Buffer.from(keccak256(secp256k1.getPublicKey(Buffer.from(PROVIDER_KEY.slice(2), "hex"), false).slice(1))).subarray(-20).toString("hex");
+const PROVIDER =
+  "0x" +
+  Buffer.from(keccak256(secp256k1.getPublicKey(Buffer.from(PROVIDER_KEY.slice(2), "hex"), false).slice(1)))
+    .subarray(-20)
+    .toString("hex");
 const LOCKER = "0x70997970c51812dc3a010c7d01b50e0d17dc79c8";
 const RELAYER = "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc"; // sends a claim for the tip; never the claimer
 const AMOUNT = 1_000_000_000_000_000_000n; // 1 ETH, no fee
@@ -32,16 +36,27 @@ const XMR_AMOUNT = 1_000_000_000_000n; // 1 XMR in atomic units
 
 let pass = 0;
 const fails = [];
-const ok = (m) => { pass += 1; console.log("  ok    " + m); };
-const bad = (m) => { fails.push(m); console.log("  FAIL  " + m); };
+const ok = (m) => {
+  pass += 1;
+  console.log("  ok    " + m);
+};
+const bad = (m) => {
+  fails.push(m);
+  console.log("  FAIL  " + m);
+};
 const word = (v) => BigInt(v).toString(16).padStart(64, "0");
 const addrWord = (a) => a.toLowerCase().replace(/^0x/, "").padStart(64, "0");
-const selector = (signature) => "0x" + Buffer.from(keccak256(new TextEncoder().encode(signature))).subarray(0, 4).toString("hex");
+const selector = (signature) =>
+  "0x" +
+  Buffer.from(keccak256(new TextEncoder().encode(signature)))
+    .subarray(0, 4)
+    .toString("hex");
 
 let nextId = 1;
 async function rpc(method, params = []) {
   const answer = await fetch(RPC, {
-    method: "POST", headers: { "content-type": "application/json" },
+    method: "POST",
+    headers: { "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: nextId++, method, params }),
   });
   const body = await answer.json();
@@ -50,7 +65,8 @@ async function rpc(method, params = []) {
 }
 const call = (to, data) => rpc("eth_call", [{ to, data }, "latest"]);
 const ethBalance = async (a) => BigInt(await rpc("eth_getBalance", [a, "latest"]));
-const send = (from, to, data, value = 0) => rpc("eth_sendTransaction", [{ from, to, data, value: "0x" + BigInt(value).toString(16), gas: "0xc3500" }]);
+const send = (from, to, data, value = 0) =>
+  rpc("eth_sendTransaction", [{ from, to, data, value: "0x" + BigInt(value).toString(16), gas: "0xc3500" }]);
 async function receipt(hash) {
   for (let i = 0; i < 40; i += 1) {
     const r = await rpc("eth_getTransactionReceipt", [hash]);
@@ -88,14 +104,32 @@ async function runOrder({ salt, nonce, label, mode = "claim", claimTip = 0n, cla
     edViewPointLocker: ed25519.Point.BASE.multiply(22n).toHex(),
   };
   const quote = {
-    provider: PROVIDER, quoteKey: PROVIDER, registry: REGISTRY, cashier: CASHIER,
-    locker: LOCKER, claimer: PROVIDER, amount: AMOUNT.toString(),
-    readyBy, t1, salt, chainId: 421614,
-    feeBps: 0, fee: "0", feeRecipient: PROVIDER, validUntil: now + 600, nonce,
-    xmrAmount: XMR_AMOUNT.toString(), claimTip: BigInt(claimTip).toString(),
-    factory: FACTORY, ...halves,
+    provider: PROVIDER,
+    quoteKey: PROVIDER,
+    registry: REGISTRY,
+    cashier: CASHIER,
+    locker: LOCKER,
+    claimer: PROVIDER,
+    amount: AMOUNT.toString(),
+    readyBy,
+    t1,
+    salt,
+    chainId: 421614,
+    feeBps: 0,
+    fee: "0",
+    feeRecipient: PROVIDER,
+    validUntil: now + 600,
+    nonce,
+    xmrAmount: XMR_AMOUNT.toString(),
+    claimTip: BigInt(claimTip).toString(),
+    factory: FACTORY,
+    ...halves,
   };
-  quote.signature = signQuoteDigest({ crypto: { secp256k1 }, digest: quoteDigest({ crypto: { secp256k1, keccak256 }, quote }), privateKey: PROVIDER_KEY });
+  quote.signature = signQuoteDigest({
+    crypto: { secp256k1 },
+    digest: quoteDigest({ crypto: { secp256k1, keccak256 }, quote }),
+    privateKey: PROVIDER_KEY,
+  });
 
   const predicted = decodeAddress(await call(FACTORY, encodePredict(quote)));
   const hash = await send(LOCKER, FACTORY, encodeCreateOrderAndFund(quote), AMOUNT);
@@ -127,8 +161,13 @@ async function runOrder({ salt, nonce, label, mode = "claim", claimTip = 0n, cla
   const status = await call(escrow, selector("status()"));
   const statusWords = status.replace(/^0x/, "").match(/.{64}/g) || [];
   return {
-    escrow, predicted, quote, claimed: BigInt(claimed) === 1n, refunded: BigInt(statusWords[2] || 0) === 1n,
-    revealed: "0x" + revealed.slice(-64), locker: "0x" + locker.slice(-40).toLowerCase(),
+    escrow,
+    predicted,
+    quote,
+    claimed: BigInt(claimed) === 1n,
+    refunded: BigInt(statusWords[2] || 0) === 1n,
+    revealed: "0x" + revealed.slice(-64),
+    locker: "0x" + locker.slice(-40).toLowerCase(),
     claimer: "0x" + claimer.slice(-40).toLowerCase(),
   };
 }
@@ -146,11 +185,14 @@ async function expectRevert(label, sendIt) {
 
 console.log("=== 0) THE FORK HAS THE DEPLOYED CONTRACTS ===");
 try {
-  await statusOf(FACTORY); await statusOf(REGISTRY); await statusOf(CASHIER);
+  await statusOf(FACTORY);
+  await statusOf(REGISTRY);
+  await statusOf(CASHIER);
   ok("factory, registry and cashier have code on the fork");
 } catch (error) {
   bad("fork contracts: " + String(error.message || error));
-  console.log(""); console.log("FAILED: " + fails.length + " (passed " + pass + ")");
+  console.log("");
+  console.log("FAILED: " + fails.length + " (passed " + pass + ")");
   process.exit(1);
 }
 
@@ -180,7 +222,8 @@ try {
   const result = await runOrder({ salt, nonce: 1, label: "order-1" });
   if (result.claimed && result.revealed === "0x" + word(7n)) ok("claim moved the state and published half 7");
   else bad("claim result: " + JSON.stringify(result));
-  if (result.locker === LOCKER.toLowerCase() && result.claimer === PROVIDER.toLowerCase()) ok("the escrow carries the signed locker and claimer");
+  if (result.locker === LOCKER.toLowerCase() && result.claimer === PROVIDER.toLowerCase())
+    ok("the escrow carries the signed locker and claimer");
   else bad("escrow roles: " + JSON.stringify(result));
 
   const dump = await rpc("anvil_dumpState");
@@ -203,12 +246,24 @@ try {
 
 console.log("=== 3) REFUND BEFORE READY, DECLINE BEFORE READY ===");
 try {
-  const refund = await runOrder({ salt: "0x" + randomBytes(32).toString("hex"), nonce: 3, label: "refund", mode: "refund" });
-  if (refund.refunded && !refund.claimed && refund.revealed === "0x" + word(11n)) ok("refund before ready returns the deposit and publishes the locker half");
+  const refund = await runOrder({
+    salt: "0x" + randomBytes(32).toString("hex"),
+    nonce: 3,
+    label: "refund",
+    mode: "refund",
+  });
+  if (refund.refunded && !refund.claimed && refund.revealed === "0x" + word(11n))
+    ok("refund before ready returns the deposit and publishes the locker half");
   else bad("refund: " + JSON.stringify(refund));
 
-  const decline = await runOrder({ salt: "0x" + randomBytes(32).toString("hex"), nonce: 4, label: "decline", mode: "decline" });
-  if (decline.refunded && !decline.claimed && decline.revealed === "0x" + word(0n)) ok("decline returns the deposit and publishes no half");
+  const decline = await runOrder({
+    salt: "0x" + randomBytes(32).toString("hex"),
+    nonce: 4,
+    label: "decline",
+    mode: "decline",
+  });
+  if (decline.refunded && !decline.claimed && decline.revealed === "0x" + word(0n))
+    ok("decline returns the deposit and publishes no half");
   else bad("decline: " + JSON.stringify(decline));
 } catch (error) {
   bad("refund/decline: " + String(error.message || error));
@@ -218,10 +273,17 @@ console.log("=== 4) A RELAYER TAKES THE CLAIM TIP ===");
 try {
   const tip = 10_000_000_000_000_000n; // 0.01 ETH
   const before = await ethBalance(PROVIDER);
-  const result = await runOrder({ salt: "0x" + randomBytes(32).toString("hex"), nonce: 5, label: "tip",
-    mode: "claim-tip", claimTip: tip, claimSender: RELAYER });
+  const result = await runOrder({
+    salt: "0x" + randomBytes(32).toString("hex"),
+    nonce: 5,
+    label: "tip",
+    mode: "claim-tip",
+    claimTip: tip,
+    claimSender: RELAYER,
+  });
   const after = await ethBalance(PROVIDER);
-  if (result.claimed && after - before === AMOUNT - tip) ok("the claimer receives amount - tip when a relayer sends the claim");
+  if (result.claimed && after - before === AMOUNT - tip)
+    ok("the claimer receives amount - tip when a relayer sends the claim");
   else bad("claim tip: " + JSON.stringify({ claimed: result.claimed, delta: (after - before).toString() }));
 } catch (error) {
   bad("claim tip: " + String(error.message || error));
@@ -229,19 +291,33 @@ try {
 
 console.log("=== 5) WRONG HALF, WRONG markReady SENDER, DUPLICATE SALT ===");
 try {
-  const base = await runOrder({ salt: "0x" + randomBytes(32).toString("hex"), nonce: 6, label: "negatives", mode: "none" });
+  const base = await runOrder({
+    salt: "0x" + randomBytes(32).toString("hex"),
+    nonce: 6,
+    label: "negatives",
+    mode: "none",
+  });
   const mark = selector("markReady()");
   await receipt(await send(LOCKER, base.escrow, mark));
-  const wrongHalf = await expectRevert("wrong half", () => send(PROVIDER, base.escrow, selector("claim(bytes32)") + word(8n)));
+  const wrongHalf = await expectRevert("wrong half", () =>
+    send(PROVIDER, base.escrow, selector("claim(bytes32)") + word(8n)),
+  );
   if (wrongHalf.ok) ok("a half other than the committed one reverts");
   else bad("wrong half: " + JSON.stringify(wrongHalf));
 
-  const other = await runOrder({ salt: "0x" + randomBytes(32).toString("hex"), nonce: 7, label: "marker", mode: "none" });
+  const other = await runOrder({
+    salt: "0x" + randomBytes(32).toString("hex"),
+    nonce: 7,
+    label: "marker",
+    mode: "none",
+  });
   const wrongMarker = await expectRevert("wrong marker", () => send(PROVIDER, other.escrow, mark));
   if (wrongMarker.ok) ok("markReady from a non-locker reverts");
   else bad("wrong markReady sender: " + JSON.stringify(wrongMarker));
 
-  const duplicate = await expectRevert("duplicate salt", () => send(LOCKER, FACTORY, encodeCreateOrderAndFund(base.quote), AMOUNT));
+  const duplicate = await expectRevert("duplicate salt", () =>
+    send(LOCKER, FACTORY, encodeCreateOrderAndFund(base.quote), AMOUNT),
+  );
   if (duplicate.ok) ok("reusing the salt for a second createOrderAndFund reverts");
   else bad("duplicate salt: " + JSON.stringify(duplicate));
 } catch (error) {
@@ -249,5 +325,7 @@ try {
 }
 
 console.log("");
-console.log(fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "anvil fork: " + pass + " checks passed.");
+console.log(
+  fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "anvil fork: " + pass + " checks passed.",
+);
 if (fails.length) process.exit(1);

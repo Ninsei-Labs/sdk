@@ -18,17 +18,33 @@ const ORDER = "0x" + "bb".repeat(20);
 const request = { mnemonic: WORDS, chainId: CHAIN, factory: FACTORY, order: ORDER };
 let pass = 0;
 const fails = [];
-const ok = (m) => { pass += 1; console.log("  ok    " + m); };
-const bad = (m) => { fails.push(m); console.log("  FAIL  " + m); };
-const refusal = (fn) => { try { fn(); return null; } catch (error) { return error; } };
+const ok = (m) => {
+  pass += 1;
+  console.log("  ok    " + m);
+};
+const bad = (m) => {
+  fails.push(m);
+  console.log("  FAIL  " + m);
+};
+const refusal = (fn) => {
+  try {
+    fn();
+    return null;
+  } catch (error) {
+    return error;
+  }
+};
 
 console.log("=== 1) THE PUBLIC SUBKEY IS DETERMINISTIC AND PURPOSE/ORDER SEPARATED ===");
 {
   const order = recovery.recoverySubkey({ ...request, purpose: "order" });
   const again = recovery.recoverySubkey({ ...request, purpose: "order" });
-  if (order.key === again.key && order.key !== recovery.recoverySubkey({ ...request, purpose: "session" }).key
-    && order.key !== recovery.recoverySubkey({ ...request, purpose: "authorization" }).key
-    && order.key !== recovery.recoverySubkey({ ...request, purpose: "order", order: "0x" + "bc".repeat(20) }).key) {
+  if (
+    order.key === again.key &&
+    order.key !== recovery.recoverySubkey({ ...request, purpose: "session" }).key &&
+    order.key !== recovery.recoverySubkey({ ...request, purpose: "authorization" }).key &&
+    order.key !== recovery.recoverySubkey({ ...request, purpose: "order", order: "0x" + "bc".repeat(20) }).key
+  ) {
     ok("one root gives one key per purpose and order");
   } else bad("the public subkey lost purpose/order separation");
   if (/^0x[0-9a-f]{64}$/.test(order.key) && !order.key.includes(WORDS.split(" ")[0])) {
@@ -55,9 +71,9 @@ console.log("=== 2) A BAD PURPOSE OR SCOPE IS A NAMED REFUSAL ===");
 
 console.log("=== 3) BREAKING RUN: DROPPING THE PURPOSE COLLIDES TWO USES ===");
 {
-  const source = readFileSync(join(ROOT, "src/recovery-subkey.mjs"), "utf8");
-  const anchor = "RECOVERY_SUBKEY_DOMAIN, purpose, chainIdOf(chainId)";
-  if (!source.includes(anchor)) throw new Error("the purpose anchor is missing from the binding");
+  const source = readFileSync(join(ROOT, "src/recovery-subkey.mjs"), "utf8").replace(/\r\n/g, "\n");
+  const anchor = /RECOVERY_SUBKEY_DOMAIN,\s*purpose,\s*chainIdOf\(chainId\)/;
+  if (!anchor.test(source)) throw new Error("the purpose anchor is missing from the binding");
   const mutated = source
     .replace(anchor, "RECOVERY_SUBKEY_DOMAIN, chainIdOf(chainId)")
     .replace('from "./errors.mjs"', 'from "' + pathToFileURL(join(ROOT, "src/errors.mjs")).href + '"');
@@ -76,5 +92,7 @@ console.log("=== 3) BREAKING RUN: DROPPING THE PURPOSE COLLIDES TWO USES ===");
 }
 
 console.log("");
-console.log(fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "recovery subkeys: " + pass + " checks passed.");
+console.log(
+  fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "recovery subkeys: " + pass + " checks passed.",
+);
 if (fails.length) process.exit(1);

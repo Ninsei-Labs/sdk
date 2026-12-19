@@ -17,24 +17,34 @@ if (!url) {
 }
 const wallet = fromSeed(Uint8Array.from({ length: 32 }, (_, i) => i + 9));
 const network = process.env.RECOVERY_LIVE_NETWORK || "testnet";
-const address = addressFromKeys({
-  network,
-  spendPub: Buffer.from(wallet.publicSpendKey).toString("hex"),
-  viewPub: Buffer.from(wallet.publicViewKey).toString("hex"),
-}, { keccak256 });
-const info = await (await fetch(url.replace(/\/+$/, "") + "/json_rpc", {
-  method: "POST", headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ jsonrpc: "2.0", id: "live", method: "get_info" }),
-})).json();
+const address = addressFromKeys(
+  {
+    network,
+    spendPub: Buffer.from(wallet.publicSpendKey).toString("hex"),
+    viewPub: Buffer.from(wallet.publicViewKey).toString("hex"),
+  },
+  { keccak256 },
+);
+const info = await (
+  await fetch(url.replace(/\/+$/, "") + "/json_rpc", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: "live", method: "get_info" }),
+  })
+).json();
 const height = Number(info.result && info.result.height);
 if (!Number.isSafeInteger(height) || height < 6) throw new Error("the live node has no usable height");
 const fromHeight = Math.max(0, height - 5);
 const progress = [];
 const result = await readRecoveryWitness({
-  node: { url, operator: "live" }, address,
+  node: { url, operator: "live" },
+  address,
   viewSecret: Buffer.from(wallet.privateViewKey).toString("hex"),
   spendPub: Buffer.from(wallet.publicSpendKey).toString("hex"),
-  network, fromHeight, tipHeight: height - 1, idleTimeoutMs: 8000,
+  network,
+  fromHeight,
+  tipHeight: height - 1,
+  idleTimeoutMs: 8000,
   onProgress: (event) => progress.push(event),
 });
 if (result.complete !== true || result.transfers.length !== 0) {
@@ -43,4 +53,6 @@ if (result.complete !== true || result.transfers.length !== 0) {
 if (!progress.length || progress.at(-1).blocksVerified < 1 || progress.at(-1).bytes <= 0) {
   throw new Error("the live witness read did not report blocks and bytes");
 }
-console.log("recovery witness live: one real plain-monerod window is complete (" + progress.at(-1).blocksVerified + " blocks)");
+console.log(
+  "recovery witness live: one real plain-monerod window is complete (" + progress.at(-1).blocksVerified + " blocks)",
+);

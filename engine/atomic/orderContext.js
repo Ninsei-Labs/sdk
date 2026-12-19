@@ -15,7 +15,10 @@ export const ORDER_CONTEXT_VERSION = "ninsei-order-v3";
 // `amount`, while the exact XMR is what the chain records in `xmrAmount`. Ask/buy keeps v3 byte for byte.
 export const ORDER_CONTEXT_VERSION_BID = "ninsei-order-v4";
 
-const norm = (v) => String(v === undefined || v === null ? "" : v).trim().toLowerCase();
+const norm = (v) =>
+  String(v === undefined || v === null ? "" : v)
+    .trim()
+    .toLowerCase();
 const dec = (v) => {
   // Numbers are turned into decimal strings: "0x10" and "16" are the same number, and leaving them as
   // received would give different contexts for one order and break the proof for no reason.
@@ -29,36 +32,30 @@ const dec = (v) => {
 // Fields are listed EXPLICITLY in a fixed order. The order is part of the protocol: rearranging it
 // invalidates all issued quotes for the order at once.
 const FIELDS = [
-  "chainId",            // network: the same order on different networks is a different order
-  "factory",            // which factory creates the escrow
-  "locker",             // who deposits ETH
-  "claimer",            // whom the contract pays
-  "amount",             // amount in wei
-  "readyBy",            // readiness deadline
-  "t1",                 // settlement deadline
-  "salt",               // order salt
+  "chainId", // network: the same order on different networks is a different order
+  "factory", // which factory creates the escrow
+  "locker", // who deposits ETH
+  "claimer", // whom the contract pays
+  "amount", // amount in wei
+  "readyBy", // readiness deadline
+  "t1", // settlement deadline
+  "salt", // order salt
 ];
 
 // A BID HAS NO SEPARATE ETH FIELD IN THE PROOF. `xmrAmount` replaces `amount` in the same position; the request's
 // ETH floor and the maker's actual ETH are checked outside the proof.
-const BID_FIELDS = [
-  "chainId",
-  "factory",
-  "locker",
-  "claimer",
-  "xmrAmount",
-  "readyBy",
-  "t1",
-  "salt",
-];
+const BID_FIELDS = ["chainId", "factory", "locker", "claimer", "xmrAmount", "readyBy", "t1", "salt"];
 
 export function orderContextString(order, { side = null, xmrAmount = null } = {}) {
   if (!order || typeof order !== "object") throw new Error("order context needs an object with the order fields");
   // The chain order names its side as locker/claimer; a caller knows the wire side as ask/bid. An explicit side
   // wins, so a bid can be built before the order exists on chain, and an ask can never be mistaken for one.
-  const bid = side === null || side === undefined
-    ? String(order.side || "").trim().toLowerCase() === "claimer"
-    : String(side).toLowerCase() === "bid";
+  const bid =
+    side === null || side === undefined
+      ? String(order.side || "")
+          .trim()
+          .toLowerCase() === "claimer"
+      : String(side).toLowerCase() === "bid";
   const fields = bid ? BID_FIELDS : FIELDS;
   const values = bid
     ? { ...order, xmrAmount: xmrAmount === null || xmrAmount === undefined ? order.xmrAmount : xmrAmount }

@@ -12,25 +12,37 @@ import { createOrderBuilder } from "../engine/atomic/order.js";
 import { contextOf, orderStep } from "../src/order.mjs";
 
 const builder = createOrderBuilder({
-  ed25519, secp256k1, keccak256, sha3_512,
+  ed25519,
+  secp256k1,
+  keccak256,
+  sha3_512,
   randomBytes: (n) => new Uint8Array(randomBytes(n)),
 });
 const CONTEXT = "ninsei-order-v3|arrival-proof-check|1";
 
 let pass = 0;
 const fails = [];
-const ok = (m) => { pass += 1; console.log("  ok    " + m); };
-const bad = (m) => { fails.push(m); console.log("  FAIL  " + m); };
+const ok = (m) => {
+  pass += 1;
+  console.log("  ok    " + m);
+};
+const bad = (m) => {
+  fails.push(m);
+  console.log("  FAIL  " + m);
+};
 
 console.log("=== 1) A PROOF WITH ITS OWN COMMITMENT PASSES ===");
 const side = builder.newSide(CONTEXT, true);
 const commit = builder.halfCommitment(side.half);
 {
-  const verdict = builder.verifySide({
-    proof: side.proof,
-    pub: { ed: side.pub.ed },
-    commitHalfClaimer: commit,
-  }, CONTEXT);
+  const verdict = builder.verifySide(
+    {
+      proof: side.proof,
+      pub: { ed: side.pub.ed },
+      commitHalfClaimer: commit,
+    },
+    CONTEXT,
+  );
   if (verdict.ok === true) ok("the proven point and its commitment agree");
   else bad("the honest side was refused: " + JSON.stringify(verdict));
 }
@@ -39,11 +51,14 @@ console.log("=== 2) A COMMITMENT FROM ANOTHER HALF IS REFUSED ===");
 {
   const other = builder.newSide(CONTEXT, true);
   const wrong = builder.halfCommitment(other.half);
-  const verdict = builder.verifySide({
-    proof: side.proof,
-    pub: { ed: side.pub.ed },
-    commitHalfClaimer: wrong,
-  }, CONTEXT);
+  const verdict = builder.verifySide(
+    {
+      proof: side.proof,
+      pub: { ed: side.pub.ed },
+      commitHalfClaimer: wrong,
+    },
+    CONTEXT,
+  );
   if (verdict.ok === false) ok("the substituted commitment is refused");
   else bad("a substituted commitment passed");
   if (/commitHalfClaimer/.test(String(verdict.reason))) ok("the refusal names the commitment");
@@ -52,10 +67,13 @@ console.log("=== 2) A COMMITMENT FROM ANOTHER HALF IS REFUSED ===");
 
 console.log("=== 3) A MISSING COMMITMENT IS REFUSED ===");
 {
-  const verdict = builder.verifySide({
-    proof: side.proof,
-    pub: { ed: side.pub.ed },
-  }, CONTEXT);
+  const verdict = builder.verifySide(
+    {
+      proof: side.proof,
+      pub: { ed: side.pub.ed },
+    },
+    CONTEXT,
+  );
   if (verdict.ok === false) ok("a side without a commitment is refused");
   else bad("a side without a commitment passed");
 }
@@ -63,14 +81,26 @@ console.log("=== 3) A MISSING COMMITMENT IS REFUSED ===");
 console.log("=== 4) THE ORDER STEP ASKS THE SAME BINDING BEFORE FUNDING ===");
 {
   const now = Math.floor(Date.now() / 1000);
-  const order = { chainId: 421614, factory: "0x" + "11".repeat(20), locker: "0x" + "22".repeat(20),
-    claimer: "0x" + "33".repeat(20), amount: "1000000000000000000", readyBy: now + 7200, t1: now + 14400,
-    salt: "0x" + "44".repeat(32) };
+  const order = {
+    chainId: 421614,
+    factory: "0x" + "11".repeat(20),
+    locker: "0x" + "22".repeat(20),
+    claimer: "0x" + "33".repeat(20),
+    amount: "1000000000000000000",
+    readyBy: now + 7200,
+    t1: now + 14400,
+    salt: "0x" + "44".repeat(32),
+  };
   const context = contextOf(order);
   const own = builder.newSide(context, true);
   const other = builder.newSide(context, true);
-  const counterparty = { proof: other.proof, edPointClaimer: other.pub.ed, viewHalfClaimer: other.viewHalf,
-    viewPoint: other.viewPub, commitHalfClaimer: builder.halfCommitment(other.half) };
+  const counterparty = {
+    proof: other.proof,
+    edPointClaimer: other.pub.ed,
+    viewHalfClaimer: other.viewHalf,
+    viewPoint: other.viewPub,
+    commitHalfClaimer: builder.halfCommitment(other.half),
+  };
   const run = (label, change) => {
     try {
       const step = orderStep({ order, side: own, counterparty: { ...counterparty, ...change }, network: "stagenet" });
@@ -88,24 +118,41 @@ console.log("=== 4) THE ORDER STEP ASKS THE SAME BINDING BEFORE FUNDING ===");
   const disguisedHalf = run("half", { half: other.half + 1n });
   if (disguisedHalf.ok && disguisedHalf.step.wallet.commitHalfClaimer === counterparty.commitHalfClaimer) {
     ok("a foreign half field does not replace the proven commitment");
-  } else bad("a half field replaced the proven commitment: " + JSON.stringify(disguisedHalf.ok ? disguisedHalf.step.wallet : disguisedHalf));
+  } else
+    bad(
+      "a half field replaced the proven commitment: " +
+        JSON.stringify(disguisedHalf.ok ? disguisedHalf.step.wallet : disguisedHalf),
+    );
 
   const wrongCommit = run("commit", { commitHalfClaimer: builder.halfCommitment(other.half + 1n) });
-  if (!wrongCommit.ok && wrongCommit.code === "quote-refused" && wrongCommit.params && wrongCommit.params.step === "proof") {
+  if (
+    !wrongCommit.ok &&
+    wrongCommit.code === "quote-refused" &&
+    wrongCommit.params &&
+    wrongCommit.params.step === "proof"
+  ) {
     ok("a commitment from another half is refused by the order step");
   } else bad("order step accepts a foreign commitment: " + JSON.stringify(wrongCommit));
 
   const wrongPoint = run("point", { edPointClaimer: builder.pointOf(other.half + 1n) });
-  if (!wrongPoint.ok && wrongPoint.code === "quote-refused") ok("a point from another half is refused by the order step");
+  if (!wrongPoint.ok && wrongPoint.code === "quote-refused")
+    ok("a point from another half is refused by the order step");
   else bad("order step accepts a foreign point: " + JSON.stringify(wrongPoint));
 
   const missing = run("missing", { commitHalfClaimer: undefined });
-  if (!missing.ok && missing.code === "bad-input" && missing.params && Array.isArray(missing.params.missing)
-    && missing.params.missing.includes("commitHalfClaimer")) {
+  if (
+    !missing.ok &&
+    missing.code === "bad-input" &&
+    missing.params &&
+    Array.isArray(missing.params.missing) &&
+    missing.params.missing.includes("commitHalfClaimer")
+  ) {
     ok("a missing commitment is named before funding");
   } else bad("order step with no commitment: " + JSON.stringify(missing));
 }
 
 console.log("");
-console.log(fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "order proof: " + pass + " checks passed.");
+console.log(
+  fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "order proof: " + pass + " checks passed.",
+);
 if (fails.length) process.exit(1);

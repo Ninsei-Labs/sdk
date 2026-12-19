@@ -17,14 +17,25 @@ const KEY_IMAGE = "aa".repeat(32);
 async function planRequest() {
   const payload = engine.recoveryFile.buildPayload({
     swap: {
-      id: "sweep-relay", side: "buy", network: "arbitrum-sepolia", moneroNetwork: "stagenet",
-      createdAt: new Date(0).toISOString(), payToken: "USDC", payAmount: 1, xmrAmount: 0.5,
+      id: "sweep-relay",
+      side: "buy",
+      network: "arbitrum-sepolia",
+      moneroNetwork: "stagenet",
+      createdAt: new Date(0).toISOString(),
+      payToken: "USDC",
+      payAmount: 1,
+      xmrAmount: 0.5,
       escrow: { address: "0x00000000000000000000000000000000000000e5", termsHash: null },
     },
     swapWallet: {
-      source: "unit", library: "monero-ts", network: "stagenet", address: ADDRESS,
-      spendHalf: "0x" + "11".repeat(32), viewHalf: "0x" + "22".repeat(32),
-      otherSpendPoint: "0x" + "33".repeat(32), otherViewPoint: "0x" + "44".repeat(32),
+      source: "unit",
+      library: "monero-ts",
+      network: "stagenet",
+      address: ADDRESS,
+      spendHalf: "0x" + "11".repeat(32),
+      viewHalf: "0x" + "22".repeat(32),
+      otherSpendPoint: "0x" + "33".repeat(32),
+      otherViewPoint: "0x" + "44".repeat(32),
       otherViewHalf: "0x" + "55".repeat(32),
     },
     escrow: { address: "0x00000000000000000000000000000000000000e5" },
@@ -32,31 +43,63 @@ async function planRequest() {
     restoreHeight: 2_206_635,
   });
   engine.recoveryFile.validatePayload(payload);
-  return { file: { contents: await engine.recoveryFile.createRecoveryFile(payload, PASSPHRASE) }, passphrase: PASSPHRASE, to: ADDRESS, keyImages: [KEY_IMAGE] };
+  return {
+    file: { contents: await engine.recoveryFile.createRecoveryFile(payload, PASSPHRASE) },
+    passphrase: PASSPHRASE,
+    to: ADDRESS,
+    keyImages: [KEY_IMAGE],
+  };
 }
 
-const http = { async json(url, options) {
-  if (options === undefined) return [{ address: ADDRESS, restoreHeight: 2_206_635 }];
-  return { ok: true, revealed: true, half: "0x" + "ab".repeat(32) };
-} };
+const http = {
+  async json(url, options) {
+    if (options === undefined) return [{ address: ADDRESS, restoreHeight: 2_206_635 }];
+    return { ok: true, revealed: true, half: "0x" + "ab".repeat(32) };
+  },
+};
 const config = { route: (name) => "http://app.invalid/" + name };
 
 function wallet({ relay } = {}) {
   const calls = { open: 0, sync: 0, unlockedBalance: 0, sweepUnlocked: 0, relay: 0, close: 0 };
   const driver = {
-    async setRestoreHeight() {}, async rescanBlockchain() {},
-    async getBalance() { return 5_000_000_000_000n; },
-    async getHeight() { return 100; }, async getDaemonHeight() { return 100; },
+    async setRestoreHeight() {},
+    async rescanBlockchain() {},
+    async getBalance() {
+      return 5_000_000_000_000n;
+    },
+    async getHeight() {
+      return 100;
+    },
+    async getDaemonHeight() {
+      return 100;
+    },
   };
   return {
     calls,
-    async open() { calls.open += 1; },
-    async sync() { calls.sync += 1; },
-    async unlockedBalance() { calls.unlockedBalance += 1; return 5_000_000_000_000n; },
-    async sweepUnlocked() { calls.sweepUnlocked += 1; return [{ getInputs: () => [{ getKeyImage: () => ({ getHex: () => KEY_IMAGE }) }] }]; },
-    async fee() { return 30_000_000n; },
-    async relay(signed) { calls.relay += 1; return relay ? await relay(signed) : ["tx-1"]; },
-    async close() { calls.close += 1; },
+    async open() {
+      calls.open += 1;
+    },
+    async sync() {
+      calls.sync += 1;
+    },
+    async unlockedBalance() {
+      calls.unlockedBalance += 1;
+      return 5_000_000_000_000n;
+    },
+    async sweepUnlocked() {
+      calls.sweepUnlocked += 1;
+      return [{ getInputs: () => [{ getKeyImage: () => ({ getHex: () => KEY_IMAGE }) }] }];
+    },
+    async fee() {
+      return 30_000_000n;
+    },
+    async relay(signed) {
+      calls.relay += 1;
+      return relay ? await relay(signed) : ["tx-1"];
+    },
+    async close() {
+      calls.close += 1;
+    },
     driver: () => driver,
   };
 }
@@ -78,7 +121,11 @@ test("a relay answer is reported as sent and closes the session", async () => {
 });
 
 test("a lost answer keeps the session and reports unknown", async () => {
-  const adapter = wallet({ relay: async () => { throw new Error("answer lost"); } });
+  const adapter = wallet({
+    relay: async () => {
+      throw new Error("answer lost");
+    },
+  });
   const sweep = createSweep({ http, config });
   const openedResult = await opened(sweep, adapter);
 

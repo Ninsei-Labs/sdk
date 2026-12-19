@@ -94,7 +94,9 @@ export interface QuoteCrypto {
     readonly Signature: {
       readonly fromBytes: (bytes: Uint8Array) => {
         readonly addRecoveryBit: (bit: number) => {
-          readonly recoverPublicKey: (message: Uint8Array) => { readonly toBytes: (isCompressed: boolean) => Uint8Array };
+          readonly recoverPublicKey: (message: Uint8Array) => {
+            readonly toBytes: (isCompressed: boolean) => Uint8Array;
+          };
         };
       };
     };
@@ -160,10 +162,16 @@ export declare const ORDER_QUOTE_TYPE: string;
 export declare function quoteMissingFields(quote: Partial<OrderQuote> | null | undefined): string[];
 
 /** The EIP-712 domain separator, with `chainId` and the factory taken live from the quote. */
-export declare function quoteDomainSeparator(request: { readonly crypto: QuoteCrypto; readonly quote: OrderQuote }): Uint8Array;
+export declare function quoteDomainSeparator(request: {
+  readonly crypto: QuoteCrypto;
+  readonly quote: OrderQuote;
+}): Uint8Array;
 
 /** The hash of the message struct. */
-export declare function quoteStructHash(request: { readonly crypto: QuoteCrypto; readonly quote: OrderQuote }): Uint8Array;
+export declare function quoteStructHash(request: {
+  readonly crypto: QuoteCrypto;
+  readonly quote: OrderQuote;
+}): Uint8Array;
 
 /** The digest the provider's key signs: `0x1901` || domain separator || struct hash. */
 export declare function quoteDigest(request: { readonly crypto: QuoteCrypto; readonly quote: OrderQuote }): Uint8Array;
@@ -179,7 +187,10 @@ export declare function signQuoteDigest(request: {
  * The address that signed the quote, recovered without knowing it beforehand, or null when the quote cannot be
  * verified at all. Null is a refusal for the caller to name, never consent.
  */
-export declare function recoverQuoteKey(request: { readonly crypto: QuoteCrypto; readonly quote: OrderQuote }): string | null;
+export declare function recoverQuoteKey(request: {
+  readonly crypto: QuoteCrypto;
+  readonly quote: OrderQuote;
+}): string | null;
 
 /**
  * Names of the signed-set fields the quote does not carry, bound to the SDK's own primitives: the same answer as
@@ -242,10 +253,12 @@ export interface DeliveryReceiptSessionBinding {
 }
 
 /** A known order key. A string is just the address; an object may carry the binding to return. */
-export type DeliveryReceiptOrderKey = string | {
-  readonly address: string;
-  readonly binding?: unknown;
-};
+export type DeliveryReceiptOrderKey =
+  | string
+  | {
+      readonly address: string;
+      readonly binding?: unknown;
+    };
 
 /** A known session key and the public scope it was derived for. */
 export interface DeliveryReceiptSessionKey {
@@ -266,8 +279,11 @@ export interface DeliveryReceiptVerified {
 export interface DeliveryReceiptRefused {
   readonly ok: false;
   readonly error: {
-    readonly code: "delivery-receipt-bad" | "delivery-receipt-field-mismatch"
-      | "delivery-receipt-bad-signature" | "delivery-receipt-signer-mismatch"
+    readonly code:
+      | "delivery-receipt-bad"
+      | "delivery-receipt-field-mismatch"
+      | "delivery-receipt-bad-signature"
+      | "delivery-receipt-signer-mismatch"
       | "delivery-receipt-session-binding";
     readonly params: Record<string, unknown>;
   };

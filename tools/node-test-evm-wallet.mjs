@@ -96,7 +96,12 @@ const rlpItem = (item) => {
 /** The account address for a private key: the last 20 bytes of the keccak256 of the UNcompressed point. */
 export function addressOfPrivateKey(privateKeyHex) {
   const pub = secp256k1.getPublicKey(hexToBytes(privateKeyHex), false);
-  return "0x" + Buffer.from(keccak256(pub.slice(1))).toString("hex").slice(-40);
+  return (
+    "0x" +
+    Buffer.from(keccak256(pub.slice(1)))
+      .toString("hex")
+      .slice(-40)
+  );
 }
 
 /**
@@ -111,8 +116,15 @@ export function addressOfPrivateKey(privateKeyHex) {
  */
 export function signLegacyTx({ privateKey, nonce, gasPrice, gasLimit, to, data = "0x", value = 0, chainId }) {
   const signing = rlpItem([
-    numToBytes(nonce), numToBytes(gasPrice), numToBytes(gasLimit), hexToBytes(to),
-    numToBytes(value), hexToBytes(data), numToBytes(chainId), new Uint8Array(0), new Uint8Array(0),
+    numToBytes(nonce),
+    numToBytes(gasPrice),
+    numToBytes(gasLimit),
+    hexToBytes(to),
+    numToBytes(value),
+    hexToBytes(data),
+    numToBytes(chainId),
+    new Uint8Array(0),
+    new Uint8Array(0),
   ]);
   const digest = keccak256(signing);
   const sig = secp256k1.sign(digest, hexToBytes(privateKey), { format: "recovered", prehash: false });
@@ -123,8 +135,15 @@ export function signLegacyTx({ privateKey, nonce, gasPrice, gasLimit, to, data =
   const s = intFromBytes(sig.slice(33, 65));
   const v = BigInt(recovery) + 35n + BigInt(chainId) * 2n;
   const raw = rlpItem([
-    numToBytes(nonce), numToBytes(gasPrice), numToBytes(gasLimit), hexToBytes(to),
-    numToBytes(value), hexToBytes(data), numToBytes(v), r, s,
+    numToBytes(nonce),
+    numToBytes(gasPrice),
+    numToBytes(gasLimit),
+    hexToBytes(to),
+    numToBytes(value),
+    hexToBytes(data),
+    numToBytes(v),
+    r,
+    s,
   ]);
   return { raw: bytesToHex(raw), hash: bytesToHex(keccak256(raw)) };
 }
@@ -171,7 +190,8 @@ export function evmRpcProvider(url) {
     });
     if (!res.ok) throw new SdkError("server-unavailable", { rpc: method, status: res.status });
     const body = await res.json();
-    if (body && body.error) throw new SdkError("server-unavailable", { rpc: method, why: String(body.error.message || "").slice(0, 80) });
+    if (body && body.error)
+      throw new SdkError("server-unavailable", { rpc: method, why: String(body.error.message || "").slice(0, 80) });
     return body ? body.result : null;
   };
   const provider = {
@@ -245,7 +265,9 @@ export function nodeTestEvmWallet({ privateKey, rpcUrl, chainId = null, id = "no
     // second line below, and today it may not trigger).
     if (!TEST_CHAIN_IDS.includes(Number(remote))) {
       throw new SdkError("wrong-chain", {
-        why: "test-contour-network-not-allowed", chainId: remote, allowed: [...TEST_CHAIN_IDS],
+        why: "test-contour-network-not-allowed",
+        chainId: remote,
+        allowed: [...TEST_CHAIN_IDS],
       });
     }
     // THE SECOND LINE - THE ENGINE'S PRODUCTION-NETWORK RULE (not rewritten here, taken from the registry). It stays
@@ -253,7 +275,9 @@ export function nodeTestEvmWallet({ privateKey, rpcUrl, chainId = null, id = "no
     const view = isProductionChain(remote);
     if (view.production) {
       throw new SdkError("wrong-chain", {
-        why: "test-contour-refuses-live-network", chainId: remote, reason: view.reason,
+        why: "test-contour-refuses-live-network",
+        chainId: remote,
+        reason: view.reason,
         escrowMode: view.chain && view.chain.escrow ? view.chain.escrow.mode : null,
         testnet: view.chain ? Boolean(view.chain.testnet) : null,
       });
@@ -269,7 +293,8 @@ export function nodeTestEvmWallet({ privateKey, rpcUrl, chainId = null, id = "no
     id,
     // The address going out is what is anyway visible in every transaction. The key is not handed out by any method.
     async connect(options = {}) {
-      const want = options && options.chainId !== undefined && options.chainId !== null ? Number(options.chainId) : chainId;
+      const want =
+        options && options.chainId !== undefined && options.chainId !== null ? Number(options.chainId) : chainId;
       const remote = await remoteChainId();
       if (want !== null && want !== undefined && Number(want) !== remote) {
         throw new SdkError("wrong-chain", { got: remote, want: Number(want) });
@@ -299,20 +324,44 @@ export function nodeTestEvmWallet({ privateKey, rpcUrl, chainId = null, id = "no
      * None of these numbers is invented: a guessed gas limit costs a signature, and a guessed nonce costs a lost
      * transaction.
      */
-    async send({ to, data = "0x", value = 0n, gas = null, chainId: expectedChainId = null, from: expectedFrom = null }) {
+    async send({
+      to,
+      data = "0x",
+      value = 0n,
+      gas = null,
+      chainId: expectedChainId = null,
+      from: expectedFrom = null,
+    }) {
       if (!connected) throw new SdkError("wallet-not-connected");
-      if (typeof to !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(to)) throw new SdkError("bad-input", { field: "send.to" });
+      if (typeof to !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(to))
+        throw new SdkError("bad-input", { field: "send.to" });
       const remote = await assertTestContour();
       // THE SAME SEND-BOUNDARY RULE AS THE BROWSER ADAPTER: the action guard can be stale by the time this line
       // runs, so an expected chain or account that differs from the node's chain or owner refuses before signing.
-      if (expectedFrom !== null && expectedFrom !== undefined && String(expectedFrom).toLowerCase() !== String(owner).toLowerCase()) {
-        throw new SdkError("wrong-account", { vm: "evm", step: "send", want: String(expectedFrom).toLowerCase(), got: owner });
+      if (
+        expectedFrom !== null &&
+        expectedFrom !== undefined &&
+        String(expectedFrom).toLowerCase() !== String(owner).toLowerCase()
+      ) {
+        throw new SdkError("wrong-account", {
+          vm: "evm",
+          step: "send",
+          want: String(expectedFrom).toLowerCase(),
+          got: owner,
+        });
       }
       if (expectedChainId !== null && expectedChainId !== undefined && Number(expectedChainId) !== Number(remote)) {
-        throw new SdkError("wrong-chain", { vm: "evm", step: "send", want: Number(expectedChainId), got: Number(remote) });
+        throw new SdkError("wrong-chain", {
+          vm: "evm",
+          step: "send",
+          want: Number(expectedChainId),
+          got: Number(remote),
+        });
       }
       const valueWei = BigInt(value === undefined || value === null ? 0 : value);
-      const nonce = Number(BigInt(await provider.request({ method: "eth_getTransactionCount", params: [owner, "pending"] })));
+      const nonce = Number(
+        BigInt(await provider.request({ method: "eth_getTransactionCount", params: [owner, "pending"] })),
+      );
       // NEVER SIGN BELOW THE BLOCK BASE FEE. On a live node eth_gasPrice answers a tick behind and comes out
       // slightly BELOW the next block's base - the signature is then rejected with "max fee per gas less than
       // block base fee". The node's own sender already carries this rule (rfq/evm.mjs: base + base/8); the test
@@ -322,18 +371,28 @@ export function nodeTestEvmWallet({ privateKey, rpcUrl, chainId = null, id = "no
         const block = await provider.request({ method: "eth_getBlockByNumber", params: ["latest", false] });
         const baseFee = block && block.baseFeePerGas ? BigInt(block.baseFeePerGas) : 0n;
         if (baseFee > 0n && gasPrice <= baseFee) gasPrice = baseFee + baseFee / 8n;
-      } catch { /* the base fee was not read - the node's own price stays */ }
+      } catch {
+        /* the base fee was not read - the node's own price stays */
+      }
       let gasLimit = gas === null || gas === undefined ? null : BigInt(gas);
       if (gasLimit === null) {
-        const est = BigInt(await provider.request({
-          method: "eth_estimateGas",
-          params: [{ from: owner, to, value: "0x" + valueWei.toString(16), data }],
-        }));
+        const est = BigInt(
+          await provider.request({
+            method: "eth_estimateGas",
+            params: [{ from: owner, to, value: "0x" + valueWei.toString(16), data }],
+          }),
+        );
         gasLimit = (est * 12n) / 10n;
       }
       const signed = signLegacyTx({
-        privateKey: key, nonce, gasPrice, gasLimit, to, data,
-        value: valueWei, chainId: remote,
+        privateKey: key,
+        nonce,
+        gasPrice,
+        gasLimit,
+        to,
+        data,
+        value: valueWei,
+        chainId: remote,
       });
       const hash = await provider.request({ method: "eth_sendRawTransaction", params: [signed.raw] });
       if (typeof hash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(hash)) {
@@ -356,7 +415,7 @@ export function nodeTestEvmWallet({ privateKey, rpcUrl, chainId = null, id = "no
      * stops working without saying so.
      */
     async receipt(txHash) {
-      const hash = typeof txHash === "string" ? txHash : (txHash && typeof txHash.hash === "string" ? txHash.hash : null);
+      const hash = typeof txHash === "string" ? txHash : txHash && typeof txHash.hash === "string" ? txHash.hash : null;
       if (!hash) throw new SdkError("bad-input", { field: "receipt.txHash" });
       const r = await provider.request({ method: "eth_getTransactionReceipt", params: [hash] });
       return r || null;

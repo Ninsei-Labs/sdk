@@ -70,7 +70,8 @@ export function createWallet({ settlement, leg }) {
       // other side of the swap (which has neither a leg driver nor the settlement network's chainId). Anything
       // else is a refusal naming the vm.
       const acceptedVms = [settlement.vm, XMR_VM];
-      if (!acceptedVms.includes(next.vm)) fail("bad-input", { field: "adapter.vm", expected: settlement.vm, accepted: acceptedVms, got: next.vm });
+      if (!acceptedVms.includes(next.vm))
+        fail("bad-input", { field: "adapter.vm", expected: settlement.vm, accepted: acceptedVms, got: next.vm });
       close();
       adapter = next;
       accountChanges = 0;
@@ -143,18 +144,22 @@ export function createWallet({ settlement, leg }) {
       // THE UNITS ARE NOT RECONVERTED: an atomic unit arrives (1 XMR = 10^12), and BigInt turns it into a string -
       // exactly as in sweep.mjs. The core keeps no unit arithmetic of its own.
       if (adapter.vm === XMR_VM) {
-        const wantedXmr = Array.isArray(tokens) && tokens.length ? tokens.map((t) => String(t).toLowerCase()) : [XMR_TOKEN.token];
+        const wantedXmr =
+          Array.isArray(tokens) && tokens.length ? tokens.map((t) => String(t).toLowerCase()) : [XMR_TOKEN.token];
         const unknownXmr = wantedXmr.find((id) => id !== XMR_TOKEN.token);
         if (unknownXmr !== undefined) fail("bad-input", { field: "tokens", unknown: unknownXmr });
-        if (typeof adapter.unlockedBalance !== "function") fail("not-implemented", { surface: "wallet.balances", vm: XMR_VM });
+        if (typeof adapter.unlockedBalance !== "function")
+          fail("not-implemented", { surface: "wallet.balances", vm: XMR_VM });
         const amount = BigInt(await adapter.unlockedBalance()).toString();
         return [{ token: XMR_TOKEN.token, symbol: XMR_TOKEN.symbol, decimals: XMR_TOKEN.decimals, amount }];
       }
       // ON A FOREIGN NETWORK THE BALANCE IS NOT READ: it is a number from a different network, and it would look like an empty wallet.
       if (!status.chainMatches) fail("wrong-chain", { got: status.chainId, want: leg.walletChainId(settlement) });
-      if (typeof leg.balances !== "function") fail("not-implemented", { surface: "wallet.balances", vm: settlement.vm });
+      if (typeof leg.balances !== "function")
+        fail("not-implemented", { surface: "wallet.balances", vm: settlement.vm });
       const all = settlement.tokens || [];
-      const wanted = Array.isArray(tokens) && tokens.length ? tokens.map((t) => String(t).toLowerCase()) : all.map((t) => t.id);
+      const wanted =
+        Array.isArray(tokens) && tokens.length ? tokens.map((t) => String(t).toLowerCase()) : all.map((t) => t.id);
       const picked = [];
       for (const id of wanted) {
         const token = all.find((t) => t.id === id);
@@ -174,17 +179,27 @@ export function createWallet({ settlement, leg }) {
       const result = await leg.balances({ driver: adapter.driver(), address: before.address, tokens: picked });
       const after = await settle(false);
       if (!after.connected) fail("wallet-not-connected");
-      const chainMoved = !after.chainMatches || Number(after.chainId) !== startChain
-        || chainChanges !== startChainChanges;
+      const chainMoved =
+        !after.chainMatches || Number(after.chainId) !== startChain || chainChanges !== startChainChanges;
       if (chainMoved) {
-        fail("wrong-chain", { vm: settlement.vm, step: "balances", want: leg.walletChainId(settlement),
-          got: after.chainId, why: "changed-during-read" });
+        fail("wrong-chain", {
+          vm: settlement.vm,
+          step: "balances",
+          want: leg.walletChainId(settlement),
+          got: after.chainId,
+          why: "changed-during-read",
+        });
       }
-      const accountMoved = String(after.address).toLowerCase() !== startAccount
-        || accountChanges !== startAccountChanges;
+      const accountMoved =
+        String(after.address).toLowerCase() !== startAccount || accountChanges !== startAccountChanges;
       if (accountMoved) {
-        fail("wrong-account", { vm: settlement.vm, step: "balances", want: startAccount,
-          got: after.address, why: "changed-during-read" });
+        fail("wrong-account", {
+          vm: settlement.vm,
+          step: "balances",
+          want: startAccount,
+          got: after.address,
+          why: "changed-during-read",
+        });
       }
       return result;
     },

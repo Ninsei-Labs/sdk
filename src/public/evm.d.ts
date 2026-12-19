@@ -109,7 +109,9 @@ export interface FactoryImplementationRequest {
 }
 
 /** The verdict on the implementation, from the fields alone. */
-export declare function verifyFactoryImplementation(request?: FactoryImplementationRequest): FactoryImplementationVerdict;
+export declare function verifyFactoryImplementation(
+  request?: FactoryImplementationRequest,
+): FactoryImplementationVerdict;
 
 /**
  * The verdict read at the factory itself: `implementation()`/`implementationCodeHash()` and the code at the
@@ -127,7 +129,12 @@ export type FactoryImplementationOnChainVerdict =
       readonly got?: string;
       readonly want?: string;
     }
-  | { readonly ok: true; readonly codeHash: string; readonly implementation: string; readonly implementationCodeHash: string };
+  | {
+      readonly ok: true;
+      readonly codeHash: string;
+      readonly implementation: string;
+      readonly implementationCodeHash: string;
+    };
 
 export interface FactoryImplementationOnChainRequest {
   readonly factory?: string;

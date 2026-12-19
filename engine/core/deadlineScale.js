@@ -23,14 +23,19 @@ export const DEADLINE_SCALE = Object.freeze({ seconds: "seconds", milliseconds: 
 /** THE SCALE OF A VALUE. Empty, zero, a non-number or a value between the thresholds: unknown. */
 export function scaleOf(value) {
   const n = Number(value);
-  if (value === null || value === undefined || value === "" || !Number.isFinite(n) || n <= 0) return DEADLINE_SCALE.unknown;
+  if (value === null || value === undefined || value === "" || !Number.isFinite(n) || n <= 0)
+    return DEADLINE_SCALE.unknown;
   if (n < SECONDS_SCALE_MAX) return DEADLINE_SCALE.seconds;
   if (n >= MS_SCALE_MIN) return DEADLINE_SCALE.milliseconds;
   return DEADLINE_SCALE.unknown;
 }
 
-export function isSecondsScale(value) { return scaleOf(value) === DEADLINE_SCALE.seconds; }
-export function isMsScale(value) { return scaleOf(value) === DEADLINE_SCALE.milliseconds; }
+export function isSecondsScale(value) {
+  return scaleOf(value) === DEADLINE_SCALE.seconds;
+}
+export function isMsScale(value) {
+  return scaleOf(value) === DEADLINE_SCALE.milliseconds;
+}
 
 /**
  * THE ONLY CONVERSION FROM THE SIGNED ORDER'S SECONDS TO MILLISECONDS.
@@ -44,7 +49,12 @@ export function msFromOrderSeconds(value, what = "the value") {
   if (!Number.isFinite(n) || n <= 0) throw new Error(what + " is not a positive number: " + JSON.stringify(value));
   const scale = scaleOf(n);
   if (scale === DEADLINE_SCALE.milliseconds) {
-    throw new Error(what + " is already in milliseconds (" + n + "); the single conversion at the boundary would multiply the thousand a second time");
+    throw new Error(
+      what +
+        " is already in milliseconds (" +
+        n +
+        "); the single conversion at the boundary would multiply the thousand a second time",
+    );
   }
   if (scale !== DEADLINE_SCALE.seconds) throw new Error(what + " is neither seconds nor milliseconds (" + n + ")");
   return n * 1000;

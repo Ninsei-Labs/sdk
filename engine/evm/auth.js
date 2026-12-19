@@ -30,30 +30,58 @@ const sessionAdapters = () => {
 };
 const memoryStore = () => {
   const map = new Map();
-  return { get: (key) => (map.has(key) ? map.get(key) : null), set: (key, value) => map.set(key, String(value)), remove: (key) => map.delete(key) };
+  return {
+    get: (key) => (map.has(key) ? map.get(key) : null),
+    set: (key, value) => map.set(key, String(value)),
+    remove: (key) => map.delete(key),
+  };
 };
 let sessionStore = sessionAdapters() || memoryStore();
 
 /** Swap the session storage: sessionStorage, memory or an SDK adapter all qualify. */
 export function setSessionStore(next) {
-  const ok = next && typeof next.get === "function" && typeof next.set === "function" && typeof next.remove === "function";
+  const ok =
+    next && typeof next.get === "function" && typeof next.set === "function" && typeof next.remove === "function";
   if (!ok) throw new Error("session storage must support get/set/remove");
   sessionStore = next;
   return sessionStore;
 }
 export const sessionStoreInUse = () => sessionStore;
 
-function readSession(key) { try { return sessionStore.get(key); } catch { return null; } }
-function writeSession(key, value) { try { value == null ? sessionStore.remove(key) : sessionStore.set(key, value); } catch { /* silence on purpose: an unavailable store must not break login */ } }
+function readSession(key) {
+  try {
+    return sessionStore.get(key);
+  } catch {
+    return null;
+  }
+}
+function writeSession(key, value) {
+  try {
+    value == null ? sessionStore.remove(key) : sessionStore.set(key, value);
+  } catch {
+    /* silence on purpose: an unavailable store must not break login */
+  }
+}
 
-export function token() { return readSession(TOKEN_KEY); }
-export function authedAddress() { return readSession(ADDR_KEY); }
-export function forgetSession() { writeSession(TOKEN_KEY, null); writeSession(ADDR_KEY, null); }
+export function token() {
+  return readSession(TOKEN_KEY);
+}
+export function authedAddress() {
+  return readSession(ADDR_KEY);
+}
+export function forgetSession() {
+  writeSession(TOKEN_KEY, null);
+  writeSession(ADDR_KEY, null);
+}
 
 async function api(path, init = {}) {
   const res = await fetch(path, init);
   let body = null;
-  try { body = await res.json(); } catch { /* not JSON - returned as is below */ }
+  try {
+    body = await res.json();
+  } catch {
+    /* not JSON - returned as is below */
+  }
   return { status: res.status, body };
 }
 
@@ -89,7 +117,11 @@ async function authed(path, init = {}, retry = true) {
   const r = await api(path, { ...init, headers });
   if (r.status === 401 && retry && isConnected()) {
     forgetSession();
-    try { await signIn(); } catch (e) { return r; }
+    try {
+      await signIn();
+    } catch (e) {
+      return r;
+    }
     return authed(path, init, false);
   }
   return r;
@@ -102,15 +134,20 @@ export async function saveServerSwap(swap, network) {
   if (!escrow) return { ok: false, reason: "the record has no escrow address" };
   if (!isConnected()) return { ok: false, reason: "wallet not connected" };
   try {
-    if (!token() || authedAddress() !== String(address()).toLowerCase()) { forgetSession(); await signIn(); }
+    if (!token() || authedAddress() !== String(address()).toLowerCase()) {
+      forgetSession();
+      await signIn();
+    }
     const r = await authed("/api/evm-swaps", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        id: swap.id, network: network || swap.network || swap.chain, escrow,
-      // QUOTE REFERENCE. Through it the server and the provider node know WHOSE order this is: without it
-      // the escrow address stays unknown to the node and it cannot claim the ETH. A missing field is not
-      // an error: old records and provider-less swaps are sent as is.
+        id: swap.id,
+        network: network || swap.network || swap.chain,
+        escrow,
+        // QUOTE REFERENCE. Through it the server and the provider node know WHOSE order this is: without it
+        // the escrow address stays unknown to the node and it cannot claim the ETH. A missing field is not
+        // an error: old records and provider-less swaps are sent as is.
         quoteId: swap.orderQuoteId || null,
         providerId: swap.providerId || null,
         hashlock: (swap.escrow && swap.escrow.hashlock) || swap.hashlock || null,

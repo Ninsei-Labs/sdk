@@ -28,9 +28,13 @@ export function halfencUnlocked() {
 export function createHalfEnc({ secp256k1, ed25519, keccak256, randomBytes }) {
   const ED_ORDER = ed25519.Point.Fn.ORDER;
   const SEC_ORDER = secp256k1.Point.Fn.ORDER;
-  const LIMIT = ED_ORDER < SEC_ORDER ? ED_ORDER : SEC_ORDER;   // mask within the smaller order
+  const LIMIT = ED_ORDER < SEC_ORDER ? ED_ORDER : SEC_ORDER; // mask within the smaller order
 
-  function bytesToBig(b) { let v = 0n; for (const x of b) v = (v << 8n) | BigInt(x); return v; }
+  function bytesToBig(b) {
+    let v = 0n;
+    for (const x of b) v = (v << 8n) | BigInt(x);
+    return v;
+  }
   function randScalar(limit) {
     for (let i = 0; i < 256; i++) {
       const v = bytesToBig(randomBytes(32));
@@ -49,10 +53,11 @@ export function createHalfEnc({ secp256k1, ed25519, keccak256, randomBytes }) {
   // The mask comes from the ECDH shared secret: the sender via its ephemeral pair and the recipient key, the
   // recipient via its private key and the ephemeral point. Same formula.
   function maskFrom(sharedPointHex, context) {
-    const h = keccak256(Uint8Array.from(Buffer.concat([
-      Buffer.from(sharedPointHex.replace(/^0x/, ""), "hex"),
-      Buffer.from(context || "", "utf8"),
-    ])));
+    const h = keccak256(
+      Uint8Array.from(
+        Buffer.concat([Buffer.from(sharedPointHex.replace(/^0x/, ""), "hex"), Buffer.from(context || "", "utf8")]),
+      ),
+    );
     return bytesToBig(h) % LIMIT;
   }
 
@@ -64,15 +69,15 @@ export function createHalfEnc({ secp256k1, ed25519, keccak256, randomBytes }) {
     const recipient = secp256k1.Point.fromHex(recipientPubHex.replace(/^0x/, ""));
     const ephPriv = randScalar(SEC_ORDER);
     const ephPub = secp256k1.Point.BASE.multiply(ephPriv);
-    const shared = recipient.multiply(ephPriv);                     // ECDH on the sender
+    const shared = recipient.multiply(ephPriv); // ECDH on the sender
     const mask = maskFrom(shared.toHex(), context);
     // All hex fields are normalised: 0x prefix, lowercase. Else the envelope and the unpacked result would differ
     // in representation of the same bytes.
     const canon = (h) => "0x" + String(h).replace(/^0x/i, "").toLowerCase();
     return {
-      recipient: canon(recipientPubHex),   // to whom it is addressed
-      ephemeral: canon(ephPub.toHex()),    // ephemeral point, needed by the recipient
-      masked: "0x" + bigToHex((x + mask) % LIMIT),   // masked scalar
+      recipient: canon(recipientPubHex), // to whom it is addressed
+      ephemeral: canon(ephPub.toHex()), // ephemeral point, needed by the recipient
+      masked: "0x" + bigToHex((x + mask) % LIMIT), // masked scalar
       context: context || "",
     };
   }
@@ -83,14 +88,16 @@ export function createHalfEnc({ secp256k1, ed25519, keccak256, randomBytes }) {
     if (!halfencUnlocked()) return { ok: false, reason: HALFENC_LOCK_REASON };
     if (!sealed || !sealed.ephemeral || !sealed.masked) return { ok: false, reason: "incomplete envelope" };
     const eph = secp256k1.Point.fromHex(sealed.ephemeral.replace(/^0x/, ""));
-    const shared = eph.multiply(recipientPriv);                      // ECDH on the recipient
+    const shared = eph.multiply(recipientPriv); // ECDH on the recipient
     const mask = maskFrom(shared.toHex(), sealed.context);
     const x = (BigInt(sealed.masked) - mask + LIMIT) % LIMIT;
     if (x === 0n) return { ok: false, reason: "restored zero" };
     if (!publicPointHex) return { ok: true, x };
     // Check the binding "the ciphertext holds exactly this half": x*G must equal the published point.
     const expect = ed25519.Point.BASE.multiply(x).toHex();
-    const got = ed25519.Point.fromHex((publicPointHex.startsWith("0x") ? publicPointHex.slice(2) : publicPointHex)).toHex();
+    const got = ed25519.Point.fromHex(
+      publicPointHex.startsWith("0x") ? publicPointHex.slice(2) : publicPointHex,
+    ).toHex();
     if (expect !== got) return { ok: false, reason: "the ciphertext holds a different half" };
     return { ok: true, x };
   }
@@ -157,7 +164,8 @@ const hexToBytesArr = (h) => {
 
 // Envelope -> bytes (hex). These bytes are hashed into the commitment and go into calldata.
 export function packSealed(sealed) {
-  if (!sealed || !sealed.recipient || !sealed.ephemeral || !sealed.masked) throw new Error("packSealed: incomplete envelope");
+  if (!sealed || !sealed.recipient || !sealed.ephemeral || !sealed.masked)
+    throw new Error("packSealed: incomplete envelope");
   const recipient = hexToBytesArr(sealed.recipient);
   const ephemeral = hexToBytesArr(sealed.ephemeral);
   if (recipient.length !== 33) throw new Error("packSealed: recipient key must be 33 bytes (compressed point)");
@@ -165,9 +173,15 @@ export function packSealed(sealed) {
   const masked = BigInt(sealed.masked).toString(16).padStart(64, "0");
   const ctx = utf8(sealed.context);
   if (ctx.length > 255) throw new Error("packSealed: context longer than 255 bytes");
-  return "0x" + bytesToHexStr(Uint8Array.of(FORMAT_VERSION))
-    + bytesToHexStr(recipient) + bytesToHexStr(ephemeral) + masked
-    + ctx.length.toString(16).padStart(2, "0") + bytesToHexStr(ctx);
+  return (
+    "0x" +
+    bytesToHexStr(Uint8Array.of(FORMAT_VERSION)) +
+    bytesToHexStr(recipient) +
+    bytesToHexStr(ephemeral) +
+    masked +
+    ctx.length.toString(16).padStart(2, "0") +
+    bytesToHexStr(ctx)
+  );
 }
 
 // Bytes -> envelope. Checks the version and lengths; corrupted data is not parsed silently.
@@ -184,4 +198,3 @@ export function unpackSealed(hexBytes) {
     context: fromUtf8(b.slice(100)),
   };
 }
-

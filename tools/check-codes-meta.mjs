@@ -26,8 +26,14 @@ const CODES = join(ROOT, "src", "codes.mjs");
 
 let pass = 0;
 const fails = [];
-const ok = (m) => { pass += 1; console.log("  ok    " + m); };
-const bad = (m) => { fails.push(m); console.log("  FAIL  " + m); };
+const ok = (m) => {
+  pass += 1;
+  console.log("  ok    " + m);
+};
+const bad = (m) => {
+  fails.push(m);
+  console.log("  FAIL  " + m);
+};
 
 console.log("=== 1) THE TWO NAMES MUST MATCH ===");
 {
@@ -43,8 +49,9 @@ console.log("=== 1) THE TWO NAMES MUST MATCH ===");
 console.log("=== 2) THE SHAPE OF EVERY ENTRY ===");
 {
   const sides = new Set(ERROR_SIDES);
-  const wrong = Object.entries(ERROR_META).filter(([, meta]) =>
-    !meta || typeof meta.retryable !== "boolean" || !sides.has(meta.side));
+  const wrong = Object.entries(ERROR_META).filter(
+    ([, meta]) => !meta || typeof meta.retryable !== "boolean" || !sides.has(meta.side),
+  );
   if (!wrong.length) ok("every entry has a boolean retryable and a side from " + JSON.stringify(ERROR_SIDES));
   else bad("entries of the wrong shape: " + JSON.stringify(wrong.map(([code]) => code)));
   if (ERROR_META.unknown && ERROR_META.unknown.side === "unknown") ok("`unknown` names itself, not a guess");
@@ -55,7 +62,15 @@ console.log("=== 3) A DRIFTED MEANING IS CAUGHT ===");
 {
   // The retry decision is part of the contract, so a table that says "retry a payment refusal" is a defect, not a
   // preference. These are the codes where a retry would move money again; all of them must be non-retryable.
-  const money = ["bad-input", "insufficient-funds", "wallet-rejected", "xmr-underpaid", "xmr-too-late", "contract-reverted", "server-refused"];
+  const money = [
+    "bad-input",
+    "insufficient-funds",
+    "wallet-rejected",
+    "xmr-underpaid",
+    "xmr-too-late",
+    "contract-reverted",
+    "server-refused",
+  ];
   const wrong = money.filter((code) => ERROR_META[code] && ERROR_META[code].retryable !== false);
   if (!wrong.length) ok("a refused payment is never marked retryable (" + money.length + " codes)");
   else bad("marked retryable: " + JSON.stringify(wrong));
@@ -83,9 +98,13 @@ console.log("=== 4) BREAKING RUN A: an entry dropped -> the missing-code case re
     const missing = mod.ERROR_CODES.filter((code) => !(code in mod.ERROR_META));
     if (missing.includes("xmr-underpaid")) ok("breaking run A REDDENS: xmr-underpaid has no entry");
     else bad("breaking run A does not redden: every code still has an entry");
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 console.log("");
-console.log(fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "codes meta: " + pass + " checks passed.");
+console.log(
+  fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "codes meta: " + pass + " checks passed.",
+);
 if (fails.length) process.exit(1);

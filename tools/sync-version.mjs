@@ -47,7 +47,11 @@ export const sync = () => {
   const version = versionOf(pkg);
   const wanted = fileFor(version);
   let current = null;
-  try { current = readFileSync(TARGET, "utf8"); } catch { /* absent is a case, not an error */ }
+  try {
+    current = readFileSync(TARGET, "utf8");
+  } catch {
+    /* absent is a case, not an error */
+  }
   if (current === wanted) return { version, changed: false, was: null };
   const was = current && /export const SDK_VERSION = "([^"]*)"/.exec(current);
   writeFileSync(TARGET, wanted);
@@ -57,9 +61,11 @@ export const sync = () => {
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   try {
     const { version, changed, was } = sync();
-    console.log(changed
-      ? `src/version.mjs: SDK_VERSION ${was ? `"${was}" -> ` : ""}"${version}"`
-      : `src/version.mjs: already "${version}", nothing to write`);
+    console.log(
+      changed
+        ? `src/version.mjs: SDK_VERSION ${was ? `"${was}" -> ` : ""}"${version}"`
+        : `src/version.mjs: already "${version}", nothing to write`,
+    );
   } catch (error) {
     console.error(`sync-version refused: ${error && error.message}`);
     process.exitCode = 1;

@@ -83,12 +83,26 @@ export declare function addressFromKeys(request: AddressPayloadRequest, deps: Ad
  * `ok: true, verified: false` with the reason named, never a false "checked". A refusal always names WHY.
  */
 export type AddressCheck =
-  | { readonly ok: false; readonly reason: string; readonly network?: MoneroNetwork; readonly expectedNetwork?: MoneroNetwork }
+  | {
+      readonly ok: false;
+      readonly reason: string;
+      readonly network?: MoneroNetwork;
+      readonly expectedNetwork?: MoneroNetwork;
+    }
   | { readonly ok: true; readonly verified: false; readonly network: MoneroNetwork | null; readonly reason: string }
-  | { readonly ok: true; readonly verified: true; readonly network: MoneroNetwork; readonly kind: MoneroAddressKind; readonly bytes: number };
+  | {
+      readonly ok: true;
+      readonly verified: true;
+      readonly network: MoneroNetwork;
+      readonly kind: MoneroAddressKind;
+      readonly bytes: number;
+    };
 
 /** The full check of one address. Refuses an address of another network when `expectNetwork` names one. */
-export declare function checkAddress(addr: string, options?: { readonly expectNetwork?: MoneroNetwork }): Promise<AddressCheck>;
+export declare function checkAddress(
+  addr: string,
+  options?: { readonly expectNetwork?: MoneroNetwork },
+): Promise<AddressCheck>;
 
 /** An address of the right network, built from the wallet's own keys. Needs the Monero bundle for keccak256. */
 export declare function addressForNetwork(request: AddressPayloadRequest): Promise<string>;
@@ -252,7 +266,11 @@ export interface Dleq2 {
   readonly BITS: number;
   readonly curves: { readonly A: Dleq2Curve; readonly B: Dleq2Curve };
   /** The whole proof. `onBit` reports progress every 16 bits and at the last. */
-  readonly prove: (x: bigint | string | number, context: string, onBit?: (done: number, total: number) => void) => Dleq2Proof;
+  readonly prove: (
+    x: bigint | string | number,
+    context: string,
+    onBit?: (done: number, total: number) => void,
+  ) => Dleq2Proof;
   /** Verifies a proof of untrusted shape: form is checked before counting, and every refusal is named.
    *  `requireKnowledge` defaults to true; set it to false only to inspect historical proofs. */
   readonly verify: (proof: unknown, context: string, options?: { readonly requireKnowledge?: boolean }) => Dleq2Verdict;
@@ -389,7 +407,11 @@ export declare function isLoopbackHost(host: string): boolean;
 export declare function hostOfUrl(url: string): { scheme: string; host: string } | null;
 
 export type DaemonCode = "daemon-not-https" | "daemon-address-unreadable" | "daemon-scheme-unknown";
-export declare const DAEMON_CODES: Readonly<{ notHttps: DaemonCode; unreadable: DaemonCode; schemeUnknown: DaemonCode }>;
+export declare const DAEMON_CODES: Readonly<{
+  notHttps: DaemonCode;
+  unreadable: DaemonCode;
+  schemeUnknown: DaemonCode;
+}>;
 export declare const DAEMON_PLAIN_HTTP_NETWORKS: readonly string[];
 export declare const DAEMON_NETWORK_MAINNET: string;
 
@@ -495,7 +517,8 @@ export declare function watchedAddressVerdict(watched: {
   viewSecret: string | bigint;
   /** Optional: the public spend key is read from the address; a supplied key is checked. */
   spendPub?: string;
-}): { readonly ok: true; readonly viewSecret: bigint; readonly spendPub: string; readonly form: string }
+}):
+  | { readonly ok: true; readonly viewSecret: bigint; readonly spendPub: string; readonly form: string }
   | { readonly ok: false; readonly code: string; readonly field?: string; readonly why?: string };
 
 /** A boundary height derived from a later unlock_time, or null when the time names no height. */

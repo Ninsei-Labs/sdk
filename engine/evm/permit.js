@@ -56,7 +56,11 @@ const wordBytes = (hex) => {
 // and an unread balance are different states, and the path choice must not confuse them.
 const toBig = (v) => {
   if (v === null || v === undefined || v === "") return null;
-  try { return BigInt(typeof v === "bigint" ? v : String(v)); } catch { return null; }
+  try {
+    return BigInt(typeof v === "bigint" ? v : String(v));
+  } catch {
+    return null;
+  }
 };
 
 // calldata for a signature allowance (EIP-2612). Signature is r || s || v (65 bytes); v in {27,28}.
@@ -67,14 +71,22 @@ export function encodePermit({ owner, spender, value, deadline, signature }) {
   let v = parseInt(hex.slice(128, 130), 16);
   if (v < 27) v += 27;
   if (v !== 27 && v !== 28) throw new Error("permit: v outside {27,28}: " + v);
-  return EIP2612_METHOD.permit.hex +
-    addrWord(owner) + addrWord(spender) + uintWord(value) + uintWord(deadline) +
-    uintWord(v) + hex.slice(0, 64) + hex.slice(64, 128);
+  return (
+    EIP2612_METHOD.permit.hex +
+    addrWord(owner) +
+    addrWord(spender) +
+    uintWord(value) +
+    uintWord(deadline) +
+    uintWord(v) +
+    hex.slice(0, 64) +
+    hex.slice(64, 128)
+  );
 }
 
 export const encodeNonces = (owner) => EIP2612_METHOD.nonces.hex + addrWord(owner);
 export const encodeDomainSeparator = () => EIP2612_METHOD.DOMAIN_SEPARATOR.hex;
-export const encodeApprove = ({ spender, amountWei }) => ERC20_METHOD.approve.hex + addrWord(spender) + uintWord(amountWei);
+export const encodeApprove = ({ spender, amountWei }) =>
+  ERC20_METHOD.approve.hex + addrWord(spender) + uintWord(amountWei);
 
 /**
  * Whether THIS address supports a signature allowance (EIP-2612). The answer has THREE states: "not checked"
@@ -85,18 +97,48 @@ export const encodeApprove = ({ spender, amountWei }) => ERC20_METHOD.approve.he
  */
 export function permitSupportVerdict({ code = null, domainSeparator = null, nonces = null, owner = null } = {}) {
   const codeHex = hexBody(code);
-  if (codeHex.length === 0) return { supported: null, kind: "no-code", reason: "no code at the token address - not a token, the allowance cannot be read" };
-  if (!isAddr(owner)) return { supported: null, kind: "no-owner", reason: "no owner given - cannot read nonces(owner)" };
+  if (codeHex.length === 0)
+    return {
+      supported: null,
+      kind: "no-code",
+      reason: "no code at the token address - not a token, the allowance cannot be read",
+    };
+  if (!isAddr(owner))
+    return { supported: null, kind: "no-owner", reason: "no owner given - cannot read nonces(owner)" };
   const dsBytes = wordBytes(domainSeparator);
-  if (dsBytes === null) return { supported: null, kind: "domain-unread", reason: "DOMAIN_SEPARATOR did not answer 32 bytes: could not read" };
-  if (dsBytes !== 32) return { supported: false, kind: "domain-empty", reason: "DOMAIN_SEPARATOR returned " + dsBytes + " bytes instead of 32: no EIP-712 domain declared" };
+  if (dsBytes === null)
+    return {
+      supported: null,
+      kind: "domain-unread",
+      reason: "DOMAIN_SEPARATOR did not answer 32 bytes: could not read",
+    };
+  if (dsBytes !== 32)
+    return {
+      supported: false,
+      kind: "domain-empty",
+      reason: "DOMAIN_SEPARATOR returned " + dsBytes + " bytes instead of 32: no EIP-712 domain declared",
+    };
   const nonceBytes = wordBytes(nonces);
-  if (nonceBytes === null) return { supported: null, kind: "nonces-unread", reason: "nonces(owner) did not answer: could not read" };
-  if (nonceBytes !== 32) return { supported: false, kind: "nonces-empty", reason: "nonces(owner) returned " + nonceBytes + " bytes instead of 32: no EIP-2612 counter" };
+  if (nonceBytes === null)
+    return { supported: null, kind: "nonces-unread", reason: "nonces(owner) did not answer: could not read" };
+  if (nonceBytes !== 32)
+    return {
+      supported: false,
+      kind: "nonces-empty",
+      reason: "nonces(owner) returned " + nonceBytes + " bytes instead of 32: no EIP-2612 counter",
+    };
   if (!codeHex.toLowerCase().includes(EIP2612_METHOD.permit.hex.slice(2))) {
-    return { supported: false, kind: "permit-selector-absent", reason: "the token bytecode has no permit selector: no signature allowance" };
+    return {
+      supported: false,
+      kind: "permit-selector-absent",
+      reason: "the token bytecode has no permit selector: no signature allowance",
+    };
   }
-  return { supported: true, kind: "eip2612", reason: "the token declares an EIP-712 domain, a nonces counter and the permit selector" };
+  return {
+    supported: true,
+    kind: "eip2612",
+    reason: "the token declares an EIP-712 domain, a nonces counter and the permit selector",
+  };
 }
 
 /**
@@ -122,15 +164,23 @@ export function permitSupportVerdict({ code = null, domainSeparator = null, nonc
  *           nativeBalanceWei?: *, gasNeedWei?: *, asyncProvider?: object|null, chainId?: * }} args
  */
 export function usdcWithoutEthVerdict({
-  orchestrator = null, permitSupported = null, token = null,
-  nativeBalanceWei = null, gasNeedWei = null, asyncProvider = null, chainId = null,
+  orchestrator = null,
+  permitSupported = null,
+  token = null,
+  nativeBalanceWei = null,
+  gasNeedWei = null,
+  asyncProvider = null,
+  chainId = null,
 } = {}) {
   const need = toBig(gasNeedWei);
   // THE ASYNC ANSWER - from the caller's explicit verdict (the package layer's own answer) or from the engine's
   // table by chainId. Either way it is a VALUE with a named reason, never silence.
-  const async = asyncProvider && typeof asyncProvider === "object"
-    ? asyncProvider
-    : (chainId === null || chainId === undefined ? null : asyncRouteVerdict({ chainId }));
+  const async =
+    asyncProvider && typeof asyncProvider === "object"
+      ? asyncProvider
+      : chainId === null || chainId === undefined
+        ? null
+        : asyncRouteVerdict({ chainId });
   const asyncOk = Boolean(async && async.ok === true);
   const asyncReason = async && async.ok === false && async.reason ? String(async.reason) : "no-async-provider";
 
@@ -138,32 +188,57 @@ export function usdcWithoutEthVerdict({
     const have = toBig(nativeBalanceWei);
     if (have === null) {
       return {
-        ok: false, blocked: false, checked: false, kind: "balance-unread", path: null,
+        ok: false,
+        blocked: false,
+        checked: false,
+        kind: "balance-unread",
+        path: null,
         gasNeedWei: need.toString(),
-        reason: "the wallet's native balance was not read, so it is unknown which path fits - read the balance before choosing",
+        reason:
+          "the wallet's native balance was not read, so it is unknown which path fits - read the balance before choosing",
       };
     }
     if (have >= need) {
       return {
-        ok: true, blocked: false, checked: true, kind: "own-gas", path: "sync",
-        nativeBalanceWei: have.toString(), gasNeedWei: need.toString(),
+        ok: true,
+        blocked: false,
+        checked: true,
+        kind: "own-gas",
+        path: "sync",
+        nativeBalanceWei: have.toString(),
+        gasNeedWei: need.toString(),
         reason: "the wallet's own native covers the gas this deal needs, so the ordinary synchronous path is taken",
       };
     }
     const base = {
-      checked: true, nativeBalanceWei: have.toString(), gasNeedWei: need.toString(),
+      checked: true,
+      nativeBalanceWei: have.toString(),
+      gasNeedWei: need.toString(),
       shortfallWei: (need - have).toString(),
     };
     if (asyncOk) {
       return {
-        ok: true, blocked: false, ...base, kind: "async-route", path: "async",
-        provider: async.provider ?? null, venue: async.venue ?? null,
-        reason: "the wallet's own native does not cover the gas this deal needs, but an asynchronous provider serves this network: the swap settles first and the escrow is funded after it, so the deposit's gas is paid later",
+        ok: true,
+        blocked: false,
+        ...base,
+        kind: "async-route",
+        path: "async",
+        provider: async.provider ?? null,
+        venue: async.venue ?? null,
+        reason:
+          "the wallet's own native does not cover the gas this deal needs, but an asynchronous provider serves this network: the swap settles first and the escrow is funded after it, so the deposit's gas is paid later",
       };
     }
     return {
-      ok: false, blocked: true, ...base, kind: "no-async-provider", path: null,
-      reason: "the wallet's own native does not cover the gas this deal needs and no asynchronous provider serves this network (" + asyncReason + "): there is no path for a purchase without own native coin here",
+      ok: false,
+      blocked: true,
+      ...base,
+      kind: "no-async-provider",
+      path: null,
+      reason:
+        "the wallet's own native does not cover the gas this deal needs and no asynchronous provider serves this network (" +
+        asyncReason +
+        "): there is no path for a purchase without own native coin here",
     };
   }
 
@@ -174,21 +249,37 @@ export function usdcWithoutEthVerdict({
   // does not exist AT ALL, regardless of the token.
   if (!isAddr(orchestrator)) {
     return {
-      ok: false, blocked: true, kind: "no-orchestrator", path: null,
-      reason: "no executor contract: only a contract could pull a token by the user signature and deposit native into the escrow in one transaction, and this build has none",
+      ok: false,
+      blocked: true,
+      kind: "no-orchestrator",
+      path: null,
+      reason:
+        "no executor contract: only a contract could pull a token by the user signature and deposit native into the escrow in one transaction, and this build has none",
     };
   }
   if (permitSupported === false) {
     return {
-      ok: false, blocked: true, kind: "token-no-permit",
-      reason: "the token has no signature allowance (EIP-2612): the allowance must be a separate approve, i.e. a separate transaction - the path does not assemble into one transaction",
+      ok: false,
+      blocked: true,
+      kind: "token-no-permit",
+      reason:
+        "the token has no signature allowance (EIP-2612): the allowance must be a separate approve, i.e. a separate transaction - the path does not assemble into one transaction",
     };
   }
   if (permitSupported !== true) {
     return {
-      ok: false, blocked: true, kind: "permit-unproven",
-      reason: "unknown whether the token supports a signature allowance: \"not checked\" is not \"possible\". The capability must be read from the chain before assembling the path",
+      ok: false,
+      blocked: true,
+      kind: "permit-unproven",
+      reason:
+        'unknown whether the token supports a signature allowance: "not checked" is not "possible". The capability must be read from the chain before assembling the path',
     };
   }
-  return { ok: true, blocked: false, kind: "one-tx-possible", path: "sync", reason: "an executor is present and the token declares EIP-2612: the one-transaction path assembles" };
+  return {
+    ok: true,
+    blocked: false,
+    kind: "one-tx-possible",
+    path: "sync",
+    reason: "an executor is present and the token declares EIP-2612: the one-transaction path assembles",
+  };
 }

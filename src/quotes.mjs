@@ -8,7 +8,12 @@ import { fail } from "./errors.mjs";
 import * as engine from "./engine.mjs";
 import { claimGasGiftWei } from "../engine/evm/claimGas.js";
 import { takerHalvesV2, recoverySaltOf } from "./recovery-key.mjs";
-import { acceptCounterpartyChunked, buildOwnSideFromHalvesChunked, claimerHalfMismatch, jointAddress } from "./order.mjs";
+import {
+  acceptCounterpartyChunked,
+  buildOwnSideFromHalvesChunked,
+  claimerHalfMismatch,
+  jointAddress,
+} from "./order.mjs";
 import { requestFirmQuote } from "./relayFirmClient.mjs";
 import { predictEscrow } from "./predictEscrow.mjs";
 import { firmRequest as buildFirmRequest, firmWindowFor } from "./firmRequest.mjs";
@@ -19,23 +24,33 @@ import { quoteLifeVerdict } from "./quotePolicy.mjs";
 import { keccak256, secp256k1 } from "./primitives.mjs";
 
 const utf8 = (value) => new TextEncoder().encode(String(value));
-const bytesToHexQ = (bytes) => { let out = "0x"; for (const b of bytes) out += b.toString(16).padStart(2, "0"); return out; };
+const bytesToHexQ = (bytes) => {
+  let out = "0x";
+  for (const b of bytes) out += b.toString(16).padStart(2, "0");
+  return out;
+};
 const providerOfSelector = () => bytesToHexQ(keccak256(utf8("providerOf(address)")).slice(0, 4));
 const providerOfData = (key) => providerOfSelector() + "0".repeat(24) + String(key).toLowerCase().replace(/^0x/, "");
 // THE FACTORY IS READ FROM THE RECORD, NOT FROM SETTINGS: `factoryOf(provider)` answers the factory the
 // provider named in its record. Selected by a COMPUTED selector, like providerOf.
 const factoryOfSelector = () => bytesToHexQ(keccak256(utf8("factoryOf(address)")).slice(0, 4));
-const factoryOfData = (provider) => factoryOfSelector() + "0".repeat(24) + String(provider).toLowerCase().replace(/^0x/, "");
+const factoryOfData = (provider) =>
+  factoryOfSelector() + "0".repeat(24) + String(provider).toLowerCase().replace(/^0x/, "");
 const hexToBytesQ = (hex) => {
   const h = String(hex == null ? "" : hex).replace(/^0x/, "");
   if (h.length % 2) return null;
   const out = new Uint8Array(h.length / 2);
-  for (let i = 0; i < out.length; i++) { const b = parseInt(h.slice(i * 2, i * 2 + 2), 16); if (Number.isNaN(b)) return null; out[i] = b; }
+  for (let i = 0; i < out.length; i++) {
+    const b = parseInt(h.slice(i * 2, i * 2 + 2), 16);
+    if (Number.isNaN(b)) return null;
+    out[i] = b;
+  }
   return out;
 };
 const ZERO_ADDRESS = "0x" + "00".repeat(20);
-const sameText = (a, b) => String(a === undefined || a === null ? "" : a).toLowerCase()
-  === String(b === undefined || b === null ? "" : b).toLowerCase();
+const sameText = (a, b) =>
+  String(a === undefined || a === null ? "" : a).toLowerCase() ===
+  String(b === undefined || b === null ? "" : b).toLowerCase();
 const addressFromWord = (raw) => {
   const h = String(raw == null ? "" : raw).replace(/^0x/, "");
   return h.length >= 40 ? "0x" + h.slice(-40).toLowerCase() : null;
@@ -58,8 +73,9 @@ async function requireReceivableSaleRecipient(recipient, sender, call) {
   try {
     await call({ to: address, data: "0x", value: SALE_RECIPIENT_PROBE_WEI, from });
   } catch (error) {
-    const why = /revert|rejected|CALL_EXCEPTION|returned no data/i.test(String(error && error.message || error))
-      ? "transfer-reverted" : "read-failed";
+    const why = /revert|rejected|CALL_EXCEPTION|returned no data/i.test(String((error && error.message) || error))
+      ? "transfer-reverted"
+      : "read-failed";
     fail("quote-recipient-unreceivable", { step: "order", recipient: address, why });
   }
 }
@@ -78,11 +94,10 @@ const requirePinnedCashier = (quote, step, config) => {
   // A caller without a network profile has nothing to compare against. A profile that names a chain but no vault
   // is a broken profile, not a free pass: refuse it before a quote can be funded.
   if (!pin && !chain) return;
-  const got = String(quote && quote.cashier || "").toLowerCase();
+  const got = String((quote && quote.cashier) || "").toLowerCase();
   if (!pin) fail("quote-cashier-mismatch", { step, why: "no-pinned-cashier", got: got || null });
   if (got !== pin) fail("quote-cashier-mismatch", { step, got: got || null, want: pin });
 };
-
 
 /**
  * A CLAIM TIP IS SIZED BY THE CLAIM, NOT BY THE MAKER'S MOOD. The node's own estimate uses the chain's current
@@ -96,10 +111,12 @@ const requirePinnedCashier = (quote, step, config) => {
  */
 const priorityFeeOfBlock = (block) => {
   if (!block || typeof block !== "object") return 0n;
-  const explicit = block.priorityFeePerGas !== undefined && block.priorityFeePerGas !== null
-    ? block.priorityFeePerGas
-    : (block.maxPriorityFeePerGas !== undefined && block.maxPriorityFeePerGas !== null
-      ? block.maxPriorityFeePerGas : null);
+  const explicit =
+    block.priorityFeePerGas !== undefined && block.priorityFeePerGas !== null
+      ? block.priorityFeePerGas
+      : block.maxPriorityFeePerGas !== undefined && block.maxPriorityFeePerGas !== null
+        ? block.maxPriorityFeePerGas
+        : null;
   if (explicit !== null) return explicit;
   const base = block.baseFeePerGas !== undefined ? block.baseFeePerGas : block.baseFeeWei;
   if (block.gasPrice === undefined || block.gasPrice === null || base === undefined || base === null) return 0n;
@@ -107,15 +124,20 @@ const priorityFeeOfBlock = (block) => {
     const gas = BigInt(block.gasPrice);
     const baseValue = BigInt(base);
     return gas > baseValue ? gas - baseValue : 0n;
-  } catch { return 0n; }
+  } catch {
+    return 0n;
+  }
 };
 
 export const claimPriorityFeeOfBlock = priorityFeeOfBlock;
 
 export function claimTipVerdict({ claimTipWei = 0, baseFeeWei = null, priorityFeeWei = 0, factor = 2 } = {}) {
   let tip = 0n;
-  try { tip = BigInt(claimTipWei === undefined || claimTipWei === null || claimTipWei === "" ? 0 : claimTipWei); }
-  catch { return { ok: false, code: "quote-tip-unreadable" }; }
+  try {
+    tip = BigInt(claimTipWei === undefined || claimTipWei === null || claimTipWei === "" ? 0 : claimTipWei);
+  } catch {
+    return { ok: false, code: "quote-tip-unreadable" };
+  }
   if (tip < 0n) return { ok: false, code: "quote-tip-unreadable" };
   if (tip === 0n) return { ok: true, tipWei: "0", ceilingWei: null, estimateWei: null };
   if (baseFeeWei === null || baseFeeWei === undefined || baseFeeWei === "") {
@@ -126,38 +148,62 @@ export function claimTipVerdict({ claimTipWei = 0, baseFeeWei = null, priorityFe
   const f = BigInt(factor);
   const ceiling = estimate * f;
   if (tip > ceiling) {
-    return { ok: false, code: "quote-tip-too-large", tipWei: tip.toString(), estimateWei: estimate.toString(), ceilingWei: ceiling.toString() };
+    return {
+      ok: false,
+      code: "quote-tip-too-large",
+      tipWei: tip.toString(),
+      estimateWei: estimate.toString(),
+      ceilingWei: ceiling.toString(),
+    };
   }
   return { ok: true, tipWei: tip.toString(), estimateWei: estimate.toString(), ceilingWei: ceiling.toString() };
 }
 
-export function createQuotes({ config, now = () => Date.now(), evmCall = null, evmCode = null, evmBlock = null,
-  providerAllowed = null, knownFactoryCodes = null, knownImplementationCodes = null, denylist = null, fetchImpl = null,
-  chunkOptions = null }) {
+export function createQuotes({
+  config,
+  now = () => Date.now(),
+  evmCall = null,
+  evmCode = null,
+  evmBlock = null,
+  providerAllowed = null,
+  knownFactoryCodes = null,
+  knownImplementationCodes = null,
+  denylist = null,
+  fetchImpl = null,
+  chunkOptions = null,
+}) {
   // THE INTERFACE'S FACTORY POLICY: the code hashes of factories it is willing to trade through
   // (extcodehash semantics = keccak256 of the runtime code). An EMPTY list is "no policy" (like
   // allowedProviders); a NON-EMPTY one refuses any factory whose code is not on it. Lower-cased once.
-  const factoryPolicy = Array.isArray(knownFactoryCodes) && knownFactoryCodes.length
-    ? knownFactoryCodes.map((h) => String(h).toLowerCase()).filter(Boolean)
-    : null;
+  const factoryPolicy =
+    Array.isArray(knownFactoryCodes) && knownFactoryCodes.length
+      ? knownFactoryCodes.map((h) => String(h).toLowerCase()).filter(Boolean)
+      : null;
   // THE INTERFACE'S ESCROW-IMPLEMENTATION POLICY: the code hashes of the escrow IMPLEMENTATION the
   // factory must lead to - the code every order's clone delegatecalls. Same rule as the factory policy: an
   // EMPTY list is "no policy" (then the pair is still read and the implementation's code must be non-empty).
-  const implementationPolicy = Array.isArray(knownImplementationCodes) && knownImplementationCodes.length
-    ? knownImplementationCodes.map((h) => String(h).toLowerCase()).filter(Boolean)
-    : null;
+  const implementationPolicy =
+    Array.isArray(knownImplementationCodes) && knownImplementationCodes.length
+      ? knownImplementationCodes.map((h) => String(h).toLowerCase()).filter(Boolean)
+      : null;
   // ONE FACTORY PER NETWORK. The manifest bundled with this client names the only factory that may create a new
   // order. A test fixture may omit the settlement projection; a real config always carries it, and a projection
   // that exists without an address is an unknown current factory, not a licence to use the order's own value.
   const escrowProjection = config && config.settlement && config.settlement.chain && config.settlement.chain.escrow;
-  const currentFactory = escrowProjection && typeof escrowProjection.address === "string"
-    ? escrowProjection.address.replace(/^0x/, "").toLowerCase() : null;
+  const currentFactory =
+    escrowProjection && typeof escrowProjection.address === "string"
+      ? escrowProjection.address.replace(/^0x/, "").toLowerCase()
+      : null;
   const requireCurrentFactory = (value, field = "order.factory") => {
     if (!escrowProjection) return;
     if (!currentFactory || !/^[0-9a-f]{40}$/.test(currentFactory)) {
       fail("quote-factory-unknown", { step: "factory", why: "manifest-has-no-current-factory" });
     }
-    if (String(value || "").replace(/^0x/, "").toLowerCase() !== currentFactory) {
+    if (
+      String(value || "")
+        .replace(/^0x/, "")
+        .toLowerCase() !== currentFactory
+    ) {
       fail("quote-factory-mismatch", { step: "factory", field, got: value, want: currentFactory });
     }
   };
@@ -167,9 +213,14 @@ export function createQuotes({ config, now = () => Date.now(), evmCall = null, e
   const chainNowSec = async () => {
     if (typeof evmBlock !== "function") return Math.floor(Number(now()) / 1000);
     let block = null;
-    try { block = await evmBlock("latest"); } catch { fail("quote-unchecked", { step: "clock", why: "block-read-failed" }); }
+    try {
+      block = await evmBlock("latest");
+    } catch {
+      fail("quote-unchecked", { step: "clock", why: "block-read-failed" });
+    }
     const timestamp = block && Number(block.timestamp);
-    if (!Number.isSafeInteger(timestamp) || timestamp <= 0) fail("quote-unchecked", { step: "clock", why: "timestamp-missing" });
+    if (!Number.isSafeInteger(timestamp) || timestamp <= 0)
+      fail("quote-unchecked", { step: "clock", why: "timestamp-missing" });
     return timestamp;
   };
   return {
@@ -201,7 +252,8 @@ export function createQuotes({ config, now = () => Date.now(), evmCall = null, e
       const maker = String(features.provider || "").toLowerCase();
       const registry = String(features.registry || "").toLowerCase();
       if (!/^0x[0-9a-f]{40}$/.test(maker) || maker === ZERO_ADDRESS) fail("bad-input", { field: "features.provider" });
-      if (!/^0x[0-9a-f]{40}$/.test(registry) || registry === ZERO_ADDRESS) fail("bad-input", { field: "features.registry" });
+      if (!/^0x[0-9a-f]{40}$/.test(registry) || registry === ZERO_ADDRESS)
+        fail("bad-input", { field: "features.registry" });
       // THE PROVIDER POLICY RUNS BEFORE ANY QUOTE MATERIAL LEAVES THE PROCESS. The old check sat after the firm
       // request, so a disallowed provider received the sealed view material before the refusal.
       if (providerAllowed && providerAllowed(maker) !== true) {
@@ -210,8 +262,12 @@ export function createQuotes({ config, now = () => Date.now(), evmCall = null, e
       // THE REGISTRY IS A PROPERTY OF THE NETWORK, NOT OF THE FEATURES THAT ARRIVED WITH THE QUOTE. A relay that
       // names its own registry can authorise its own maker. The pinned value comes from the network config; a
       // network without a pinned registry keeps the old path until it is deployed.
-      const pinnedRegistry = config && config.settlement && config.settlement.chain &&
-        config.settlement.chain.escrow && config.settlement.chain.escrow.registry;
+      const pinnedRegistry =
+        config &&
+        config.settlement &&
+        config.settlement.chain &&
+        config.settlement.chain.escrow &&
+        config.settlement.chain.escrow.registry;
       if (pinnedRegistry && !sameText(registry, pinnedRegistry)) {
         fail("bad-input", { field: "features.registry", why: "not-the-network-registry" });
       }
@@ -219,13 +275,20 @@ export function createQuotes({ config, now = () => Date.now(), evmCall = null, e
       // sealing any view material to the HPKE key: a dishonest relay could otherwise hand us its own key, read both
       // view halves and swap in its own node half. The answer's registry check later is not a substitute for this
       // one - by then the view material has already been sealed.
-      if (!/^0x[0-9a-f]{40}$/.test(String(features.quoteKey || "").toLowerCase()) || String(features.quoteKey).toLowerCase() === ZERO_ADDRESS) {
+      if (
+        !/^0x[0-9a-f]{40}$/.test(String(features.quoteKey || "").toLowerCase()) ||
+        String(features.quoteKey).toLowerCase() === ZERO_ADDRESS
+      ) {
         fail("bad-input", { field: "features.quoteKey" });
       }
-      if (typeof evmCall !== "function") fail("quote-registry-unchecked", { step: "features", why: "no-chain-read", registry });
+      if (typeof evmCall !== "function")
+        fail("quote-registry-unchecked", { step: "features", why: "no-chain-read", registry });
       let featureProvider = null;
-      try { featureProvider = addressFromWord(await evmCall({ to: registry, data: providerOfData(features.quoteKey) })); }
-      catch { fail("quote-registry-unchecked", { step: "features", why: "read-failed", registry }); }
+      try {
+        featureProvider = addressFromWord(await evmCall({ to: registry, data: providerOfData(features.quoteKey) }));
+      } catch {
+        fail("quote-registry-unchecked", { step: "features", why: "read-failed", registry });
+      }
       if (featureProvider === null || featureProvider === ZERO_ADDRESS) {
         fail("quote-key-unknown", { step: "registry", registry, quoteKey: features.quoteKey });
       }
@@ -252,13 +315,21 @@ export function createQuotes({ config, now = () => Date.now(), evmCall = null, e
       const windows = Array.isArray(features.firmWindows)
         ? features.firmWindows.filter((entry) => entry && entry.side === side)
         : [];
-      const markets = [...new Set(windows.map((entry) => entry.market).filter((value) => typeof value === "string" && value))];
-      const market = request.market !== undefined ? String(request.market) : (markets.length === 1 ? markets[0] : null);
+      const markets = [
+        ...new Set(windows.map((entry) => entry.market).filter((value) => typeof value === "string" && value)),
+      ];
+      const market = request.market !== undefined ? String(request.market) : markets.length === 1 ? markets[0] : null;
       if (!market) fail("bad-input", { field: "market" });
-      const requestedNetwork = request.xmrNetwork !== undefined && request.xmrNetwork !== null
-        ? String(request.xmrNetwork) : null;
-      const networks = [...new Set(windows.filter((entry) => entry && entry.market === market)
-        .map((entry) => entry.xmrNetwork).filter((value) => typeof value === "string" && value))];
+      const requestedNetwork =
+        request.xmrNetwork !== undefined && request.xmrNetwork !== null ? String(request.xmrNetwork) : null;
+      const networks = [
+        ...new Set(
+          windows
+            .filter((entry) => entry && entry.market === market)
+            .map((entry) => entry.xmrNetwork)
+            .filter((value) => typeof value === "string" && value),
+        ),
+      ];
       if (requestedNetwork === null && networks.length !== 1) {
         // TWO NETWORKS FOR ONE MARKET ARE A REAL CASE. Guessing the first would sign an order on the wrong Monero
         // network; the caller must name the one its key uses.
@@ -273,7 +344,8 @@ export function createQuotes({ config, now = () => Date.now(), evmCall = null, e
       try {
         readyWindow = firmWindowFor({ features, side, market, xmrNetwork });
       } catch (error) {
-        if (error && typeof error.code === "string") fail("quote-refused", { step: "features", why: "window", market, xmrNetwork });
+        if (error && typeof error.code === "string")
+          fail("quote-refused", { step: "features", why: "window", market, xmrNetwork });
         throw error;
       }
       if (!xmrNetwork) fail("bad-input", { field: "xmrNetwork" });
@@ -281,19 +353,30 @@ export function createQuotes({ config, now = () => Date.now(), evmCall = null, e
         fail("bad-input", { field: "xmrAmount" });
       }
       const claimTip = request.claimTip === undefined || request.claimTip === null ? "0" : String(request.claimTip);
-      const mnemonic = typeof request.recoveryKey === "string"
-        ? request.recoveryKey
-        : request.recoveryKey && typeof request.recoveryKey.mnemonic === "string" ? request.recoveryKey.mnemonic : null;
+      const mnemonic =
+        typeof request.recoveryKey === "string"
+          ? request.recoveryKey
+          : request.recoveryKey && typeof request.recoveryKey.mnemonic === "string"
+            ? request.recoveryKey.mnemonic
+            : null;
       if (!mnemonic) fail("bad-input", { field: "recoveryKey" });
       const saltRequested = request.recoverySalt !== undefined && request.recoverySalt !== null;
-      if (!order.factory || !/^0x[0-9a-f]{40}$/i.test(String(order.factory))) fail("bad-input", { field: "order.factory" });
+      if (!order.factory || !/^0x[0-9a-f]{40}$/i.test(String(order.factory)))
+        fail("bad-input", { field: "order.factory" });
       requireCurrentFactory(order.factory);
       let salt = null;
-      try { salt = recoverySaltOf(saltRequested ? request.recoverySalt : order.salt); }
-      catch { fail("bad-input", { field: "recoverySalt" }); }
+      try {
+        salt = recoverySaltOf(saltRequested ? request.recoverySalt : order.salt);
+      } catch {
+        fail("bad-input", { field: "recoverySalt" });
+      }
       if (saltRequested) {
         let orderSalt = null;
-        try { orderSalt = recoverySaltOf(order.salt); } catch { fail("bad-input", { field: "recoverySalt", why: "order-salt" }); }
+        try {
+          orderSalt = recoverySaltOf(order.salt);
+        } catch {
+          fail("bad-input", { field: "recoverySalt", why: "order-salt" });
+        }
         if (salt !== orderSalt) fail("bad-input", { field: "recoverySalt", why: "order-salt" });
       }
       // THE SALE'S PAYOUT ADDRESS IS CHECKED BEFORE THE FIRM REQUEST. On a bid the client is the claimer, and a
@@ -302,10 +385,14 @@ export function createQuotes({ config, now = () => Date.now(), evmCall = null, e
       if (side === "bid") await requireReceivableSaleRecipient(order.claimer, order.locker, evmCall);
       const derived = takerHalvesV2({ mnemonic, chainId, factory: order.factory, salt });
       const derivation = { kind: "salt-v2", salt };
-      const own = await buildOwnSideFromHalvesChunked(order, { spendHalf: derived.spendHalf, viewHalf: derived.viewHalf },
-        { ...(chunkOptions || {}), side, xmrAmount: request.xmrAmount });
+      const own = await buildOwnSideFromHalvesChunked(
+        order,
+        { spendHalf: derived.spendHalf, viewHalf: derived.viewHalf },
+        { ...(chunkOptions || {}), side, xmrAmount: request.xmrAmount },
+      );
       const quoteNowSec = await chainNowSec();
-      if (!Number.isSafeInteger(quoteNowSec) || quoteNowSec <= 0) fail("quote-unchecked", { step: "clock", why: "timestamp-missing" });
+      if (!Number.isSafeInteger(quoteNowSec) || quoteNowSec <= 0)
+        fail("quote-unchecked", { step: "clock", why: "timestamp-missing" });
       const xa = secp256k1.Point.fromHex(own.side.proof.XA);
       const clientHalf = {
         commitHalf: bytesToHexQ(keccak256(xa.toBytes(false).slice(1))),
@@ -351,21 +438,22 @@ export function createQuotes({ config, now = () => Date.now(), evmCall = null, e
       await acceptCounterpartyChunked({
         context: own.context,
         side: own.side,
-        counterparty: side === "ask"
-          ? {
-              proof: nodeHalf.proof,
-              edPub: quote.edPointClaimer,
-              commitHalfClaimer: quote.commitHalfClaimer,
-              viewPoint: result.edViewPointClaimer,
-              viewHalf: derived.makerViewHalf,
-            }
-          : {
-              proof: nodeHalf.proof,
-              edPub: nodeHalf.edPoint,
-              commitHalfClaimer: nodeHalf.commitHalf,
-              viewPoint: result.edViewPointLocker,
-              viewHalf: derived.makerViewHalf,
-            },
+        counterparty:
+          side === "ask"
+            ? {
+                proof: nodeHalf.proof,
+                edPub: quote.edPointClaimer,
+                commitHalfClaimer: quote.commitHalfClaimer,
+                viewPoint: result.edViewPointClaimer,
+                viewHalf: derived.makerViewHalf,
+              }
+            : {
+                proof: nodeHalf.proof,
+                edPub: nodeHalf.edPoint,
+                commitHalfClaimer: nodeHalf.commitHalf,
+                viewPoint: result.edViewPointLocker,
+                viewHalf: derived.makerViewHalf,
+              },
         options: chunkOptions || {},
       });
       // THE ONE-TIME XMR ADDRESS IS DERIVED, NOT TAKEN FROM THE RELAY. Both sides must assemble it from the same
@@ -383,9 +471,18 @@ export function createQuotes({ config, now = () => Date.now(), evmCall = null, e
       // THE ESCROW ADDRESS IS A READ, NOT A GUESS. predict() is a free call and uses the same signed quote the
       // factory will receive; the locker fields are the side that deposits ETH. A read failure is a named refusal,
       // because a client that cannot name the escrow cannot watch it.
-      const lockerHalf = side === "ask"
-        ? { commitHalfLocker: clientHalf.commitHalf, edPointLocker: own.side.pub.ed, edViewPointLocker: own.side.viewPub }
-        : { commitHalfLocker: nodeHalf.commitHalf, edPointLocker: nodeHalf.edPoint, edViewPointLocker: result.edViewPointLocker };
+      const lockerHalf =
+        side === "ask"
+          ? {
+              commitHalfLocker: clientHalf.commitHalf,
+              edPointLocker: own.side.pub.ed,
+              edViewPointLocker: own.side.viewPub,
+            }
+          : {
+              commitHalfLocker: nodeHalf.commitHalf,
+              edPointLocker: nodeHalf.edPoint,
+              edViewPointLocker: result.edViewPointLocker,
+            };
       let escrow = null;
       try {
         escrow = await predictEscrow({ quote: result.orderQuote, lockerHalf, call: evmCall });
@@ -396,15 +493,20 @@ export function createQuotes({ config, now = () => Date.now(), evmCall = null, e
       let mappedProvider = null;
       try {
         mappedProvider = addressFromWord(await evmCall({ to: registry, data: providerOfData(quote.quoteKey) }));
-      } catch { fail("quote-registry-unchecked", { step: "registry", why: "read-failed", registry }); }
-      if (mappedProvider === null || mappedProvider === ZERO_ADDRESS) fail("quote-key-unknown", { step: "registry", registry, quoteKey: quote.quoteKey });
+      } catch {
+        fail("quote-registry-unchecked", { step: "registry", why: "read-failed", registry });
+      }
+      if (mappedProvider === null || mappedProvider === ZERO_ADDRESS)
+        fail("quote-key-unknown", { step: "registry", registry, quoteKey: quote.quoteKey });
       if (!sameText(mappedProvider, quote.provider)) {
         fail("quote-provider-mismatch", { step: "registry", got: mappedProvider, want: quote.provider });
       }
       let recordedFactory = null;
       try {
         recordedFactory = addressFromWord(await evmCall({ to: registry, data: factoryOfData(quote.provider) }));
-      } catch { fail("quote-factory-unchecked", { step: "factory", why: "read-failed", registry }); }
+      } catch {
+        fail("quote-factory-unchecked", { step: "factory", why: "read-failed", registry });
+      }
       if (recordedFactory === null || recordedFactory === ZERO_ADDRESS) {
         fail("quote-factory-unknown", { step: "factory", registry, provider: quote.provider });
       }
@@ -414,9 +516,14 @@ export function createQuotes({ config, now = () => Date.now(), evmCall = null, e
       if (factoryPolicy) {
         if (typeof evmCode !== "function") fail("quote-factory-unchecked", { step: "factory", why: "no-code-read" });
         let codeHex = null;
-        try { codeHex = await evmCode(quote.factory); } catch { fail("quote-factory-unchecked", { step: "factory", why: "code-read-failed", factory: quote.factory }); }
+        try {
+          codeHex = await evmCode(quote.factory);
+        } catch {
+          fail("quote-factory-unchecked", { step: "factory", why: "code-read-failed", factory: quote.factory });
+        }
         const codeHash = bytesToHexQ(keccak256(hexToBytesQ(codeHex) || new Uint8Array(0)));
-        if (!factoryPolicy.includes(codeHash)) fail("quote-factory-code-unknown", { step: "factory", factory: quote.factory, codeHash });
+        if (!factoryPolicy.includes(codeHash))
+          fail("quote-factory-code-unknown", { step: "factory", factory: quote.factory, codeHash });
       }
       if (implementationPolicy) {
         if (typeof evmCall !== "function") fail("quote-factory-unchecked", { step: "factory", why: "no-chain-read" });
@@ -429,15 +536,24 @@ export function createQuotes({ config, now = () => Date.now(), evmCall = null, e
           hashCode: (codeHex) => bytesToHexQ(keccak256(hexToBytesQ(codeHex) || new Uint8Array(0))),
         });
         if (!verdict.ok) {
-          const unknown = verdict.why === "implementation-code-unknown" ||
-            verdict.why === "implementation-code-mismatch" || verdict.why === "implementation-has-no-code";
-          fail(unknown ? "quote-factory-code-unknown" : "quote-factory-unchecked",
-            { step: "factory", why: verdict.why, factory: quote.factory, implementation: verdict.implementation || null });
+          const unknown =
+            verdict.why === "implementation-code-unknown" ||
+            verdict.why === "implementation-code-mismatch" ||
+            verdict.why === "implementation-has-no-code";
+          fail(unknown ? "quote-factory-code-unknown" : "quote-factory-unchecked", {
+            step: "factory",
+            why: verdict.why,
+            factory: quote.factory,
+            implementation: verdict.implementation || null,
+          });
         }
       }
       const tipCheck = (() => {
-        try { return claimTipVerdict({ claimTipWei: quote.claimTip }); }
-        catch { return { ok: true, tipWei: "0" }; }
+        try {
+          return claimTipVerdict({ claimTipWei: quote.claimTip });
+        } catch {
+          return { ok: true, tipWei: "0" };
+        }
       })();
       if (!tipCheck.ok && tipCheck.code === "quote-tip-unreadable") {
         fail("quote-field-unbound", { step: "claimTip", field: "claimTip" });
@@ -445,7 +561,11 @@ export function createQuotes({ config, now = () => Date.now(), evmCall = null, e
       if (tipCheck.tipWei !== "0") {
         if (typeof evmBlock !== "function") fail("quote-tip-unchecked", { step: "claimTip", why: "no-block-read" });
         let block = null;
-        try { block = await evmBlock("latest"); } catch { fail("quote-tip-unchecked", { step: "claimTip", why: "block-read-failed" }); }
+        try {
+          block = await evmBlock("latest");
+        } catch {
+          fail("quote-tip-unchecked", { step: "claimTip", why: "block-read-failed" });
+        }
         const baseFeeWei = block && (block.baseFeePerGas !== undefined ? block.baseFeePerGas : block.baseFeeWei);
         const priorityFeeWei = priorityFeeOfBlock(block);
         const verdict = claimTipVerdict({ claimTipWei: quote.claimTip, baseFeeWei, priorityFeeWei });
@@ -454,14 +574,18 @@ export function createQuotes({ config, now = () => Date.now(), evmCall = null, e
       // THE SIGNED XMR AMOUNT TRAVELS WITH THE ORDER TERMS. `swaps.start` records its order as given, and the
       // arrival check must compare the exact amount signed in the quote - not the display size, which the relay
       // answer does not carry at all.
-      const signedAtomic = result.orderQuote && result.orderQuote.xmrAmount !== undefined && result.orderQuote.xmrAmount !== null
-        ? String(result.orderQuote.xmrAmount) : null;
+      const signedAtomic =
+        result.orderQuote && result.orderQuote.xmrAmount !== undefined && result.orderQuote.xmrAmount !== null
+          ? String(result.orderQuote.xmrAmount)
+          : null;
       if (!signedAtomic) fail("quote-field-unbound", { step: "xmrAmount", field: "orderQuote.xmrAmount" });
       // THE ANSWER IS ALSO A START REQUEST. `swaps.start` reads the paying asset from the quote; the relay answer
       // carried only the signed order terms, so a caller that followed the guide reached `balance-unchecked`.
       // The asset is display metadata here; the signed `orderQuote` is unchanged.
-      const marketAsset = request.market && String(request.market).includes(":")
-        ? String(request.market).split(":").slice(1).join(":") : null;
+      const marketAsset =
+        request.market && String(request.market).includes(":")
+          ? String(request.market).split(":").slice(1).join(":")
+          : null;
       const asset = String(order.asset || marketAsset || "").trim();
       // THE LIFE CHECK RUNS AFTER ALL THE WORK THE ANSWER NEEDS. The proof, the predict and the registry reads
       // happen first; a quote that had 31 s on arrival has less by now, and showing a confirmation would waste the
@@ -470,19 +594,33 @@ export function createQuotes({ config, now = () => Date.now(), evmCall = null, e
       // THE LIFE CHECK RUNS AFTER ALL THE WORK THE ANSWER NEEDS. The chain clock is read again: the proof, the
       // predict and the registry reads took time, and a device clock behind the chain must not grant it back.
       const answerNowSec = await chainNowSec();
-      if (!Number.isSafeInteger(answerNowSec) || answerNowSec <= 0) fail("quote-unchecked", { step: "clock", why: "timestamp-missing" });
+      if (!Number.isSafeInteger(answerNowSec) || answerNowSec <= 0)
+        fail("quote-unchecked", { step: "clock", why: "timestamp-missing" });
       const life = quoteLifeVerdict({ validUntil: quote.validUntil, nowSec: answerNowSec, side });
       if (!life.ok) {
-        fail("quote-too-short", { step: "answer", side,
+        fail("quote-too-short", {
+          step: "answer",
+          side,
           validUntil: Number.isFinite(Number(quote.validUntil)) ? Number(quote.validUntil) : null,
-          now: answerNowSec, remainingSec: life.remainingSec, marginSec: life.marginSec,
-          prepSec: life.prepSec, confirmBySec: life.confirmBySec });
+          now: answerNowSec,
+          remainingSec: life.remainingSec,
+          marginSec: life.marginSec,
+          prepSec: life.prepSec,
+          confirmBySec: life.confirmBySec,
+        });
       }
-      const startQuote = { ...quote, viewHalfClaimer: derived.makerViewHalf, xmrAmount: signedAtomic, readyWindow,
-        escrow, remainingSec: life.remainingSec, confirmBySec: life.confirmBySec,
+      const startQuote = {
+        ...quote,
+        viewHalfClaimer: derived.makerViewHalf,
+        xmrAmount: signedAtomic,
+        readyWindow,
+        escrow,
+        remainingSec: life.remainingSec,
+        confirmBySec: life.confirmBySec,
         ...(asset ? { asset, token: asset.toLowerCase() } : {}),
         // A STABLE ID FOR THE PENDING-FUNDING RECORD. The signed nonce is the one value every relay answer carries.
-        ...(quote.nonce !== undefined && quote.nonce !== null ? { id: String(quote.nonce) } : {}) };
+        ...(quote.nonce !== undefined && quote.nonce !== null ? { id: String(quote.nonce) } : {}),
+      };
       const startCounterparty = {
         proof: nodeHalf.proof,
         edPointClaimer: side === "ask" ? quote.edPointClaimer : nodeHalf.edPoint,

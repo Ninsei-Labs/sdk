@@ -5,7 +5,11 @@ import { parentPort } from "node:worker_threads";
 const listeners = [];
 globalThis.self = {
   postMessage: (data) => parentPort.postMessage(data),
-  addEventListener: (type, listener) => { if (type === "message" && typeof listener === "function") listeners.push(listener); },
+  addEventListener: (type, listener) => {
+    if (type === "message" && typeof listener === "function") listeners.push(listener);
+  },
 };
-parentPort.on("message", (data) => { for (const listener of listeners) listener({ data }); });
+parentPort.on("message", (data) => {
+  for (const listener of listeners) listener({ data });
+});
 await import("../src/sdk-recovery-worker.js");

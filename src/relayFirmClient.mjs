@@ -26,17 +26,23 @@ const REFUSAL_CODES = new Set([
 // its same bytes (the node returns the issued quote for the same order context), so those temporary answers are
 // retried; a refusal the relay signed or mapped is not.
 const RETRYABLE_HTTP = new Set([502, 503, 504]);
-const retryableResponse = (response, code) => Boolean(response && !response.ok
-  && RETRYABLE_HTTP.has(response.status) && !(code && REFUSAL_CODES.has(code)));
-const retryableFailure = (error) => Boolean(error && error.code === "server-unavailable" && error.params
-  && (error.params.why === "timeout" || error.params.why === "fetch" || error.params.why === "body"));
+const retryableResponse = (response, code) =>
+  Boolean(response && !response.ok && RETRYABLE_HTTP.has(response.status) && !(code && REFUSAL_CODES.has(code)));
+const retryableFailure = (error) =>
+  Boolean(
+    error &&
+    error.code === "server-unavailable" &&
+    error.params &&
+    (error.params.why === "timeout" || error.params.why === "fetch" || error.params.why === "body"),
+  );
 const wireText = (value, field) => {
   if (typeof value === "string") return value;
   if (typeof value === "number" && Number.isFinite(value)) return String(value);
   if (typeof value === "bigint") return String(value);
   throw new SdkError("bad-input", { field });
 };
-const sameRelay = (a, b) => (a === undefined || a === null ? "" : wireText(a, "relay")) ===
+const sameRelay = (a, b) =>
+  (a === undefined || a === null ? "" : wireText(a, "relay")) ===
   (b === undefined || b === null ? "" : wireText(b, "relay"));
 
 /**
@@ -63,7 +69,9 @@ export async function requestFirmQuote({
   now = () => Date.now(),
   ...request
 } = {}) {
-  const base = String(relayUrl === undefined || relayUrl === null ? "" : relayUrl).trim().replace(/\/+$/, "");
+  const base = String(relayUrl === undefined || relayUrl === null ? "" : relayUrl)
+    .trim()
+    .replace(/\/+$/, "");
   if (!base) throw new SdkError("bad-input", { field: "relayUrl" });
   // A QUOTE IS SIGNED FOR A RELAY ORIGIN, NOT FOR A PLAIN-TEXT HOP. An http:// base would let any middlebox read
   // the sealed view material and change the relay's answer before the signature check.
@@ -88,8 +96,11 @@ export async function requestFirmQuote({
     throw new SdkError("quote-refused", { step: "relay-info", why: "unavailable" });
   }
   let publishedKey = null;
-  try { publishedKey = requireRelayKey(published.relayKey); }
-  catch { throw new SdkError("quote-refused", { step: "relay-info", why: "key" }); }
+  try {
+    publishedKey = requireRelayKey(published.relayKey);
+  } catch {
+    throw new SdkError("quote-refused", { step: "relay-info", why: "key" });
+  }
 
   const built = await buildFirmRequest({ ...request, relayKey: publishedKey });
   const body = JSON.stringify({
@@ -98,18 +109,19 @@ export async function requestFirmQuote({
     ...(partner ? { partner: String(partner) } : {}),
   });
 
-  const sendQuote = () => http.tryJson("/v1/quote", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body,
-  });
-  const retryLimit = Number.isFinite(Number(retryTimeouts)) && Number(retryTimeouts) > 0
-    ? Math.floor(Number(retryTimeouts)) : 0;
+  const sendQuote = () =>
+    http.tryJson("/v1/quote", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body,
+    });
+  const retryLimit =
+    Number.isFinite(Number(retryTimeouts)) && Number(retryTimeouts) > 0 ? Math.floor(Number(retryTimeouts)) : 0;
   const retryDelay = Number.isFinite(Number(retryDelayMs)) ? Math.max(0, Number(retryDelayMs)) : 750;
   const clockAtStart = typeof now === "function" ? now() : now;
   const startedWall = Date.now();
-  const orderReadyByMs = request && request.terms && request.terms.order
-    ? Number(request.terms.order.readyBy) * 1000 : NaN;
+  const orderReadyByMs =
+    request && request.terms && request.terms.order ? Number(request.terms.order.readyBy) * 1000 : NaN;
   // A RETRY IS BOUNDED BY THE ORDER'S READY WINDOW. The chain clock is the caller's `now` (a number or a
   // function); advance it by the wall time spent here, so a retry is not sent when the order is about to close.
   const readyRoomMs = () => {
@@ -161,12 +173,20 @@ export async function requestFirmQuote({
 
   const answer = response.body && response.body.answer;
   let envelopeVersion = null;
-  try { envelopeVersion = response.body ? Number(response.body.version) : null; } catch { envelopeVersion = null; }
+  try {
+    envelopeVersion = response.body ? Number(response.body.version) : null;
+  } catch {
+    envelopeVersion = null;
+  }
   if (!response.body || envelopeVersion !== 1 || !answer) {
     throw new SdkError("quote-refused", { step: "answer", why: "envelope" });
   }
-  if (typeof response.body.relay !== "string" || !response.body.relay
-    || !response.body.forwarded || response.body.forwarded.relayId !== response.body.relay) {
+  if (
+    typeof response.body.relay !== "string" ||
+    !response.body.relay ||
+    !response.body.forwarded ||
+    response.body.forwarded.relayId !== response.body.relay
+  ) {
     throw new SdkError("quote-refused", { step: "answer", why: "relay" });
   }
   if (!sameRelay(answer.relayId, response.body.relay)) {
@@ -192,19 +212,36 @@ export async function requestFirmQuote({
     // even when the caller injected a fixed clock for the rest of the quote path.
     now: typeof now === "function" ? now() : now,
   });
-  const publishedRecipient = wireText(published.feeRecipient === undefined || published.feeRecipient === null ? "" : published.feeRecipient, "relay.feeRecipient").toLowerCase();
-  const quoteRecipient = wireText(verified.quote.feeRecipient === undefined || verified.quote.feeRecipient === null ? "" : verified.quote.feeRecipient, "quote.feeRecipient").toLowerCase();
+  const publishedRecipient = wireText(
+    published.feeRecipient === undefined || published.feeRecipient === null ? "" : published.feeRecipient,
+    "relay.feeRecipient",
+  ).toLowerCase();
+  const quoteRecipient = wireText(
+    verified.quote.feeRecipient === undefined || verified.quote.feeRecipient === null
+      ? ""
+      : verified.quote.feeRecipient,
+    "quote.feeRecipient",
+  ).toLowerCase();
   if (!publishedRecipient || publishedRecipient !== quoteRecipient) {
     throw new SdkError("quote-refused", { step: "fee", why: "fee-recipient" });
   }
-  if (!partner && wireText(published.feeBps === undefined || published.feeBps === null ? "" : published.feeBps, "relay.feeBps") !==
-    wireText(verified.quote.feeBps === undefined || verified.quote.feeBps === null ? "" : verified.quote.feeBps, "quote.feeBps")) {
+  if (
+    !partner &&
+    wireText(published.feeBps === undefined || published.feeBps === null ? "" : published.feeBps, "relay.feeBps") !==
+      wireText(
+        verified.quote.feeBps === undefined || verified.quote.feeBps === null ? "" : verified.quote.feeBps,
+        "quote.feeBps",
+      )
+  ) {
     throw new SdkError("quote-refused", { step: "fee", why: "fee-bps" });
   }
   // THE RELAY MUST NAME ITSELF. A missing id on GET /v1/relay is not "nothing to compare": the answer's relay
   // label would then be accepted without the one check that binds it.
-  if (published.relayId === undefined || published.relayId === null
-    || wireText(published.relayId, "relay.relayId") !== wireText(response.body.relay, "relay")) {
+  if (
+    published.relayId === undefined ||
+    published.relayId === null ||
+    wireText(published.relayId, "relay.relayId") !== wireText(response.body.relay, "relay")
+  ) {
     throw new SdkError("quote-refused", { step: "relay-info", why: "relay" });
   }
   // THE OPERATOR'S OWN CLAIM SENDER. `GET /v1/relay` publishes the address the relay submits claims from; it is the
