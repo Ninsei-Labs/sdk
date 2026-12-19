@@ -85,7 +85,7 @@ try {
     }
   }
 
-  const cancelAnchor = "const cancel = () => { void reader.cancel().catch(() => {}); };";
+  const cancelAnchor = "const cancel = () => {\n    void reader.cancel().catch(() => {});\n  };";
   const keepAnchor =
     "        // THE CONTROLLER STAYS UNTIL THE READ FINISHES. After headers have crossed, the worker may still consume a\n        // transferred stream; a later fetch-abort must find this controller to abort the fetch and release its\n        // connection. The read's finish path clears the map.\n";
   if (!source.includes(cancelAnchor) || !workerSource.includes(keepAnchor)) {

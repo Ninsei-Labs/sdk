@@ -57,13 +57,13 @@ try {
     },
     {
       name: "the partial-batch length check",
-      from: "if (!blocks || !txsList || !hashes || !minerHashes || blocks.length !== heights.length\n      || txsList.length !== heights.length || hashes.length !== heights.length || minerHashes.length !== heights.length) {",
+      from: "if (\n    !blocks ||\n    !txsList ||\n    !hashes ||\n    !minerHashes ||\n    blocks.length !== heights.length ||\n    txsList.length !== heights.length ||\n    hashes.length !== heights.length ||\n    minerHashes.length !== heights.length\n  ) {",
       to: "if (!blocks || !txsList || !hashes || !minerHashes) {",
     },
     {
       name: "the per-block height check",
-      from: "|| !Number.isSafeInteger(minerHeight) || minerHeight !== height) {",
-      to: "|| false) {",
+      from: "!Number.isSafeInteger(minerHeight) ||\n      minerHeight !== height",
+      to: "!Number.isSafeInteger(minerHeight)",
     },
   ];
 
