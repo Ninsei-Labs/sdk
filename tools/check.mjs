@@ -628,7 +628,7 @@ export const cowCheck = async () => {
   const spec = await loadFresh(COW_SRC());
   const shape = await loadFresh(p("src", "legs", "shape.mjs"));
   const evm = await loadFresh(p("src", "legs", "evm.mjs"));
-  const { keccak256 } = await import(pathToFileURL(p("src", "primitives.mjs")).href);
+  const { keccak256: localKeccak256 } = await import(pathToFileURL(p("src", "primitives.mjs")).href);
   const toHex = (bytes) => {
     let out = "0x";
     for (const b of bytes) out += b.toString(16).padStart(2, "0");
@@ -637,7 +637,7 @@ export const cowCheck = async () => {
 
   // (a) THE TYPE AND ITS HASH AGAINST COW PROTOCOL'S OWN CONSTANT. A typo in the field list would change the digest
   // and make every order unusable - so the recomputed hash must equal GPv2Order.TYPE_HASH.
-  const recomputedTypeHash = toHex(keccak256(spec.COW_ORDER_TYPE));
+  const recomputedTypeHash = toHex(localKeccak256(spec.COW_ORDER_TYPE));
   if (recomputedTypeHash !== spec.COW_ORDER_TYPE_HASH) {
     problems.push(
       `the order type does not hash to GPv2Order.TYPE_HASH: computed ${recomputedTypeHash}, constant ${spec.COW_ORDER_TYPE_HASH}`,
@@ -647,10 +647,10 @@ export const cowCheck = async () => {
   }
   // The kind/balance markers must equal the contract's constants (keccak256 of the marker strings).
   if (spec.cowKindMarker("sell") !== "0xf3b277728b3fee749481eb3e0b3b48980dbbab78658fc419025cb16eee346775") {
-    problems.push('the sell marker is not keccak256("sell") as GPv2Order.KIND_SELL declares');
+    problems.push('the sell marker is not localKeccak256("sell") as GPv2Order.KIND_SELL declares');
   }
   if (spec.cowBalanceMarker("erc20") !== "0x5a28e9363bb942b639270062aa6bb295f434bcdfc42c97267bf003f272060dc9") {
-    problems.push('the erc20 balance marker is not keccak256("erc20") as GPv2Order.BALANCE_ERC20 declares');
+    problems.push('the erc20 balance marker is not localKeccak256("erc20") as GPv2Order.BALANCE_ERC20 declares');
   }
 
   // (b) THE GOLDEN VECTORS: real orders, digest from fields alone, against the UID the order book returns.
@@ -743,7 +743,7 @@ export const cowCheck = async () => {
         );
       const brokenTypeHash = (() => {
         try {
-          return toHex(keccak256(broken.COW_ORDER_TYPE));
+          return toHex(localKeccak256(broken.COW_ORDER_TYPE));
         } catch {
           return null;
         }
@@ -1218,7 +1218,7 @@ export const kyberCheck = async () => {
   const _routes = await loadFresh(p("src", "legs", "kyber.mjs"));
   const spec = await loadFresh(KYBER_SDK_SPEC());
   const evm = await loadFresh(p("src", "legs", "evm.mjs"));
-  const { keccak256 } = await import(pathToFileURL(p("src", "primitives.mjs")).href);
+  const { keccak256: localKeccak256 } = await import(pathToFileURL(p("src", "primitives.mjs")).href);
   const toHex = (bytes) => {
     let out = "0x";
     for (const b of bytes) out += b.toString(16).padStart(2, "0");
@@ -1227,7 +1227,7 @@ export const kyberCheck = async () => {
 
   // (a) THE TYPES AGAINST KYBERSWAP'S OWN CONSTANTS. A typo in the field list would change the digest and make every
   // order unusable - so the recomputed hashes must equal the contract's LIMIT_ORDER_TYPEHASH / DS_LIMIT_ORDER_TYPEHASH.
-  const orderTypeHash = toHex(keccak256(spec.KYBER_ORDER_TYPE));
+  const orderTypeHash = toHex(localKeccak256(spec.KYBER_ORDER_TYPE));
   if (orderTypeHash !== spec.KYBER_ORDER_TYPE_HASH) {
     problems.push(
       `the order type does not hash to DSOrderMixin.LIMIT_ORDER_TYPEHASH: computed ${orderTypeHash}, constant ${spec.KYBER_ORDER_TYPE_HASH}`,
@@ -1235,7 +1235,7 @@ export const kyberCheck = async () => {
   } else {
     notes.push(`the order type hashes to DSOrderMixin.LIMIT_ORDER_TYPEHASH ${spec.KYBER_ORDER_TYPE_HASH}`);
   }
-  const dsTypeHash = toHex(keccak256(spec.KYBER_DS_ORDER_TYPE));
+  const dsTypeHash = toHex(localKeccak256(spec.KYBER_DS_ORDER_TYPE));
   if (dsTypeHash !== spec.KYBER_DS_ORDER_TYPE_HASH) {
     problems.push(
       `the DSOrder type does not hash to DSOrderMixin.DS_LIMIT_ORDER_TYPEHASH: computed ${dsTypeHash}, constant ${spec.KYBER_DS_ORDER_TYPE_HASH}`,
@@ -1334,7 +1334,7 @@ export const kyberCheck = async () => {
         );
       const brokenTypeHash = (() => {
         try {
-          return toHex(keccak256(broken.KYBER_ORDER_TYPE));
+          return toHex(localKeccak256(broken.KYBER_ORDER_TYPE));
         } catch {
           return null;
         }
@@ -1852,7 +1852,7 @@ export const uniswapxCheck = async () => {
   const routes = await loadFresh(p("src", "legs", "uniswapx.mjs"));
   const spec = await loadFresh(UNISWAPX_SDK_SPEC());
   const evm = await loadFresh(p("src", "legs", "evm.mjs"));
-  const { keccak256 } = await import(pathToFileURL(p("src", "primitives.mjs")).href);
+  const { keccak256: localKeccak256 } = await import(pathToFileURL(p("src", "primitives.mjs")).href);
   const toHex = (bytes) => {
     let out = "0x";
     for (const b of bytes) out += b.toString(16).padStart(2, "0");
@@ -1861,7 +1861,7 @@ export const uniswapxCheck = async () => {
 
   // (a) THE ORDER TYPE AGAINST THE REACTOR'S OWN CONSTANT. The reactor's ORDER_TYPE_HASH is keccak256 of the order
   // type ++ DutchOutput ++ OrderInfo. A typo in the field list would move the hash and sign orders no reactor takes.
-  const recomputed = toHex(keccak256(spec.UNISWAPX_HASHED_ORDER_TYPE));
+  const recomputed = toHex(localKeccak256(spec.UNISWAPX_HASHED_ORDER_TYPE));
   if (recomputed !== spec.UNISWAPX_ORDER_TYPE_HASH) {
     problems.push(
       `the order type does not hash to V2DutchOrderLib.ORDER_TYPE_HASH: computed ${recomputed}, constant ${spec.UNISWAPX_ORDER_TYPE_HASH}`,
@@ -1981,7 +1981,7 @@ export const uniswapxCheck = async () => {
         );
       const brokenTypeHash = (() => {
         try {
-          return toHex(keccak256(broken.UNISWAPX_HASHED_ORDER_TYPE));
+          return toHex(localKeccak256(broken.UNISWAPX_HASHED_ORDER_TYPE));
         } catch {
           return null;
         }
@@ -2343,7 +2343,7 @@ export const uniswapRelayCheck = async () => {
   const relay = await loadFresh(p("src", "legs", "uniswaprelay.mjs"));
   const spec = await loadFresh(UNISWAPRELAY_SDK_SPEC());
   const evm = await loadFresh(p("src", "legs", "evm.mjs"));
-  const { keccak256 } = await import(pathToFileURL(p("src", "primitives.mjs")).href);
+  const { keccak256: localKeccak256 } = await import(pathToFileURL(p("src", "primitives.mjs")).href);
   const toHex = (bytes) => {
     let out = "0x";
     for (const b of bytes) out += b.toString(16).padStart(2, "0");
@@ -2353,7 +2353,7 @@ export const uniswapRelayCheck = async () => {
   // (a) THE ORDER TYPE AGAINST THE REACTOR'S OWN CONSTANT. RelayOrderLib.FULL_RELAY_ORDER_TYPEHASH is keccak256 of
   // the order type ++ FeeEscalator ++ Input ++ RelayOrderInfo. A typo in the field list would move the hash and sign
   // orders no reactor accepts.
-  const recomputedOrderTypeHash = toHex(keccak256(spec.UNISWAPRELAY_HASHED_ORDER_TYPE));
+  const recomputedOrderTypeHash = toHex(localKeccak256(spec.UNISWAPRELAY_HASHED_ORDER_TYPE));
   if (recomputedOrderTypeHash !== spec.UNISWAPRELAY_ORDER_TYPE_HASH)
     problems.push(
       `the order type does not hash to the pinned RelayOrderLib type hash: computed ${recomputedOrderTypeHash}, constant ${spec.UNISWAPRELAY_ORDER_TYPE_HASH}`,
@@ -2363,7 +2363,7 @@ export const uniswapRelayCheck = async () => {
       `the order type hash is ${recomputedOrderTypeHash}, expected the golden ${UNISWAPRELAY_VECTOR.orderTypeHash}`,
     );
   else notes.push(`the order type hashes to the golden FULL_RELAY_ORDER_TYPEHASH ${UNISWAPRELAY_VECTOR.orderTypeHash}`);
-  const recomputedPermitTypeHash = toHex(keccak256(spec.UNISWAPRELAY_PERMIT_TYPE));
+  const recomputedPermitTypeHash = toHex(localKeccak256(spec.UNISWAPRELAY_PERMIT_TYPE));
   if (recomputedPermitTypeHash !== spec.UNISWAPRELAY_PERMIT_TYPE_HASH)
     problems.push(
       `the permit type does not hash to the pinned value: computed ${recomputedPermitTypeHash}, constant ${spec.UNISWAPRELAY_PERMIT_TYPE_HASH}`,
@@ -2514,7 +2514,7 @@ export const uniswapRelayCheck = async () => {
         );
       const brokenTypeHash = (() => {
         try {
-          return toHex(keccak256(broken.UNISWAPRELAY_HASHED_ORDER_TYPE));
+          return toHex(localKeccak256(broken.UNISWAPRELAY_HASHED_ORDER_TYPE));
         } catch {
           return null;
         }
@@ -3414,7 +3414,7 @@ const declineFacade = (mod, { logs = null } = {}) => {
 export const declineCheck = async () => {
   const problems = [];
   const notes = [];
-  const k = async (relative) => import(pathToFileURL(p(...relative.split("/"))).href);
+  const k = async (relativePath) => import(pathToFileURL(p(...relativePath.split("/"))).href);
   const [engine, decline, flow, swapsMod] = await Promise.all([
     k("src/engine.mjs"),
     k("src/decline.mjs"),
@@ -3895,7 +3895,7 @@ const terminalTableCodes = (file) => {
 export const terminalCheck = async () => {
   const problems = [];
   const notes = [];
-  const k = async (relative) => import(pathToFileURL(p(...relative.split("/"))).href);
+  const k = async (relativePath) => import(pathToFileURL(p(...relativePath.split("/"))).href);
   const [engine, decline, codes, indexMod] = await Promise.all([
     k("src/engine.mjs"),
     k("src/decline.mjs"),

@@ -240,8 +240,9 @@ const importFresh = (file) => import(pathToFileURL(file).href + "?run=" + Math.r
 
 console.log('=== 4) BREAKING RUN A: an unknown fee becomes "0" -> case 2 reddens ===');
 {
-  const { file, dir } = mutated((src) => {
-    const before = src;
+  const { file, dir } = mutated((source) => {
+    const before = source;
+    let src = source;
     src = src.replace(
       'if (!wallet || typeof wallet.fee !== "function") return null;',
       'if (!wallet || typeof wallet.fee !== "function") return "0";',
@@ -262,8 +263,9 @@ console.log('=== 4) BREAKING RUN A: an unknown fee becomes "0" -> case 2 reddens
 
 console.log("=== 5) BREAKING RUN B: no guard on a huge fee -> case 3 reddens ===");
 {
-  const { file, dir } = mutated((src) => {
-    const before = src;
+  const { file, dir } = mutated((source) => {
+    const before = source;
+    let src = source;
     src = src.replace(
       "receive: feeValue === null || feeValue >= unlocked ? null : (unlocked - feeValue).toString(),",
       "receive: feeValue === null ? null : (unlocked - feeValue).toString(),",

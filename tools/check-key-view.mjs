@@ -120,7 +120,7 @@ async function startWith(view, salt = order.salt, extra = {}, autoSalt = false, 
   if (view === "missing") delete counterparty.viewHalfClaimer;
   else counterparty.viewHalfClaimer = view;
   const activeOrder = options.order || order;
-  const activeQuote = Object.prototype.hasOwnProperty.call(options, "quote") ? options.quote : quote;
+  const activeQuote = Object.hasOwn(options, "quote") ? options.quote : quote;
   const request = {
     quote: { id: "q", chain: "arbitrum-sepolia", asset: "ETH", amount: 1, size: 1, xmrAmount: quote.xmrAmount },
     order: activeOrder,

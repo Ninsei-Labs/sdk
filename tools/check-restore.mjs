@@ -57,6 +57,7 @@ function standIn({
   nodeHeight = 2_232_400,
 } = {}) {
   const calls = { setRestoreHeight: [], rescanBlockchain: 0, rescanSpent: 0, sync: 0, getBalance: 0, unlocked: 0 };
+  let currentUnlocked = unlocked;
   const driver = {
     async setRestoreHeight(h) {
       calls.setRestoreHeight.push(h);
@@ -75,7 +76,7 @@ function standIn({
   if (rescanSpent) {
     driver.rescanSpent = async () => {
       calls.rescanSpent += 1;
-      if (unlockAfterRescan !== null) unlocked = unlockAfterRescan;
+      if (unlockAfterRescan !== null) currentUnlocked = unlockAfterRescan;
     };
   }
   if (heights) {
@@ -91,7 +92,7 @@ function standIn({
     },
     async unlockedBalance() {
       calls.unlocked += 1;
-      return unlocked;
+      return currentUnlocked;
     },
   };
   return wallet;
@@ -497,8 +498,9 @@ function progressStandIn({
 console.log("=== 5) BREAKING RUN A: no scan-back -> the height assertion reddens ===");
 
 {
-  const { file, dir } = mutated((src) => {
-    const before = src;
+  const { file, dir } = mutated((source) => {
+    const before = source;
+    let src = source;
     src = src.replace(
       "const scanHeight = Math.max(0, Math.floor(fromHeight) - scanBack);",
       "const scanHeight = Math.max(0, Math.floor(fromHeight));",
@@ -524,8 +526,9 @@ console.log("=== 5) BREAKING RUN A: no scan-back -> the height assertion reddens
 
 console.log("=== 6) BREAKING RUN B: no second pass -> the locked case reddens ===");
 {
-  const { file, dir } = mutated((src) => {
-    const before = src;
+  const { file, dir } = mutated((source) => {
+    const before = source;
+    let src = source;
     src = src.replace(
       "if (rescanWhenLocked && total > 0n && unlocked === 0n",
       "if (false && rescanWhenLocked && total > 0n && unlocked === 0n",
@@ -552,8 +555,9 @@ console.log("=== 6) BREAKING RUN B: no second pass -> the locked case reddens ==
 
 console.log("=== 7) BREAKING RUN C: a fatal sync -> the balance case reddens ===");
 {
-  const { file, dir } = mutated((src) => {
-    const before = src;
+  const { file, dir } = mutated((source) => {
+    const before = source;
+    let src = source;
     src = src.replace(
       "    try {\n      await wallet.sync();\n    } catch (error) {\n      syncError = error;\n    }",
       "    await wallet.sync();",
@@ -581,8 +585,9 @@ console.log("=== 7) BREAKING RUN C: a fatal sync -> the balance case reddens ===
 
 console.log("=== 8) BREAKING RUN D: no progress path -> the progress checks redden ===");
 {
-  const { file, dir } = mutated((src) => {
-    const before = src;
+  const { file, dir } = mutated((source) => {
+    const before = source;
+    let src = source;
     src = src.replace(
       "const canWatchProgress =\n    onProgress !== null &&",
       "const canWatchProgress =\n    false && onProgress !== null &&",

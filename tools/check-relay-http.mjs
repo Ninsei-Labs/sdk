@@ -770,19 +770,19 @@ console.log("=== 3c) MALFORMED ENVELOPE AND PUBLISHED FIELDS ARE NAMED ===");
 console.log("=== 3d) THE FORWARDED FRAME IS SIGNED, BOUND TO THE PAYLOAD AND HASHED ===");
 {
   const payload = "forwarded-payload";
-  const provider = built.terms.maker;
-  const forwarded = makeForwarded(payload, { provider });
+  const forwardedProvider = built.terms.maker;
+  const forwarded = makeForwarded(payload, { provider: forwardedProvider });
   const requestHash = "0x" + Buffer.from(relayRequestDigest(forwarded, relayKey)).toString("hex");
   try {
-    verifyRelayForwarded({ forwarded, relayKey, payload, provider, requestHash });
+    verifyRelayForwarded({ forwarded, relayKey, payload, provider: forwardedProvider, requestHash });
     ok("a valid forwarded frame verifies");
   } catch (error) {
     bad("valid forwarded frame refused: " + JSON.stringify(error && (error.code || error.message)));
   }
-  for (const [label, call, why] of [
+  for (const [label, attempt, why] of [
     [
       "a different payload",
-      () => verifyRelayForwarded({ forwarded, relayKey, payload: "other", provider, requestHash }),
+      () => verifyRelayForwarded({ forwarded, relayKey, payload: "other", provider: forwardedProvider, requestHash }),
       "forwarded-payload",
     ],
     [
@@ -819,7 +819,7 @@ console.log("=== 3d) THE FORWARDED FRAME IS SIGNED, BOUND TO THE PAYLOAD AND HAS
     ],
   ]) {
     try {
-      call();
+      attempt();
       bad(label + " passed");
     } catch (error) {
       const got = error && error.params && (error.params.why || error.params.field);
@@ -1129,12 +1129,12 @@ console.log("=== 5) BREAKING RUN: A DROPPED REFUSAL CODE IS CAUGHT ===");
     const noRateLimitCopy = join(temp, "relayFirmClient-no-rate-limit.mjs");
     writeFileSync(noRateLimitCopy, noRateLimit);
     const noRateLimitModule = await import(pathToFileURL(noRateLimitCopy).href + "?run=" + Date.now());
-    const rateLimited = fakeFetch({ ok: false, status: 429, body: { code: "rate_limited" } });
+    const limitedResponse = fakeFetch({ ok: false, status: 429, body: { code: "rate_limited" } });
     try {
       await noRateLimitModule.requestFirmQuote({
         relayUrl: "https://relay.example/",
         ...requestBase,
-        fetchImpl: rateLimited.fetchImpl,
+        fetchImpl: limitedResponse.fetchImpl,
       });
       bad("a dropped rate_limited code passed");
     } catch (error) {

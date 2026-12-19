@@ -98,8 +98,9 @@ const importFresh = (p) => import(pathToFileURL(p).href + "?run=" + Math.random(
 
 console.log("=== 4) BREAKING RUN A: the conversion multiplies by 1 -> reddens ===");
 {
-  const { file, dir } = mutated((src) => {
-    const before = src;
+  const { file, dir } = mutated((source) => {
+    const before = source;
+    let src = source;
     src = src.replace("return n * 1000;", "return n;");
     if (src === before) throw new Error("mutation A did not apply");
     return src;
@@ -116,8 +117,9 @@ console.log("=== 4) BREAKING RUN A: the conversion multiplies by 1 -> reddens ==
 
 console.log("=== 5) BREAKING RUN B: the gap treated as seconds -> reddens ===");
 {
-  const { file, dir } = mutated((src) => {
-    const before = src;
+  const { file, dir } = mutated((source) => {
+    const before = source;
+    let src = source;
     src = src.replace(
       "  if (n < SECONDS_SCALE_MAX) return DEADLINE_SCALE.seconds;",
       "  if (n < MS_SCALE_MIN) return DEADLINE_SCALE.seconds;",

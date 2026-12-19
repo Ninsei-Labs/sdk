@@ -140,7 +140,7 @@ const asBigInt = (v) => {
   const s = String(v === undefined || v === null ? "" : v).trim();
   if (/^0x[0-9a-fA-F]+$/.test(s)) return BigInt(s);
   if (/^[0-9]+$/.test(s)) return BigInt(s);
-  boom("kyber-bad-number");
+  return boom("kyber-bad-number");
 };
 const wordUint = (v, bits) => {
   const n = asBigInt(v);
@@ -175,7 +175,7 @@ const encodeField = (type, value) => {
   if (type === "uint32") return wordUint(value, 32);
   if (type === "uint256") return wordUint(value, 256);
   if (type === "bytes") return wordBytes(value);
-  boom("kyber-bad-type");
+  return boom("kyber-bad-type");
 };
 
 // The fields an order cannot do without. An absent field is not "probably zero": the caller refuses, not signs.

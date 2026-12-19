@@ -148,7 +148,7 @@ const server = createServer(async (req, res) => {
           }
         }, 4000);
         res.on("close", () => clearTimeout(timer));
-        return;
+        return undefined;
       }
       if (streamMode === "slowbody") {
         const binary = Buffer.from(record.binary);
@@ -167,7 +167,7 @@ const server = createServer(async (req, res) => {
           setTimeout(tick, 80);
         };
         tick();
-        return;
+        return undefined;
       }
       return send(res, 200, Buffer.from(record.binary), url.pathname);
     }
@@ -241,7 +241,7 @@ const server = createServer(async (req, res) => {
     }
     return send(res, 404, {}, url.pathname);
   }
-  send(res, 404, {}, url.pathname);
+  return send(res, 404, {}, url.pathname);
 });
 
 await build({
@@ -393,7 +393,7 @@ async function launchChrome() {
     if (message.error) reject(new Error(message.error.message || JSON.stringify(message.error)));
     else resolve(message.result);
   };
-  const send = (method, params = {}, sessionId = null) =>
+  const cdpSend = (method, params = {}, sessionId = null) =>
     new Promise((resolve, reject) => {
       const id = ++sequence;
       pending.set(id, { resolve, reject });
@@ -417,15 +417,15 @@ async function launchChrome() {
       /* Windows can hold the profile briefly */
     }
   };
-  return { send, close };
+  return { send: cdpSend, close };
 }
 
 async function applyProfile(cdp, sessionId, profile) {
-  const send = (method, params = {}) => cdp.send(method, params, sessionId);
-  await send("Network.enable");
-  await send("Network.setCacheDisabled", { cacheDisabled: true });
+  const sendCommand = (method, params = {}) => cdp.send(method, params, sessionId);
+  await sendCommand("Network.enable");
+  await sendCommand("Network.setCacheDisabled", { cacheDisabled: true });
   if (profile.phone) {
-    await send("Network.emulateNetworkConditions", {
+    await sendCommand("Network.emulateNetworkConditions", {
       offline: false,
       latency: 240,
       downloadThroughput: 200000,
@@ -433,20 +433,23 @@ async function applyProfile(cdp, sessionId, profile) {
       connectionType: "cellular3g",
     });
   }
-  if (profile.cpu > 1) await send("Emulation.setCPUThrottlingRate", { rate: profile.cpu });
+  if (profile.cpu > 1) await sendCommand("Emulation.setCPUThrottlingRate", { rate: profile.cpu });
 }
 
 async function openPage(cdp, profile) {
   const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
   const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
-  const send = (method, params = {}) => cdp.send(method, params, sessionId);
-  await send("Page.enable");
-  await send("Runtime.enable");
+  const sendCommand = (method, params = {}) => cdp.send(method, params, sessionId);
+  await sendCommand("Page.enable");
+  await sendCommand("Runtime.enable");
   await applyProfile(cdp, sessionId, profile);
-  await send("Page.navigate", { url: origin + "/" });
+  await sendCommand("Page.navigate", { url: origin + "/" });
   for (let i = 0; i < 600; i += 1) {
     try {
-      const result = await send("Runtime.evaluate", { expression: "globalThis.ready === true", returnByValue: true });
+      const result = await sendCommand("Runtime.evaluate", {
+        expression: "globalThis.ready === true",
+        returnByValue: true,
+      });
       if (result && result.result && result.result.value === true) break;
     } catch {
       /* navigation still loading */
@@ -455,7 +458,7 @@ async function openPage(cdp, profile) {
     await sleep(50);
   }
   const evaluate = async (expression) => {
-    const result = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+    const result = await sendCommand("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
     if (result && result.exceptionDetails) {
       const detail = result.exceptionDetails.exception && result.exceptionDetails.exception.description;
       throw new Error(detail || result.exceptionDetails.text || "page evaluation failed");

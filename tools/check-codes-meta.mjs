@@ -87,8 +87,9 @@ const importFresh = (p) => import(pathToFileURL(p).href + "?run=" + Math.random(
 
 console.log("=== 4) BREAKING RUN A: an entry dropped -> the missing-code case reddens ===");
 {
-  const { file, dir } = mutated((src) => {
-    const before = src;
+  const { file, dir } = mutated((source) => {
+    const before = source;
+    let src = source;
     src = src.replace('  "xmr-underpaid": { retryable: false, side: "chain" },\n', "");
     if (src === before) throw new Error("mutation A did not apply");
     return src;

@@ -298,20 +298,26 @@ const server = createServer(async (req, res) => {
       const value = { result: { height: Number(fixture.toHeight) + 1, synchronized: true, nettype: fixture.network } };
       if (slow && !slowUsed) {
         slowUsed = true;
-        return sendSlow(res, value);
+        await sendSlow(res, value);
+        return;
       }
-      return send(res, 200, value);
+      send(res, 200, value);
+      return;
     }
     if (path === "/json_rpc" && call.method === "get_block") {
       const height = Number(call.params && call.params.height),
         block = byHeight.get(height);
-      if (!block) return send(res, 404, {});
-      return send(res, 200, {
+      if (!block) {
+        send(res, 404, {});
+        return;
+      }
+      send(res, 200, {
         result: {
           block_header: { height, hash: block.hash, prev_hash: block.prev_hash, num_txes: block.num_txes },
           tx_hashes: block.tx_hashes,
         },
       });
+      return;
     }
     if (path === "/get_transactions") {
       const hashes = (call.txs_hashes || []).map((hash) => String(hash).toLowerCase());
@@ -323,10 +329,17 @@ const server = createServer(async (req, res) => {
         txs.push({ tx_hash: hash, block_height: entry.block.height, confirmations: 1 });
         txsAsJson.push(JSON.stringify(entry.tx));
       }
-      return send(res, 200, { txs, txs_as_json: txsAsJson });
+      send(res, 200, { txs, txs_as_json: txsAsJson });
+      return;
     }
-    if (path === "/get_transaction_pool_hashes") return send(res, 200, { tx_hashes: [] });
-    if (path === "/is_key_image_spent") return send(res, 200, { status: "OK", spent_status: [] });
+    if (path === "/get_transaction_pool_hashes") {
+      send(res, 200, { tx_hashes: [] });
+      return;
+    }
+    if (path === "/is_key_image_spent") {
+      send(res, 200, { status: "OK", spent_status: [] });
+      return;
+    }
   }
   res.writeHead(200, { "content-type": "text/html", "cache-control": "no-store" });
   res.end(html);

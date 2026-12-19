@@ -68,8 +68,8 @@ async function run(verdict, { request = {}, throws = false, error = null, orderR
       },
     );
     return { result, refunds, checks, args };
-  } catch (error) {
-    return { error, refunds, checks, args };
+  } catch (runError) {
+    return { error: runError, refunds, checks, args };
   }
 }
 
@@ -457,7 +457,7 @@ export const refundIfMissingCheck = async () => {
           fetch,
         },
         {
-          verify: (request) => verifyArrivalPublic({ ...request, fetch, blockRead: "single" }),
+          verify: (verifyRequest) => verifyArrivalPublic({ ...verifyRequest, fetch, blockRead: "single" }),
           refund: async () => {
             refunds += 1;
             return { hash: "0x" + "bb".repeat(32) };

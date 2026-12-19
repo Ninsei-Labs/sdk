@@ -53,9 +53,9 @@ const highSSignature = (signature) => {
 };
 // A PAYLOAD EDIT MUST CARRY ITS OWN OUTER SIGNATURE. `nodeHalf` lives in the outer payload, so the old signed
 // answer cannot be reused after the half changes; this helper signs the modified frame as the quote key.
-const signAnswer = (value, privateKey, relayKey) => {
+const signAnswer = (value, privateKey, answerKey) => {
   const signature = secp256k1.sign(
-    relayQuoteDigest(value, relayKey),
+    relayQuoteDigest(value, answerKey),
     Buffer.from(String(privateKey).replace(/^0x/, ""), "hex"),
     { format: "recovered", prehash: false },
   );

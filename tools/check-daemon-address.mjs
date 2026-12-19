@@ -121,8 +121,9 @@ const importFresh = (p) => import(pathToFileURL(p).href + "?run=" + Math.random(
 
 console.log("=== 6) BREAKING RUN A: plain http accepted everywhere -> case 3 reddens ===");
 {
-  const { file, dir } = mutated((src) => {
-    const before = src;
+  const { file, dir } = mutated((source) => {
+    const before = source;
+    let src = source;
     src = src.replace("if (DAEMON_PLAIN_HTTP_NETWORKS.includes(net)) {", "if (true) {");
     if (src === before) throw new Error("mutation A did not apply");
     return src;
@@ -139,8 +140,9 @@ console.log("=== 6) BREAKING RUN A: plain http accepted everywhere -> case 3 red
 
 console.log("=== 7) BREAKING RUN B: loopback treated as remote -> case 2 reddens ===");
 {
-  const { file, dir } = mutated((src) => {
-    const before = src;
+  const { file, dir } = mutated((source) => {
+    const before = source;
+    let src = source;
     src = src.replace('return LOOPBACK_HOSTS.has(String(host || "").toLowerCase());', "return false;");
     if (src === before) throw new Error("mutation B did not apply");
     return src;

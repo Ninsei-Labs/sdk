@@ -97,9 +97,9 @@ function registryKeysForScript(name) {
   return [...keys];
 }
 
-export function registryNamedSteps(files) {
+export function registryNamedSteps(workflowFiles) {
   const found = [];
-  for (const step of namedScripts(files)) {
+  for (const step of namedScripts(workflowFiles)) {
     const keys = registryKeysForScript(step.name);
     if (keys.length) found.push({ where: step.where, name: step.name, keys });
   }
@@ -171,8 +171,8 @@ console.log("=== BREAKING RUN: a dropped script reddens ===");
 // EVERY PULL REQUEST WORKFLOW MUST HAVE THE DRAFT GATE. A new workflow that listens to pull_request but omits the
 // draft flag spends runner minutes on every intermediate push, which is the whole point of the rule. The gate is
 // two text facts: the ready_for_review activity type and the draft condition on at least one job.
-export function draftGateMisses(files) {
-  return Object.entries(files)
+export function draftGateMisses(workflowFiles) {
+  return Object.entries(workflowFiles)
     .filter(([, text]) => /^\s{2}pull_request:/m.test(text.replace(/\r\n/g, "\n")))
     .filter(([, text]) => !/ready_for_review/.test(text) || !/github\.event\.pull_request\.draft == false/.test(text))
     .map(([name]) => name);
@@ -203,8 +203,8 @@ console.log("=== BREAKING RUN: a removed draft condition reddens ===");
 // FOUNDRY IS A PINNED RELEASE, NOT AN INSTALLER THAT RESOLVES `latest`. The toolchain action runs foundryup, whose
 // installer asks GitHub for the latest foundryup; one 504 there stopped every SDK job. The build downloads one
 // release asset and checks its published SHA-256, so the version and the bytes are both named in the tree.
-export function foundryInstallerMisses(files) {
-  return Object.entries(files)
+export function foundryInstallerMisses(workflowFiles) {
+  return Object.entries(workflowFiles)
     .filter(([, text]) => {
       const body = text.replace(/\r\n/g, "\n");
       const lines = body.split("\n").filter((line) => !line.trimStart().startsWith("#"));
@@ -213,8 +213,8 @@ export function foundryInstallerMisses(files) {
     .map(([name]) => name);
 }
 
-export function foundryPinMisses(files) {
-  const text = (files[".github/workflows/ci.yml"] || "").replace(/\r\n/g, "\n");
+export function foundryPinMisses(workflowFiles) {
+  const text = (workflowFiles[".github/workflows/ci.yml"] || "").replace(/\r\n/g, "\n");
   const misses = [];
   if (!/FOUNDRY_VERSION:\s*v\d+\.\d+\.\d+/.test(text)) misses.push("version");
   if (!/FOUNDRY_ASSET_ID:\s*\d+/.test(text)) misses.push("asset-id");

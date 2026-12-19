@@ -186,8 +186,9 @@ const importFresh = (p) => import(pathToFileURL(p).href + "?run=" + Math.random(
 
 console.log("=== 5) BREAKING RUN A: high byte first -> case 2 reddens ===");
 {
-  const { file, dir } = mutated((src) => {
-    const before = src;
+  const { file, dir } = mutated((source) => {
+    const before = source;
+    let src = source;
     src = src.replace(
       "  for (let i = 0; i < size; i++) {\n    out[i] = Number(rest & 0xffn);\n    rest >>= 8n;\n  }",
       "  for (let i = 0; i < size; i++) {\n    out[size - 1 - i] = Number(rest & 0xffn);\n    rest >>= 8n;\n  }",
@@ -210,8 +211,9 @@ console.log("=== 6) BREAKING RUN B: the boundary treated as a height -> case 4 r
 {
   const { file, dir } = mutatedFrom(
     UNLOCK_MODULE,
-    (src) => {
-      const before = src;
+    (source) => {
+      const before = source;
+      let src = source;
       src = src.replace("if (u >= UNLOCK_TIME_BLOCK_MAX) {", "if (u > UNLOCK_TIME_BLOCK_MAX) {");
       if (src === before) throw new Error("mutation B did not apply");
       return src;
@@ -230,8 +232,9 @@ console.log("=== 6) BREAKING RUN B: the boundary treated as a height -> case 4 r
 
 console.log("=== 7) BREAKING RUN C: matches unconditionally -> case 3 reddens ===");
 {
-  const { file, dir } = mutated((src) => {
-    const before = src;
+  const { file, dir } = mutated((source) => {
+    const before = source;
+    let src = source;
     src = src.replace("return got === want;", "return true;");
     if (src === before) throw new Error("mutation C did not apply");
     return src;
