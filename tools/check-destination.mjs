@@ -196,8 +196,9 @@ const importFresh = (p) => import(pathToFileURL(p).href + "?run=" + Math.random(
 
 console.log("=== 5) BREAKING RUN A: matches is always true -> case 2 reddens ===");
 {
-  const { filePath, dir } = mutated((src) => {
-    const before = src;
+  const { filePath, dir } = mutated((source) => {
+    const before = source;
+    let src = source;
     src = src.replace(
       "matches: promised === null ? null : address === promised,",
       "matches: promised === null ? null : true,",
@@ -219,8 +220,9 @@ console.log("=== 5) BREAKING RUN A: matches is always true -> case 2 reddens ===
 
 console.log("=== 6) BREAKING RUN B: the network is not checked -> case 3 reddens ===");
 {
-  const { filePath, dir } = mutated((src) => {
-    const before = src;
+  const { filePath, dir } = mutated((source) => {
+    const before = source;
+    let src = source;
     src = src.replace(
       "const shape = await checkAddress(address, network ? { expectNetwork: network } : {});",
       "const shape = await checkAddress(address, {});",

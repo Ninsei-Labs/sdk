@@ -77,7 +77,7 @@ const server = createServer(async (req, res) => {
   }
   if (url.pathname.endsWith("/get_transaction_pool_hashes")) return send(200, { tx_hashes: [] });
   if (url.pathname.endsWith("/is_key_image_spent")) return send(200, { status: "OK", spent_status: [] });
-  send(404, {});
+  return send(404, {});
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;

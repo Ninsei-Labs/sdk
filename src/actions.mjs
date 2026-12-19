@@ -203,7 +203,7 @@ const withCodes = async (step, work) => {
   try {
     return await work();
   } catch (error) {
-    actionFailure(error, step);
+    return actionFailure(error, step);
   }
 };
 
@@ -227,11 +227,11 @@ export function createActions({ call = null, blockTime = null, deviceTime = null
         throw new SdkError("wallet-not-connected", { surface: "actions.read" });
       };
     }
-    return async ({ to, data, from, block }) => {
+    return async ({ to, data, from, block: blockTag }) => {
       // The simulation needs the same sender as the transaction: mark-ready and claim are sender-bound. For a
       // plain read the field is simply absent. A block tag from the action cut wins over `latest`.
       const tx = from ? { to, data, from } : { to, data };
-      const result = await provider.request({ method: "eth_call", params: [tx, block || "latest"] });
+      const result = await provider.request({ method: "eth_call", params: [tx, blockTag || "latest"] });
       if (typeof result !== "string" || !result.startsWith("0x")) {
         // A MALFORMED `eth_call` ANSWER IS A NODE FAILURE, NOT A WALLET STATE. `unknown` keeps it out of both
         // `contract-reverted` and the wallet-side codes; the reason names what was wrong.
@@ -250,8 +250,8 @@ export function createActions({ call = null, blockTime = null, deviceTime = null
           try {
             const provider = providerOf(wallet);
             if (!provider || typeof provider.request !== "function") return null;
-            const block = await provider.request({ method: "eth_getBlockByNumber", params: ["latest", false] });
-            const at = Number(block && block.timestamp);
+            const latestBlock = await provider.request({ method: "eth_getBlockByNumber", params: ["latest", false] });
+            const at = Number(latestBlock && latestBlock.timestamp);
             return Number.isSafeInteger(at) && at > 0 ? at : null;
           } catch {
             return null;

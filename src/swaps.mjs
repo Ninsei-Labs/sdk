@@ -853,8 +853,8 @@ export function createSwaps({
     }
     const verdict = fundingReceiptVerdict(receipt, { factory, expectedEscrow: address });
     let orderLog = null;
-    const logReader = logReaderOf(typeof request.evmLogs === "function" ? request.evmLogs : chainLogs);
-    if (!fundTx && logReader && address && factory) {
+    const receiptLogReader = logReaderOf(typeof request.evmLogs === "function" ? request.evmLogs : chainLogs);
+    if (!fundTx && receiptLogReader && address && factory) {
       const topicAddress = "0x" + String(address).replace(/^0x/i, "").toLowerCase().padStart(64, "0");
       const configuredDeployment = Number(
         config && config.settlement && config.settlement.escrow && config.settlement.escrow.deploymentBlock,
@@ -869,7 +869,7 @@ export function createSwaps({
               : "earliest"));
       const toBlock = request.toBlock !== undefined ? request.toBlock : "latest";
       try {
-        const logs = await logReader({
+        const logs = await receiptLogReader({
           address: factory,
           topics: [ORDER_CREATED_TOPIC, topicAddress],
           fromBlock,
@@ -1313,7 +1313,7 @@ export function createSwaps({
       const verify =
         typeof deps.verify === "function"
           ? deps.verify
-          : (request) => xmrArrival.verifyArrival(withDefaultFetch(request));
+          : (verifyRequest) => xmrArrival.verifyArrival(withDefaultFetch(verifyRequest));
       const refund = typeof deps.refund === "function" ? deps.refund : actions.refund;
       const nowOf = typeof deps.now === "function" ? deps.now : () => Math.floor(Date.now() / 1000);
       if (!request || typeof request !== "object") throw new SdkError("bad-input", { field: "request" });
@@ -1947,7 +1947,7 @@ export function createSwaps({
       // `request.counterparty`, while funding encodes `request.orderQuote`; a caller that brings both can otherwise
       // prove one point and fund another. The same comparison is repeated in funding.js, at the money boundary.
       if (request.orderQuote && (builtSide || request.counterparty)) {
-        const norm = (v) =>
+        const normalizeHex = (v) =>
           String(v === null || v === undefined ? "" : v)
             .replace(/^0x/i, "")
             .toLowerCase();
@@ -1960,8 +1960,8 @@ export function createSwaps({
         if (
           !verifiedCommit ||
           !verifiedPoint ||
-          norm(request.orderQuote.commitHalfClaimer) !== norm(verifiedCommit) ||
-          norm(request.orderQuote.edPointClaimer) !== norm(verifiedPoint)
+          normalizeHex(request.orderQuote.commitHalfClaimer) !== normalizeHex(verifiedCommit) ||
+          normalizeHex(request.orderQuote.edPointClaimer) !== normalizeHex(verifiedPoint)
         ) {
           throw new SdkError("quote-refused", { step: "quote-binding", why: "counterparty-half" });
         }
@@ -3133,7 +3133,7 @@ export function createSwaps({
         swap.claimSenders = senders;
         sendersChanged = true;
       }
-      if (Object.prototype.hasOwnProperty.call(swap, "claimSender")) {
+      if (Object.hasOwn(swap, "claimSender")) {
         delete swap.claimSender;
         sendersChanged = true;
       }

@@ -175,8 +175,9 @@ const importFresh = (p) => import(pathToFileURL(p).href + "?run=" + Math.random(
 
 console.log("=== 5) BREAKING RUN A: round down -> case 3 reddens ===");
 {
-  const { file, dir } = mutated((src) => {
-    const before = src;
+  const { file, dir } = mutated((source) => {
+    const before = source;
+    let src = source;
     src = src.replace("return (perByte * size).toString();", "return (perByte * size / 1024n).toString();");
     if (src === before) throw new Error("mutation A did not apply");
     return src;
@@ -193,8 +194,9 @@ console.log("=== 5) BREAKING RUN A: round down -> case 3 reddens ===");
 
 console.log("=== 6) BREAKING RUN B: a missing price becomes zero -> case 2 reddens ===");
 {
-  const { file, dir } = mutated((src) => {
-    const before = src;
+  const { file, dir } = mutated((source) => {
+    const before = source;
+    let src = source;
     src = src.replace("return null;\n};\n\n/**\n * ASK A NODE", 'return "0";\n};\n\n/**\n * ASK A NODE');
     if (src === before) throw new Error("mutation B did not apply");
     return src;

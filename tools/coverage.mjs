@@ -169,7 +169,7 @@ if (baseline) {
     Array.isArray(baseline.allowedUnloadedCritical) ? baseline.allowedUnloadedCritical : [],
   );
   for (const file of [...critical, ...Object.keys(baseline.critical || {})]) {
-    if (!Object.prototype.hasOwnProperty.call(baseline.critical || {}, file)) {
+    if (!Object.hasOwn(baseline.critical || {}, file)) {
       coverageProblems.push(`critical file ${file} has no baseline floor`);
       continue;
     }
@@ -198,7 +198,7 @@ console.log(
     result.totals.unloadedFiles +
     " source file(s) never loaded",
 );
-for (const row of summary.filter((row) => critical.has(row.file))) {
+for (const row of summary.filter((entry) => critical.has(entry.file))) {
   console.log("  " + row.percent.toString().padStart(5) + "%  " + row.file);
 }
 for (const problem of coverageProblems) console.log("  FAIL  " + problem);

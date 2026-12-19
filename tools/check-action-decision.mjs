@@ -824,4 +824,4 @@ if (problems.length) {
   console.log("FAILED: " + problems.length + " problem(s)");
   process.exit(1);
 }
-console.log("action decision: " + "checks passed");
+console.log("action decision: checks passed");
