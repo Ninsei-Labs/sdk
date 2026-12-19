@@ -189,8 +189,8 @@ console.log("=== 5) BREAKING RUN A: high byte first -> case 2 reddens ===");
   const { file, dir } = mutated((src) => {
     const before = src;
     src = src.replace(
-      "for (let i = 0; i < size; i++) { out[i] = Number(rest & 0xffn); rest >>= 8n; }",
-      "for (let i = 0; i < size; i++) { out[size - 1 - i] = Number(rest & 0xffn); rest >>= 8n; }",
+      "  for (let i = 0; i < size; i++) {\n    out[i] = Number(rest & 0xffn);\n    rest >>= 8n;\n  }",
+      "  for (let i = 0; i < size; i++) {\n    out[size - 1 - i] = Number(rest & 0xffn);\n    rest >>= 8n;\n  }",
     );
     if (src === before) throw new Error("mutation A did not apply");
     return src;

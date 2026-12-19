@@ -554,7 +554,10 @@ console.log("=== 7) BREAKING RUN C: a fatal sync -> the balance case reddens ===
 {
   const { file, dir } = mutated((src) => {
     const before = src;
-    src = src.replace("try { await wallet.sync(); } catch (error) { syncError = error; }", "await wallet.sync();");
+    src = src.replace(
+      "    try {\n      await wallet.sync();\n    } catch (error) {\n      syncError = error;\n    }",
+      "    await wallet.sync();",
+    );
     if (src === before) throw new Error("mutation C did not apply");
     return src;
   }, "c");
@@ -581,8 +584,8 @@ console.log("=== 8) BREAKING RUN D: no progress path -> the progress checks redd
   const { file, dir } = mutated((src) => {
     const before = src;
     src = src.replace(
-      "const canWatchProgress = onProgress !== null",
-      "const canWatchProgress = false && onProgress !== null",
+      "const canWatchProgress =\n    onProgress !== null &&",
+      "const canWatchProgress =\n    false && onProgress !== null &&",
     );
     if (src === before) throw new Error("mutation D did not apply");
     return src;
