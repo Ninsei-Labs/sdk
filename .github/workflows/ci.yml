@@ -68,6 +68,11 @@ jobs:
           node-version: '24.24.0'
           cache: pnpm
 
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
@@ -75,6 +80,12 @@ jobs:
       # here; `no-console` keeps the library from writing into a consumer's console.
       - name: Lint the SDK and its checks
         run: pnpm run check:lint
+
+      - name: Check formatting with Bun
+        run: >-
+          bun fmt --check src tools engine index.d.ts eslint.config.mjs
+          --ignore-pattern 'tools/fixtures/**'
+          --ignore-pattern 'engine/core/deployments.generated.js'
 
       # A SECRET-SHAPED TEST LITERAL MUST NOT COST THE LONG BATTERY. The other preflight checks are equally cheap.
       - name: Check secrets, version and deployment pins

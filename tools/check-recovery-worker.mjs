@@ -31,15 +31,29 @@ class FakeWorker {
     if (message.type !== "read") return;
     queueMicrotask(() => {
       if (FakeWorker.mode === "error") {
-        this.onmessage?.({ data: { type: "error", requestId: message.requestId, error: { code: "xmr-no-nodes", params: { why: "fake" } } } });
+        this.onmessage?.({
+          data: {
+            type: "error",
+            requestId: message.requestId,
+            error: { code: "xmr-no-nodes", params: { why: "fake" } },
+          },
+        });
         return;
       }
-      this.onmessage?.({ data: { type: "progress", requestId: message.requestId, progress: { phase: "blocks", through: 7 } } });
-      this.onmessage?.({ data: { type: "checkpoint-save", requestId: message.requestId, record: { through: { height: 7 } } } });
-      this.onmessage?.({ data: { type: "result", requestId: message.requestId, result: { complete: true, transfers: [] } } });
+      this.onmessage?.({
+        data: { type: "progress", requestId: message.requestId, progress: { phase: "blocks", through: 7 } },
+      });
+      this.onmessage?.({
+        data: { type: "checkpoint-save", requestId: message.requestId, record: { through: { height: 7 } } },
+      });
+      this.onmessage?.({
+        data: { type: "result", requestId: message.requestId, result: { complete: true, transfers: [] } },
+      });
     });
   }
-  terminate() { this.terminated = true; }
+  terminate() {
+    this.terminated = true;
+  }
 }
 
 const originalWorker = globalThis.Worker;
@@ -50,10 +64,16 @@ delete globalThis.importScripts;
 const record = { through: { height: 3 } };
 const saved = [];
 const progress = [];
-const request = { node: { url: "https://node.invalid", operator: "fake" }, address: "address",
-  viewSecret: "view", spendPub: "spend", fromHeight: 1, toHeight: 9,
+const request = {
+  node: { url: "https://node.invalid", operator: "fake" },
+  address: "address",
+  viewSecret: "view",
+  spendPub: "spend",
+  fromHeight: 1,
+  toHeight: 9,
   checkpoint: { read: () => record, save: (value) => saved.push(value), discard: () => {} },
-  onProgress: (value) => progress.push(value) };
+  onProgress: (value) => progress.push(value),
+};
 const answer = await readRecoveryWithWorker(request);
 assert.deepEqual(answer, { complete: true, transfers: [] });
 assert.equal(FakeWorker.last.url.includes("/sdk-recovery-worker.js"), true);
@@ -79,29 +99,52 @@ await readRecoveryWithWorker({ ...request, fetch: async () => ({}) });
 assert.equal(FakeWorker.last.message.usePageFetch, true);
 
 FakeWorker.mode = "error";
-await assert.rejects(() => readRecoveryWithWorker({ ...request, onProgress: undefined }),
-  (error) => error.code === "xmr-no-nodes" && error.params.why === "fake");
+await assert.rejects(
+  () => readRecoveryWithWorker({ ...request, onProgress: undefined }),
+  (error) => error.code === "xmr-no-nodes" && error.params.why === "fake",
+);
 assert.equal(FakeWorker.last.terminated, true);
 
 // A WORKER THAT FAILS TO LOAD DOES NOT TAKE THE READ DOWN WITH IT. The direct path is used before the worker
 // has started, so the caller sees the same bad-input refusal it would see from a direct read.
 FakeWorker.mode = "load-error";
 FakeWorker.last = null;
-await assert.rejects(() => readRecoveryWithWorker({}), (error) => error.code === "bad-input");
+await assert.rejects(
+  () => readRecoveryWithWorker({}),
+  (error) => error.code === "bad-input",
+);
 assert.notEqual(FakeWorker.last, null);
 
 // A REQUEST THAT CANNOT BE CLONED TAKES THE DIRECT PATH, NOT A DEADLOCK.
 FakeWorker.mode = "clone-error";
-await assert.rejects(() => readRecoveryWithWorker({}), (error) => error.code === "bad-input");
+await assert.rejects(
+  () => readRecoveryWithWorker({}),
+  (error) => error.code === "bad-input",
+);
 
 // A THROWING CALLBACK KEEPS THE DIRECT PATH'S ERROR SHAPE.
 FakeWorker.mode = "result";
-await assert.rejects(() => readRecoveryWithWorker({ ...request, onProgress: () => { throw new Error("caller boom"); } }),
-  (error) => error.code === "bad-input" && error.params.field === "onProgress" && error.caller === true && error.cause?.message === "caller boom");
+await assert.rejects(
+  () =>
+    readRecoveryWithWorker({
+      ...request,
+      onProgress: () => {
+        throw new Error("caller boom");
+      },
+    }),
+  (error) =>
+    error.code === "bad-input" &&
+    error.params.field === "onProgress" &&
+    error.caller === true &&
+    error.cause?.message === "caller boom",
+);
 
 // A request with no data object keeps the direct path: its cancellation semantics are not guessed across a thread.
 FakeWorker.last = null;
-await assert.rejects(() => readRecoveryWithWorker(null), (error) => error.code === "bad-input" && error.params.field === "request");
+await assert.rejects(
+  () => readRecoveryWithWorker(null),
+  (error) => error.code === "bad-input" && error.params.field === "request",
+);
 assert.equal(FakeWorker.last, null);
 
 // A PREPARED WORKER IS USED BY THE NEXT READ, NOT STARTED AGAIN.
@@ -114,6 +157,8 @@ assert.deepEqual(warmedAnswer, { complete: true, transfers: [] });
 assert.equal(FakeWorker.last, warmed, "the prepared worker served the read");
 assert.equal(warmed.terminated, true);
 
-if (typeof originalWorker === "undefined") delete globalThis.Worker; else globalThis.Worker = originalWorker;
-if (typeof originalImportScripts === "undefined") delete globalThis.importScripts; else globalThis.importScripts = originalImportScripts;
+if (typeof originalWorker === "undefined") delete globalThis.Worker;
+else globalThis.Worker = originalWorker;
+if (typeof originalImportScripts === "undefined") delete globalThis.importScripts;
+else globalThis.importScripts = originalImportScripts;
 console.log("  ok    recovery worker: boundary, progress, checkpoint and fallback checks passed");

@@ -5,12 +5,23 @@ import { claimSenderVerdict } from "../src/actions.mjs";
 export const claimSenderCheck = async () => {
   const problems = [];
   const notes = [];
-  const check = (condition, message) => { if (!condition) problems.push(message); };
+  const check = (condition, message) => {
+    if (!condition) problems.push(message);
+  };
 
-  const same = claimSenderVerdict({ sender: "0xAbC0000000000000000000000000000000000001", claimer: "0xabc0000000000000000000000000000000000001" });
+  const same = claimSenderVerdict({
+    sender: "0xAbC0000000000000000000000000000000000001",
+    claimer: "0xabc0000000000000000000000000000000000001",
+  });
   check(same.ok === true, "the same address in different case was refused");
-  const other = claimSenderVerdict({ sender: "0x1111111111111111111111111111111111111111", claimer: "0x2222222222222222222222222222222222222222" });
-  check(other.ok === false && other.field === "wallet" && other.why === "not-the-claimer", "a third-party sender was accepted");
+  const other = claimSenderVerdict({
+    sender: "0x1111111111111111111111111111111111111111",
+    claimer: "0x2222222222222222222222222222222222222222",
+  });
+  check(
+    other.ok === false && other.field === "wallet" && other.why === "not-the-claimer",
+    "a third-party sender was accepted",
+  );
   const noClaimer = claimSenderVerdict({ sender: "0x1111111111111111111111111111111111111111" });
   check(noClaimer.ok === false && noClaimer.field === "claimer", "a claim without a claimer was accepted");
   const noSender = claimSenderVerdict({ claimer: "0x1111111111111111111111111111111111111111" });

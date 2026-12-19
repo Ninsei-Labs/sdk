@@ -6,9 +6,7 @@
     "percent": 64,
     "unloadedFiles": 9
   },
-  "allowedUnloadedCritical": [
-    "src/adapters/index.mjs"
-  ],
+  "allowedUnloadedCritical": ["src/adapters/index.mjs"],
   "critical": {
     "src/actions.mjs": 75.6,
     "src/chainGuard.mjs": 85.2,

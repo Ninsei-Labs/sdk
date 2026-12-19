@@ -34,19 +34,25 @@ import { isPrimeOrder } from "./point-order.js";
 export function createDleq2({ ed25519, secp256k1, keccak256, sha3_512, randomBytes }) {
   // SHA3-512 IS MANDATORY: without it the challenge cannot be computed, and a silent fallback to keccak256 would
   // be exactly the bug closed here. The refusal is loud and immediate.
-  if (typeof sha3_512 !== "function") throw new Error("createDleq2: sha3_512 is required (SHA3-512 from @noble/hashes)");
-  const ED_ORDER = ed25519.Point.Fn.ORDER, SEC_ORDER = secp256k1.Point.Fn.ORDER;
+  if (typeof sha3_512 !== "function")
+    throw new Error("createDleq2: sha3_512 is required (SHA3-512 from @noble/hashes)");
+  const ED_ORDER = ed25519.Point.Fn.ORDER,
+    SEC_ORDER = secp256k1.Point.Fn.ORDER;
   // The secret lives in the bit length of the SMALLER order: this lifts the ks < min(l, n) limit.
   const BITS = Math.min(ED_ORDER.toString(2).length, SEC_ORDER.toString(2).length);
 
   const curves = {
     A: {
-      name: "secp256k1", P: secp256k1.Point, order: SEC_ORDER,
+      name: "secp256k1",
+      P: secp256k1.Point,
+      order: SEC_ORDER,
       G: secp256k1.Point.BASE,
       Galt: secp256k1.Point.fromHex("0250929b74c1a04954b78b4b6035e97a5e078a5a0f28ec96d547bfee9ace803ac0"),
     },
     B: {
-      name: "ed25519", P: ed25519.Point, order: ED_ORDER,
+      name: "ed25519",
+      P: ed25519.Point,
+      order: ED_ORDER,
       G: ed25519.Point.BASE,
       Galt: ed25519.Point.fromHex("8b655970153799af2aeadc9ff1add0ea6c7251d54154cfa92c173a0dd39c1f94"),
     },
@@ -68,7 +74,7 @@ export function createDleq2({ ed25519, secp256k1, keccak256, sha3_512, randomByt
     const out = [];
     for (let i = 0; i < t.length; i++) {
       let c = t.codePointAt(i);
-      if (c > 0xffff) i++;                                  // surrogate pair: codePointAt already returned it whole
+      if (c > 0xffff) i++; // surrogate pair: codePointAt already returned it whole
       if (c < 0x80) out.push(c);
       else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 63));
       else if (c < 0x10000) out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
@@ -84,14 +90,28 @@ export function createDleq2({ ed25519, secp256k1, keccak256, sha3_512, randomByt
     return out;
   }
   const bigToHex = (v) => v.toString(16).padStart(64, "0");
-  function bytesToBig(b) { let v = 0n; for (const x of b) v = (v << 8n) | BigInt(x); return v; }
+  function bytesToBig(b) {
+    let v = 0n;
+    for (const x of b) v = (v << 8n) | BigInt(x);
+    return v;
+  }
   // READ LEAST-SIGNIFICANT FIRST FOR BOTH CURVES BY DECISION. This is ed25519's order in the reference; go-dleq
   // reduces secp256k1 big-endian. Either choice is uniform and secure; the difference is wire compatibility, not
   // soundness. The prover and verifier here use the same rule, so a Ninsei proof is self-consistent.
-  function bytesToBigLE(b) { let v = 0n; for (let i = b.length - 1; i >= 0; i--) v = (v << 8n) | BigInt(b[i]); return v; }
+  function bytesToBigLE(b) {
+    let v = 0n;
+    for (let i = b.length - 1; i >= 0; i--) v = (v << 8n) | BigInt(b[i]);
+    return v;
+  }
   function concat(parts) {
-    const t = parts.reduce((s, p) => s + p.length, 0), out = new Uint8Array(t);
-    let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } return out;
+    const t = parts.reduce((s, p) => s + p.length, 0),
+      out = new Uint8Array(t);
+    let o = 0;
+    for (const p of parts) {
+      out.set(p, o);
+      o += p.length;
+    }
+    return out;
   }
   // Challenge: the same preimage, but reduced to a scalar by each curve's own rules. The ORDER CONTEXT is not
   // here - it enters parts via the preimage assembly. One mechanic for both sides, else the prover and verifier
@@ -108,7 +128,9 @@ export function createDleq2({ ed25519, secp256k1, keccak256, sha3_512, randomByt
     const v = bytesToBigLE(randomBytes(64)) % curve.order;
     return v === 0n ? 1n : v;
   }
-  function bit(x, i) { return (x >> BigInt(i)) & 1n; }
+  function bit(x, i) {
+    return (x >> BigInt(i)) & 1n;
+  }
   // Multiplication by a PUBLIC scalar. In DLEQ all scalars are part of the proof the counterparty receives, so
   // constant time protects nothing and costs a lot: multiply 3.1 ms vs multiplyUnsafe 0.62 ms on ed25519. About
   // ten multiplications per bit, and the difference was most of those 20 seconds.
@@ -148,15 +170,18 @@ export function createDleq2({ ed25519, secp256k1, keccak256, sha3_512, randomByt
   }
   const nextTurn = async (yieldTo) => {
     if (typeof yieldTo === "function") return await yieldTo();
-    if (globalThis.scheduler && typeof globalThis.scheduler.yield === "function") return await globalThis.scheduler.yield();
+    if (globalThis.scheduler && typeof globalThis.scheduler.yield === "function")
+      return await globalThis.scheduler.yield();
     return await new Promise((resolve) => setTimeout(resolve, 0));
   };
 
   // Per-bit commitments: C_i = b_i*G + r_i*G', with sum(r_i*2^i) = 0, so sum(C_i*2^i) = x*G.
   // The iterator yields after every bit; the chunked caller decides how many yields make one turn.
   function* commitmentsSteps(curve, x) {
-    const rs = [], cs = [];
-    let sum = 0n, pow = 1n;
+    const rs = [],
+      cs = [];
+    let sum = 0n,
+      pow = 1n;
     for (let i = 0; i < BITS; i++) {
       if (i === BITS - 1) {
         const inv = modInv(pow, curve.order);
@@ -172,10 +197,17 @@ export function createDleq2({ ed25519, secp256k1, keccak256, sha3_512, randomByt
     }
     return { rs, cs };
   }
-  function commitments(curve, x) { return drain(commitmentsSteps(curve, x)); }
+  function commitments(curve, x) {
+    return drain(commitmentsSteps(curve, x));
+  }
   function modInv(a, m) {
-    let [old_r, r] = [a % m, m], [old_s, s] = [1n, 0n];
-    while (r !== 0n) { const q = old_r / r; [old_r, r] = [r, old_r - q * r]; [old_s, s] = [s, old_s - q * s]; }
+    let [old_r, r] = [a % m, m],
+      [old_s, s] = [1n, 0n];
+    while (r !== 0n) {
+      const q = old_r / r;
+      [old_r, r] = [r, old_r - q * r];
+      [old_s, s] = [s, old_s - q * s];
+    }
     if (old_r !== 1n) throw new Error("modInv: not invertible");
     return ((old_s % m) + m) % m;
   }
@@ -187,37 +219,74 @@ export function createDleq2({ ed25519, secp256k1, keccak256, sha3_512, randomByt
     }
     return sum;
   }
-  function sumCommitments(curve, cs) { return drain(sumCommitmentsSteps(curve, cs)); }
+  function sumCommitments(curve, cs) {
+    return drain(sumCommitmentsSteps(curve, cs));
+  }
 
   // OR proof "commitment to 0 or to 1" for one bit, on both curves at once.
   //
   // IT TAKES A BIT, NOT A HALF: a bit needs exactly one bit of the half and its randomness. So the step is
   // self-contained - it needs neither the half nor other bits, so it can go to another thread without the key.
   function ringSig(bitValue, i, cA, cB, rA, rB, context) {
-    const j = randScalar(curves.A), k = randScalar(curves.B);
+    const j = randScalar(curves.A),
+      k = randScalar(curves.B);
     const pre = (p1, p2) => [ctxUtf8(context), encP(cA), encP(cB), encP(p1), encP(p2)];
     const eA = challenge(curves.A, pre(mul(curves.A, j, curves.A.Galt), mul(curves.B, k, curves.B.Galt)), context);
     const eB = challenge(curves.B, pre(mul(curves.A, j, curves.A.Galt), mul(curves.B, k, curves.B.Galt)), context);
     const b = bitValue === 1n || bitValue === 1 ? 1n : 0n;
     if (b === 0n) {
-      const a0 = randScalar(curves.A), b0 = randScalar(curves.B);
-      const cAm1 = subP(cA, curves.A.G), cBm1 = subP(cB, curves.B.G);
-      const eA0 = challenge(curves.A, pre(subP(mul(curves.A, a0, curves.A.Galt), mPublic(curves.A, cAm1, eA)),
-                                        subP(mul(curves.B, b0, curves.B.Galt), mPublic(curves.B, cBm1, eB))), context);
-      const eB0 = challenge(curves.B, pre(subP(mul(curves.A, a0, curves.A.Galt), mPublic(curves.A, cAm1, eA)),
-                                        subP(mul(curves.B, b0, curves.B.Galt), mPublic(curves.B, cBm1, eB))), context);
+      const a0 = randScalar(curves.A),
+        b0 = randScalar(curves.B);
+      const cAm1 = subP(cA, curves.A.G),
+        cBm1 = subP(cB, curves.B.G);
+      const eA0 = challenge(
+        curves.A,
+        pre(
+          subP(mul(curves.A, a0, curves.A.Galt), mPublic(curves.A, cAm1, eA)),
+          subP(mul(curves.B, b0, curves.B.Galt), mPublic(curves.B, cBm1, eB)),
+        ),
+        context,
+      );
+      const eB0 = challenge(
+        curves.B,
+        pre(
+          subP(mul(curves.A, a0, curves.A.Galt), mPublic(curves.A, cAm1, eA)),
+          subP(mul(curves.B, b0, curves.B.Galt), mPublic(curves.B, cBm1, eB)),
+        ),
+        context,
+      );
       return { eA: eA0, eB: eB0, a0, a1: (j + eA0 * rA) % curves.A.order, b0, b1: (k + eB0 * rB) % curves.B.order };
     }
-    const a1 = randScalar(curves.A), b1 = randScalar(curves.B);
-    const eA1 = challenge(curves.A, pre(subP(mul(curves.A, a1, curves.A.Galt), mPublic(curves.A, cA, eA)),
-                                      subP(mul(curves.B, b1, curves.B.Galt), mPublic(curves.B, cB, eB))), context);
-    const eB1 = challenge(curves.B, pre(subP(mul(curves.A, a1, curves.A.Galt), mPublic(curves.A, cA, eA)),
-                                      subP(mul(curves.B, b1, curves.B.Galt), mPublic(curves.B, cB, eB))), context);
+    const a1 = randScalar(curves.A),
+      b1 = randScalar(curves.B);
+    const eA1 = challenge(
+      curves.A,
+      pre(
+        subP(mul(curves.A, a1, curves.A.Galt), mPublic(curves.A, cA, eA)),
+        subP(mul(curves.B, b1, curves.B.Galt), mPublic(curves.B, cB, eB)),
+      ),
+      context,
+    );
+    const eB1 = challenge(
+      curves.B,
+      pre(
+        subP(mul(curves.A, a1, curves.A.Galt), mPublic(curves.A, cA, eA)),
+        subP(mul(curves.B, b1, curves.B.Galt), mPublic(curves.B, cB, eB)),
+      ),
+      context,
+    );
     return { eA, eB, a0: (j + eA1 * rA) % curves.A.order, a1, b0: (k + eB1 * rB) % curves.B.order, b1 };
   }
 
   // Scalars go to hex: the proof must survive JSON and the thread boundary.
-  const sigOut = (s) => ({ eA: bigToHex(s.eA), eB: bigToHex(s.eB), a0: bigToHex(s.a0), a1: bigToHex(s.a1), b0: bigToHex(s.b0), b1: bigToHex(s.b1) });
+  const sigOut = (s) => ({
+    eA: bigToHex(s.eA),
+    eB: bigToHex(s.eB),
+    a0: bigToHex(s.a0),
+    a1: bigToHex(s.a1),
+    b0: bigToHex(s.b0),
+    b1: bigToHex(s.b1),
+  });
 
   // SCHNORR PROOF OF KNOWLEDGE, ONE PER CURVE. The bit proof proves only that the G-components of XA and XB
   // share x; it does not prove that either point is a pure multiple of G. A prover can put rho*H into X, adjust
@@ -236,8 +305,16 @@ export function createDleq2({ ed25519, secp256k1, keccak256, sha3_512, randomByt
     let R, s;
     try {
       R = curve.P.fromHex(pok.R.replace(/^0x/i, ""));
-      s = BigInt(String(pok.s).startsWith("0X") ? "0x" + String(pok.s).slice(2) : String(pok.s).startsWith("0x") ? pok.s : "0x" + pok.s);
-    } catch { return false; }
+      s = BigInt(
+        String(pok.s).startsWith("0X")
+          ? "0x" + String(pok.s).slice(2)
+          : String(pok.s).startsWith("0x")
+            ? pok.s
+            : "0x" + pok.s,
+      );
+    } catch {
+      return false;
+    }
     const e = challenge(curve, [ctxUtf8(context), ctxUtf8("ninsei-dleq-pok|" + label), encP(X), encP(R)]);
     return mul(curve, s).equals(addP(R, mPublic(curve, X, e)));
   }
@@ -248,36 +325,46 @@ export function createDleq2({ ed25519, secp256k1, keccak256, sha3_512, randomByt
   // NO LONGER HERE, and that is the key property.
   function* prepareProofSteps(x, context) {
     x = typeof x === "bigint" ? x : BigInt(x);
-    const XA = mul(curves.A, x), XB = mul(curves.B, x);
+    const XA = mul(curves.A, x),
+      XB = mul(curves.B, x);
     yield { phase: "prepare", done: 0, total: BITS };
-    const itA = commitmentsSteps(curves.A, x), itB = commitmentsSteps(curves.B, x);
+    const itA = commitmentsSteps(curves.A, x),
+      itB = commitmentsSteps(curves.B, x);
     for (let i = 0; i < BITS; i++) {
-      const a = itA.next(), b = itB.next();
+      const a = itA.next(),
+        b = itB.next();
       if (a.done || b.done) throw new Error("prepareProof: commitments ended early");
       yield { phase: "prepare", done: i + 1, total: BITS };
     }
-    const cA = itA.next().value, cB = itB.next().value;
+    const cA = itA.next().value,
+      cB = itB.next().value;
     const bits = [];
     for (let i = 0; i < BITS; i++) {
       bits.push({
         i,
         bit: bit(x, i) === 1n ? 1 : 0,
-        cA: enc(cA.cs[i]), cB: enc(cB.cs[i]),
-        rA: bigToHex(cA.rs[i]), rB: bigToHex(cB.rs[i]),
+        cA: enc(cA.cs[i]),
+        cB: enc(cB.cs[i]),
+        rA: bigToHex(cA.rs[i]),
+        rB: bigToHex(cB.rs[i]),
       });
     }
     yield { phase: "know", done: BITS, total: BITS };
     return {
-      XA: enc(XA), XB: enc(XB), context: String(context == null ? "" : context),
+      XA: enc(XA),
+      XB: enc(XB),
+      context: String(context == null ? "" : context),
       pokA: knowledgeProof(curves.A, x, XA, context, "A"),
       pokB: knowledgeProof(curves.B, x, XB, context, "B"),
       bits,
     };
   }
-  function prepareProof(x, context) { return drain(prepareProofSteps(x, context)); }
+  function prepareProof(x, context) {
+    return drain(prepareProofSteps(x, context));
+  }
   async function prepareProofChunked(x, context, options = {}) {
-    const chunkBits = Number.isSafeInteger(options.chunkBits) && options.chunkBits > 0
-      ? Math.min(options.chunkBits, BITS) : 8;
+    const chunkBits =
+      Number.isSafeInteger(options.chunkBits) && options.chunkBits > 0 ? Math.min(options.chunkBits, BITS) : 8;
     const it = prepareProofSteps(x, context);
     let seen = 0;
     for (;;) {
@@ -292,12 +379,15 @@ export function createDleq2({ ed25519, secp256k1, keccak256, sha3_512, randomByt
   // STEP 2. PROVE ONE BIT. Called on the prepared data, self-contained, knowing neither the half nor other bits.
   // So the steps are independent and parallelisable.
   function proveBit(part, context) {
-    const sig = ringSig(part.bit === 1 ? 1n : 0n, part.i,
+    const sig = ringSig(
+      part.bit === 1 ? 1n : 0n,
+      part.i,
       curves.A.P.fromHex(String(part.cA).replace(/^0x/, "")),
       curves.B.P.fromHex(String(part.cB).replace(/^0x/, "")),
       BigInt("0x" + String(part.rA).replace(/^0x/, "")),
       BigInt("0x" + String(part.rB).replace(/^0x/, "")),
-      context);
+      context,
+    );
     return { i: part.i, cA: part.cA, cB: part.cB, sig: sigOut(sig) };
   }
 
@@ -330,11 +420,11 @@ export function createDleq2({ ed25519, secp256k1, keccak256, sha3_512, randomByt
   // this function only decides when to give the event loop a chance to paint. The page stays responsive while
   // the arithmetic is still the one implementation.
   async function proveChunked(x, context, options = {}) {
-    const chunkBits = Number.isSafeInteger(options.chunkBits) && options.chunkBits > 0
-      ? Math.min(options.chunkBits, BITS) : 4;
+    const chunkBits =
+      Number.isSafeInteger(options.chunkBits) && options.chunkBits > 0 ? Math.min(options.chunkBits, BITS) : 4;
     const prepared = await prepareProofChunked(x, context, {
-      chunkBits: Number.isSafeInteger(options.prepareChunkBits) && options.prepareChunkBits > 0
-        ? options.prepareChunkBits : 8,
+      chunkBits:
+        Number.isSafeInteger(options.prepareChunkBits) && options.prepareChunkBits > 0 ? options.prepareChunkBits : 8,
       yieldTo: options.yieldTo,
       onPrepare: options.onPrepare,
     });
@@ -361,14 +451,17 @@ export function createDleq2({ ed25519, secp256k1, keccak256, sha3_512, randomByt
   // unparsable field returns a refusal, not an exception: the caller must get {ok:false}, not crash.
   function* verifySteps(proof, context, options = {}) {
     if (!proof || typeof proof !== "object") return { ok: false, reason: "proof: an object is expected" };
-    if (typeof proof.XA !== "string" || typeof proof.XB !== "string") return { ok: false, reason: "proof: no XA or XB" };
+    if (typeof proof.XA !== "string" || typeof proof.XB !== "string")
+      return { ok: false, reason: "proof: no XA or XB" };
     if (!Array.isArray(proof.proofs)) return { ok: false, reason: "proof: no parts list" };
-    if (proof.proofs.length !== BITS) return { ok: false, reason: "proof: " + proof.proofs.length + " parts, expected " + BITS };
+    if (proof.proofs.length !== BITS)
+      return { ok: false, reason: "proof: " + proof.proofs.length + " parts, expected " + BITS };
     const requireKnowledge = options.requireKnowledge !== false;
     const P = (curve, h) => curve.P.fromHex(String(h).replace(/^0x/i, ""));
     let XA, XB, csA, csB;
     try {
-      XA = P(curves.A, proof.XA); XB = P(curves.B, proof.XB);
+      XA = P(curves.A, proof.XA);
+      XB = P(curves.B, proof.XB);
       // THE SUBJECT MUST NOT BE THE EDWARDS IDENTITY. A proof of the identity can be manufactured without
       // contributing a half, and the joint spend point would silently lose this side; Monero/relay spec 12.10
       // forbids it. The secp256k1 side needs no separate branch: @noble refuses the point-at-infinity encoding, so
@@ -385,20 +478,33 @@ export function createDleq2({ ed25519, secp256k1, keccak256, sha3_512, randomByt
     // them. A missing or tampered `pokA`/`pokB` is a refusal, never a skipped check.
     if (requireKnowledge) {
       try {
-        if (!verifyKnowledge(curves.A, XA, proof.pokA, context, "A")) return { ok: false, reason: "proof: the secp256k1 knowledge proof did not verify" };
-        if (!verifyKnowledge(curves.B, XB, proof.pokB, context, "B")) return { ok: false, reason: "proof: the ed25519 knowledge proof did not verify" };
+        if (!verifyKnowledge(curves.A, XA, proof.pokA, context, "A"))
+          return { ok: false, reason: "proof: the secp256k1 knowledge proof did not verify" };
+        if (!verifyKnowledge(curves.B, XB, proof.pokB, context, "B"))
+          return { ok: false, reason: "proof: the ed25519 knowledge proof did not verify" };
       } catch (e) {
-        return { ok: false, reason: "proof: the knowledge proof is unparsable (" + String((e && e.message) || e) + ")" };
+        return {
+          ok: false,
+          reason: "proof: the knowledge proof is unparsable (" + String((e && e.message) || e) + ")",
+        };
       }
     }
     // THE BIT NUMBER IS NAMED HERE TOO: without it, "somewhere in the proof" is indistinguishable from any of
     // the 253 commitments being corrupt.
     try {
       csA = proof.proofs.map((item, i) => {
-        try { return P(curves.A, item.cA); } catch (e) { throw new Error("bit " + i + ": " + String((e && e.message) || e)); }
+        try {
+          return P(curves.A, item.cA);
+        } catch (e) {
+          throw new Error("bit " + i + ": " + String((e && e.message) || e));
+        }
       });
       csB = proof.proofs.map((item, i) => {
-        try { return P(curves.B, item.cB); } catch (e) { throw new Error("bit " + i + ": " + String((e && e.message) || e)); }
+        try {
+          return P(curves.B, item.cB);
+        } catch (e) {
+          throw new Error("bit " + i + ": " + String((e && e.message) || e));
+        }
       });
     } catch (e) {
       return { ok: false, reason: "proof: " + String((e && e.message) || e) };
@@ -410,8 +516,10 @@ export function createDleq2({ ed25519, secp256k1, keccak256, sha3_512, randomByt
     for (let i = 0; i < proof.proofs.length; i++) {
       const item = proof.proofs[i];
       try {
-        if (!torsionFree(curves.B, csB[i])) return { ok: false, reason: "bit " + i + ": the commitment is not in the prime-order subgroup" };
-        const cA = item.cA, cB = item.cB;
+        if (!torsionFree(curves.B, csB[i]))
+          return { ok: false, reason: "bit " + i + ": the commitment is not in the prime-order subgroup" };
+        const cA = item.cA,
+          cB = item.cB;
         // ONLY THE SIX PROTOCOL SCALARS ARE READ. Unknown fields in `sig` are ignored (N2), and a missing one
         // still refuses: Object.entries would try to parse an unknown key as a scalar and throw.
         const sig = {};
@@ -420,14 +528,19 @@ export function createDleq2({ ed25519, secp256k1, keccak256, sha3_512, randomByt
           const text = String(v);
           sig[k] = BigInt(/^0x/i.test(text) ? text : "0x" + text);
         }
-        const pA = P(curves.A, cA), pB = P(curves.B, cB);
+        const pA = P(curves.A, cA),
+          pB = P(curves.B, cB);
         const pre = (q1, q2) => [ctxUtf8(context), encP(pA), encP(pB), encP(q1), encP(q2)];
-        const aG = mul(curves.A, sig.a1, curves.A.Galt), eCA = mPublic(curves.A, pA, sig.eA);
-        const bH = mul(curves.B, sig.b1, curves.B.Galt), eCB = mPublic(curves.B, pB, sig.eB);
+        const aG = mul(curves.A, sig.a1, curves.A.Galt),
+          eCA = mPublic(curves.A, pA, sig.eA);
+        const bH = mul(curves.B, sig.b1, curves.B.Galt),
+          eCB = mPublic(curves.B, pB, sig.eB);
         const eA = challenge(curves.A, pre(subP(aG, eCA), subP(bH, eCB)), context);
         const eB = challenge(curves.B, pre(subP(aG, eCA), subP(bH, eCB)), context);
-        const aG0 = mul(curves.A, sig.a0, curves.A.Galt), ecA = mPublic(curves.A, subP(pA, curves.A.G), eA);
-        const bH0 = mul(curves.B, sig.b0, curves.B.Galt), ecB = mPublic(curves.B, subP(pB, curves.B.G), eB);
+        const aG0 = mul(curves.A, sig.a0, curves.A.Galt),
+          ecA = mPublic(curves.A, subP(pA, curves.A.G), eA);
+        const bH0 = mul(curves.B, sig.b0, curves.B.Galt),
+          ecB = mPublic(curves.B, subP(pB, curves.B.G), eB);
         const eA0 = challenge(curves.A, pre(subP(aG0, ecA), subP(bH0, ecB)), context);
         const eB0 = challenge(curves.B, pre(subP(aG0, ecA), subP(bH0, ecB)), context);
         if (eA0 !== sig.eA || eB0 !== sig.eB) return { ok: false, reason: "bit " + i + ": challenges did not match" };
@@ -438,28 +551,49 @@ export function createDleq2({ ed25519, secp256k1, keccak256, sha3_512, randomByt
     }
     return { ok: true };
   }
-  function verify(proof, context, options = {}) { return drain(verifySteps(proof, context, options)); }
+  function verify(proof, context, options = {}) {
+    return drain(verifySteps(proof, context, options));
+  }
 
   // THE CHUNKED VERIFIER IS THE SAME VERIFIER, WITH TURNS. The sum and the bit loop are the expensive parts;
   // the phase-aware chunk keeps the browser paint budget without adding a second verification path.
   async function verifyChunked(proof, context, options = {}) {
     const it = verifySteps(proof, context, options);
-    let phase = null, count = 0;
+    let phase = null,
+      count = 0;
     for (;;) {
       const step = it.next();
       if (step.done) return step.value;
       const nextPhase = step.value && step.value.phase ? step.value.phase : null;
-      if (nextPhase !== phase) { phase = nextPhase; count = 0; }
+      if (nextPhase !== phase) {
+        phase = nextPhase;
+        count = 0;
+      }
       count += 1;
       if (typeof options.onProgress === "function") options.onProgress(step.value);
       // VERIFY CHUNKS ARE SHORTER THAN PROOF CHUNKS: one verification step is more expensive than one
       // proof bit, and a 50 ms turn is already visible as a stutter. The caller can raise it when it has a
       // larger budget; the default keeps the page within a frame or two.
-      const every = phase === "sum" ? 16
-        : (Number.isSafeInteger(options.verifyChunkBits) && options.verifyChunkBits > 0
-          ? Math.min(options.verifyChunkBits, BITS) : 2);
+      const every =
+        phase === "sum"
+          ? 16
+          : Number.isSafeInteger(options.verifyChunkBits) && options.verifyChunkBits > 0
+            ? Math.min(options.verifyChunkBits, BITS)
+            : 2;
       if (count % every === 0) await nextTurn(options.yieldTo);
     }
   }
-  return { BITS, curves, prove, proveChunked, verify, verifyChunked, prepareProof, prepareProofChunked, proveBit, assembleProof, torsionFree };
+  return {
+    BITS,
+    curves,
+    prove,
+    proveChunked,
+    verify,
+    verifyChunked,
+    prepareProof,
+    prepareProofChunked,
+    proveBit,
+    assembleProof,
+    torsionFree,
+  };
 }

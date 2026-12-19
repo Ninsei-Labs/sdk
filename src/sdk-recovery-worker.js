@@ -10,9 +10,14 @@ import { readRecovery } from "./xmr-arrival.mjs";
 
 const errorOf = (error) => {
   if (error && typeof error === "object" && typeof error.code === "string") {
-    return { name: String(error.name || "SdkError"), code: error.code, params: error.params || {}, message: String(error.message || "") };
+    return {
+      name: String(error.name || "SdkError"),
+      code: error.code,
+      params: error.params || {},
+      message: String(error.message || ""),
+    };
   }
-  return { name: String(error && error.name || "Error"), message: String(error && error.message || error) };
+  return { name: String((error && error.name) || "Error"), message: String((error && error.message) || error) };
 };
 
 const abortError = () => {
@@ -27,8 +32,12 @@ let callerSignal = null;
 let activeRequestId = null;
 
 const responseOf = (data) => {
-  const bytes = data.body instanceof ArrayBuffer ? new Uint8Array(data.body)
-    : data.body instanceof Uint8Array ? data.body : new Uint8Array(0);
+  const bytes =
+    data.body instanceof ArrayBuffer
+      ? new Uint8Array(data.body)
+      : data.body instanceof Uint8Array
+        ? data.body
+        : new Uint8Array(0);
   // A TRANSFERRED STREAM KEEPS THE PAGE'S IDLE BOUND HONEST. `call` reads this body chunk by chunk and re-arms
   // its timer after each one, exactly as it does for a native fetch response.
   const stream = data.body && typeof data.body.getReader === "function" ? data.body : null;
@@ -57,29 +66,45 @@ const responseOf = (data) => {
   return make();
 };
 
-const fetchFromPage = (url, init = {}) => new Promise((resolve, reject) => {
-  const fetchId = ++fetchSequence;
-  fetchPending.set(fetchId, { resolve, reject });
-  if (init.signal) {
-    if (init.signal.aborted) {
-      fetchPending.delete(fetchId);
-      reject(abortError());
-      return;
+const fetchFromPage = (url, init = {}) =>
+  new Promise((resolve, reject) => {
+    const fetchId = ++fetchSequence;
+    fetchPending.set(fetchId, { resolve, reject });
+    if (init.signal) {
+      if (init.signal.aborted) {
+        fetchPending.delete(fetchId);
+        reject(abortError());
+        return;
+      }
+      init.signal.addEventListener(
+        "abort",
+        () => self.postMessage({ type: "fetch-abort", requestId: activeRequestId, fetchId }),
+        { once: true },
+      );
     }
-    init.signal.addEventListener("abort", () => self.postMessage({ type: "fetch-abort", requestId: activeRequestId, fetchId }), { once: true });
-  }
-  const body = typeof init.body === "string" || init.body instanceof ArrayBuffer || ArrayBuffer.isView(init.body)
-    ? init.body : null;
-  self.postMessage({ type: "fetch", requestId: activeRequestId, fetchId, url: String(url),
-    init: { method: init.method || "GET", headers: init.headers || null, body } });
-});
+    const body =
+      typeof init.body === "string" || init.body instanceof ArrayBuffer || ArrayBuffer.isView(init.body)
+        ? init.body
+        : null;
+    self.postMessage({
+      type: "fetch",
+      requestId: activeRequestId,
+      fetchId,
+      url: String(url),
+      init: { method: init.method || "GET", headers: init.headers || null, body },
+    });
+  });
 
 const signalStub = () => {
   const listeners = new Set();
   const stub = {
     aborted: false,
-    addEventListener(type, listener) { if (type === "abort" && typeof listener === "function") listeners.add(listener); },
-    removeEventListener(type, listener) { if (type === "abort") listeners.delete(listener); },
+    addEventListener(type, listener) {
+      if (type === "abort" && typeof listener === "function") listeners.add(listener);
+    },
+    removeEventListener(type, listener) {
+      if (type === "abort") listeners.delete(listener);
+    },
   };
   stub.abort = () => {
     if (stub.aborted) return;
@@ -93,21 +118,25 @@ const read = async (data) => {
   activeRequestId = data.requestId;
   callerSignal = data.hasSignal ? signalStub() : null;
   if (callerSignal && data.signalAborted) callerSignal.abort();
-  const checkpointBridge = data.hasCheckpoint ? {
-    // THE PAGE READ THE RECORD BEFORE STARTING THE WORKER. `read()` returns the same record so both sides agree
-    // on the anchor; a save carries the later record back to the page in message order.
-    read: () => data.checkpoint,
-    save: (record) => self.postMessage({ type: "checkpoint-save", requestId: data.requestId, record }),
-    discard: () => self.postMessage({ type: "checkpoint-discard", requestId: data.requestId }),
-  } : null;
-  const request = { ...data.request,
+  const checkpointBridge = data.hasCheckpoint
+    ? {
+        // THE PAGE READ THE RECORD BEFORE STARTING THE WORKER. `read()` returns the same record so both sides agree
+        // on the anchor; a save carries the later record back to the page in message order.
+        read: () => data.checkpoint,
+        save: (record) => self.postMessage({ type: "checkpoint-save", requestId: data.requestId, record }),
+        discard: () => self.postMessage({ type: "checkpoint-discard", requestId: data.requestId }),
+      }
+    : null;
+  const request = {
+    ...data.request,
     // THE CALLER'S TRANSPORT, WHEN THERE IS ONE. With no caller fetch the worker's own native fetch is used, so a
     // standard client does not pay one page round-trip per node request.
     ...(data.usePageFetch === true ? { fetch: fetchFromPage } : {}),
     ...(data.hasProgress === true
       ? { onProgress: (value) => self.postMessage({ type: "progress", requestId: data.requestId, progress: value }) }
       : {}),
-    ...(callerSignal ? { signal: callerSignal } : {}) };
+    ...(callerSignal ? { signal: callerSignal } : {}),
+  };
   if (!data.hasSignal) delete request.signal;
   try {
     const result = await readRecovery({ ...request, checkpoint: checkpointBridge });

@@ -40,10 +40,9 @@ const STANDARD_XMR_NETWORKS = ["mainnet", "stagenet", "testnet", "fakechain"];
 /** Monero network names declared by the core's registry plus the standard names. */
 const knownNetworks = () => {
   const declared = engineConfig.XMR_NETWORKS || {};
-  return [...new Set([
-    ...Object.values(declared).filter((v) => typeof v === "string" && v),
-    ...STANDARD_XMR_NETWORKS,
-  ])].sort();
+  return [
+    ...new Set([...Object.values(declared).filter((v) => typeof v === "string" && v), ...STANDARD_XMR_NETWORKS]),
+  ].sort();
 };
 
 /**
@@ -72,7 +71,11 @@ export function moneroWalletAdapter({
 
   const notify = () => {
     for (const handler of listeners) {
-      try { handler(); } catch { /* a subscriber must not break the wallet */ }
+      try {
+        handler();
+      } catch {
+        /* a subscriber must not break the wallet */
+      }
     }
   };
 
@@ -86,7 +89,8 @@ export function moneroWalletAdapter({
   const keyFields = () => {
     if (typeof keys.seed === "string" && keys.seed) return { seed: keys.seed };
     if (keys.privateSpendKey || keys.privateViewKey) {
-      if (!keys.primaryAddress) throw new SdkError("bad-input", { field: "primaryAddress", why: "required-with-private-keys" });
+      if (!keys.primaryAddress)
+        throw new SdkError("bad-input", { field: "primaryAddress", why: "required-with-private-keys" });
       const fields = {};
       if (keys.privateSpendKey) fields.privateSpendKey = keys.privateSpendKey;
       if (keys.privateViewKey) fields.privateViewKey = keys.privateViewKey;
@@ -101,7 +105,11 @@ export function moneroWalletAdapter({
     const current = wallet;
     wallet = null;
     address = null;
-    try { await current.close(); } catch { /* stopping must not break the report */ }
+    try {
+      await current.close();
+    } catch {
+      /* stopping must not break the report */
+    }
     return undefined;
   };
 
@@ -114,15 +122,18 @@ export function moneroWalletAdapter({
     async connect() {
       if (typeof createWallet !== "function") throw new SdkError("bad-input", { field: "createWallet" });
       const declared = knownNetworks();
-      if (typeof network !== "string" || !network) throw new SdkError("bad-input", { field: "network", known: declared });
-      if (declared.length && !declared.includes(network)) throw new SdkError("bad-input", { field: "network", known: declared, got: network });
+      if (typeof network !== "string" || !network)
+        throw new SdkError("bad-input", { field: "network", known: declared });
+      if (declared.length && !declared.includes(network))
+        throw new SdkError("bad-input", { field: "network", known: declared, got: network });
       if (typeof serverUri !== "string" || !serverUri) throw new SdkError("bad-input", { field: "serverUri" });
       // THE KEY AND THE HEIGHT ARE A CONDITION OF WORK, NOT A SETTING: without the key the wallet cannot be built,
       // without the height a scan of the whole Monero history takes tens of hours (the page's measurement: the height
       // is not an optimization but a condition of work).
       const fields = keyFields();
       const height = Number(restoreHeight);
-      if (!Number.isFinite(height) || height <= 0) throw new SdkError("bad-input", { field: "restoreHeight", got: restoreHeight });
+      if (!Number.isFinite(height) || height <= 0)
+        throw new SdkError("bad-input", { field: "restoreHeight", got: restoreHeight });
 
       await close();
       const created = await createWallet({
@@ -138,8 +149,14 @@ export function moneroWalletAdapter({
       // private prefix form.
       address = String(await wallet.getAddress(0, 0));
       const shape = typeof xmrAddress.networkFromShape === "function" ? xmrAddress.networkFromShape(address) : null;
-      if (shape && shape !== network) { await close(); throw new SdkError("wrong-chain", { got: shape, want: network }); }
-      if (expectedAddress && address !== expectedAddress) { await close(); throw new SdkError("recovery-failed", { step: "address" }); }
+      if (shape && shape !== network) {
+        await close();
+        throw new SdkError("wrong-chain", { got: shape, want: network });
+      }
+      if (expectedAddress && address !== expectedAddress) {
+        await close();
+        throw new SdkError("recovery-failed", { step: "address" });
+      }
       // THE HEIGHT IS SET EXPLICITLY AND READ BACK: on a live run the height passed when the wallet was created was
       // not applied (the page set it with a second call). We set it - so that the restore height becomes a FACT that
       // can be read (`driver().getRestoreHeight()`), not a promise.
@@ -148,10 +165,14 @@ export function moneroWalletAdapter({
       return undefined;
     },
 
-    async disconnect() { return await close(); },
+    async disconnect() {
+      return await close();
+    },
 
     // THE NAME FROM THE PAGE: sweep/sweep.js stops the wallet via close(). The same action, the same name.
-    async close() { return await close(); },
+    async close() {
+      return await close();
+    },
 
     address() {
       need("address");
@@ -160,11 +181,15 @@ export function moneroWalletAdapter({
 
     // THE MONERO NETWORK IS NAMED BY A WORD (stagenet/mainnet), not by the settlement network's chainId: there is
     // nothing to compare against - Monero has no leg contract (sdk/src/wallet.mjs, XMR_VM).
-    chainId() { return network; },
+    chainId() {
+      return network;
+    },
 
     // THE FREE REMAINDER - the same method as the XMR withdrawal (the page: getUnlockedBalance), and the same
     // atomic units (1 XMR = 10^12). Zero comes as zero ONLY when the wallet is connected and the node answered so.
-    async unlockedBalance() { return await need("unlockedBalance").getUnlockedBalance(); },
+    async unlockedBalance() {
+      return await need("unlockedBalance").getUnlockedBalance();
+    },
 
     // SYNCING - a separate call (the page calls wallet.sync()). Subscribers are notified AFTER the pass.
     async sync() {
@@ -208,11 +233,17 @@ export function moneroWalletAdapter({
 
     // SENDING A LEG TRANSACTION IS NOT THE MONERO WALLET'S BUSINESS. The XMR withdrawal can transfer XMR
     // (sweepUnlocked / relayTxs, see monero.mjs). Here is a refusal with a NAMED surface, not a silent null.
-    async send() { throw new SdkError("not-implemented", { surface: "adapter.send", vm: XMR_VM }); },
-    async receipt() { throw new SdkError("not-implemented", { surface: "adapter.receipt", vm: XMR_VM }); },
+    async send() {
+      throw new SdkError("not-implemented", { surface: "adapter.send", vm: XMR_VM });
+    },
+    async receipt() {
+      throw new SdkError("not-implemented", { surface: "adapter.receipt", vm: XMR_VM });
+    },
 
     // WHAT THE ADAPTER WORKS WITH: the library's wallet itself (it has getHeight, getDaemonHeight, sweepUnlocked and
     // the like). Before connecting - null: there is no wallet yet, and pretending there is one is not allowed.
-    driver() { return wallet; },
+    driver() {
+      return wallet;
+    },
   };
 }

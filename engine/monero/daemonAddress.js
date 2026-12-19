@@ -22,10 +22,17 @@ export function isLoopbackHost(host) {
 export function hostOfUrl(url) {
   try {
     const u = new URL(String(url));
-    const scheme = String(u.protocol || "").replace(":", "").toLowerCase();
-    const host = String(u.hostname || "").replace(/^\[/, "").replace(/\]$/, "").toLowerCase();
+    const scheme = String(u.protocol || "")
+      .replace(":", "")
+      .toLowerCase();
+    const host = String(u.hostname || "")
+      .replace(/^\[/, "")
+      .replace(/\]$/, "")
+      .toLowerCase();
     return { scheme, host };
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
 export const DAEMON_CODES = Object.freeze({
@@ -56,24 +63,55 @@ export function plainLoopbackAllowed(raw) {
 export function judgeDaemonAddress(raw, { network = DAEMON_NETWORK_MAINNET, allowPlainLoopback = true } = {}) {
   const value = String(raw == null ? "" : raw).trim();
   const allowed = allowPlainLoopback === undefined || allowPlainLoopback === null ? true : Boolean(allowPlainLoopback);
-  const net = String(network == null ? "" : network).trim().toLowerCase() || DAEMON_NETWORK_MAINNET;
-  const base = { configured: Boolean(value), scheme: null, host: null, loopback: false, plainLoopbackAllowed: allowed, plainHttpAccepted: false, network: net };
+  const net =
+    String(network == null ? "" : network)
+      .trim()
+      .toLowerCase() || DAEMON_NETWORK_MAINNET;
+  const base = {
+    configured: Boolean(value),
+    scheme: null,
+    host: null,
+    loopback: false,
+    plainLoopbackAllowed: allowed,
+    plainHttpAccepted: false,
+    network: net,
+  };
   if (!value) return { ...base, ok: true, code: null, reason: null };
   const target = hostOfUrl(value);
   if (!target) return { ...base, ok: false, code: DAEMON_CODES.unreadable, reason: "not a URL" };
   // "node.example:18081" parses as a URL whose scheme is "node.example" and whose host is empty - a missing
   // scheme, not a foreign one. A daemon address without a host is unreadable either way.
-  if (!target.host) return { ...base, ok: false, scheme: target.scheme || null, code: DAEMON_CODES.unreadable, reason: "no host in the address" };
+  if (!target.host)
+    return {
+      ...base,
+      ok: false,
+      scheme: target.scheme || null,
+      code: DAEMON_CODES.unreadable,
+      reason: "no host in the address",
+    };
   const loopback = isLoopbackHost(target.host);
   if (target.scheme !== "http" && target.scheme !== "https") {
-    return { ...base, scheme: target.scheme, host: target.host, loopback, ok: false, code: DAEMON_CODES.schemeUnknown, reason: "scheme " + JSON.stringify(target.scheme) + " is neither http nor https" };
+    return {
+      ...base,
+      scheme: target.scheme,
+      host: target.host,
+      loopback,
+      ok: false,
+      code: DAEMON_CODES.schemeUnknown,
+      reason: "scheme " + JSON.stringify(target.scheme) + " is neither http nor https",
+    };
   }
   const seen = { ...base, scheme: target.scheme, host: target.host, loopback };
   if (target.scheme === "https") return { ...seen, ok: true, code: null, reason: null };
   if (loopback) {
     return allowed
       ? { ...seen, ok: true, code: null, reason: null }
-      : { ...seen, ok: false, code: DAEMON_CODES.notHttps, reason: "plain http on loopback, and the loopback exception is switched off" };
+      : {
+          ...seen,
+          ok: false,
+          code: DAEMON_CODES.notHttps,
+          reason: "plain http on loopback, and the loopback exception is switched off",
+        };
   }
   if (DAEMON_PLAIN_HTTP_NETWORKS.includes(net)) {
     return { ...seen, ok: true, plainHttpAccepted: true, code: null, reason: null };

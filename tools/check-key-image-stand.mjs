@@ -34,7 +34,16 @@ import { decodeAddressKeys } from "../engine/monero/arrivalRead.js";
 import { createSweep } from "../src/sweep.mjs";
 import { verifyRecovery } from "../src/xmr-arrival.mjs";
 import { keccak256 } from "../src/primitives.mjs";
-import { ED_ORDER, bytesToHex, derivedOutputKey, hashToScalar, hexToBytes, keyDerivation, txKeysFromExtra, varint } from "../engine/monero/scan.js";
+import {
+  ED_ORDER,
+  bytesToHex,
+  derivedOutputKey,
+  hashToScalar,
+  hexToBytes,
+  keyDerivation,
+  txKeysFromExtra,
+  varint,
+} from "../engine/monero/scan.js";
 import { keyImageFromOutput, keyImageFromSpendKey } from "../engine/monero/keyImage.js";
 
 if (process.env.KEY_IMAGE_STAND !== "1") {
@@ -45,19 +54,41 @@ if (process.env.KEY_IMAGE_STAND !== "1") {
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const DAEMON = process.env.KEY_IMAGE_STAND_DAEMON || "http://127.0.0.1:38081";
 const DAEMON_B = process.env.KEY_IMAGE_STAND_DAEMON_B || null;
-const ORACLE = process.env.KEY_IMAGE_ORACLE || [join(ROOT, "test/key-image-oracle/rust/target/release/key-image-oracle"),
-  join(ROOT, "test/key-image-oracle/rust/target/release/key-image-oracle.exe")].find((path) => existsSync(path));
+const ORACLE =
+  process.env.KEY_IMAGE_ORACLE ||
+  [
+    join(ROOT, "test/key-image-oracle/rust/target/release/key-image-oracle"),
+    join(ROOT, "test/key-image-oracle/rust/target/release/key-image-oracle.exe"),
+  ].find((path) => existsSync(path));
 if (!ORACLE) throw new Error("build test/key-image-oracle/rust first");
-const FUNDER_SEED = "amaze buffet cake entrance symptoms tiger lamb maze nestle python dusted faxed update vague zinger boxes ornament renting glass gained island nabbing afield calamity boxes";
+const FUNDER_SEED =
+  "amaze buffet cake entrance symptoms tiger lamb maze nestle python dusted faxed update vague zinger boxes ornament renting glass gained island nabbing afield calamity boxes";
 const TARGET_SEED = mnemonic.encodeWithChecksum(Uint8Array.from({ length: 32 }, (_, i) => i + 0x40));
 const problems = [];
 let checks = 0;
-const check = (condition, message) => { checks += 1; if (!condition) problems.push(message); };
-const leHex = (value) => { let x = BigInt(value), out = ""; for (let i = 0; i < 32; i += 1) { out += Number(x & 0xffn).toString(16).padStart(2, "0"); x >>= 8n; } return out; };
+const check = (condition, message) => {
+  checks += 1;
+  if (!condition) problems.push(message);
+};
+const leHex = (value) => {
+  let x = BigInt(value),
+    out = "";
+  for (let i = 0; i < 32; i += 1) {
+    out += Number(x & 0xffn)
+      .toString(16)
+      .padStart(2, "0");
+    x >>= 8n;
+  }
+  return out;
+};
 const beHex = (bytes) => Buffer.from(bytes).reverse().toString("hex");
 
 const post = async (path, body) => {
-  const response = await fetch(DAEMON + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const response = await fetch(DAEMON + path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
   const json = await response.json();
   if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
   return json;
@@ -89,13 +120,20 @@ const startMirror = async (target) => {
   server.unref();
   return {
     url: "http://127.0.0.1:" + server.address().port,
-    close: () => new Promise((resolve) => {
-      server.closeAllConnections?.();
-      server.close(resolve);
-    }),
+    close: () =>
+      new Promise((resolve) => {
+        server.closeAllConnections?.();
+        server.close(resolve);
+      }),
   };
 };
-const startMining = async (address) => post("/start_mining", { miner_address: address, threads_count: 1, do_background_mining: false, ignore_battery: true });
+const startMining = async (address) =>
+  post("/start_mining", {
+    miner_address: address,
+    threads_count: 1,
+    do_background_mining: false,
+    ignore_battery: true,
+  });
 const stopMining = async () => post("/stop_mining", {});
 const waitHeight = async (target) => {
   for (let i = 0; i < 240; i += 1) {
@@ -106,7 +144,11 @@ const waitHeight = async (target) => {
   throw new Error(`the daemon did not reach height ${target}`);
 };
 const walletOptions = (seed, restoreHeight) => ({
-  seed, networkType: moneroTs.MoneroNetworkType.TESTNET, server: { uri: DAEMON }, password: "", restoreHeight,
+  seed,
+  networkType: moneroTs.MoneroNetworkType.TESTNET,
+  server: { uri: DAEMON },
+  password: "",
+  restoreHeight,
 });
 const oracle = (requests) => {
   const result = spawnSync(ORACLE, [], { input: JSON.stringify({ requests }), encoding: "utf8" });
@@ -133,14 +175,29 @@ const baseSpend = BigInt("0x" + beHex(Buffer.from(privateSpend, "hex")));
 // Monero's subaddress spend secret is b + Hs("SubAddr\0" || a || account || index). The wallet's subaddress()
 // gives the matching public key; the formula is checked below by rebuilding the address.
 const subSpend = (index) => {
-  const buffer = Buffer.concat([Buffer.from("SubAddr\0"), Buffer.from(privateView, "hex"),
-    Buffer.from([0, 0, 0, 0]), Buffer.from([index & 0xff, (index >> 8) & 0xff, (index >> 16) & 0xff, (index >> 24) & 0xff])]);
+  const buffer = Buffer.concat([
+    Buffer.from("SubAddr\0"),
+    Buffer.from(privateView, "hex"),
+    Buffer.from([0, 0, 0, 0]),
+    Buffer.from([index & 0xff, (index >> 8) & 0xff, (index >> 16) & 0xff, (index >> 24) & 0xff]),
+  ]);
   const m = BigInt("0x" + beHex(Buffer.from(keccak256(buffer)))) % ED_ORDER;
   return (baseSpend + m) % ED_ORDER;
 };
-for (const [index, address] of [[1, sub1], [2, sub2]]) {
+for (const [index, address] of [
+  [1, sub1],
+  [2, sub2],
+]) {
   const derived = wallet.subaddress(index, 0);
-  const rebuilt = addressFromKeys({ network: "testnet", kind: "subaddress", spendPub: Buffer.from(derived.publicSpendKey).toString("hex"), viewPub: Buffer.from(derived.publicViewKey).toString("hex") }, { keccak256 });
+  const rebuilt = addressFromKeys(
+    {
+      network: "testnet",
+      kind: "subaddress",
+      spendPub: Buffer.from(derived.publicSpendKey).toString("hex"),
+      viewPub: Buffer.from(derived.publicViewKey).toString("hex"),
+    },
+    { keccak256 },
+  );
   check(rebuilt === address, `subaddress ${index} is rebuilt from the SDK keys`);
 }
 
@@ -152,9 +209,14 @@ check((await funder.getUnlockedBalance()) > 0n, "the funder has spendable testne
 
 const buy = await funder.createTx({ accountIndex: 0, address: targetAddress, amount: 1_000_000_000_000n, relay: true });
 const refundedSale = await funder.createTx({ accountIndex: 0, address: sub1, amount: 2_000_000_000_000n, relay: true });
-const additional = await funder.createTx({ accountIndex: 0, destinations: [
-  { address: sub1, amount: 3_000_000_000_000n }, { address: sub2, amount: 4_000_000_000_000n },
-], relay: true });
+const additional = await funder.createTx({
+  accountIndex: 0,
+  destinations: [
+    { address: sub1, amount: 3_000_000_000_000n },
+    { address: sub2, amount: 4_000_000_000_000n },
+  ],
+  relay: true,
+});
 await startMining(funderAddress);
 await waitHeight(fundedAt + 2);
 await stopMining();
@@ -167,13 +229,21 @@ for (const output of outputs) {
   const txid = output.getTx().getHash();
   const raw = await post("/get_transactions", { txs_hashes: [txid], decode_as_json: true });
   const decoded = JSON.parse(raw.txs[0].as_json);
-  const voutIndex = decoded.vout.findIndex((v) => ((v.target || {}).tagged_key || v.target || {}).key === output.getStealthPublicKey());
-  if (voutIndex < 0) { problems.push(`output ${output.getStealthPublicKey()} is not in the transaction body`); continue; }
+  const voutIndex = decoded.vout.findIndex(
+    (v) => ((v.target || {}).tagged_key || v.target || {}).key === output.getStealthPublicKey(),
+  );
+  if (voutIndex < 0) {
+    problems.push(`output ${output.getStealthPublicKey()} is not in the transaction body`);
+    continue;
+  }
   const extraKeys = decoded.extra;
   const keys = txKeysFromExtra(extraKeys);
   const subaddressIndex = output.getSubaddressIndex();
   const spend = subaddressIndex === 0 ? baseSpend : subSpend(subaddressIndex);
-  const spendPub = subaddressIndex === 0 ? publicSpend : Buffer.from(wallet.subaddress(subaddressIndex, 0).publicSpendKey).toString("hex");
+  const spendPub =
+    subaddressIndex === 0
+      ? publicSpend
+      : Buffer.from(wallet.subaddress(subaddressIndex, 0).publicSpendKey).toString("hex");
   let derivation = null;
   let keyKind = null;
   let extraIndex = null;
@@ -192,21 +262,61 @@ for (const output of outputs) {
   if (derivation === null) continue;
   const scalar = hashToScalar(hexToBytes(derivation), varint(voutIndex));
   const x = (scalar + spend) % ED_ORDER;
-  const sdkImage = keyImageFromOutput({ outputKey: output.getStealthPublicKey(), derivation, index: voutIndex, privateSpendKey: leHex(spend) });
+  const sdkImage = keyImageFromOutput({
+    outputKey: output.getStealthPublicKey(),
+    derivation,
+    index: voutIndex,
+    privateSpendKey: leHex(spend),
+  });
   const primitiveImage = keyImageFromSpendKey({ outputKey: output.getStealthPublicKey(), privateSpendKey: leHex(x) });
-  const rustImage = oracle([{ op: "key_image", output_key: output.getStealthPublicKey(), private_spend_key: leHex(x) }])[0];
+  const rustImage = oracle([
+    { op: "key_image", output_key: output.getStealthPublicKey(), private_spend_key: leHex(x) },
+  ])[0];
   const moneroImage = output.getKeyImage()?.getHex();
   check(primitiveImage === sdkImage, `the primitive and derivation path agree on output ${voutIndex}`);
-  check(moneroImage === sdkImage, `monero-ts and the SDK agree on ${keyKind} output ${voutIndex}: ${moneroImage} vs ${sdkImage}`);
-  check(rustImage?.ok === true && rustImage.key_image === sdkImage, `Rust and the SDK agree on ${keyKind} output ${voutIndex}`);
-  records.push({ txid, voutIndex, subaddressIndex, keyKind, extraIndex, outputKey: output.getStealthPublicKey(), moneroImage, sdkImage, rustImage: rustImage?.key_image, derivation, amount: String(output.getAmount()) });
+  check(
+    moneroImage === sdkImage,
+    `monero-ts and the SDK agree on ${keyKind} output ${voutIndex}: ${moneroImage} vs ${sdkImage}`,
+  );
+  check(
+    rustImage?.ok === true && rustImage.key_image === sdkImage,
+    `Rust and the SDK agree on ${keyKind} output ${voutIndex}`,
+  );
+  records.push({
+    txid,
+    voutIndex,
+    subaddressIndex,
+    keyKind,
+    extraIndex,
+    outputKey: output.getStealthPublicKey(),
+    moneroImage,
+    sdkImage,
+    rustImage: rustImage?.key_image,
+    derivation,
+    amount: String(output.getAmount()),
+  });
 }
 
-check(records.some((record) => record.keyKind === "main"), "at least one output uses the main transaction key");
-check(records.some((record) => record.keyKind === "additional"), "at least one output uses an additional transaction key");
-check(records.some((record) => record.keyKind === "main" && record.txid === buy.getHash()), "the buy payment is seen through the main key");
-check(records.some((record) => record.subaddressIndex === 1 && record.txid === refundedSale.getHash()), "the refunded-sale payment is seen through a subaddress");
-check(records.some((record) => record.keyKind === "additional" && record.txid === additional.getHash()), "the multi-output payment uses an additional key");
+check(
+  records.some((record) => record.keyKind === "main"),
+  "at least one output uses the main transaction key",
+);
+check(
+  records.some((record) => record.keyKind === "additional"),
+  "at least one output uses an additional transaction key",
+);
+check(
+  records.some((record) => record.keyKind === "main" && record.txid === buy.getHash()),
+  "the buy payment is seen through the main key",
+);
+check(
+  records.some((record) => record.subaddressIndex === 1 && record.txid === refundedSale.getHash()),
+  "the refunded-sale payment is seen through a subaddress",
+);
+check(
+  records.some((record) => record.keyKind === "additional" && record.txid === additional.getHash()),
+  "the multi-output payment uses an additional key",
+);
 
 // The primary-address facade path. This is the same route the page uses: verifyRecovery -> sweep.keyImages.
 // verifyRecovery requires two operators and refuses one URL under two labels. The stand runs one
@@ -215,31 +325,61 @@ const mirror = DAEMON_B ? null : await startMirror(DAEMON);
 const secondNode = DAEMON_B || mirror.url;
 try {
   const duplicateRequest = {
-    nodes: [{ url: DAEMON, operator: "stand-a" }, { url: DAEMON, operator: "stand-b" }],
-    address: targetAddress, viewSecret: privateView, spendPub: publicSpend,
-    fromHeight: Math.max(0, start - 1), minConfirmations: 1, timeoutMs: 30000,
+    nodes: [
+      { url: DAEMON, operator: "stand-a" },
+      { url: DAEMON, operator: "stand-b" },
+    ],
+    address: targetAddress,
+    viewSecret: privateView,
+    spendPub: publicSpend,
+    fromHeight: Math.max(0, start - 1),
+    minConfirmations: 1,
+    timeoutMs: 30000,
   };
   let duplicateError = null;
-  try { await verifyRecovery(duplicateRequest); } catch (error) { duplicateError = error; }
-  check(duplicateError?.code === "bad-input" && duplicateError?.params?.why === "duplicate-url",
-    "verifyRecovery still refuses the same URL under two labels");
+  try {
+    await verifyRecovery(duplicateRequest);
+  } catch (error) {
+    duplicateError = error;
+  }
+  check(
+    duplicateError?.code === "bad-input" && duplicateError?.params?.why === "duplicate-url",
+    "verifyRecovery still refuses the same URL under two labels",
+  );
   const arrival = await verifyRecovery({
-    nodes: [{ url: DAEMON, operator: "stand-a" }, { url: secondNode, operator: "stand-b" }],
-    address: targetAddress, viewSecret: privateView, spendPub: publicSpend,
-    fromHeight: Math.max(0, start - 1), minConfirmations: 1, timeoutMs: 30000,
+    nodes: [
+      { url: DAEMON, operator: "stand-a" },
+      { url: secondNode, operator: "stand-b" },
+    ],
+    address: targetAddress,
+    viewSecret: privateView,
+    spendPub: publicSpend,
+    fromHeight: Math.max(0, start - 1),
+    minConfirmations: 1,
+    timeoutMs: 30000,
   });
   check(arrival.complete === true, "the recovery read is complete");
   const sweep = createSweep();
   for (const transfer of arrival.transfers) {
     if (!transfer.outputs?.length || transfer.outputs.some((output) => output.amountVerified !== true)) continue;
-    const images = await sweep.keyImages({ keys: { privateSpendKey: privateSpend, privateViewKey: privateView, address: targetAddress }, arrival: transfer });
+    const images = await sweep.keyImages({
+      keys: { privateSpendKey: privateSpend, privateViewKey: privateView, address: targetAddress },
+      arrival: transfer,
+    });
     for (const image of images) {
       const record = records.find((entry) => entry.txid === transfer.txid && entry.outputKey === image.outputKey);
       check(record !== undefined, `the facade returned an output present in the stand wallet (${transfer.txid})`);
-      if (record) check(record.moneroImage === image.keyImage, `the facade image matches monero-ts for ${transfer.txid}/${image.outputKey}`);
+      if (record)
+        check(
+          record.moneroImage === image.keyImage,
+          `the facade image matches monero-ts for ${transfer.txid}/${image.outputKey}`,
+        );
     }
   }
-  check(arrival.transfers.some((transfer) => transfer.txid === buy.getHash()), "the buy transaction is found by the primary read");
+  check(
+    arrival.transfers.some((transfer) => transfer.txid === buy.getHash()),
+    "the buy transaction is found by the primary read",
+  );
 } finally {
   if (mirror) await mirror.close();
 }

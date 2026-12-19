@@ -11,8 +11,15 @@ import { ed25519, keccak256 } from "../src/primitives.mjs";
 import { readRecovery } from "../src/xmr-arrival.mjs";
 import { addressFromKeys } from "../engine/monero/address.js";
 import {
-  amountMaskCommitment, bytesToHex, derivedOutputKey, hashToScalar, hexToBytes, keyDerivation, viewTagOf,
-  scalarToBytesLE, varint,
+  amountMaskCommitment,
+  bytesToHex,
+  derivedOutputKey,
+  hashToScalar,
+  hexToBytes,
+  keyDerivation,
+  viewTagOf,
+  scalarToBytesLE,
+  varint,
 } from "../engine/monero/scan.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -21,8 +28,10 @@ const temp = mkdtempSync(join(tmpdir(), "sdk-recovery-read-"));
 const mutantPath = join(temp, "xmr-arrival.mjs");
 const source = readFileSync(sourcePath, "utf8");
 const guard = "for (let height = through ? through.height + 1 : fromHeight; height <= top; height += 1) {";
-const parentGuard = "if (previousHash && (!block.parent || normalizedHash(block.parent) !== previousHash)) throw new Error(\"reorg\");";
-if (!source.includes(guard) || !source.includes(parentGuard)) throw new Error("the resume or parent guard moved; update this mutations check");
+const parentGuard =
+  'if (previousHash && (!block.parent || normalizedHash(block.parent) !== previousHash)) throw new Error("reorg");';
+if (!source.includes(guard) || !source.includes(parentGuard))
+  throw new Error("the resume or parent guard moved; update this mutations check");
 const mutantSource = source
   .replace('from "./errors.mjs"', `from "${pathToFileURL(join(ROOT, "src/errors.mjs")).href}"`)
   .replace('from "./engine.mjs"', `from "${pathToFileURL(join(ROOT, "src/engine.mjs")).href}"`)
@@ -30,7 +39,7 @@ const mutantSource = source
   .replace('from "./saleAmount.mjs"', `from "${pathToFileURL(join(ROOT, "src/saleAmount.mjs")).href}"`)
   .replace('from "./monero-height.mjs"', `from "${pathToFileURL(join(ROOT, "src/monero-height.mjs")).href}"`)
   .replace(guard, "for (let height = through ? through.height + 0 : fromHeight; height <= top; height += 1) {")
-  .replace(parentGuard, "if (false) throw new Error(\"reorg\");");
+  .replace(parentGuard, 'if (false) throw new Error("reorg");');
 writeFileSync(mutantPath, mutantSource, "utf8");
 // THE OLD STRICT CHECK MUST REDDEN THE NEW CASE. Keep a second copy with the facade refusal restored.
 const strictPath = join(temp, "xmr-arrival-strict.mjs");
@@ -40,21 +49,37 @@ const strictSource = source
   .replace('from "./monero-grid.mjs"', `from "${pathToFileURL(join(ROOT, "src/monero-grid.mjs")).href}"`)
   .replace('from "./saleAmount.mjs"', `from "${pathToFileURL(join(ROOT, "src/saleAmount.mjs")).href}"`)
   .replace('from "./monero-height.mjs"', `from "${pathToFileURL(join(ROOT, "src/monero-height.mjs")).href}"`)
-  .replace(/if \(request\.spendPub !== undefined && request\.spendPub !== null && !isStr\(request\.spendPub\)\) \{\r?\n\s*throw new SdkError\("bad-input", \{ field: "spendPub" \}\);\r?\n\s*\}/,
-    'if (!isStr(request.spendPub)) throw new SdkError("bad-input", { field: "spendPub" });');
+  .replace(
+    /if \(request\.spendPub !== undefined && request\.spendPub !== null && !isStr\(request\.spendPub\)\) \{\r?\n\s*throw new SdkError\("bad-input", \{ field: "spendPub" \}\);\r?\n\s*\}/,
+    'if (!isStr(request.spendPub)) throw new SdkError("bad-input", { field: "spendPub" });',
+  );
 writeFileSync(strictPath, strictSource, "utf8");
 
 const G = ed25519.Point.BASE;
-const VIEW = 11n, SPEND = 13n, R = 17n;
+const VIEW = 11n,
+  SPEND = 13n,
+  R = 17n;
 const SPEND_PUB = G.multiply(SPEND).toHex();
 const VIEW_PUB = G.multiply(VIEW).toHex();
-const ADDRESS = addressFromKeys({ network: "stagenet", kind: "primary", spendPub: SPEND_PUB, viewPub: VIEW_PUB }, { keccak256 });
-const le8 = (value) => { const out = new Uint8Array(8); let v = BigInt(value); for (let i = 0; i < 8; i++) { out[i] = Number(v & 0xffn); v >>= 8n; } return out; };
+const ADDRESS = addressFromKeys(
+  { network: "stagenet", kind: "primary", spendPub: SPEND_PUB, viewPub: VIEW_PUB },
+  { keccak256 },
+);
+const le8 = (value) => {
+  const out = new Uint8Array(8);
+  let v = BigInt(value);
+  for (let i = 0; i < 8; i++) {
+    out[i] = Number(v & 0xffn);
+    v >>= 8n;
+  }
+  return out;
+};
 const xor = (bytes, factor) => bytes.map((byte, i) => byte ^ (factor[i] || 0));
 const factorOf = (label, scalarLE) => {
   const name = new TextEncoder().encode(label);
   const buf = new Uint8Array(name.length + scalarLE.length);
-  buf.set(name); buf.set(scalarLE, name.length);
+  buf.set(name);
+  buf.set(scalarLE, name.length);
   return keccak256(buf);
 };
 const fixture = (amount, txR = R) => {
@@ -63,9 +88,22 @@ const fixture = (amount, txR = R) => {
   const scalarLE = scalarToBytesLE(hashToScalar(derivation, varint(0)));
   const amountCipher = xor(Array.from(le8(amount)), factorOf("amount", scalarLE));
   const mask = hashToScalar(new TextEncoder().encode("commitment_mask"), scalarLE);
-  return { version: 2, unlock_time: 0, extra: [1, ...hexToBytes(txPublicKey)],
-    vout: [{ amount: 0, target: { tagged_key: { key: derivedOutputKey(derivation, 0, SPEND_PUB), view_tag: viewTagOf(derivation, 0) } } }],
-    rct_signatures: { type: 6, ecdhInfo: [{ amount: bytesToHex(Uint8Array.from(amountCipher)) }], outPk: [amountMaskCommitment(amount, mask)] } };
+  return {
+    version: 2,
+    unlock_time: 0,
+    extra: [1, ...hexToBytes(txPublicKey)],
+    vout: [
+      {
+        amount: 0,
+        target: { tagged_key: { key: derivedOutputKey(derivation, 0, SPEND_PUB), view_tag: viewTagOf(derivation, 0) } },
+      },
+    ],
+    rct_signatures: {
+      type: 6,
+      ecdhInfo: [{ amount: bytesToHex(Uint8Array.from(amountCipher)) }],
+      outPk: [amountMaskCommitment(amount, mask)],
+    },
+  };
 };
 const H = (height) => (height < 0 ? "00" : height.toString(16).padStart(2, "0")).repeat(32);
 const TX = { 6: "a".repeat(64), 9: "b".repeat(64) };
@@ -75,26 +113,75 @@ const daemon = ({ failAt: initialFailAt = null } = {}) => {
   const stats = { getBlock: 0 };
   const fetch = async (url, init) => {
     const body = JSON.parse(init.body);
-    if (body.method === "get_info") return { ok: true, json: async () => ({ result: { height: 11, synchronized: true, nettype: "stagenet" } }) };
+    if (body.method === "get_info")
+      return { ok: true, json: async () => ({ result: { height: 11, synchronized: true, nettype: "stagenet" } }) };
     if (body.method === "get_block") {
       stats.getBlock += 1;
       const height = Number(body.params.height);
       if (height === failAt) return { ok: false, status: 503 };
-      return { ok: true, json: async () => ({ result: { block_header: { height, hash: H(height), prev_hash: H(height - 1), num_txes: TXS[height] ? 1 : 0 }, tx_hashes: TXS[height] ? Object.keys(TXS[height]) : [] } }) };
+      return {
+        ok: true,
+        json: async () => ({
+          result: {
+            block_header: { height, hash: H(height), prev_hash: H(height - 1), num_txes: TXS[height] ? 1 : 0 },
+            tx_hashes: TXS[height] ? Object.keys(TXS[height]) : [],
+          },
+        }),
+      };
     }
-    if (new URL(url).pathname.endsWith("/get_transaction_pool_hashes")) return { ok: true, json: async () => ({ tx_hashes: [] }) };
+    if (new URL(url).pathname.endsWith("/get_transaction_pool_hashes"))
+      return { ok: true, json: async () => ({ tx_hashes: [] }) };
     if (new URL(url).pathname.endsWith("/get_transactions")) {
       const hashes = body.txs_hashes || [];
       const height = Object.keys(TXS).find((h) => TXS[h][hashes[0]]);
-      return { ok: true, json: async () => ({ txs: hashes.map((hash) => ({ tx_hash: hash, block_height: Number(height), confirmations: 3, in_pool: false })), txs_as_json: hashes.map((hash) => JSON.stringify(TXS[height][hash])) }) };
+      return {
+        ok: true,
+        json: async () => ({
+          txs: hashes.map((hash) => ({
+            tx_hash: hash,
+            block_height: Number(height),
+            confirmations: 3,
+            in_pool: false,
+          })),
+          txs_as_json: hashes.map((hash) => JSON.stringify(TXS[height][hash])),
+        }),
+      };
     }
     return { ok: false, status: 404 };
   };
-  return { fetch, stats, setFailAt: (value) => { failAt = value; }, reset: () => { stats.getBlock = 0; } };
+  return {
+    fetch,
+    stats,
+    setFailAt: (value) => {
+      failAt = value;
+    },
+    reset: () => {
+      stats.getBlock = 0;
+    },
+  };
 };
-const request = (fetch, checkpoint) => ({ node: { url: "https://one.example", operator: "one" },
-  address: ADDRESS, viewSecret: VIEW, spendPub: SPEND_PUB, fromHeight: 5, blockRead: "single", fetch, checkpoint });
-const memoryCheckpoint = () => { let saved = null; return { read: () => saved, save: (value) => { saved = structuredClone(value); }, get value() { return saved; } }; };
+const request = (fetch, checkpoint) => ({
+  node: { url: "https://one.example", operator: "one" },
+  address: ADDRESS,
+  viewSecret: VIEW,
+  spendPub: SPEND_PUB,
+  fromHeight: 5,
+  blockRead: "single",
+  fetch,
+  checkpoint,
+});
+const memoryCheckpoint = () => {
+  let saved = null;
+  return {
+    read: () => saved,
+    save: (value) => {
+      saved = structuredClone(value);
+    },
+    get value() {
+      return saved;
+    },
+  };
+};
 
 // A real interrupted read gives a checkpoint with one transfer and `through` at block 7.
 const firstDaemon = daemon({ failAt: 7 });
@@ -122,8 +209,15 @@ try {
   let strictRefusal = null;
   try {
     await strict.readRecovery({ ...request(firstDaemon.fetch, null), spendPub: undefined });
-  } catch (error) { strictRefusal = error; }
-  if (!(strictRefusal && strictRefusal.code === "bad-input" && strictRefusal.params && strictRefusal.params.field === "spendPub")) {
+  } catch (error) {
+    strictRefusal = error;
+  }
+  if (!(
+    strictRefusal &&
+    strictRefusal.code === "bad-input" &&
+    strictRefusal.params &&
+    strictRefusal.params.field === "spendPub"
+  )) {
     throw new Error("restoring the strict spend-key check did not refuse the view-only request");
   }
   console.log("  ok    restoring the strict spend-key check refuses the view-only request");
@@ -135,5 +229,10 @@ console.log("recovery read mutations: the checkpoint boundary is load-bearing");
 
 function memoryCheckpointFrom(value) {
   let saved = structuredClone(value);
-  return { read: () => saved, save: (next) => { saved = structuredClone(next); } };
+  return {
+    read: () => saved,
+    save: (next) => {
+      saved = structuredClone(next);
+    },
+  };
 }

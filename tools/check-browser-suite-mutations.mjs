@@ -20,11 +20,16 @@ try {
   cpSync(join(ROOT, "tools", "browser-suite-entry.mjs"), join(temp, "tools", "browser-suite-entry.mjs"));
   cpSync(join(ROOT, "tools", "build-sdk.mjs"), join(temp, "tools", "build-sdk.mjs"));
   cpSync(join(ROOT, "tools", "sdk-browser-entry.mjs"), join(temp, "tools", "sdk-browser-entry.mjs"));
-  cpSync(join(ROOT, "tools", "fixtures", "monero-blocks-parser"), join(temp, "tools", "fixtures", "monero-blocks-parser"), { recursive: true });
+  cpSync(
+    join(ROOT, "tools", "fixtures", "monero-blocks-parser"),
+    join(temp, "tools", "fixtures", "monero-blocks-parser"),
+    { recursive: true },
+  );
   cpSync(join(ROOT, "assets", "vendors", "sdk"), join(temp, "assets", "vendors", "sdk"), { recursive: true });
   cpSync(join(ROOT, "package.json"), join(temp, "package.json"));
   const modules = join(ROOT, "node_modules");
-  if (existsSync(modules)) symlinkSync(modules, join(temp, "node_modules"), process.platform === "win32" ? "junction" : "dir");
+  if (existsSync(modules))
+    symlinkSync(modules, join(temp, "node_modules"), process.platform === "win32" ? "junction" : "dir");
 
   const sourcePath = join(temp, "src", "xmr-arrival.mjs");
   const workerPath = join(temp, "src", "recovery-worker.mjs");
@@ -34,7 +39,10 @@ try {
   const runGuard = ({ scenarios = "batch-direct", profiles = "browser" } = {}) => {
     try {
       const stdout = execFileSync(process.execPath, [guardPath], {
-        cwd: temp, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
+        cwd: temp,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
         env: { ...process.env, BROWSER_SUITE_SCENARIOS: scenarios, BROWSER_SUITE_PROFILES: profiles },
       });
       return { code: 0, output: stdout };
@@ -44,7 +52,10 @@ try {
   };
   const rebuildWorker = () => {
     execFileSync(process.execPath, [join(temp, "tools", "build-sdk.mjs")], {
-      cwd: temp, encoding: "utf8", stdio: "ignore", windowsHide: true,
+      cwd: temp,
+      encoding: "utf8",
+      stdio: "ignore",
+      windowsHide: true,
     });
   };
 
@@ -53,13 +64,18 @@ try {
   if (baseline.code !== 0) problems.push("the unmutated browser guard is already red: " + baseline.output.slice(-300));
   const stalledScenarios = "worker-stalled-timeout,worker-stalled-abort";
   const stalledBaseline = runGuard({ scenarios: stalledScenarios });
-  if (stalledBaseline.code !== 0) problems.push("the unmutated stalled-worker guard is already red: " + stalledBaseline.output.slice(-300));
+  if (stalledBaseline.code !== 0)
+    problems.push("the unmutated stalled-worker guard is already red: " + stalledBaseline.output.slice(-300));
 
-  const anchor = "if (value === undefined || value === null) return \"batch\";";
+  const anchor = 'if (value === undefined || value === null) return "batch";';
   if (!source.includes(anchor)) {
     problems.push("the block-read default anchor is missing");
   } else {
-    writeFileSync(sourcePath, source.replace(anchor, "if (value === undefined || value === null) return \"single\";"), "utf8");
+    writeFileSync(
+      sourcePath,
+      source.replace(anchor, 'if (value === undefined || value === null) return "single";'),
+      "utf8",
+    );
     try {
       const red = runGuard();
       if (red.code === 0) problems.push("changing the default reader to single left the browser guard green");
@@ -69,13 +85,18 @@ try {
     }
   }
 
-  const cancelAnchor = "const cancel = () => { void reader.cancel().catch(() => {}); };";
-  const keepAnchor = "        // THE CONTROLLER STAYS UNTIL THE READ FINISHES. After headers have crossed, the worker may still consume a\n        // transferred stream; a later fetch-abort must find this controller to abort the fetch and release its\n        // connection. The read's finish path clears the map.\n";
+  const cancelAnchor = "const cancel = () => {\n    void reader.cancel().catch(() => {});\n  };";
+  const keepAnchor =
+    "        // THE CONTROLLER STAYS UNTIL THE READ FINISHES. After headers have crossed, the worker may still consume a\n        // transferred stream; a later fetch-abort must find this controller to abort the fetch and release its\n        // connection. The read's finish path clears the map.\n";
   if (!source.includes(cancelAnchor) || !workerSource.includes(keepAnchor)) {
     problems.push("the stalled-worker mutation anchors are missing");
   } else {
     writeFileSync(sourcePath, source.replace(cancelAnchor, "const cancel = () => {};"), "utf8");
-    writeFileSync(workerPath, workerSource.replace(keepAnchor, "        fetchControllers.delete(data.fetchId);\n"), "utf8");
+    writeFileSync(
+      workerPath,
+      workerSource.replace(keepAnchor, "        fetchControllers.delete(data.fetchId);\n"),
+      "utf8",
+    );
     rebuildWorker();
     try {
       const red = runGuard({ scenarios: stalledScenarios });

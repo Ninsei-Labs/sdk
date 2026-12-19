@@ -32,19 +32,46 @@ const MODULE = join(ROOT, "src", "sweep-restore.mjs");
 
 let pass = 0;
 const fails = [];
-const ok = (m) => { pass += 1; console.log("  ok    " + m); };
-const bad = (m) => { fails.push(m); console.log("  FAIL  " + m); };
+const ok = (m) => {
+  pass += 1;
+  console.log("  ok    " + m);
+};
+const bad = (m) => {
+  fails.push(m);
+  console.log("  FAIL  " + m);
+};
 
 // THE STAND-IN: the driver surface the pass reads, and the wallet surface it calls. `locked` models coins that
 // exist but are not spendable until the spent status is re-checked.
-function standIn({ total = 0n, unlocked = 0n, unlockAfterRescan = null, syncThrows = false, balanceThrows = false,
-  rescanSpent = true, rescanBlockchain = true, rescanThrows = false, heights = true, walletHeight = 2_232_400, nodeHeight = 2_232_400 } = {}) {
+function standIn({
+  total = 0n,
+  unlocked = 0n,
+  unlockAfterRescan = null,
+  syncThrows = false,
+  balanceThrows = false,
+  rescanSpent = true,
+  rescanBlockchain = true,
+  rescanThrows = false,
+  heights = true,
+  walletHeight = 2_232_400,
+  nodeHeight = 2_232_400,
+} = {}) {
   const calls = { setRestoreHeight: [], rescanBlockchain: 0, rescanSpent: 0, sync: 0, getBalance: 0, unlocked: 0 };
   const driver = {
-    async setRestoreHeight(h) { calls.setRestoreHeight.push(h); },
-    async getBalance() { calls.getBalance += 1; if (balanceThrows) throw new Error("no balance"); return total; },
+    async setRestoreHeight(h) {
+      calls.setRestoreHeight.push(h);
+    },
+    async getBalance() {
+      calls.getBalance += 1;
+      if (balanceThrows) throw new Error("no balance");
+      return total;
+    },
   };
-  if (rescanBlockchain) driver.rescanBlockchain = async () => { calls.rescanBlockchain += 1; if (rescanThrows) throw new Error("failed to get hashes"); };
+  if (rescanBlockchain)
+    driver.rescanBlockchain = async () => {
+      calls.rescanBlockchain += 1;
+      if (rescanThrows) throw new Error("failed to get hashes");
+    };
   if (rescanSpent) {
     driver.rescanSpent = async () => {
       calls.rescanSpent += 1;
@@ -58,15 +85,24 @@ function standIn({ total = 0n, unlocked = 0n, unlockAfterRescan = null, syncThro
   const wallet = {
     calls,
     driver: () => driver,
-    async sync() { calls.sync += 1; if (syncThrows) throw new Error("failed to get hashes"); },
-    async unlockedBalance() { calls.unlocked += 1; return unlocked; },
+    async sync() {
+      calls.sync += 1;
+      if (syncThrows) throw new Error("failed to get hashes");
+    },
+    async unlockedBalance() {
+      calls.unlocked += 1;
+      return unlocked;
+    },
   };
   return wallet;
 }
 
 const outcome = async (request) => {
-  try { return { kind: "ok", result: await restoreWallet(request) }; }
-  catch (error) { return { kind: "error", error }; }
+  try {
+    return { kind: "ok", result: await restoreWallet(request) };
+  } catch (error) {
+    return { kind: "error", error };
+  }
 };
 const codeOf = (o) => (o.kind === "error" ? (o.error && o.error.code) || null : null);
 
@@ -79,9 +115,11 @@ console.log("=== 1) HEIGHT AND THE FIRST PASS ===");
     const r = o.result;
     if (r.scanHeight === 2_231_990) ok("the scan starts ten blocks below the named height (2231990)");
     else bad("scanHeight is " + r.scanHeight + ", expected 2231990");
-    if (wallet.calls.setRestoreHeight.length === 1 && wallet.calls.setRestoreHeight[0] === 2_231_990) ok("setRestoreHeight got the scan height");
+    if (wallet.calls.setRestoreHeight.length === 1 && wallet.calls.setRestoreHeight[0] === 2_231_990)
+      ok("setRestoreHeight got the scan height");
     else bad("setRestoreHeight calls: " + JSON.stringify(wallet.calls.setRestoreHeight));
-    if (wallet.calls.rescanBlockchain === 1) ok("the wallet is rescanned: a height alone does not re-scan a restored wallet");
+    if (wallet.calls.rescanBlockchain === 1)
+      ok("the wallet is rescanned: a height alone does not re-scan a restored wallet");
     else bad("rescanBlockchain was called " + wallet.calls.rescanBlockchain + " time(s)");
     if (r.total === "5000000000000" && r.unlocked === "5000000000000") ok("amounts are strings in atomic units");
     else bad("amounts: " + JSON.stringify({ total: r.total, unlocked: r.unlocked }));
@@ -89,8 +127,13 @@ console.log("=== 1) HEIGHT AND THE FIRST PASS ===");
     else bad("passes/lockedPass: " + JSON.stringify({ passes: r.passes, lockedPass: r.lockedPass }));
     if (r.walletHeight === 2_232_400 && r.nodeHeight === 2_232_400) ok("heights come from the driver");
     else bad("heights: " + JSON.stringify({ walletHeight: r.walletHeight, nodeHeight: r.nodeHeight }));
-    if (r.scanComplete === true && r.scanIncompleteReason === undefined) ok("a wallet at the node's height reports a complete scan");
-    else bad("a complete scan was not named: " + JSON.stringify({ scanComplete: r.scanComplete, reason: r.scanIncompleteReason }));
+    if (r.scanComplete === true && r.scanIncompleteReason === undefined)
+      ok("a wallet at the node's height reports a complete scan");
+    else
+      bad(
+        "a complete scan was not named: " +
+          JSON.stringify({ scanComplete: r.scanComplete, reason: r.scanIncompleteReason }),
+      );
     if (r.scanHeight === 0 || r.scanHeight > 0) ok("scan height is a number");
   }
 }
@@ -121,8 +164,13 @@ console.log("=== 2) COINS EXIST BUT ARE LOCKED: ONE MORE PASS ===");
 {
   const wallet = standIn({ total: 7_000_000_000_000n, unlocked: 0n, unlockAfterRescan: 7_000_000_000_000n });
   const o = await outcome({ wallet, fromHeight: 2_232_000, rescanWhenLocked: false });
-  if (o.kind === "ok" && o.result.passes === 1 && wallet.calls.rescanSpent === 0) ok("rescanWhenLocked:false runs one pass and does not re-check spent status");
-  else bad("rescanWhenLocked:false changed nothing: " + JSON.stringify({ passes: o.kind === "ok" ? o.result.passes : null, rescanSpent: wallet.calls.rescanSpent }));
+  if (o.kind === "ok" && o.result.passes === 1 && wallet.calls.rescanSpent === 0)
+    ok("rescanWhenLocked:false runs one pass and does not re-check spent status");
+  else
+    bad(
+      "rescanWhenLocked:false changed nothing: " +
+        JSON.stringify({ passes: o.kind === "ok" ? o.result.passes : null, rescanSpent: wallet.calls.rescanSpent }),
+    );
 }
 {
   const wallet = standIn({ total: 7_000_000_000_000n, unlocked: 0n, rescanSpent: false });
@@ -139,7 +187,13 @@ console.log("=== 3) A FAILING SYNC DOES NOT HIDE THE BALANCE ===");
   else bad("a failing sync hid the balance: " + JSON.stringify(o.kind === "ok" ? o.result : codeOf(o)));
   if (o.kind === "ok" && o.result.scanComplete === false && o.result.scanIncompleteReason === "sync-failed")
     ok("a failing sync is named as scan-incomplete, not reported as an empty wallet");
-  else bad("a failing sync was not named: " + JSON.stringify(o.kind === "ok" ? { scanComplete: o.result.scanComplete, reason: o.result.scanIncompleteReason } : codeOf(o)));
+  else
+    bad(
+      "a failing sync was not named: " +
+        JSON.stringify(
+          o.kind === "ok" ? { scanComplete: o.result.scanComplete, reason: o.result.scanIncompleteReason } : codeOf(o),
+        ),
+    );
 }
 
 console.log("=== 3a2) A FAILED RESCAN AT THE TIP IS NOT A COMPLETE SCAN ===");
@@ -148,7 +202,13 @@ console.log("=== 3a2) A FAILED RESCAN AT THE TIP IS NOT A COMPLETE SCAN ===");
   const o = await outcome({ wallet, fromHeight: 2_232_000 });
   if (o.kind === "ok" && o.result.scanComplete === false && o.result.scanIncompleteReason === "rescan-failed")
     ok("a failed rescan is named even with equal heights");
-  else bad("failed rescan: " + JSON.stringify(o.kind === "ok" ? { complete: o.result.scanComplete, reason: o.result.scanIncompleteReason } : codeOf(o)));
+  else
+    bad(
+      "failed rescan: " +
+        JSON.stringify(
+          o.kind === "ok" ? { complete: o.result.scanComplete, reason: o.result.scanIncompleteReason } : codeOf(o),
+        ),
+    );
 }
 
 console.log("=== 3b) A WALLET BEHIND THE NODE IS NOT A ZERO BALANCE ===");
@@ -157,7 +217,13 @@ console.log("=== 3b) A WALLET BEHIND THE NODE IS NOT A ZERO BALANCE ===");
   const o = await outcome({ wallet, fromHeight: 2_232_000 });
   if (o.kind === "ok" && o.result.scanComplete === false && o.result.scanIncompleteReason === "behind-node")
     ok("a wallet five blocks behind the node is named behind-node");
-  else bad("a wallet behind the node was reported complete: " + JSON.stringify(o.kind === "ok" ? { scanComplete: o.result.scanComplete, reason: o.result.scanIncompleteReason } : codeOf(o)));
+  else
+    bad(
+      "a wallet behind the node was reported complete: " +
+        JSON.stringify(
+          o.kind === "ok" ? { scanComplete: o.result.scanComplete, reason: o.result.scanIncompleteReason } : codeOf(o),
+        ),
+    );
 }
 
 console.log("=== 4) REFUSALS CARRY CODES ===");
@@ -166,21 +232,48 @@ console.log("=== 4) REFUSALS CARRY CODES ===");
     ["no wallet", { fromHeight: 1 }, "wallet"],
     ["no height", { wallet: standIn(), fromHeight: 0 }, "restoreHeight"],
     ["height is not a number", { wallet: standIn(), fromHeight: "abc" }, "restoreHeight"],
-    ["no driver method", { wallet: { sync: async () => {}, unlockedBalance: async () => 0n, driver: () => ({ setRestoreHeight: async () => {} }) }, fromHeight: 1 }, "wallet.driver"],
-    ["no rescan", { wallet: { sync: async () => {}, unlockedBalance: async () => 0n, driver: () => ({ setRestoreHeight: async () => {}, getBalance: async () => 0n }) }, fromHeight: 1 }, "wallet.driver.rescanBlockchain"],
+    [
+      "no driver method",
+      {
+        wallet: {
+          sync: async () => {},
+          unlockedBalance: async () => 0n,
+          driver: () => ({ setRestoreHeight: async () => {} }),
+        },
+        fromHeight: 1,
+      },
+      "wallet.driver",
+    ],
+    [
+      "no rescan",
+      {
+        wallet: {
+          sync: async () => {},
+          unlockedBalance: async () => 0n,
+          driver: () => ({ setRestoreHeight: async () => {}, getBalance: async () => 0n }),
+        },
+        fromHeight: 1,
+      },
+      "wallet.driver.rescanBlockchain",
+    ],
   ];
   for (const [name, request, field] of cases) {
     const o = await outcome(request);
     const c = codeOf(o);
-    const named = o.kind === "error" && o.error instanceof SdkError && String((o.error.params && o.error.params.field) || "") === field;
+    const named =
+      o.kind === "error" &&
+      o.error instanceof SdkError &&
+      String((o.error.params && o.error.params.field) || "") === field;
     if (c === "bad-input" && named) ok(name + " -> bad-input, field " + field);
     else bad(name + " -> " + JSON.stringify({ code: c, params: o.kind === "error" ? o.error.params : null }));
   }
   const wallet = standIn({ balanceThrows: true });
   const o = await outcome({ wallet, fromHeight: 1 });
   const c = codeOf(o);
-  if (c === "wallet-rejected" && String((o.error.params && o.error.params.surface) || "") === "getBalance") ok("a failing balance read -> wallet-rejected, surface getBalance");
-  else bad("a failing balance read -> " + JSON.stringify({ code: c, params: o.kind === "error" ? o.error.params : null }));
+  if (c === "wallet-rejected" && String((o.error.params && o.error.params.surface) || "") === "getBalance")
+    ok("a failing balance read -> wallet-rejected, surface getBalance");
+  else
+    bad("a failing balance read -> " + JSON.stringify({ code: c, params: o.kind === "error" ? o.error.params : null }));
 }
 
 // A COPY OF THE MODULE WITH ONE PLACE CUT OUT. Relative imports are rewritten to the real files, and line endings
@@ -188,7 +281,10 @@ console.log("=== 4) REFUSALS CARRY CODES ===");
 function mutated(mutate, name) {
   const dir = mkdtempSync(join(tmpdir(), "check-restore-"));
   const source = mutate(readFileSync(MODULE, "utf8").replace(/\r\n/g, "\n"));
-  const rewritten = source.replace(/from\s+"(\.[^"]+)"/g, (whole, rel) => `from "${pathToFileURL(join(dirname(MODULE), rel)).href}"`);
+  const rewritten = source.replace(
+    /from\s+"(\.[^"]+)"/g,
+    (whole, rel) => `from "${pathToFileURL(join(dirname(MODULE), rel)).href}"`,
+  );
   const file = join(dir, name + ".mjs");
   writeFileSync(file, rewritten, "utf8");
   return { file, dir };
@@ -196,7 +292,13 @@ function mutated(mutate, name) {
 const importFresh = (file) => import(pathToFileURL(file).href + "?run=" + Math.random().toString(16).slice(2));
 
 console.log("=== 4b) THE CALLER CAN FOLLOW THE SCAN ===");
-function progressStandIn({ fromHeight = 990, toHeight = 1290, steps = null, heightAtStart = 1, syncThrows = false } = {}) {
+function progressStandIn({
+  fromHeight = 990,
+  toHeight = 1290,
+  steps = null,
+  heightAtStart = 1,
+  syncThrows = false,
+} = {}) {
   const calls = { rescan: 0, driverSync: [], walletSync: [], added: 0, removed: 0, emitted: 0, syncThrows: 0 };
   const listeners = new Set();
   let height = heightAtStart;
@@ -206,18 +308,38 @@ function progressStandIn({ fromHeight = 990, toHeight = 1290, steps = null, heig
     for (const target of targets) {
       for (const at of points) {
         calls.emitted += 1;
-        await target.onSyncProgress(at, fromHeight, toHeight, toHeight > fromHeight ? (at - fromHeight) / (toHeight - fromHeight) : 1);
+        await target.onSyncProgress(
+          at,
+          fromHeight,
+          toHeight,
+          toHeight > fromHeight ? (at - fromHeight) / (toHeight - fromHeight) : 1,
+        );
       }
     }
   };
   const driver = {
     async setRestoreHeight() {},
-    async getBalance() { return 0n; },
-    async getHeight() { return height; },
-    async getDaemonHeight() { return toHeight; },
-    async addListener(listener) { listeners.add(listener); calls.added += 1; },
-    async removeListener(listener) { listeners.delete(listener); calls.removed += 1; },
-    async rescanBlockchain() { calls.rescan += 1; height = toHeight; },
+    async getBalance() {
+      return 0n;
+    },
+    async getHeight() {
+      return height;
+    },
+    async getDaemonHeight() {
+      return toHeight;
+    },
+    async addListener(listener) {
+      listeners.add(listener);
+      calls.added += 1;
+    },
+    async removeListener(listener) {
+      listeners.delete(listener);
+      calls.removed += 1;
+    },
+    async rescanBlockchain() {
+      calls.rescan += 1;
+      height = toHeight;
+    },
     async sync(listener) {
       calls.driverSync.push(listener);
       if (syncThrows) {
@@ -236,7 +358,9 @@ function progressStandIn({ fromHeight = 990, toHeight = 1290, steps = null, heig
       height = toHeight;
       await emit();
     },
-    async unlockedBalance() { return 0n; },
+    async unlockedBalance() {
+      return 0n;
+    },
   };
   return { wallet, calls };
 }
@@ -248,11 +372,20 @@ function progressStandIn({ fromHeight = 990, toHeight = 1290, steps = null, heig
   const b = progressStandIn();
   const withoutProgress = await outcome({ wallet: b.wallet, fromHeight: 1000 });
   if (withProgress.kind === "ok" && withoutProgress.kind === "ok") {
-    const same = ["total", "unlocked", "scanComplete", "scanIncompleteReason", "scanHeight"]
-      .every((key) => withProgress.result[key] === withoutProgress.result[key]);
+    const same = ["total", "unlocked", "scanComplete", "scanIncompleteReason", "scanHeight"].every(
+      (key) => withProgress.result[key] === withoutProgress.result[key],
+    );
     if (same) ok("a listening caller gets the same result as one that does not listen");
-    else bad("progress changed the result: " + JSON.stringify({ withProgress: withProgress.result, withoutProgress: withoutProgress.result }));
-  } else bad("progress restore refused: " + JSON.stringify({ withProgress: codeOf(withProgress), withoutProgress: codeOf(withoutProgress) }));
+    else
+      bad(
+        "progress changed the result: " +
+          JSON.stringify({ withProgress: withProgress.result, withoutProgress: withoutProgress.result }),
+      );
+  } else
+    bad(
+      "progress restore refused: " +
+        JSON.stringify({ withProgress: codeOf(withProgress), withoutProgress: codeOf(withoutProgress) }),
+    );
   if (events.length >= 10) ok("the scan reports at least ten progress events");
   else bad("the scan reported " + events.length + " progress events");
   if (events.length <= 110) ok("the scan does not report every one of its 301 blocks");
@@ -274,27 +407,60 @@ function progressStandIn({ fromHeight = 990, toHeight = 1290, steps = null, heig
 }
 {
   const { wallet } = progressStandIn();
-  let result = null, error = null;
+  let result = null,
+    error = null;
   try {
-    result = await restoreWallet({ wallet, fromHeight: 1000, onProgress: () => { throw new Error("screen went away"); } });
-  } catch (e) { error = e; }
-  if (result && result.scanComplete === true && error === null) ok("a throwing progress callback does not change the restore");
-  else bad("a throwing progress callback changed the restore: " + JSON.stringify({ error: error && (error.code || error.message), scanComplete: result && result.scanComplete }));
+    result = await restoreWallet({
+      wallet,
+      fromHeight: 1000,
+      onProgress: () => {
+        throw new Error("screen went away");
+      },
+    });
+  } catch (e) {
+    error = e;
+  }
+  if (result && result.scanComplete === true && error === null)
+    ok("a throwing progress callback does not change the restore");
+  else
+    bad(
+      "a throwing progress callback changed the restore: " +
+        JSON.stringify({ error: error && (error.code || error.message), scanComplete: result && result.scanComplete }),
+    );
 }
 {
   const { wallet } = progressStandIn();
-  let result = null, error = null;
+  let result = null,
+    error = null;
   try {
-    result = await restoreWallet({ wallet, fromHeight: 1000, onProgress: async () => { throw new Error("screen went away"); } });
-  } catch (e) { error = e; }
-  if (result && result.scanComplete === true && error === null) ok("a rejected progress Promise does not change the restore");
-  else bad("a rejected progress Promise changed the restore: " + JSON.stringify({ error: error && (error.code || error.message), scanComplete: result && result.scanComplete }));
+    result = await restoreWallet({
+      wallet,
+      fromHeight: 1000,
+      onProgress: async () => {
+        throw new Error("screen went away");
+      },
+    });
+  } catch (e) {
+    error = e;
+  }
+  if (result && result.scanComplete === true && error === null)
+    ok("a rejected progress Promise does not change the restore");
+  else
+    bad(
+      "a rejected progress Promise changed the restore: " +
+        JSON.stringify({ error: error && (error.code || error.message), scanComplete: result && result.scanComplete }),
+    );
 }
 {
   const a = progressStandIn({ fromHeight: 1000, toHeight: 1000, steps: [1000] });
   const events = [];
   const result = await restoreWallet({ wallet: a.wallet, fromHeight: 1010, onProgress: (event) => events.push(event) });
-  if (result.scanComplete === true && events[0]?.ratio === 0 && events.at(-1)?.at === 1000 && events.at(-1)?.ratio === 1) {
+  if (
+    result.scanComplete === true &&
+    events[0]?.ratio === 0 &&
+    events.at(-1)?.at === 1000 &&
+    events.at(-1)?.ratio === 1
+  ) {
     ok("a one-block range starts at zero and ends at the top");
   } else bad("one-block progress: " + JSON.stringify({ scanComplete: result.scanComplete, events }));
 }
@@ -302,9 +468,18 @@ function progressStandIn({ fromHeight = 990, toHeight = 1290, steps = null, heig
   const a = progressStandIn({ syncThrows: true });
   const events = [];
   const result = await restoreWallet({ wallet: a.wallet, fromHeight: 1000, onProgress: (event) => events.push(event) });
-  if (result.scanComplete === true && result.scanHeight === 990 && a.calls.rescan === 1 && a.calls.walletSync.length === 1) {
+  if (
+    result.scanComplete === true &&
+    result.scanHeight === 990 &&
+    a.calls.rescan === 1 &&
+    a.calls.walletSync.length === 1
+  ) {
     ok("a failed progress sync falls back to the rescan and the wallet sync");
-  } else bad("progress fallback: " + JSON.stringify({ result, rescan: a.calls.rescan, walletSync: a.calls.walletSync, events }));
+  } else
+    bad(
+      "progress fallback: " +
+        JSON.stringify({ result, rescan: a.calls.rescan, walletSync: a.calls.walletSync, events }),
+    );
 }
 {
   const a = progressStandIn({ heightAtStart: 1290 });
@@ -312,7 +487,11 @@ function progressStandIn({ fromHeight = 990, toHeight = 1290, steps = null, heig
   const result = await restoreWallet({ wallet: a.wallet, fromHeight: 1000, onProgress: (event) => events.push(event) });
   if (result.scanComplete === true && a.calls.rescan === 1 && events.length === 0) {
     ok("a wallet already above the scan start keeps the full rescan path");
-  } else bad("already-scanned wallet: " + JSON.stringify({ scanComplete: result.scanComplete, rescan: a.calls.rescan, events }));
+  } else
+    bad(
+      "already-scanned wallet: " +
+        JSON.stringify({ scanComplete: result.scanComplete, rescan: a.calls.rescan, events }),
+    );
 }
 
 console.log("=== 5) BREAKING RUN A: no scan-back -> the height assertion reddens ===");
@@ -320,7 +499,10 @@ console.log("=== 5) BREAKING RUN A: no scan-back -> the height assertion reddens
 {
   const { file, dir } = mutated((src) => {
     const before = src;
-    src = src.replace("const scanHeight = Math.max(0, Math.floor(fromHeight) - scanBack);", "const scanHeight = Math.max(0, Math.floor(fromHeight));");
+    src = src.replace(
+      "const scanHeight = Math.max(0, Math.floor(fromHeight) - scanBack);",
+      "const scanHeight = Math.max(0, Math.floor(fromHeight));",
+    );
     if (src === before) throw new Error("mutation A did not apply");
     return src;
   }, "a");
@@ -328,17 +510,26 @@ console.log("=== 5) BREAKING RUN A: no scan-back -> the height assertion reddens
     const mod = await importFresh(file);
     const wallet = standIn({ total: 1n, unlocked: 1n });
     let scanHeight = null;
-    try { scanHeight = (await mod.restoreWallet({ wallet, fromHeight: 2_232_000 })).scanHeight; } catch { /* reported below */ }
+    try {
+      scanHeight = (await mod.restoreWallet({ wallet, fromHeight: 2_232_000 })).scanHeight;
+    } catch {
+      /* reported below */
+    }
     if (scanHeight !== 2_231_990) ok("breaking run A REDDENS: without the scan-back the height is " + scanHeight);
     else bad("breaking run A does not redden: the height is still 2231990");
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 console.log("=== 6) BREAKING RUN B: no second pass -> the locked case reddens ===");
 {
   const { file, dir } = mutated((src) => {
     const before = src;
-    src = src.replace("if (rescanWhenLocked && total > 0n && unlocked === 0n", "if (false && rescanWhenLocked && total > 0n && unlocked === 0n");
+    src = src.replace(
+      "if (rescanWhenLocked && total > 0n && unlocked === 0n",
+      "if (false && rescanWhenLocked && total > 0n && unlocked === 0n",
+    );
     if (src === before) throw new Error("mutation B did not apply");
     return src;
   }, "b");
@@ -346,35 +537,56 @@ console.log("=== 6) BREAKING RUN B: no second pass -> the locked case reddens ==
     const mod = await importFresh(file);
     const wallet = standIn({ total: 7_000_000_000_000n, unlocked: 0n, unlockAfterRescan: 7_000_000_000_000n });
     let r = null;
-    try { r = await mod.restoreWallet({ wallet, fromHeight: 2_232_000 }); } catch { /* reported below */ }
-    if (!r || r.passes !== 2 || wallet.calls.rescanSpent !== 1) ok("breaking run B REDDENS: the second pass is load-bearing");
+    try {
+      r = await mod.restoreWallet({ wallet, fromHeight: 2_232_000 });
+    } catch {
+      /* reported below */
+    }
+    if (!r || r.passes !== 2 || wallet.calls.rescanSpent !== 1)
+      ok("breaking run B REDDENS: the second pass is load-bearing");
     else bad("breaking run B does not redden: passes " + r.passes + ", rescanSpent " + wallet.calls.rescanSpent);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 console.log("=== 7) BREAKING RUN C: a fatal sync -> the balance case reddens ===");
 {
   const { file, dir } = mutated((src) => {
     const before = src;
-    src = src.replace('try { await wallet.sync(); } catch (error) { syncError = error; }', 'await wallet.sync();');
+    src = src.replace(
+      "    try {\n      await wallet.sync();\n    } catch (error) {\n      syncError = error;\n    }",
+      "    await wallet.sync();",
+    );
     if (src === before) throw new Error("mutation C did not apply");
     return src;
   }, "c");
   try {
     const mod = await importFresh(file);
     const wallet = standIn({ total: 4_000_000_000_000n, unlocked: 4_000_000_000_000n, syncThrows: true });
-    let result = null, error = null;
-    try { result = await mod.restoreWallet({ wallet, fromHeight: 2_232_000 }); } catch (e) { error = e; }
-    if (!result && error) ok("breaking run C REDDENS: a failing sync pre-empts the balance (code " + (error.code || "null") + ")");
+    let result = null,
+      error = null;
+    try {
+      result = await mod.restoreWallet({ wallet, fromHeight: 2_232_000 });
+    } catch (e) {
+      error = e;
+    }
+    if (!result && error)
+      ok("breaking run C REDDENS: a failing sync pre-empts the balance (code " + (error.code || "null") + ")");
     else bad("breaking run C does not redden: the balance was still reported");
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 console.log("=== 8) BREAKING RUN D: no progress path -> the progress checks redden ===");
 {
   const { file, dir } = mutated((src) => {
     const before = src;
-    src = src.replace("const canWatchProgress = onProgress !== null", "const canWatchProgress = false && onProgress !== null");
+    src = src.replace(
+      "const canWatchProgress =\n    onProgress !== null &&",
+      "const canWatchProgress =\n    false && onProgress !== null &&",
+    );
     if (src === before) throw new Error("mutation D did not apply");
     return src;
   }, "d");
@@ -382,13 +594,29 @@ console.log("=== 8) BREAKING RUN D: no progress path -> the progress checks redd
     const mod = await importFresh(file);
     const a = progressStandIn();
     const events = [];
-    const result = await mod.restoreWallet({ wallet: a.wallet, fromHeight: 1000, onProgress: (event) => events.push(event) });
+    const result = await mod.restoreWallet({
+      wallet: a.wallet,
+      fromHeight: 1000,
+      onProgress: (event) => events.push(event),
+    });
     if (result && result.scanComplete === true && events.length === 0 && a.calls.rescan === 1) {
       ok("breaking run D REDDENS: the progress path is load-bearing");
-    } else bad("breaking run D does not redden: " + JSON.stringify({ scanComplete: result && result.scanComplete, events: events.length, rescan: a.calls.rescan }));
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+    } else
+      bad(
+        "breaking run D does not redden: " +
+          JSON.stringify({
+            scanComplete: result && result.scanComplete,
+            events: events.length,
+            rescan: a.calls.rescan,
+          }),
+      );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 console.log("");
-console.log(fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "restore pass: " + pass + " checks passed.");
+console.log(
+  fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "restore pass: " + pass + " checks passed.",
+);
 if (fails.length) process.exit(1);

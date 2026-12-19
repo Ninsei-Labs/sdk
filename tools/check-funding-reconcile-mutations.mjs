@@ -23,7 +23,9 @@ try {
   writeFileSync(sourcePath, original.replace(anchor, mutated));
   try {
     execFileSync(process.execPath, [join(ROOT, "tools", "check-key-view.mjs")], {
-      cwd: ROOT, stdio: "pipe", timeout: 320000,
+      cwd: ROOT,
+      stdio: "pipe",
+      timeout: 320000,
     });
   } catch (error) {
     childFailed = Boolean(error && error.status);

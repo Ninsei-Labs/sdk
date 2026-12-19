@@ -25,14 +25,12 @@ export interface EvmLog {
 }
 
 /** The log read a caller may bring: the seam the decline is read through. */
-export type EvmLogReader = (
-  request: {
-    readonly address: string;
-    readonly topics?: readonly string[];
-    readonly fromBlock?: string | number;
-    readonly toBlock?: string | number;
-  },
-) => Promise<readonly EvmLog[]>;
+export type EvmLogReader = (request: {
+  readonly address: string;
+  readonly topics?: readonly string[];
+  readonly fromBlock?: string | number;
+  readonly toBlock?: string | number;
+}) => Promise<readonly EvmLog[]>;
 
 export interface NinseiOptions {
   /**
@@ -93,7 +91,12 @@ export interface NinseiOptions {
    * under any configuration.
    */
   endpoints?: {
-    readonly explorer?: { readonly evmTx?: string; readonly evmAddr?: string; readonly evmName?: string; readonly xmrTx?: string };
+    readonly explorer?: {
+      readonly evmTx?: string;
+      readonly evmAddr?: string;
+      readonly evmName?: string;
+      readonly xmrTx?: string;
+    };
     readonly rpc?: { readonly evm?: string; readonly monero?: string };
   };
   /**
@@ -107,7 +110,13 @@ export interface NinseiOptions {
    * network are still taken from the registry and the options, and the pre-signature guards stay enabled under any
    * configuration.
    */
-  evmCall?: (request: { readonly to: string; readonly data: string; readonly value?: string; readonly from?: string; readonly block?: string | number }) => Promise<string>;
+  evmCall?: (request: {
+    readonly to: string;
+    readonly data: string;
+    readonly value?: string;
+    readonly from?: string;
+    readonly block?: string | number;
+  }) => Promise<string>;
   /**
    * READING THE CONTRACT CODE FROM OUTSIDE (issue #103): (address) -> hex code. Needed for the factory-code
    * check - `extcodehash` is keccak256 of this code, and the factory a provider names in its registry record is
@@ -131,7 +140,8 @@ export interface NinseiOptions {
    * it. When the same seam is handed to actions through the facade, `hash` is required: the action cut re-reads the
    * block and refuses a block it cannot identify.
    */
-  evmBlock?: (tag?: string | number) => Promise<{ readonly number?: string | number | bigint | null;
+  evmBlock?: (tag?: string | number) => Promise<{
+    readonly number?: string | number | bigint | null;
     readonly timestamp?: string | number | bigint | null;
     /** The block hash; required when this reader supplies the action cut, optional for a fee-only read. */
     readonly hash?: string | null;
@@ -139,7 +149,8 @@ export interface NinseiOptions {
     readonly baseFeeWei?: string | number | bigint | null;
     readonly priorityFeePerGas?: string | number | bigint | null;
     readonly maxPriorityFeePerGas?: string | number | bigint | null;
-    readonly gasPrice?: string | number | bigint | null }>;
+    readonly gasPrice?: string | number | bigint | null;
+  }>;
   /**
    * THE INTERFACE'S OWN ADMISSION LIST - policy, not proof. The chain (maker registry, providerOf, taken from the
    * quote) proves whose key signed; this says whom THIS interface trades with at all. An array of provider
@@ -300,7 +311,12 @@ export interface SdkConfig {
   readonly mode: "live" | "sim";
   /** Addresses already resolved: the default from the network registry, the override from the options. */
   readonly endpoints: {
-    readonly explorer: { readonly evmTx: string | null; readonly evmAddr: string | null; readonly evmName: string | null; readonly xmrTx: string | null };
+    readonly explorer: {
+      readonly evmTx: string | null;
+      readonly evmAddr: string | null;
+      readonly evmName: string | null;
+      readonly xmrTx: string | null;
+    };
     readonly rpc: { readonly evm: string | null; readonly monero: string | null };
   };
   /** The protocol's thresholds (windows, confirmations, limits) - data, not interface constants. */
@@ -442,7 +458,14 @@ export interface WalletAdapter {
    * Send a leg transaction (lock, marking ready, claim, refund). The request shape is what this VM calls a transfer;
    * for EVM it is `{ to, data, value }` and the transaction hash in response.
    */
-  send(request: { readonly to: string; readonly data?: string; readonly value?: bigint | number | string; readonly gas?: bigint | number | string; readonly chainId?: number; readonly from?: string }): Promise<string>;
+  send(request: {
+    readonly to: string;
+    readonly data?: string;
+    readonly value?: bigint | number | string;
+    readonly gas?: bigint | number | string;
+    readonly chainId?: number;
+    readonly from?: string;
+  }): Promise<string>;
   /**
    * The transaction receipt: asked ONCE, returns the receipt or null (not in a block yet). The waiting policy is set
    * by the caller, not the adapter - otherwise two calls would wait differently.
@@ -1139,7 +1162,14 @@ export interface XmrRecoveryReadVerdict extends XmrRecoveryTotals {
   readonly blocked: boolean;
   /** One-time output keys seen in two transactions; every copy was excluded from the transfers and totals. */
   readonly duplicateOutputKeys?: readonly string[];
-  readonly failed: readonly { readonly url: string; readonly operator: string; readonly code?: string; readonly why?: string; readonly height?: number; readonly status?: number }[];
+  readonly failed: readonly {
+    readonly url: string;
+    readonly operator: string;
+    readonly code?: string;
+    readonly why?: string;
+    readonly height?: number;
+    readonly status?: number;
+  }[];
 }
 
 /** The arrival record a client keeps between the arrival read and the check before a withdrawal. */
@@ -1188,7 +1218,14 @@ export interface XmrWithdrawalCheckVerdict extends XmrRecoveryTotals {
   readonly blocked: boolean;
   /** One-time output keys seen in two transactions; every copy was excluded from the transfers and totals. */
   readonly duplicateOutputKeys?: readonly string[];
-  readonly failed: readonly { readonly url: string; readonly operator: string; readonly code?: string; readonly why?: string; readonly height?: number; readonly status?: number }[];
+  readonly failed: readonly {
+    readonly url: string;
+    readonly operator: string;
+    readonly code?: string;
+    readonly why?: string;
+    readonly height?: number;
+    readonly status?: number;
+  }[];
   /** False when the supplied arrival record was not usable and the full read ran instead. */
   readonly fromArrival: boolean;
 }
@@ -1248,7 +1285,14 @@ export interface XmrRecoveryWitnessVerdict extends XmrRecoveryTotals {
   /** Verified checkpoint roots from pinned operator keys, one per fixed slice this read covered. */
   readonly roots?: readonly { readonly slice: number; readonly root: string }[];
   readonly blocked: boolean;
-  readonly failed: readonly { readonly url: string; readonly operator: string; readonly code?: string; readonly why?: string; readonly height?: number; readonly status?: number }[];
+  readonly failed: readonly {
+    readonly url: string;
+    readonly operator: string;
+    readonly code?: string;
+    readonly why?: string;
+    readonly height?: number;
+    readonly status?: number;
+  }[];
 }
 
 /** One key image supplied by `sweep.keyImages`; `outputKey` is required for the available remainder. */
@@ -1293,9 +1337,19 @@ export interface XmrRecoveryTransfer {
   readonly confirmed: boolean;
   readonly amountAtomic: string;
   readonly amountVerified: boolean;
-  readonly outputs: readonly { readonly index: number; readonly key: string; readonly amountAtomic: string | null; readonly amountVerified: boolean; readonly derivation: string }[];
+  readonly outputs: readonly {
+    readonly index: number;
+    readonly key: string;
+    readonly amountAtomic: string | null;
+    readonly amountVerified: boolean;
+    readonly derivation: string;
+  }[];
   readonly locked: boolean;
-  readonly unlock: { readonly locked: boolean; readonly untilHeight: number | null; readonly untilTime: number | null } | null;
+  readonly unlock: {
+    readonly locked: boolean;
+    readonly untilHeight: number | null;
+    readonly untilTime: number | null;
+  } | null;
   readonly operators: readonly string[];
   readonly agreed: boolean;
   readonly agreedBy: readonly { readonly url: string; readonly operator: string; readonly confirmations: number }[];
@@ -1326,8 +1380,15 @@ export interface XmrRecoveryVerdict extends XmrRecoveryTotals {
   readonly topMoved?: boolean;
   readonly completedOperators?: readonly string[];
   /** Named point refusals. An output-key refusal does not block the range; an uncorroborated derivation refusal does. */
-  readonly pointRefusals?: readonly { readonly url: string; readonly operator: string; readonly code: string;
-    readonly why?: string | null; readonly field?: string | null; readonly height?: number | null; readonly txid?: string }[];
+  readonly pointRefusals?: readonly {
+    readonly url: string;
+    readonly operator: string;
+    readonly code: string;
+    readonly why?: string | null;
+    readonly field?: string | null;
+    readonly height?: number | null;
+    readonly txid?: string;
+  }[];
   readonly spends?: readonly XmrRecoverySpend[];
   /** Spends seen by a witness but not by the primary; the available remainder is withheld when non-empty. */
   readonly spendsDisagreements?: readonly XmrRecoverySpend[];
@@ -1335,8 +1396,20 @@ export interface XmrRecoveryVerdict extends XmrRecoveryTotals {
   readonly availableAtomic?: string | null;
   /** The primary node that supplied `availableAtomic`; available is a one-node claim, not a two-operator agreement. */
   readonly availableSource?: { readonly url: string; readonly operator: string } | null;
-  readonly checked: readonly { readonly url: string; readonly operator: string; readonly height: number; readonly synchronized: boolean }[];
-  readonly failed: readonly { readonly url: string; readonly operator: string; readonly code?: string; readonly why?: string; readonly height?: number; readonly status?: number }[];
+  readonly checked: readonly {
+    readonly url: string;
+    readonly operator: string;
+    readonly height: number;
+    readonly synchronized: boolean;
+  }[];
+  readonly failed: readonly {
+    readonly url: string;
+    readonly operator: string;
+    readonly code?: string;
+    readonly why?: string;
+    readonly height?: number;
+    readonly status?: number;
+  }[];
   /** Per-operator raw answers used to build the public arrival rows. */
   readonly operatorReads?: readonly XmrOperatorAnswer[];
 }
@@ -1410,19 +1483,52 @@ export interface XmrArrivalVerdict {
   readonly operators?: readonly string[];
   /** One row per configured operator: what that operator itself answered, including `saw-nothing` and failures. */
   readonly operatorAnswers?: readonly XmrOperatorAnswer[];
-  readonly checked?: readonly { readonly url: string; readonly operator: string; readonly height?: number; readonly synchronized?: boolean; readonly state?: string }[];
-  readonly failed?: readonly { readonly url: string; readonly operator: string; readonly code?: string; readonly why?: string; readonly status?: number }[];
+  readonly checked?: readonly {
+    readonly url: string;
+    readonly operator: string;
+    readonly height?: number;
+    readonly synchronized?: boolean;
+    readonly state?: string;
+  }[];
+  readonly failed?: readonly {
+    readonly url: string;
+    readonly operator: string;
+    readonly code?: string;
+    readonly why?: string;
+    readonly status?: number;
+  }[];
   /** Named point refusals. An output-key refusal does not block the range; an uncorroborated derivation refusal does. */
-  readonly pointRefusals?: readonly { readonly url: string; readonly operator: string; readonly code: string;
-    readonly why?: string | null; readonly field?: string | null; readonly height?: number | null; readonly txid?: string }[];
+  readonly pointRefusals?: readonly {
+    readonly url: string;
+    readonly operator: string;
+    readonly code: string;
+    readonly why?: string | null;
+    readonly field?: string | null;
+    readonly height?: number | null;
+    readonly txid?: string;
+  }[];
   /** The node that reported the pool match. Present only for `state: "pool"`. */
   readonly poolFrom?: { readonly url: string; readonly operator: string };
   /** Whether the transaction's `unlock_time` bars the outputs at the reported tip. */
-  readonly outputs?: readonly { readonly index: number; readonly key: string; readonly amountAtomic: string | null;
-    readonly amountVerified: boolean; readonly derivation: string }[];
+  readonly outputs?: readonly {
+    readonly index: number;
+    readonly key: string;
+    readonly amountAtomic: string | null;
+    readonly amountVerified: boolean;
+    readonly derivation: string;
+  }[];
   readonly locked?: boolean;
-  readonly unlock?: { readonly locked: boolean; readonly untilHeight: number | null; readonly untilTime: number | null } | null;
-  readonly agreedBy?: readonly { readonly url: string; readonly operator: string; readonly blockHash: string; readonly confirmations: number }[];
+  readonly unlock?: {
+    readonly locked: boolean;
+    readonly untilHeight: number | null;
+    readonly untilTime: number | null;
+  } | null;
+  readonly agreedBy?: readonly {
+    readonly url: string;
+    readonly operator: string;
+    readonly blockHash: string;
+    readonly confirmations: number;
+  }[];
   /** Present when the one-read amount path was selected. */
   readonly amountRule?: "at-least" | "exact" | "sale-105";
   readonly transfers?: readonly XmrRecoveryTransfer[];
@@ -1433,7 +1539,12 @@ export interface XmrArrivalFact {
   readonly height: number;
   readonly blockHash: string;
   readonly operators: readonly string[];
-  readonly agreedBy: readonly { readonly url: string; readonly operator: string; readonly blockHash: string; readonly confirmations: number }[];
+  readonly agreedBy: readonly {
+    readonly url: string;
+    readonly operator: string;
+    readonly blockHash: string;
+    readonly confirmations: number;
+  }[];
 }
 
 export interface XmrDeadlineRequest {
@@ -1476,7 +1587,9 @@ export interface AutoRefundRequest {
   readonly timeoutMs?: number;
   readonly nowSec?: number;
   /** The EVM block reader used to pin the escrow cut; without it the helper returns `escrow-unknown` and signs nothing. */
-  readonly readBlock?: (tag: number | string) => Promise<{ readonly number: number; readonly timestamp: number; readonly hash: string }>;
+  readonly readBlock?: (
+    tag: number | string,
+  ) => Promise<{ readonly number: number; readonly timestamp: number; readonly hash: string }>;
   readonly blockTag?: number | string | null;
   /** Operators that must agree before an incomplete read may be treated as a payment. */
   readonly requiredOperators?: number;
@@ -1491,15 +1604,32 @@ export interface AutoRefundDeps {
   readonly orderRead?: (request: { escrow: string; request: unknown }) => Promise<unknown>;
   /** The escrow read seam. Without `orderRead`, it is used together with `block`; a caller that passes only `wallet`
    * reads through `wallet.driver()`. */
-  readonly call?: (request: { readonly to: string; readonly data: string; readonly from?: string; readonly block?: string }) => Promise<string>;
-  readonly block?: (tag: number | string) => Promise<{ readonly number: number; readonly timestamp: number; readonly hash: string }>;
+  readonly call?: (request: {
+    readonly to: string;
+    readonly data: string;
+    readonly from?: string;
+    readonly block?: string;
+  }) => Promise<string>;
+  readonly block?: (
+    tag: number | string,
+  ) => Promise<{ readonly number: number; readonly timestamp: number; readonly hash: string }>;
 }
 
 /** What the client's own refund decided: refunded, waiting, still time, or the XMR is there. */
 export interface AutoRefundVerdict {
   readonly refunded: boolean;
-  readonly state: "refunded" | "waiting" | "claim-window" | "arrival-pending" | "arrived" |
-    "arrival-underpaid" | "arrival-locked" | "escrow-unread" | "escrow-unknown" | "refund-margin" | "no-action";
+  readonly state:
+    | "refunded"
+    | "waiting"
+    | "claim-window"
+    | "arrival-pending"
+    | "arrived"
+    | "arrival-underpaid"
+    | "arrival-locked"
+    | "escrow-unread"
+    | "escrow-unknown"
+    | "refund-margin"
+    | "no-action";
   readonly hash?: string | null;
   readonly leftSec: number;
   readonly needSec?: number;
@@ -1662,8 +1792,19 @@ export interface RelayClaimYourself {
  */
 export interface RelayClaimWindow {
   readonly state: "claim-window";
-  readonly reason: "not-ready" | "window-closed" | "settlement-margin" | "unreadable" | "not-funded" | "escrow-refused" | "escrow-refunded"
-    | "arrival-unknown" | "claim-not-proven" | "confirmations" | "claim-margin" | "bad-deadlines";
+  readonly reason:
+    | "not-ready"
+    | "window-closed"
+    | "settlement-margin"
+    | "unreadable"
+    | "not-funded"
+    | "escrow-refused"
+    | "escrow-refunded"
+    | "arrival-unknown"
+    | "claim-not-proven"
+    | "confirmations"
+    | "claim-margin"
+    | "bad-deadlines";
   readonly id: string;
   readonly provider: null;
   readonly escrow: string;
@@ -2005,14 +2146,7 @@ export interface StepState {
   readonly at?: number | null;
 }
 
-export type StepCode =
-  | "awaiting_funding"
-  | "funded"
-  | "maker_locking"
-  | "xmr_locked"
-  | "ready"
-  | "claimed"
-  | "swept";
+export type StepCode = "awaiting_funding" | "funded" | "maker_locking" | "xmr_locked" | "ready" | "claimed" | "swept";
 
 /**
  * THE ORDER'S TERMINAL STATE. `declined` is THE MAKER'S REFUSAL OF A FUNDED ORDER (issue #40): the whole balance,
@@ -2523,7 +2657,14 @@ export interface SweepReconcileResult {
   readonly pool: boolean;
   /** Whether the node answered both the hash question and, when the hash was absent, every input's status. */
   readonly complete: boolean;
-  readonly failed: readonly { readonly url: string; readonly operator: string; readonly code?: string; readonly why?: string; readonly height?: number; readonly status?: number }[];
+  readonly failed: readonly {
+    readonly url: string;
+    readonly operator: string;
+    readonly code?: string;
+    readonly why?: string;
+    readonly height?: number;
+    readonly status?: number;
+  }[];
 }
 
 // --- Recovery// --- Recovery ------------------------------------------------------------------------------
@@ -2554,7 +2695,13 @@ export interface OrderApi {
     readonly contextOptions?: OrderContextOptions;
   }): unknown;
   /** The joint Monero address from your own spend half and the other's point. */
-  jointAddress(request: { readonly ownSpendHalf: string; readonly ownViewHalf: string; readonly otherSpendPoint: string; readonly otherViewPoint: string; readonly network?: string }): unknown;
+  jointAddress(request: {
+    readonly ownSpendHalf: string;
+    readonly ownViewHalf: string;
+    readonly otherSpendPoint: string;
+    readonly otherViewPoint: string;
+    readonly network?: string;
+  }): unknown;
   /**
    * The ONE native amount of a token-funded order: the quote's `payNative` in the network's native decimals.
    * The escrow holds native coin, so the token amount is never used as the escrow amount (a 6-decimal token
@@ -2562,7 +2709,10 @@ export interface OrderApi {
    * it is never replaced by the payment amount. A canonical decimal string is required: extra significant digits,
    * exponent form and an unsafe `number` are refused rather than rounded.
    */
-  escrowNativeWei(request?: { readonly quote?: Readonly<Record<string, unknown>> | null; readonly nativeDecimals?: number }): EscrowNativeAmount;
+  escrowNativeWei(request?: {
+    readonly quote?: Readonly<Record<string, unknown>> | null;
+    readonly nativeDecimals?: number;
+  }): EscrowNativeAmount;
   /**
    * The order state, READ FROM THE CHAIN (escrow status()): which of the four states the order is in. The state is
    * read by a call, not guessed from logs. It is read by the same chain-read seam as the actions (`evmCall`), so
@@ -2644,7 +2794,11 @@ export interface OrderBlock {
 
 export interface OrderReadDeps {
   /** The contract reader. The SDK asks every getter at the resolved block height, as a hex block tag. */
-  readonly call?: (request: { readonly to: string; readonly data: string; readonly block?: string | number }) => Promise<string>;
+  readonly call?: (request: {
+    readonly to: string;
+    readonly data: string;
+    readonly block?: string | number;
+  }) => Promise<string>;
   /** `latest`, `safe`, `finalized` or a height. Default: `latest`. */
   readonly blockTag?: string | number;
   /**
@@ -2785,9 +2939,18 @@ export interface OrderHistoryRequest {
   readonly mnemonic?: string;
   readonly chainId?: number;
   readonly factory?: string | null;
-  readonly factories?: readonly (string | { readonly address?: string; readonly factory?: string; readonly deploymentBlock?: number | null })[] | null;
+  readonly factories?:
+    | readonly (
+        string | { readonly address?: string; readonly factory?: string; readonly deploymentBlock?: number | null }
+      )[]
+    | null;
   readonly address?: string | null;
-  readonly evmLogs: (request: { address: readonly string[]; topics: (string | null)[][]; fromBlock: number | string; toBlock: number | string }) => Promise<unknown[]>;
+  readonly evmLogs: (request: {
+    address: readonly string[];
+    topics: (string | null)[][];
+    fromBlock: number | string;
+    toBlock: number | string;
+  }) => Promise<unknown[]>;
   /** Required with an explicit `escrows` list; a key search derives it from the shared start rule. */
   readonly fromBlock?: number | string;
   readonly toBlock?: number | string;
@@ -2815,7 +2978,12 @@ export interface OrderHistoryResult {
 export interface OrderLookupRequest {
   readonly factory: string;
   readonly deploymentBlock?: number;
-  readonly evmLogs: (request: { address: string; topics: (string | null)[]; fromBlock: number | string; toBlock: number | string }) => Promise<unknown[]>;
+  readonly evmLogs: (request: {
+    address: string;
+    topics: (string | null)[];
+    fromBlock: number | string;
+    toBlock: number | string;
+  }) => Promise<unknown[]>;
   readonly toBlock?: number | string;
   readonly evmBlock?: (tag?: string | number) => Promise<OrderBlock | null>;
 }
@@ -2837,7 +3005,11 @@ export interface OrderFundingRequest {
   readonly network?: string;
   readonly finality?: "latest" | "safe" | "finalized";
   readonly blockTag?: string | number;
-  readonly call?: (request: { readonly to: string; readonly data: string; readonly block?: string | number }) => Promise<string>;
+  readonly call?: (request: {
+    readonly to: string;
+    readonly data: string;
+    readonly block?: string | number;
+  }) => Promise<string>;
   /** `(tag) -> { number, hash, timestamp }`; the same block fixes the status call and the expiry boundary. */
   readonly block?: (tag?: string | number) => Promise<OrderBlock | null>;
   readonly evmBlock?: (tag?: string | number) => Promise<OrderBlock | null>;
@@ -3151,7 +3323,13 @@ export type LevelReason =
 /** The verdict on a level set: the side off, a valid set with its volume and full cost, or a named refusal. */
 export type LevelVerdict =
   | { readonly ok: true; readonly enabled: false; readonly count: 0; readonly minAtomic: 0n; readonly totalAtomic: 0n }
-  | { readonly ok: true; readonly enabled: true; readonly count: number; readonly minAtomic: bigint; readonly totalAtomic: bigint }
+  | {
+      readonly ok: true;
+      readonly enabled: true;
+      readonly count: number;
+      readonly minAtomic: bigint;
+      readonly totalAtomic: bigint;
+    }
   | { readonly ok: false; readonly reason: LevelReason; readonly index?: number };
 
 /** A walk answer: how much XMR and how much asset, or a named refusal. */
@@ -3172,12 +3350,22 @@ export declare function checkLevels(levels: readonly Level[], orientation?: Leve
  * DIRECTION 1 - "I give/take ASSET": how much XMR the asset buys or sells. The fee is ADDED for `buy` and
  * SUBTRACTED for `sell`.
  */
-export declare function xmrForAsset(request: { readonly levels: readonly Level[]; readonly role: LevelRole;
-  readonly feeWei?: bigint | string; readonly assetWei: bigint | string; readonly orientation?: LevelOrientation }): LevelWalkResult;
+export declare function xmrForAsset(request: {
+  readonly levels: readonly Level[];
+  readonly role: LevelRole;
+  readonly feeWei?: bigint | string;
+  readonly assetWei: bigint | string;
+  readonly orientation?: LevelOrientation;
+}): LevelWalkResult;
 
 /**
  * DIRECTION 2 - "I give/want XMR": how much asset the XMR costs. The fee is ADDED for `buy` and SUBTRACTED for
  * `sell`.
  */
-export declare function assetForXmr(request: { readonly levels: readonly Level[]; readonly role: LevelRole;
-  readonly feeWei?: bigint | string; readonly xmrAtomic: bigint | string; readonly orientation?: LevelOrientation }): LevelWalkResult;
+export declare function assetForXmr(request: {
+  readonly levels: readonly Level[];
+  readonly role: LevelRole;
+  readonly feeWei?: bigint | string;
+  readonly xmrAtomic: bigint | string;
+  readonly orientation?: LevelOrientation;
+}): LevelWalkResult;

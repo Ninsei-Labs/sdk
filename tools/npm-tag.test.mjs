@@ -35,8 +35,18 @@ const RESOLVE = [
 ];
 
 const RESOLVE_REFUSALS = [
-  { version: "0.40.0-develop.1", override: "latest", match: /must never move latest/, why: "THE TOOTH: a prerelease cannot be given latest" },
-  { version: "0.41.0-preview.2", override: "latest", match: /must never move latest/, why: "the same, for the other channel" },
+  {
+    version: "0.40.0-develop.1",
+    override: "latest",
+    match: /must never move latest/,
+    why: "THE TOOTH: a prerelease cannot be given latest",
+  },
+  {
+    version: "0.41.0-preview.2",
+    override: "latest",
+    match: /must never move latest/,
+    why: "the same, for the other channel",
+  },
   { version: "0.40.0", override: "v1.4", match: /must not read as a version/, why: "npm rejects a semver-shaped tag" },
   { version: "0.40.0", override: "1.4", match: /not a usable dist-tag/, why: "" },
   { version: "0.40.0", override: "has space", match: /not a usable dist-tag/, why: "" },
@@ -45,11 +55,23 @@ const RESOLVE_REFUSALS = [
 // guard() called directly, so the two directions of the tooth are pinned separately from the derivation.
 const GUARD = [
   { version: "0.40.0", tag: "latest", override: false, refusals: 0, why: "a plain version on latest is fine" },
-  { version: "0.40.0", tag: "develop", override: false, refusals: 1, why: "THE TOOTH, direction 2: a plain version does not take a channel tag by itself" },
+  {
+    version: "0.40.0",
+    tag: "develop",
+    override: false,
+    refusals: 1,
+    why: "THE TOOTH, direction 2: a plain version does not take a channel tag by itself",
+  },
   { version: "0.40.0", tag: "develop", override: true, refusals: 0, why: "a decision may move it" },
   { version: "0.40.0-develop.1", tag: "develop", override: false, refusals: 0, why: "" },
   { version: "0.40.0-develop.1", tag: "latest", override: false, refusals: 1, why: "THE TOOTH, direction 1" },
-  { version: "0.40.0-develop.1", tag: "latest", override: true, refusals: 1, why: "THE TOOTH holds even under an override" },
+  {
+    version: "0.40.0-develop.1",
+    tag: "latest",
+    override: true,
+    refusals: 1,
+    why: "THE TOOTH holds even under an override",
+  },
 ];
 
 const rows = [];
@@ -61,38 +83,84 @@ const record = (ok, cells) => {
 
 for (const c of DERIVE) {
   let got;
-  try { got = tagFor(c.version); } catch (e) { got = `threw: ${e.message}`; }
+  try {
+    got = tagFor(c.version);
+  } catch (e) {
+    got = `threw: ${e.message}`;
+  }
   record(got === c.want, [c.version, "tag", c.want, got, c.why]);
 }
 
 for (const c of DERIVE_REFUSALS) {
   let got;
-  try { got = tagFor(c.version); } catch (e) { got = e.message; }
+  try {
+    got = tagFor(c.version);
+  } catch (e) {
+    got = e.message;
+  }
   record(c.match.test(got), [JSON.stringify(c.version), "refuse", c.match.source.slice(0, 28), got, c.why]);
 }
 
 for (const c of RESOLVE) {
   let got;
-  try { got = resolveTag(c.version, { override: c.override }).tag; } catch (e) { got = `threw: ${e.message}`; }
+  try {
+    got = resolveTag(c.version, { override: c.override }).tag;
+  } catch (e) {
+    got = `threw: ${e.message}`;
+  }
   record(got === c.want, [`${c.version}${c.override ? " --override " + c.override : ""}`, "tag", c.want, got, c.why]);
 }
 
 for (const c of RESOLVE_REFUSALS) {
   let got;
-  try { got = resolveTag(c.version, { override: c.override }).tag; } catch (e) { got = e.message; }
-  record(c.match.test(got), [`${c.version} --override ${c.override}`, "refuse", c.match.source.slice(0, 28), got, c.why]);
+  try {
+    got = resolveTag(c.version, { override: c.override }).tag;
+  } catch (e) {
+    got = e.message;
+  }
+  record(c.match.test(got), [
+    `${c.version} --override ${c.override}`,
+    "refuse",
+    c.match.source.slice(0, 28),
+    got,
+    c.why,
+  ]);
 }
 
 for (const c of GUARD) {
   let refusals = 0;
   let got = "";
-  try { guard(c.version, c.tag, { override: c.override }); } catch (e) { refusals = 1; got = e.message; }
-  record(refusals === c.refusals, [`guard(${c.version}, ${c.tag}${c.override ? ", override" : ""})`, c.refusals ? "refuse" : "allow", c.refusals ? "refuse" : "allow", refusals ? "refused" : "allowed", got || c.why]);
+  try {
+    guard(c.version, c.tag, { override: c.override });
+  } catch (e) {
+    refusals = 1;
+    got = e.message;
+  }
+  record(refusals === c.refusals, [
+    `guard(${c.version}, ${c.tag}${c.override ? ", override" : ""})`,
+    c.refusals ? "refuse" : "allow",
+    c.refusals ? "refuse" : "allow",
+    refusals ? "refused" : "allowed",
+    got || c.why,
+  ]);
 }
 
 const widths = [0, 1, 2, 3].map((i) => Math.max(...rows.map((r) => r[i].length)));
-const line = (cells) => cells.map((c, i) => (i < 4 ? c.padEnd(widths[i]) : c)).join("  ").replace(/\s+$/, "");
-console.log("input".padEnd(widths[0]) + "  " + "kind".padEnd(widths[1]) + "  " + "want".padEnd(widths[2]) + "  " + "got".padEnd(widths[3]) + "  note");
+const line = (cells) =>
+  cells
+    .map((c, i) => (i < 4 ? c.padEnd(widths[i]) : c))
+    .join("  ")
+    .replace(/\s+$/, "");
+console.log(
+  "input".padEnd(widths[0]) +
+    "  " +
+    "kind".padEnd(widths[1]) +
+    "  " +
+    "want".padEnd(widths[2]) +
+    "  " +
+    "got".padEnd(widths[3]) +
+    "  note",
+);
 for (const r of rows) console.log(line(r));
 console.log(failed ? `FAILED: ${failed}/${rows.length} cases red` : `PASSED: all ${rows.length} cases green`);
 process.exitCode = failed ? 1 : 0;

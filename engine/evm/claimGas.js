@@ -19,7 +19,11 @@ export const CLAIM_TIP_FLOOR_WEI = 0n;
 
 const toBig = (v) => {
   if (v === null || v === undefined || v === "") return null;
-  try { return BigInt(typeof v === "bigint" ? v : String(v)); } catch { return null; }
+  try {
+    return BigInt(typeof v === "bigint" ? v : String(v));
+  } catch {
+    return null;
+  }
 };
 
 // CLAIM FEE (EIP-1559): `maxFeePerGas = 2 x baseFee + tip`. Doubling the base fee covers its growth during the
@@ -56,7 +60,13 @@ export const DEFAULT_GIFT_RESERVE_BPS = 10_000n;
 // GIFT SIZE - the same claim cost the client requires, PLUS the margin. This is the ONLY computation of the
 // gift size: the node and the live run call IT, not their own copy. base comes from the chain at ticket time;
 // priorityFeeWei is the real network tip. An unreadable base is null, not zero.
-export function claimGasGiftWei({ baseFeeWei, priorityFeeWei, minTipWei, gasLimit = CLAIM_GAS_LIMIT, reserveBps = DEFAULT_GIFT_RESERVE_BPS } = {}) {
+export function claimGasGiftWei({
+  baseFeeWei,
+  priorityFeeWei,
+  minTipWei,
+  gasLimit = CLAIM_GAS_LIMIT,
+  reserveBps = DEFAULT_GIFT_RESERVE_BPS,
+} = {}) {
   const maxFee = claimMaxFeePerGasWei({ baseFeeWei, priorityFeeWei, minTipWei });
   const need = claimRequiredWei({ gasLimit, maxFeePerGasWei: maxFee });
   if (need === null) return null;

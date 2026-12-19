@@ -40,7 +40,20 @@ export * from "./asyncRoute.js";
 
 // currentProvider - the wallet provider goes OUT to the SDK core (evm-wallet.mjs) so signing uses the same
 // key as the page. Screens do not need it; they read status()/isConnected().
-export { address, balanceOf, chainIdOf, connect, disconnect, isConnected, refreshBalances, restore, status, subscribe, switchChain, currentProvider };
+export {
+  address,
+  balanceOf,
+  chainIdOf,
+  connect,
+  disconnect,
+  isConnected,
+  refreshBalances,
+  restore,
+  status,
+  subscribe,
+  switchChain,
+  currentProvider,
+};
 export { connectInjected, restoreInjected };
 // IMPORTANT: this is an import, not a re-export. `export { X } from...` only re-exports and does NOT create
 // a local name, while fundOrderLive uses sendTransaction/readContract directly - this already broke twice.
@@ -81,10 +94,28 @@ export async function simulateEscrowFunding(tx) {
 // could not pass even the first step. Neither syntax nor checks saw this, because the live path is never run.
 // FOUR FIELDS AND TWO DEADLINES EXPLICITLY. The deadlines come ready (readyBy, t1), not computed from now:
 // they go into the context the proof binds to, so they must be fixed before it.
-export async function fundOrderLive({ factory, locker, claimer, commitHalfLocker, commitHalfClaimer, edPointLocker, edPointClaimer, edViewPointLocker, salt, amountWei, amountLabel, claimWindowSeconds = 3600, readyWindowSeconds = 14400, readyBy, t1, quote, onStep }) {
+export async function fundOrderLive({
+  factory,
+  locker,
+  claimer,
+  commitHalfLocker,
+  commitHalfClaimer,
+  edPointLocker,
+  edPointClaimer,
+  edViewPointLocker,
+  salt,
+  amountWei,
+  amountLabel,
+  claimWindowSeconds = 3600,
+  readyWindowSeconds = 14400,
+  readyBy,
+  t1,
+  quote,
+  onStep,
+}) {
   return fundOrder({
     factory,
-    quote,                         // signed quote: carries the fee, registry address and provider
+    quote, // signed quote: carries the fee, registry address and provider
     locker,
     claimer,
     commitHalfLocker,
@@ -92,16 +123,16 @@ export async function fundOrderLive({ factory, locker, claimer, commitHalfLocker
     edPointLocker,
     edPointClaimer,
     edViewPointLocker,
-    salt,                          // retrying funding must land at the same escrow address
-    amountLabel,                   // "0.03 ETH" instead of the wei number on the button
+    salt, // retrying funding must land at the same escrow address
+    amountLabel, // "0.03 ETH" instead of the wei number on the button
     amountWei,
     claimWindowSeconds,
     readyWindowSeconds,
-    readyBy,                       // deadlines the proof is already bound to
+    readyBy, // deadlines the proof is already bound to
     t1,
     call: readContract,
     send: sendTransaction,
-    receipt: readReceipt,          // the escrow address comes from the receipt, not from a prediction
+    receipt: readReceipt, // the escrow address comes from the receipt, not from a prediction
     onStep,
   });
 }

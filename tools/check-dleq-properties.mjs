@@ -53,12 +53,25 @@ const verifyRust = (file) => (RUST ? run(RUST, ["verify", "--file", file]) : nul
 const writeVector = (file, context, proof) =>
   writeFileSync(file, JSON.stringify({ schema: "ninsei-dleq-vector/2", context, proof }, null, 2));
 
-const expectTrue = (label, verdict) => check(verdict.ok === true, label + ": expected a valid proof, got " + (verdict.reason || "no reason"));
-const expectFalse = (label, verdict) => check(verdict.ok === false && typeof verdict.reason === "string" && verdict.reason.length > 0,
-  label + ": expected a named refusal, got " + JSON.stringify(verdict));
+const expectTrue = (label, verdict) =>
+  check(verdict.ok === true, label + ": expected a valid proof, got " + (verdict.reason || "no reason"));
+const expectFalse = (label, verdict) =>
+  check(
+    verdict.ok === false && typeof verdict.reason === "string" && verdict.reason.length > 0,
+    label + ": expected a named refusal, got " + JSON.stringify(verdict),
+  );
 const expectExternal = (label, result, expected) => {
   if (result === null) return;
-  check(result.ok === expected, label + ": expected " + expected + ", got " + (result.ok ? "accept" : "refuse") + " " + String(result.out || "").trim());
+  check(
+    result.ok === expected,
+    label +
+      ": expected " +
+      expected +
+      ", got " +
+      (result.ok ? "accept" : "refuse") +
+      " " +
+      String(result.out || "").trim(),
+  );
 };
 
 try {
@@ -70,13 +83,29 @@ try {
     const seed = digest("seed|" + index);
     const goFile = join(temp, "go-" + index + ".json");
 
-    const generated = run(GO, ["prove", "--x", x, "--context", context, "--bits", "253", "--no-sigs", "--seed", seed, "--out", goFile]);
+    const generated = run(GO, [
+      "prove",
+      "--x",
+      x,
+      "--context",
+      context,
+      "--bits",
+      "253",
+      "--no-sigs",
+      "--seed",
+      seed,
+      "--out",
+      goFile,
+    ]);
     if (!generated.ok) {
       problems.push("case " + index + ": Go prove failed: " + generated.out.trim());
       continue;
     }
     const goVector = JSON.parse(readFileSync(goFile, "utf8"));
-    check(Boolean(goVector.proof && goVector.proof.pokA && goVector.proof.pokB), "case " + index + ": Go vector has no knowledge proofs");
+    check(
+      Boolean(goVector.proof && goVector.proof.pokA && goVector.proof.pokB),
+      "case " + index + ": Go vector has no knowledge proofs",
+    );
 
     // GO PROOF -> EVERY VERIFIER.
     const goSdk = verifySdk(goVector.proof, context);
@@ -87,9 +116,11 @@ try {
     // SDK PROOF -> EVERY VERIFIER. The prover uses the environment random source; the seed controls the witness.
     const sdkProof = dleq.prove(BigInt("0x" + x), context);
     check(Boolean(sdkProof.pokA && sdkProof.pokB), "case " + index + ": SDK proof has no knowledge proofs");
-    check(withoutPrefix(sdkProof.XA) === withoutPrefix(goVector.proof.XA)
-      && withoutPrefix(sdkProof.XB) === withoutPrefix(goVector.proof.XB),
-      "case " + index + ": SDK and Go disagree on the public points");
+    check(
+      withoutPrefix(sdkProof.XA) === withoutPrefix(goVector.proof.XA) &&
+        withoutPrefix(sdkProof.XB) === withoutPrefix(goVector.proof.XB),
+      "case " + index + ": SDK and Go disagree on the public points",
+    );
     const sdkFile = join(temp, "sdk-" + index + ".json");
     writeVector(sdkFile, context, sdkProof);
     expectExternal("case " + index + ": Go on the SDK proof", verifyGo(sdkFile), true);

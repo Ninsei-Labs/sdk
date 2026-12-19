@@ -22,11 +22,12 @@ mkdirSync(RAW, { recursive: true });
 mkdirSync(OUT, { recursive: true });
 
 const only = process.env.COVERAGE_CHECKS || null;
-const run = (args) => execFileSync(process.execPath, args, {
-  cwd: ROOT,
-  env: { ...process.env, NODE_V8_COVERAGE: RAW },
-  stdio: "inherit",
-});
+const run = (args) =>
+  execFileSync(process.execPath, args, {
+    cwd: ROOT,
+    env: { ...process.env, NODE_V8_COVERAGE: RAW },
+    stdio: "inherit",
+  });
 
 let batteryFailed = false;
 try {
@@ -47,11 +48,19 @@ const files = new Map(); // absolute path -> array of ranges from every process
 for (const entry of readdirSync(RAW)) {
   if (!entry.endsWith(".json")) continue;
   let data;
-  try { data = JSON.parse(readFileSync(join(RAW, entry), "utf8")); } catch { continue; }
+  try {
+    data = JSON.parse(readFileSync(join(RAW, entry), "utf8"));
+  } catch {
+    continue;
+  }
   for (const result of data.result || []) {
     if (!result || typeof result.url !== "string" || !result.url.startsWith("file:")) continue;
     let file;
-    try { file = fileURLToPath(result.url); } catch { continue; }
+    try {
+      file = fileURLToPath(result.url);
+    } catch {
+      continue;
+    }
     if (!inScope(file) || !existsSync(file)) continue;
     const ranges = files.get(file) || [];
     for (const fn of result.functions || []) {
@@ -101,17 +110,34 @@ for (const [file, ranges] of [...files.entries()].sort()) {
 const result = {
   kind: "v8-line-coverage",
   note: "Executable-range line coverage; not branch or mutation coverage. Never-loaded files are listed but not in the percentage.",
-  totals: { lines: totalLines, covered: totalCovered, percent: totalLines ? Number(((totalCovered / totalLines) * 100).toFixed(1)) : 100, unloadedFiles },
+  totals: {
+    lines: totalLines,
+    covered: totalCovered,
+    percent: totalLines ? Number(((totalCovered / totalLines) * 100).toFixed(1)) : 100,
+    unloadedFiles,
+  },
   files: summary,
 };
 writeFileSync(reportFile, JSON.stringify(result, null, 2) + "\n");
 rmSync(RAW, { recursive: true, force: true });
 
 const critical = new Set([
-  "src/actions.mjs", "src/chainGuard.mjs", "src/quotes.mjs", "src/factoryPolicy.mjs",
-  "src/recovery-key.mjs", "src/relayFirmClient.mjs", "src/relayQuote.mjs", "src/relayRequest.mjs",
-  "src/swaps.mjs", "src/swap-flow.mjs", "src/xmr-arrival.mjs", "engine/atomic/dleq2.js",
-  "engine/core/store.js", "src/adapters/index.mjs", "src/adapters/evm-wallet.mjs", "src/index.mjs",
+  "src/actions.mjs",
+  "src/chainGuard.mjs",
+  "src/quotes.mjs",
+  "src/factoryPolicy.mjs",
+  "src/recovery-key.mjs",
+  "src/relayFirmClient.mjs",
+  "src/relayQuote.mjs",
+  "src/relayRequest.mjs",
+  "src/swaps.mjs",
+  "src/swap-flow.mjs",
+  "src/xmr-arrival.mjs",
+  "engine/atomic/dleq2.js",
+  "engine/core/store.js",
+  "src/adapters/index.mjs",
+  "src/adapters/evm-wallet.mjs",
+  "src/index.mjs",
 ]);
 
 // A BASELINE IS A FLOOR, NOT A SECURITY SCORE. The audit found that one global percentage lets a critical
@@ -130,12 +156,18 @@ try {
 if (baseline) {
   const tolerance = Number.isFinite(Number(baseline.tolerancePercent)) ? Number(baseline.tolerancePercent) : 0;
   if (Number(result.totals.percent) + tolerance < Number(baseline.totals.percent)) {
-    coverageProblems.push(`total line coverage ${result.totals.percent}% is below the baseline ${baseline.totals.percent}%`);
+    coverageProblems.push(
+      `total line coverage ${result.totals.percent}% is below the baseline ${baseline.totals.percent}%`,
+    );
   }
   if (Number(result.totals.unloadedFiles) > Number(baseline.totals.unloadedFiles)) {
-    coverageProblems.push(`${result.totals.unloadedFiles} source file(s) never loaded, above the baseline ${baseline.totals.unloadedFiles}`);
+    coverageProblems.push(
+      `${result.totals.unloadedFiles} source file(s) never loaded, above the baseline ${baseline.totals.unloadedFiles}`,
+    );
   }
-  const allowedUnloaded = new Set(Array.isArray(baseline.allowedUnloadedCritical) ? baseline.allowedUnloadedCritical : []);
+  const allowedUnloaded = new Set(
+    Array.isArray(baseline.allowedUnloadedCritical) ? baseline.allowedUnloadedCritical : [],
+  );
   for (const file of [...critical, ...Object.keys(baseline.critical || {})]) {
     if (!Object.prototype.hasOwnProperty.call(baseline.critical || {}, file)) {
       coverageProblems.push(`critical file ${file} has no baseline floor`);
@@ -148,13 +180,24 @@ if (baseline) {
     }
     const floor = baseline.critical[file];
     if (!row.loaded) {
-      if (!allowedUnloaded.has(file)) coverageProblems.push(`critical file ${file} was never loaded and is not an allowed baseline gap`);
+      if (!allowedUnloaded.has(file))
+        coverageProblems.push(`critical file ${file} was never loaded and is not an allowed baseline gap`);
     } else if (floor !== null && row.percent + tolerance < Number(floor)) {
       coverageProblems.push(`${file} ${row.percent}% is below its baseline floor ${floor}%`);
     }
   }
 }
-console.log("coverage: " + result.totals.percent + "% of executable lines (" + result.totals.covered + "/" + result.totals.lines + "), " + result.totals.unloadedFiles + " source file(s) never loaded");
+console.log(
+  "coverage: " +
+    result.totals.percent +
+    "% of executable lines (" +
+    result.totals.covered +
+    "/" +
+    result.totals.lines +
+    "), " +
+    result.totals.unloadedFiles +
+    " source file(s) never loaded",
+);
 for (const row of summary.filter((row) => critical.has(row.file))) {
   console.log("  " + row.percent.toString().padStart(5) + "%  " + row.file);
 }

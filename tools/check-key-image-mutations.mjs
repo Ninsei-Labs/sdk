@@ -15,7 +15,8 @@ const sourcePath = join(ROOT, "engine/monero/keyImage.js");
 const temp = mkdtempSync(join(tmpdir(), "sdk-key-image-"));
 const mutantPath = join(temp, "keyImage.mjs");
 const source = readFileSync(sourcePath, "utf8");
-const guard = "if (x === 0n || output.toHex().toLowerCase() !== ed25519.Point.BASE.multiply(x).toHex().toLowerCase()) {";
+const guard =
+  "if (x === 0n || output.toHex().toLowerCase() !== ed25519.Point.BASE.multiply(x).toHex().toLowerCase()) {";
 if (!source.includes(guard)) throw new Error("the key-image guard moved; update this mutations check");
 // A COPY OUTSIDE THE REPOSITORY. Bare and relative imports stop resolving from a temporary directory, so they are
 // rewritten to absolute URLs before the module is loaded; a mutation that only fails to import proves nothing.
@@ -36,7 +37,11 @@ const privateSpendKey = BigInt(spend).toString(16).padStart(64, "0").match(/../g
 const request = { outputKey, derivation, index: wrongIndex + 1, privateSpendKey };
 
 let originalRefused = false;
-try { keyImageFromOutput(request); } catch { originalRefused = true; }
+try {
+  keyImageFromOutput(request);
+} catch {
+  originalRefused = true;
+}
 if (!originalRefused) throw new Error("the original accepted an output for another index");
 let mutantReturned = false;
 try {
@@ -45,6 +50,7 @@ try {
 } finally {
   rmSync(temp, { recursive: true, force: true });
 }
-if (!mutantReturned) throw new Error("removing the output binding did not change the answer: the check is not load-bearing");
+if (!mutantReturned)
+  throw new Error("removing the output binding did not change the answer: the check is not load-bearing");
 console.log("  ok    removing the output binding changes the answer");
 console.log("key image mutations: the binding is load-bearing");

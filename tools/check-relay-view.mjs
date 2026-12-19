@@ -12,8 +12,14 @@ import { openViewEnvelope, relayViewInfo, sealViewEnvelope } from "../src/relayV
 
 let pass = 0;
 const fails = [];
-const ok = (message) => { pass += 1; console.log("  ok    " + message); };
-const bad = (message) => { fails.push(message); console.log("  FAIL  " + message); };
+const ok = (message) => {
+  pass += 1;
+  console.log("  ok    " + message);
+};
+const bad = (message) => {
+  fails.push(message);
+  console.log("  FAIL  " + message);
+};
 const hex = (bytes) => "0x" + Buffer.from(bytes).toString("hex");
 const bytes = (value) => new Uint8Array(value);
 
@@ -36,7 +42,8 @@ const words = {
 const info = relayViewInfo(words);
 
 console.log("=== 1) THE CONTEXT HAS THE FIVE WORDS IN THE WIRE ORDER ===");
-if (Buffer.from(info).toString("utf8").startsWith("ninsei-relay-view-v1")) ok("the context starts with the wire prefix");
+if (Buffer.from(info).toString("utf8").startsWith("ninsei-relay-view-v1"))
+  ok("the context starts with the wire prefix");
 else bad("the context does not start with the wire prefix");
 if (info.length === 20 + 5 * 32) ok("the context is the prefix followed by five 32-byte words");
 else bad("the context length is " + info.length);
@@ -94,7 +101,10 @@ for (const [label, call] of [
   ["a short key", () => sealViewEnvelope({ hpkeKey: "0x11", info, plaintext: askPlain })],
   ["a short plaintext", () => sealViewEnvelope({ hpkeKey, info, plaintext: new Uint8Array(31) })],
   ["a wrong info type", () => sealViewEnvelope({ hpkeKey, info: "text", plaintext: askPlain })],
-  ["a short ciphertext", () => openViewEnvelope({ privateKey, enc: ask?.enc || "0x" + "00".repeat(32), ciphertext: "0x01", info })],
+  [
+    "a short ciphertext",
+    () => openViewEnvelope({ privateKey, enc: ask?.enc || "0x" + "00".repeat(32), ciphertext: "0x01", info }),
+  ],
 ]) {
   try {
     await call();
@@ -106,5 +116,7 @@ for (const [label, call] of [
 }
 
 console.log("");
-console.log(fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "relay view: " + pass + " checks passed.");
+console.log(
+  fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "relay view: " + pass + " checks passed.",
+);
 if (fails.length) process.exit(1);

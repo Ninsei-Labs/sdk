@@ -80,8 +80,8 @@ export function createSwap(input, store = null) {
       t0Sim: TIMING.t0Refund,
     },
     // THE SAME DEFAULT AS IN THE SETTINGS: "live" - the real chain height, "mock" - a sandbox timer.
-  // A second default here would mean a deal without an explicit mode is timed.
-  chainMode: input.chainMode || DEMO.defaultChainMode, // mock | live (the real Monero mainnet height)
+    // A second default here would mean a deal without an explicit mode is timed.
+    chainMode: input.chainMode || DEMO.defaultChainMode, // mock | live (the real Monero mainnet height)
     // The Monero-leg source: "app" - the real backend (see core/chainSource.js), "mock" - the simulator.
     xmrSource: input.xmrSource || API.xmrSource,
     xmrSession: null, // the last backend poll: status, amount, confirmations, txid
@@ -117,7 +117,8 @@ export function createSwap(input, store = null) {
 
   s.swaps[swap.id] = swap;
   s.activeSwapId = swap.id;
-  if (store) store.saveState(s); else saveState(s);
+  if (store) store.saveState(s);
+  else saveState(s);
   return swap;
 }
 
@@ -157,7 +158,13 @@ export function createReverseSwap(input = {}) {
     receiveAddress: input.claimer || null,
     quoteSignature: null,
     ticket: input.ticketId || null,
-    timeline: { fundAtSim: 0, lockAtSim: 0, blockSim: MONERO.blockTimeSim, confTarget: MONERO.confirmTarget, t0Sim: TIMING.t0Refund },
+    timeline: {
+      fundAtSim: 0,
+      lockAtSim: 0,
+      blockSim: MONERO.blockTimeSim,
+      confTarget: MONERO.confirmTarget,
+      t0Sim: TIMING.t0Refund,
+    },
     chainMode: input.chainMode || DEMO.defaultChainMode,
     xmrSource: input.xmrSource || API.xmrSource,
     xmrSession: null,
@@ -235,7 +242,8 @@ export function forgetSwap(id, store = null) {
   const s = store ? store.loadState() : loadState();
   if (!s.swaps[id]) return false;
   delete s.swaps[id];
-  if (store) store.saveState(s); else saveState(s);
+  if (store) store.saveState(s);
+  else saveState(s);
   return true;
 }
 
@@ -291,11 +299,14 @@ export function addServerSwaps(rows, store = null) {
   let added = 0;
   for (const row of rows) {
     if (!row || !row.id || !row.escrow) continue;
-    if (s.swaps[row.id]) continue;                       // a local record wins - do not touch
+    if (s.swaps[row.id]) continue; // a local record wins - do not touch
     s.swaps[row.id] = serverRowToSwap(row);
     added += 1;
   }
-  if (added) { if (store) store.saveState(s); else saveState(s); }
+  if (added) {
+    if (store) store.saveState(s);
+    else saveState(s);
+  }
   return added;
 }
 
@@ -320,14 +331,16 @@ export function saveSwapIfPresent(swap, store = null) {
   const s = store ? store.loadState() : loadState();
   if (!swap || !swap.id || !s.swaps[swap.id]) return false;
   s.swaps[swap.id] = swap;
-  if (store) store.saveState(s); else saveState(s);
+  if (store) store.saveState(s);
+  else saveState(s);
   return true;
 }
 
 function persist(swap, store = null) {
   const s = store ? store.loadState() : loadState();
   s.swaps[swap.id] = swap;
-  if (store) store.saveState(s); else saveState(s);
+  if (store) store.saveState(s);
+  else saveState(s);
   return swap;
 }
 
@@ -383,8 +396,14 @@ export function sweepNow(id, store = null) {
   swap.xmr = swap.xmr || {};
   swap.xmr.sweepTxid = tx.txid;
   const fromRefund = Boolean(swap.settlement && swap.settlement.kind === "refund_eth");
-  swap.settlement = { kind: "success", phase: TERMINAL.success.phase, atSim, txid: tx.txid, by: "you",
-    ...(fromRefund ? { recovered: true } : {}) };
+  swap.settlement = {
+    kind: "success",
+    phase: TERMINAL.success.phase,
+    atSim,
+    txid: tx.txid,
+    by: "you",
+    ...(fromRefund ? { recovered: true } : {}),
+  };
   pushLog(swap, atSim, "XMR swept to your address", tx.txid);
   return persist(swap, store);
 }
@@ -422,16 +441,29 @@ export function xmrAmountCheck(swap, xmr) {
   // "THE SEEN AMOUNT" IS EVERYTHING AT THE ADDRESS: both unlocked and locked by unlock_time. Otherwise a locked
   // arrival would show its amount as "not seen", although the money is at the address. What of it can be spent
   // is a separate question, decided by the status (ready does not enable while the money is locked).
-  const seenSource = xmr && xmr.arrived !== null && xmr.arrived !== undefined ? xmr.arrived : (xmr ? xmr.received : null);
-  const seen = seenSource !== null && seenSource !== undefined && Number.isFinite(Number(seenSource))
-    ? Number(seenSource) : null;
+  const seenSource = xmr && xmr.arrived !== null && xmr.arrived !== undefined ? xmr.arrived : xmr ? xmr.received : null;
+  const seen =
+    seenSource !== null && seenSource !== undefined && Number.isFinite(Number(seenSource)) ? Number(seenSource) : null;
   if (!hasExpected) {
-    return { ok: true, checked: false, expected: null, seen,
-      why: "the record has no quoted XMR amount, so the arrived sum cannot be compared - this is named, not assumed" };
+    return {
+      ok: true,
+      checked: false,
+      expected: null,
+      seen,
+      why: "the record has no quoted XMR amount, so the arrived sum cannot be compared - this is named, not assumed",
+    };
   }
   if (seen === null) {
-    return { ok: false, checked: true, expected, seen: null,
-      why: "the amount of XMR on the address is not known (" + expected + " XMR was quoted): ready stays closed until the sum is seen" };
+    return {
+      ok: false,
+      checked: true,
+      expected,
+      seen: null,
+      why:
+        "the amount of XMR on the address is not known (" +
+        expected +
+        " XMR was quoted): ready stays closed until the sum is seen",
+    };
   }
   // THE COMPARISON IS TWO-SIDED, AND THIS IS A FIX. It used to be one-sided ("arrived no less") and therefore
   // BLIND to a node overpayment: the node counted the debt by a raw reference without spread and gave 5,000 XMR
@@ -439,12 +471,31 @@ export function xmrAmountCheck(swap, xmr) {
   // compare against is the one the node writes into the journal as the debt (amount_xmr): it comes from the same
   // price feed as the one shown to the person. A divergence in EITHER direction means the recorded and shown numbers differ.
   if (seen + XMR_AMOUNT_EPS < expected) {
-    return { ok: false, checked: true, expected, seen,
-      why: "only " + seen + " XMR arrived, the quote promised " + expected + " XMR: ready is blocked - the escrow would pay out for less than agreed" };
+    return {
+      ok: false,
+      checked: true,
+      expected,
+      seen,
+      why:
+        "only " +
+        seen +
+        " XMR arrived, the quote promised " +
+        expected +
+        " XMR: ready is blocked - the escrow would pay out for less than agreed",
+    };
   }
   if (seen > expected + XMR_AMOUNT_EPS) {
-    return { ok: false, checked: true, expected, seen,
-      why: seen + " XMR arrived, but the record promises " + expected + " XMR: the sum on the address does not match the quoted trade - ready is blocked until they agree (a node paying more than it quoted loses its spread)" };
+    return {
+      ok: false,
+      checked: true,
+      expected,
+      seen,
+      why:
+        seen +
+        " XMR arrived, but the record promises " +
+        expected +
+        " XMR: the sum on the address does not match the quoted trade - ready is blocked until they agree (a node paying more than it quoted loses its spread)",
+    };
   }
   return { ok: true, checked: true, expected, seen, why: null };
 }
@@ -461,7 +512,7 @@ export function derive(swap, now = nowReal()) {
   const xmr = xmrView(swap, sim);
   // ARRIVAL IS EVERYTHING VISIBLE AT THE ADDRESS (arrived), not just the unlocked: money locked by unlock_time
   // has arrived but cannot be spent - a separate state, named below, that does not let "done" through.
-  const arrived = Number(xmr.arrived !== undefined && xmr.arrived !== null ? xmr.arrived : (xmr.received || 0));
+  const arrived = Number(xmr.arrived !== undefined && xmr.arrived !== null ? xmr.arrived : xmr.received || 0);
   const lockAt = live ? (arrived > 0 ? 0 : null) : t.lockAtSim; // null => the maker does not lock (the maker_no_lock scenario)
   const conf = xmr.confirmations;
   const lockDone = live ? arrived > 0 : lockAt !== null && sim >= lockAt;
@@ -476,16 +527,24 @@ export function derive(swap, now = nowReal()) {
   // time. The soft promise (600 s) is extended to the contract one (1200 s) while the pool lacks the FULL amount
   // - by the same rule as the node (sellWindowSec). This does NOT change the right to act: the contract takes
   // the mark up to readyBy, and the window here is an on-screen promise.
-  const sellSeen = Number(xmr.arrived !== undefined && xmr.arrived !== null ? xmr.arrived : (xmr.received || 0)) > 0;
+  const sellSeen = Number(xmr.arrived !== undefined && xmr.arrived !== null ? xmr.arrived : xmr.received || 0) > 0;
   const sellWindow = (() => {
     if (swap.side !== "reverse" || chainReadyByMs === null) return null;
-    const startMs = chainReadyByMs - SELL_WINDOW.hardSec * 1000;      // window start = readyBy minus the contract maximum
+    const startMs = chainReadyByMs - SELL_WINDOW.hardSec * 1000; // window start = readyBy minus the contract maximum
     const softAtMs = startMs + SELL_WINDOW.softSec * 1000;
     const windowSec = sellWindowSec({ poolSeen: sellSeen, soft: SELL_WINDOW.softSec, hard: SELL_WINDOW.hardSec });
-    const extended = !sellSeen && nowReal() >= softAtMs;             // the promise extended to the contract window
-    const atMs = extended ? startMs + windowSec * 1000 : softAtMs;   // before the extension the count goes to the soft promise
-    return { startMs, atMs, leftMs: atMs - nowReal(), seen: sellSeen, extended,
-      softSec: SELL_WINDOW.softSec, hardSec: SELL_WINDOW.hardSec, windowSec };
+    const extended = !sellSeen && nowReal() >= softAtMs; // the promise extended to the contract window
+    const atMs = extended ? startMs + windowSec * 1000 : softAtMs; // before the extension the count goes to the soft promise
+    return {
+      startMs,
+      atMs,
+      leftMs: atMs - nowReal(),
+      seen: sellSeen,
+      extended,
+      softSec: SELL_WINDOW.softSec,
+      hardSec: SELL_WINDOW.hardSec,
+      windowSec,
+    };
   })();
   const claimAt = readyAt !== null && swap.scenario !== "maker_stall" ? readyAt + TIMING.makerClaim : null;
   const sweptAt = claimAt !== null ? claimAt + TIMING.sweep : null;
@@ -520,12 +579,17 @@ export function derive(swap, now = nowReal()) {
       // THE REASON IS NAMED, NOT HIDDEN: the screen must say what is missing, not merely omit the button.
       note = can.sweep
         ? "The refund published the provider's half, so your XMR can be swept back from the swap's one-time address to your own wallet."
-        : (!stillOnAddress
+        : !stillOnAddress
           ? "The refund is done, but no XMR is on the swap's one-time address: there is nothing of yours to sweep back."
-          : "The refund is done and your XMR is on the swap's one-time address, but the provider's half of the spend key is not published yet: sweeping needs both halves, so the button waits for the chain.");
+          : "The refund is done and your XMR is on the swap's one-time address, but the provider's half of the spend key is not published yet: sweeping needs both halves, so the button waits for the chain.";
     }
-  } else if (live && readyAt === null && chainReadyByMs !== null && nowReal() >= chainReadyByMs
-             && (chainT1Ms === null || nowReal() < chainT1Ms)) {
+  } else if (
+    live &&
+    readyAt === null &&
+    chainReadyByMs !== null &&
+    nowReal() >= chainReadyByMs &&
+    (chainT1Ms === null || nowReal() < chainT1Ms)
+  ) {
     // THE DEAD ZONE IS ABOUT THE REFUND, NOT THE CLAIM. `refund()` rejects a call before `t1` when
     // `block.timestamp >= readyBy` and `ready` is false; the claim is open at `readyBy` even without the mark. The
     // screen must not offer a refund that reverts.
@@ -534,7 +598,8 @@ export function derive(swap, now = nowReal()) {
     can.ready = false;
     can.refund = false;
     can.refundByAnyone = false;
-    note = "The ready() deadline has passed without your confirmation. The maker can claim now, and the escrow " +
+    note =
+      "The ready() deadline has passed without your confirmation. The maker can claim now, and the escrow " +
       "refuses a refund before T1 while the mark is absent. The refund opens at T1 and returns your ETH and " +
       "publishes your half. " +
       (chainT1Ms !== null ? "T1: " + new Date(chainT1Ms).toISOString() + "." : "");
@@ -550,7 +615,8 @@ export function derive(swap, now = nowReal()) {
       can.ready = false;
       can.refund = true;
       can.refundByAnyone = true;
-      note = "The claim deadline passed without the ready mark. The refund is open to anyone who can present " +
+      note =
+        "The claim deadline passed without the ready mark. The refund is open to anyone who can present " +
         "the depositor's half - that half is yours in the recovery file. It returns your ETH and publishes your half.";
     } else if (xmr.status === XMR_STATUS.LOCKED) {
       // THE MONEY IS AT THE ADDRESS BUT LOCKED BY unlock_time. This is a NAMED state, not "waiting for arrival":
@@ -560,13 +626,17 @@ export function derive(swap, now = nowReal()) {
       phaseLabel = "XMR is on your address but locked on-chain";
       can.ready = false;
       const u = xmr.lockedUntil || {};
-      const untilText = u.untilHeight !== null && u.untilHeight !== undefined
-        ? "block " + u.untilHeight
-        : (u.untilTime !== null && u.untilTime !== undefined
-          ? new Date(Number(u.untilTime) * 1000).toISOString() + " UTC"
-          : "a time the sender set");
-      note = "The sender set the transaction's unlock_time: " + (xmr.locked || 0) +
-        " XMR is on your address but cannot be spent until " + untilText +
+      const untilText =
+        u.untilHeight !== null && u.untilHeight !== undefined
+          ? "block " + u.untilHeight
+          : u.untilTime !== null && u.untilTime !== undefined
+            ? new Date(Number(u.untilTime) * 1000).toISOString() + " UTC"
+            : "a time the sender set";
+      note =
+        "The sender set the transaction's unlock_time: " +
+        (xmr.locked || 0) +
+        " XMR is on your address but cannot be spent until " +
+        untilText +
         ". Ready stays closed until then - confirming now would let the maker take the ETH behind locked XMR.";
     } else if (!xmr.received) {
       phase = "maker_locking";
@@ -582,16 +652,17 @@ export function derive(swap, now = nowReal()) {
       const paid = xmrAmountCheck(swap, xmr);
       can.ready = paid.ok;
       can.readyAmount = paid;
-      note = paid.ok
-        ? "Confirm that you see the XMR on your address (ready)."
-        : paid.why;
+      note = paid.ok ? "Confirm that you see the XMR on your address (ready)." : paid.why;
     } else if (xmr.status === XMR_STATUS.SWEPT) {
       phase = "success";
       phaseLabel = "XMR delivered";
     } else {
       phase = "xmr_locked";
       phaseLabel = "XMR received, waiting for confirmations (" + conf + "/" + t.confTarget + ")";
-      note = "About " + Math.max(1, Math.round(((t.confTarget - conf) * t.blockSim) / 60000)) + " min left of confirmations.";
+      note =
+        "About " +
+        Math.max(1, Math.round(((t.confTarget - conf) * t.blockSim) / 60000)) +
+        " min left of confirmations.";
     }
   } else if (lockAt === null) {
     // The maker did not lock the XMR. After T0 the user can refund the ETH himself.
@@ -619,15 +690,20 @@ export function derive(swap, now = nowReal()) {
     phaseLabel = "XMR returned to the maker";
     refundAfterSim = makerReclaimAt;
     can.refund = true;
-    note = "You did not confirm (ready) in time, so the maker took the XMR back. Your ETH is still in escrow - refund it.";
+    note =
+      "You did not confirm (ready) in time, so the maker took the XMR back. Your ETH is still in escrow - refund it.";
   } else if (readyAt === null) {
     phase = "xmr_locked";
-    phaseLabel = conf < t.confTarget ? `Waiting for Monero confirmations (${conf}/${t.confTarget})` : "XMR locked and verified - waiting for you";
+    phaseLabel =
+      conf < t.confTarget
+        ? `Waiting for Monero confirmations (${conf}/${t.confTarget})`
+        : "XMR locked and verified - waiting for you";
     can.ready = live ? xmr.status === XMR_STATUS.READY : conf >= t.confTarget;
     refundAfterSim = readyDeadline;
-    note = conf < t.confTarget
-      ? `About ${Math.max(1, Math.round(((t.confTarget - conf) * t.blockSim) / 60000))} min left of confirmations. You can close this tab.`
-      : "Confirm that you see the lock with your view key (ready). Until you do, the maker keeps the XMR.";
+    note =
+      conf < t.confTarget
+        ? `About ${Math.max(1, Math.round(((t.confTarget - conf) * t.blockSim) / 60000))} min left of confirmations. You can close this tab.`
+        : "Confirm that you see the lock with your view key (ready). Until you do, the maker keeps the XMR.";
   } else if (claimAt !== null && sim < claimAt) {
     phase = "ready_wait_claim";
     phaseLabel = "Waiting for the maker to claim ETH";
@@ -651,36 +727,36 @@ export function derive(swap, now = nowReal()) {
     // rule: from t0 only the locker may refund, from t1 anyone. Roles and deadlines in old orders are immutable,
     // so there is no migration - they live out their term under the old rules. Compare against real time and by
     // the record's deadlines, not by simulator time (which is accelerated).
-    const escrowT0 = swap.escrow && swap.escrow.t0 ? swap.escrow.t0 * 1000 : null;   // only in old orders
+    const escrowT0 = swap.escrow && swap.escrow.t0 ? swap.escrow.t0 * 1000 : null; // only in old orders
     const chainT1 = swap.escrow && swap.escrow.t1 ? swap.escrow.t1 * 1000 : null;
     const realNow = nowReal();
     if (chainT1 !== null) {
       if (escrowT0 !== null) {
-        can.refund = realNow >= escrowT0;                   // an old order: from t0, and only the locker
-        can.refundByAnyone = realNow >= chainT1;            // from t1 - anyone
+        can.refund = realNow >= escrowT0; // an old order: from t0, and only the locker
+        can.refundByAnyone = realNow >= chainT1; // from t1 - anyone
       } else {
         // A NEW ORDER HAS ONE BOUNDARY. The escrow's `refund()` rejects every call before T1, including the
         // window after readyBy without the mark; from T1 it is open to anyone. There is no early refund to offer.
         can.refund = realNow >= chainT1;
-        can.refundByAnyone = can.refund;                    // from t1 a refund is open to all at once
+        can.refundByAnyone = can.refund; // from t1 a refund is open to all at once
       }
     } else if (!isLiveNetwork(swap)) {
-      can.refund = sim >= t1At;                             // a demo deal: as before, from the simulator
+      can.refund = sim >= t1At; // a demo deal: as before, from the simulator
     } else {
-      can.refund = false;                                   // a live deal with unread deadlines: we do not promise
+      can.refund = false; // a live deal with unread deadlines: we do not promise
     }
     // WHAT CAN BE DONE NOW - WITHOUT PROMISES WE WILL NOT KEEP. The watchtower is a manual call right now, not a
     // service: it does NOT refund by itself. So we say not "will be refunded automatically" but that the right
     // has appeared for anyone, the watchtower included, and the button still works.
     note = can.refund
-      ? (can.refundByAnyone
+      ? can.refundByAnyone
         ? "The claim deadline passed: the refund is open to anyone who can present the half of the depositor - " +
           "that half is YOURS (it is in your recovery file), and the watchtower does not have it. " +
           "Press Refund my ETH, or restore the file if you have lost this tab."
-        : "The maker missed the claim deadline. You can take your ETH back from the escrow yourself.")
-      : (escrowT0 !== null
+        : "The maker missed the claim deadline. You can take your ETH back from the escrow yourself."
+      : escrowT0 !== null
         ? "This order predates the one-deadline rule: you could refund from T0, and from T1 anyone can."
-        : "Waiting for T1: before it the ETH can only be claimed with the secret. From T1 the claim closes and the refund opens - and it always pays you, never the caller.");
+        : "Waiting for T1: before it the ETH can only be claimed with the secret. From T1 the claim closes and the refund opens - and it always pays you, never the caller.";
   }
 
   // Steps for the stepper
@@ -688,11 +764,22 @@ export function derive(swap, now = nowReal()) {
   const claimed = claimAt !== null && sim >= claimAt;
   const steps = [
     { key: "funded", done: true, atSim: 0 },
-    { key: "maker_locking", done: lockDone, active: !lockDone && !swap.settlement && lockAt !== null, failed: lockAt === null && sim >= t.t0Sim, atSim: lockAt },
+    {
+      key: "maker_locking",
+      done: lockDone,
+      active: !lockDone && !swap.settlement && lockAt !== null,
+      failed: lockAt === null && sim >= t.t0Sim,
+      atSim: lockAt,
+    },
     { key: "xmr_locked", done: confDone && !xmrReclaimed, active: lockDone && !confDone, atSim: lockAt },
     { key: "ready", done: readyAt !== null, active: confDone && readyAt === null && !xmrReclaimed, atSim: readyAt },
     { key: "claimed", done: claimed, active: readyAt !== null && !claimed, atSim: claimAt },
-    { key: "swept", done: !!swap.settlement && swap.settlement.kind === "success", active: claimed && !swap.settlement, atSim: swappedAtOrNull(swap) },
+    {
+      key: "swept",
+      done: !!swap.settlement && swap.settlement.kind === "success",
+      active: claimed && !swap.settlement,
+      atSim: swappedAtOrNull(swap),
+    },
   ];
 
   return {
@@ -717,12 +804,12 @@ export function derive(swap, now = nowReal()) {
       // t0 EXISTS ONLY IN OLD ORDERS. New ones have one boundary, and for a live deal without t0 it is more
       // honest to show nothing (null) than an invented number: the T0 row is not drawn on screen by this mark.
       // In demo mode the deadline comes from the simulator - it has its own time, deliberately accelerated.
-      t0: swap.escrow && swap.escrow.t0 ? swap.escrow.t0 * 1000 : (swap.escrow ? null : simWall(swap, t.t0Sim)),
+      t0: swap.escrow && swap.escrow.t0 ? swap.escrow.t0 * 1000 : swap.escrow ? null : simWall(swap, t.t0Sim),
       t0Sim: t.t0Sim,
       lockAtSim: lockAt,
       readyBy: readyDeadline !== null ? simWall(swap, readyDeadline) : null,
       readyBySim: readyDeadline,
-      t1: swap.escrow && swap.escrow.t1 ? swap.escrow.t1 * 1000 : (t1At !== null ? simWall(swap, t1At) : null),
+      t1: swap.escrow && swap.escrow.t1 ? swap.escrow.t1 * 1000 : t1At !== null ? simWall(swap, t1At) : null,
       t1Sim: t1At,
       refundAfterSim,
       refundAfterWall: refundAfterSim !== null ? simWall(swap, refundAfterSim) : null,
@@ -737,7 +824,7 @@ export function derive(swap, now = nowReal()) {
       // Locks by unlock_time and everything visible at the address: the screen shows the cause and the boundary.
       locked: xmr.locked || 0,
       lockedUntil: xmr.lockedUntil || null,
-      arrived: Number(xmr.arrived !== undefined && xmr.arrived !== null ? xmr.arrived : (xmr.received || 0)),
+      arrived: Number(xmr.arrived !== undefined && xmr.arrived !== null ? xmr.arrived : xmr.received || 0),
       confirmations: xmr.confirmations,
       confTarget: xmr.confTarget,
       txids: xmr.txids,
@@ -758,13 +845,20 @@ export function derive(swap, now = nowReal()) {
     readyDeadline: {
       atMs: chainReadyByMs,
       soonMs: chainReadyByMs !== null && readyAt === null ? chainReadyByMs - nowReal() : null,
-      soon: chainReadyByMs !== null && readyAt === null
-        && chainReadyByMs - nowReal() > 0
-        && chainReadyByMs - nowReal() <= Number(SIGNING_GUARDS.readyLeadWarnSec || 0) * 1000,
+      soon:
+        chainReadyByMs !== null &&
+        readyAt === null &&
+        chainReadyByMs - nowReal() > 0 &&
+        chainReadyByMs - nowReal() <= Number(SIGNING_GUARDS.readyLeadWarnSec || 0) * 1000,
     },
     // BOTH AMOUNTS OUTWARD: the one promised by the quote and the one seen at the address. The screen must show both, not one.
-    xmrAmount: { expected: (() => { const e = Number(swap.xmrAmount); return Number.isFinite(e) && e > 0 ? e : null; })(),
-                 seen: xmr.received !== null && xmr.received !== undefined ? Number(xmr.received) : null },
+    xmrAmount: {
+      expected: (() => {
+        const e = Number(swap.xmrAmount);
+        return Number.isFinite(e) && e > 0 ? e : null;
+      })(),
+      seen: xmr.received !== null && xmr.received !== undefined ? Number(xmr.received) : null,
+    },
     steps,
     // THE SELL WINDOW: the address is already in xmr.address, here is the countdown and its bounds. null on the direct flow.
     sellWindow,
@@ -793,7 +887,11 @@ export function subscribe(fn) {
 
 function emit() {
   for (const fn of listeners) {
-    try { fn(); } catch (e) { console.error(e); }
+    try {
+      fn();
+    } catch (e) {
+      console.error(e);
+    }
   }
 }
 
@@ -809,12 +907,24 @@ function emit() {
 // is not created and the state never reaches the screen. The link is the shared Monero address, one per deal.
 export function dealSwapIds(swap) {
   const ids = new Set([String((swap && swap.id) || "")].filter(Boolean));
-  const w0 = (() => { try { return halvesWalletOf(swap) || {}; } catch { return {}; } })();
+  const w0 = (() => {
+    try {
+      return halvesWalletOf(swap) || {};
+    } catch {
+      return {};
+    }
+  })();
   const address = w0.address || (swap && swap.escrow && swap.escrow.moneroAddress) || null;
   if (!address) return [...ids];
   for (const other of Object.values((loadState() || {}).swaps || {})) {
     if (!other || !other.id) continue;
-    const w = (() => { try { return halvesWalletOf(other) || {}; } catch { return {}; } })();
+    const w = (() => {
+      try {
+        return halvesWalletOf(other) || {};
+      } catch {
+        return {};
+      }
+    })();
     if (w.address === address) ids.add(String(other.id));
   }
   return [...ids];
@@ -851,7 +961,12 @@ export function tick() {
     const view = derive(swap);
 
     // the maker locks the XMR at the joint one-shot address (except the maker_no_lock scenario)
-    if (!isLiveSource(swap.xmrSource) && !swap.xmr && view.deadlines.lockAtSim !== null && view.sim >= view.deadlines.lockAtSim) {
+    if (
+      !isLiveSource(swap.xmrSource) &&
+      !swap.xmr &&
+      view.deadlines.lockAtSim !== null &&
+      view.sim >= view.deadlines.lockAtSim
+    ) {
       const lock = chain.lockXmr({ swapId: swap.id, xmrAmount: swap.xmrAmount });
       swap.xmr = { ...lock, reclaimed: false, sweepTxid: null };
 
@@ -875,7 +990,10 @@ export function tick() {
 
       pushLog(swap, view.sim, "Maker locked XMR on the shared address", lock.txid);
       const key = swap.id + ":lock";
-      if (!notified.has(key)) { notified.add(key); notify(swap.xmrAmount.toFixed(4) + " XMR locked; view key verified", "ok"); }
+      if (!notified.has(key)) {
+        notified.add(key);
+        notify(swap.xmrAmount.toFixed(4) + " XMR locked; view key verified", "ok");
+      }
       changed = true;
     }
 
@@ -893,11 +1011,23 @@ export function tick() {
         reclaimed: false,
         sweepTxid: null,
       };
-      pushLog(swap, view.sim, "XMR received (backend, " + ((swap.xmrSession && swap.xmrSession.network) || "stagenet") + ")", swap.xmr.txid || "");
+      pushLog(
+        swap,
+        view.sim,
+        "XMR received (backend, " + ((swap.xmrSession && swap.xmrSession.network) || "stagenet") + ")",
+        swap.xmr.txid || "",
+      );
       const key = swap.id + ":xmr-in";
       if (!notified.has(key)) {
         notified.add(key);
-        notify(view.xmr.received.toFixed(6) + " XMR received; confirmations " + view.xmr.confirmations + "/" + view.xmr.confTarget, "ok");
+        notify(
+          view.xmr.received.toFixed(6) +
+            " XMR received; confirmations " +
+            view.xmr.confirmations +
+            "/" +
+            view.xmr.confTarget,
+          "ok",
+        );
       }
       changed = true;
     }
@@ -908,22 +1038,45 @@ export function tick() {
     if (!isLiveSource(swap.xmrSource) && view.can.sweep && view.phase === "success") {
       const atSim = view.sim;
       swap.xmr.sweepTxid = chain.sweepXmr({ swapId: swap.id }).txid;
-      swap.settlement = { kind: "success", phase: TERMINAL.success.phase, atSim, txid: swap.xmr.sweepTxid, by: "your swap wallet" };
+      swap.settlement = {
+        kind: "success",
+        phase: TERMINAL.success.phase,
+        atSim,
+        txid: swap.xmr.sweepTxid,
+        by: "your swap wallet",
+      };
       pushLog(swap, atSim, "XMR swept to your address", swap.xmr.sweepTxid);
       const key = swap.id + ":success";
-      if (!notified.has(key)) { notified.add(key); notify("Swap " + swap.id + " complete: XMR is on your address", "ok"); }
+      if (!notified.has(key)) {
+        notified.add(key);
+        notify("Swap " + swap.id + " complete: XMR is on your address", "ok");
+      }
       changed = true;
       continue;
     }
 
     // watchtower: if the user left and the money can be refunded - the watchtower does it
-    if (!isLiveSource(swap.xmrSource) && view.can.refund && view.refundLeftSim !== null && view.refundLeftSim <= -TIMING.watchtowerGrace) {
+    if (
+      !isLiveSource(swap.xmrSource) &&
+      view.can.refund &&
+      view.refundLeftSim !== null &&
+      view.refundLeftSim <= -TIMING.watchtowerGrace
+    ) {
       const atSim = view.sim;
       const tx = chain.refundEscrow({ swapId: swap.id, by: "watchtower" });
-      swap.settlement = { kind: "refund_eth", phase: TERMINAL.refunded_eth.phase, atSim, txHash: tx.txHash, by: "watchtower" };
+      swap.settlement = {
+        kind: "refund_eth",
+        phase: TERMINAL.refunded_eth.phase,
+        atSim,
+        txHash: tx.txHash,
+        by: "watchtower",
+      };
       pushLog(swap, atSim, "Watchtower refunded your ETH", tx.txHash);
       const key = swap.id + ":refund";
-      if (!notified.has(key)) { notified.add(key); notify("Watchtower refunded the ETH escrow of swap " + swap.id, "bad"); }
+      if (!notified.has(key)) {
+        notified.add(key);
+        notify("Watchtower refunded the ETH escrow of swap " + swap.id, "bad");
+      }
       changed = true;
       continue;
     }
@@ -933,7 +1086,10 @@ export function tick() {
       swap.xmr.reclaimed = true;
       pushLog(swap, view.sim, "Maker reclaimed the XMR", swap.xmr.txid);
       const key = swap.id + ":reclaim";
-      if (!notified.has(key)) { notified.add(key); notify("Maker took the XMR back: no ready() call in time", "bad"); }
+      if (!notified.has(key)) {
+        notified.add(key);
+        notify("Maker took the XMR back: no ready() call in time", "bad");
+      }
       changed = true;
     }
   }
@@ -954,10 +1110,11 @@ function notify(msg, kind) {
 export function startTicker(intervalMs = 400) {
   if (timer) clearInterval(timer);
   timer = setInterval(() => {
-    try { tick(); } catch (e) { console.error(e); }
+    try {
+      tick();
+    } catch (e) {
+      console.error(e);
+    }
     emit(); // the screen redraws every tick: confirmations and timers run live
   }, intervalMs);
 }
-
-
-

@@ -39,7 +39,13 @@ async function rpc(chain, method, params = []) {
 }
 
 // ABI words are positional 32-byte values.
-const word = (data, i) => BigInt("0x" + String(data).slice(2).slice(i * 64, (i + 1) * 64));
+const word = (data, i) =>
+  BigInt(
+    "0x" +
+      String(data)
+        .slice(2)
+        .slice(i * 64, (i + 1) * 64),
+  );
 
 // ABI string decode: [offset][length][bytes]. Needed to tell the ETH/USD feed from another one. TextDecoder,
 // not Buffer: this code runs in the browser.
@@ -106,9 +112,15 @@ export async function gasUsd(chain, { from = null, payToken = null, amountWei = 
       const tokenTransfer = Boolean(payToken && !payToken.native);
       if (tokenTransfer && from) {
         // transfer(address,uint256) = 0xa9059cbb
-        const to = String(from || "").replace(/^0x/, "").padStart(64, "0");
-        const value = BigInt(amountWei || 1).toString(16).padStart(64, "0");
-        gasLimit = BigInt(await rpc(chain, "eth_estimateGas", [{ from, to: payToken.address, data: "0xa9059cbb" + to + value }]));
+        const to = String(from || "")
+          .replace(/^0x/, "")
+          .padStart(64, "0");
+        const value = BigInt(amountWei || 1)
+          .toString(16)
+          .padStart(64, "0");
+        gasLimit = BigInt(
+          await rpc(chain, "eth_estimateGas", [{ from, to: payToken.address, data: "0xa9059cbb" + to + value }]),
+        );
         measured = true;
       } else if (from) {
         gasLimit = BigInt(await rpc(chain, "eth_estimateGas", [{ from, to: from, value: "0x1" }]));
@@ -122,7 +134,14 @@ export async function gasUsd(chain, { from = null, payToken = null, amountWei = 
     }
     const wei = gasPrice * gasLimit;
     const usd = (Number(wei) / 1e18) * price.usd;
-    return put(key, { usd, gasLimit: gasLimit.toString(), gasPrice: gasPrice.toString(), native: price, source: "rpc", measured });
+    return put(key, {
+      usd,
+      gasLimit: gasLimit.toString(),
+      gasPrice: gasPrice.toString(),
+      native: price,
+      source: "rpc",
+      measured,
+    });
   } catch {
     return put(key, null);
   }

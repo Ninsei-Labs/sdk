@@ -18,7 +18,7 @@ export function halfCommitmentHex(half, secp256k1, keccak256) {
   if (!secp256k1 || !keccak256) throw new Error("secp256k1 and keccak256 are required");
   const value = BigInt(half);
   if (value <= 0n) throw new Error("the half must be a positive number");
-  const raw = secp256k1.Point.BASE.multiply(value).toBytes(false);   // 65 bytes: 0x04 || x(32) || y(32)
-  const xy = raw.slice(1);                                            // 64 bytes: x || y
+  const raw = secp256k1.Point.BASE.multiply(value).toBytes(false); // 65 bytes: 0x04 || x(32) || y(32)
+  const xy = raw.slice(1); // 64 bytes: x || y
   return "0x" + Array.from(keccak256(xy), (b) => b.toString(16).padStart(2, "0")).join("");
 }

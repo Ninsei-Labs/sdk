@@ -61,7 +61,10 @@ export async function balances({ driver, address, tokens }) {
         amount = toMinimal(await driver.request({ method: "eth_getBalance", params: [address, "latest"] }), "eth");
       } else {
         const data = BALANCE_OF_SELECTOR + addrWord(address);
-        amount = toMinimal(await driver.request({ method: "eth_call", params: [{ to: token.address, data }, "latest"] }), "token");
+        amount = toMinimal(
+          await driver.request({ method: "eth_call", params: [{ to: token.address, data }, "latest"] }),
+          "token",
+        );
       }
     } catch {
       amount = null;
@@ -147,9 +150,20 @@ export const routeProviderFor = (id) => ROUTE_PROVIDERS[id] || null;
  */
 export const requireSyncProvider = (id) => {
   const provider = routeProviderFor(id);
-  if (!provider) return { ok: false, reason: "provider-unknown", provider: typeof id === "string" ? id : null, known: routeProviders() };
+  if (!provider)
+    return {
+      ok: false,
+      reason: "provider-unknown",
+      provider: typeof id === "string" ? id : null,
+      known: routeProviders(),
+    };
   if (provider.shape !== SYNC) {
-    return { ok: false, reason: "provider-not-synchronous", provider: provider.id, shape: provider.shape === undefined ? null : provider.shape };
+    return {
+      ok: false,
+      reason: "provider-not-synchronous",
+      provider: provider.id,
+      shape: provider.shape === undefined ? null : provider.shape,
+    };
   }
   return { ok: true, provider };
 };
@@ -162,10 +176,29 @@ export const requireSyncProvider = (id) => {
  */
 export const requireAsyncProvider = (id) => {
   const provider = routeProviderFor(id);
-  if (!provider) return { ok: false, reason: "provider-unknown", provider: typeof id === "string" ? id : null, known: routeProviders() };
-  if (provider.shape !== ASYNC) return { ok: false, reason: "provider-not-asynchronous", provider: provider.id, shape: provider.shape === undefined ? null : provider.shape };
+  if (!provider)
+    return {
+      ok: false,
+      reason: "provider-unknown",
+      provider: typeof id === "string" ? id : null,
+      known: routeProviders(),
+    };
+  if (provider.shape !== ASYNC)
+    return {
+      ok: false,
+      reason: "provider-not-asynchronous",
+      provider: provider.id,
+      shape: provider.shape === undefined ? null : provider.shape,
+    };
   const verdict = providerShapeVerdict(provider);
-  if (!verdict.ok) return { ok: false, reason: verdict.reason, provider: provider.id, shape: provider.shape === undefined ? null : provider.shape, missing: verdict.missing ?? null };
+  if (!verdict.ok)
+    return {
+      ok: false,
+      reason: verdict.reason,
+      provider: provider.id,
+      shape: provider.shape === undefined ? null : provider.shape,
+      missing: verdict.missing ?? null,
+    };
   return { ok: true, provider };
 };
 
@@ -176,9 +209,22 @@ export const requireAsyncProvider = (id) => {
  */
 export const requireProvider = (id) => {
   const provider = routeProviderFor(id);
-  if (!provider) return { ok: false, reason: "provider-unknown", provider: typeof id === "string" ? id : null, known: routeProviders() };
+  if (!provider)
+    return {
+      ok: false,
+      reason: "provider-unknown",
+      provider: typeof id === "string" ? id : null,
+      known: routeProviders(),
+    };
   const verdict = providerShapeVerdict(provider);
-  if (!verdict.ok) return { ok: false, reason: verdict.reason, provider: provider.id, shape: verdict.shape ?? null, missing: verdict.missing ?? null };
+  if (!verdict.ok)
+    return {
+      ok: false,
+      reason: verdict.reason,
+      provider: provider.id,
+      shape: verdict.shape ?? null,
+      missing: verdict.missing ?? null,
+    };
   return { ok: true, provider };
 };
 

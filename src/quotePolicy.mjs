@@ -28,13 +28,26 @@ export const DEFAULT_ORDER_QUOTE_TTL_SEC = 60;
  * Returns `ok:false` for an unreadable clock too: an unknown lifetime is not a reason to show a quote. `confirmBySec`
  * is the last second at which a buy can still be started; the host may disable its button after it.
  */
-export function quoteLifeVerdict({ validUntil, nowSec, side = "ask", marginSec = LOCK_START_MARGIN_SEC, prepSec = START_PREP_SEC } = {}) {
+export function quoteLifeVerdict({
+  validUntil,
+  nowSec,
+  side = "ask",
+  marginSec = LOCK_START_MARGIN_SEC,
+  prepSec = START_PREP_SEC,
+} = {}) {
   const until = Number(validUntil);
   const now = Number(nowSec);
   const margin = Number(marginSec);
   const prepare = Number(prepSec);
   if (!Number.isSafeInteger(until) || !Number.isSafeInteger(now)) {
-    return { ok: false, code: "quote-too-short", remainingSec: null, marginSec: null, prepSec: null, confirmBySec: null };
+    return {
+      ok: false,
+      code: "quote-too-short",
+      remainingSec: null,
+      marginSec: null,
+      prepSec: null,
+      confirmBySec: null,
+    };
   }
   const remainingSec = until - now;
   const bid = side === "bid";

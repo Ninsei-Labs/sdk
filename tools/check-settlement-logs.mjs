@@ -7,7 +7,12 @@
 
 import assert from "node:assert/strict";
 import { SdkError } from "../src/errors.mjs";
-import { ESCROW_EVENT_TOPICS, createSettlementLogReader, findSwaps, readEscrowEventsByTopic } from "../src/public/recovery.mjs";
+import {
+  ESCROW_EVENT_TOPICS,
+  createSettlementLogReader,
+  findSwaps,
+  readEscrowEventsByTopic,
+} from "../src/public/recovery.mjs";
 
 const RPCS = ["https://one.example", "https://two.example", "https://three.example"];
 // A public BIP39 test phrase, assembled at run time so the secret scanner does not read a seed from the fixture.
@@ -54,7 +59,11 @@ const log = (address, topic, data = "0x") => ({
       const [filter] = request.params;
       if (request.method === "eth_getLogs") {
         if (filter.fromBlock !== filter.toBlock) {
-          return response({ jsonrpc: "2.0", id: 1, error: { code: -32005, message: "query returned more than 10000 results" } });
+          return response({
+            jsonrpc: "2.0",
+            id: 1,
+            error: { code: -32005, message: "query returned more than 10000 results" },
+          });
         }
         return response({ jsonrpc: "2.0", id: 1, result: [log(ESCROW, TOPIC)] });
       }
@@ -89,7 +98,10 @@ const log = (address, topic, data = "0x") => ({
   });
   const logs = await reader({ topics: [[TOPIC]], fromBlock: 200, toBlock: 200 });
   assert.equal(logs.length, 2, "the receipts fallback did not filter by topic");
-  assert.ok(logs.every((entry) => entry.topics[0] === TOPIC), "the receipts fallback kept the wrong topic");
+  assert.ok(
+    logs.every((entry) => entry.topics[0] === TOPIC),
+    "the receipts fallback kept the wrong topic",
+  );
   const logRequest = requests.find((request) => request.method === "eth_getLogs");
   assert.equal(logRequest.params[0].address, undefined, "the log request named an address");
   const receipt = requests.find((request) => request.method === "eth_getBlockReceipts");
@@ -126,7 +138,8 @@ const log = (address, topic, data = "0x") => ({
     fetchImpl: async (url) => {
       calls += 1;
       if (url === RPCS[0]) return response({ jsonrpc: "2.0", id: 1, error: { code: -32000, message: "rate limited" } });
-      if (url === RPCS[1]) return response({ jsonrpc: "2.0", id: 1, error: { code: -32000, message: "backend unavailable" } });
+      if (url === RPCS[1])
+        return response({ jsonrpc: "2.0", id: 1, error: { code: -32000, message: "backend unavailable" } });
       return response({ jsonrpc: "2.0", id: 1, result: [log(ESCROW, TOPIC)] });
     },
   });
@@ -141,11 +154,12 @@ const log = (address, topic, data = "0x") => ({
   const addressTopic = "0x" + "00".repeat(12) + ESCROW.slice(2);
   const reader = createSettlementLogReader({
     rpcs: [RPCS[0]],
-    fetchImpl: async () => response({
-      jsonrpc: "2.0",
-      id: 1,
-      result: [{ ...log(ESCROW, ESCROW_EVENT_TOPICS.ready), topics: [ESCROW_EVENT_TOPICS.ready, addressTopic] }],
-    }),
+    fetchImpl: async () =>
+      response({
+        jsonrpc: "2.0",
+        id: 1,
+        result: [{ ...log(ESCROW, ESCROW_EVENT_TOPICS.ready), topics: [ESCROW_EVENT_TOPICS.ready, addressTopic] }],
+      }),
   });
   const events = await readEscrowEventsByTopic({ evmLogs: reader, fromBlock: 500, toBlock: 500 });
   assert.equal(events.length, 1, "the event was not decoded");
@@ -160,7 +174,8 @@ const log = (address, topic, data = "0x") => ({
 {
   const reader = createSettlementLogReader({
     rpcs: [RPCS[0]],
-    fetchImpl: async () => response({ jsonrpc: "2.0", id: 1, error: { code: -32005, message: "query exceeds the range" } }),
+    fetchImpl: async () =>
+      response({ jsonrpc: "2.0", id: 1, error: { code: -32005, message: "query exceeds the range" } }),
   });
   await assert.rejects(
     () => reader({ topics: [[TOPIC]] }),
@@ -194,8 +209,14 @@ const log = (address, topic, data = "0x") => ({
     const from = Number(BigInt(filter.fromBlock));
     const to = Number(BigInt(filter.toBlock));
     if (to - from + 1 > limit) {
-      return response({ jsonrpc: "2.0", id: 1, error: { code: -32005,
-        message: `only ${limit} are allowed for this request; narrow the block range, or send one value per position` } });
+      return response({
+        jsonrpc: "2.0",
+        id: 1,
+        error: {
+          code: -32005,
+          message: `only ${limit} are allowed for this request; narrow the block range, or send one value per position`,
+        },
+      });
     }
     return response({ jsonrpc: "2.0", id: 1, result: [] });
   };
@@ -257,19 +278,33 @@ const log = (address, topic, data = "0x") => ({
   const reader = createSettlementLogReader({
     rpcs: RPCS,
     pause: async () => {},
-    fetchImpl: async (url) => response({ jsonrpc: "2.0", id: 1,
-      error: { code: -32000, message: url === RPCS[0] ? "backend unavailable" : "server error" } }),
+    fetchImpl: async (url) =>
+      response({
+        jsonrpc: "2.0",
+        id: 1,
+        error: { code: -32000, message: url === RPCS[0] ? "backend unavailable" : "server error" },
+      }),
   });
   let error = null;
   try {
     await readEscrowEventsByTopic({ evmLogs: reader, fromBlock: 700, toBlock: 701 });
-  } catch (caught) { error = caught; }
+  } catch (caught) {
+    error = caught;
+  }
   assert.ok(error instanceof SdkError && error.code === "recovery-failed", "an incomplete read did not throw");
   assert.equal(error.params.stage, "logs");
-  assert.ok(Array.isArray(error.params.providers) && error.params.providers.length === RPCS.length,
-    "the failure did not name every provider");
-  assert.deepEqual(error.params.providers.map((entry) => entry.url), RPCS);
-  assert.ok(error.params.providers.every((entry) => entry.message), "a provider failure has no answer");
+  assert.ok(
+    Array.isArray(error.params.providers) && error.params.providers.length === RPCS.length,
+    "the failure did not name every provider",
+  );
+  assert.deepEqual(
+    error.params.providers.map((entry) => entry.url),
+    RPCS,
+  );
+  assert.ok(
+    error.params.providers.every((entry) => entry.message),
+    "a provider failure has no answer",
+  );
   ok("an incomplete read names every node and its failure");
 }
 
@@ -283,8 +318,12 @@ const log = (address, topic, data = "0x") => ({
     minWindow: 1,
     fetchImpl: async () => {
       calls += 1;
-      if (calls === 1) return response({ jsonrpc: "2.0", id: 1, error: { code: -32005,
-        message: "only 5 are allowed for this request; narrow the block range" } });
+      if (calls === 1)
+        return response({
+          jsonrpc: "2.0",
+          id: 1,
+          error: { code: -32005, message: "only 5 are allowed for this request; narrow the block range" },
+        });
       return response({ jsonrpc: "2.0", id: 1, result: [] });
     },
   });
@@ -301,12 +340,19 @@ const log = (address, topic, data = "0x") => ({
     pause: async () => {},
     fetchImpl: async () => {
       calls += 1;
-      return response({ jsonrpc: "2.0", id: 1, error: { code: -32005,
-        message: "only 100 are allowed for this request; narrow the block range" } });
+      return response({
+        jsonrpc: "2.0",
+        id: 1,
+        error: { code: -32005, message: "only 100 are allowed for this request; narrow the block range" },
+      });
     },
   });
   let error = null;
-  try { await reader({ topics: [[TOPIC]], fromBlock: 0, toBlock: 9_999 }); } catch (caught) { error = caught; }
+  try {
+    await reader({ topics: [[TOPIC]], fromBlock: 0, toBlock: 9_999 });
+  } catch (caught) {
+    error = caught;
+  }
   assert.ok(error instanceof SdkError && error.code === "recovery-failed");
   assert.equal(calls, 1, "a provider below the minimum span was asked more than once");
   ok("a sub-minimum provider limit fails instead of exploding the request count");
@@ -340,7 +386,8 @@ const log = (address, topic, data = "0x") => ({
     pause: async () => {},
     fetchImpl: async () => {
       calls += 1;
-      if (calls === 1) return response({ jsonrpc: "2.0", id: 1, error: { code: -32000, message: "backend unavailable" } }, 503);
+      if (calls === 1)
+        return response({ jsonrpc: "2.0", id: 1, error: { code: -32000, message: "backend unavailable" } }, 503);
       return response({ jsonrpc: "2.0", id: 1, result: [] });
     },
   });
@@ -363,8 +410,11 @@ const log = (address, topic, data = "0x") => ({
       const from = Number(BigInt(filter.fromBlock));
       const to = Number(BigInt(filter.toBlock));
       if (to - from + 1 > 10_000_000) {
-        return response({ jsonrpc: "2.0", id: 1, error: { code: -32005,
-          message: "only 10000000 are allowed for this request; narrow the block range" } });
+        return response({
+          jsonrpc: "2.0",
+          id: 1,
+          error: { code: -32005, message: "only 10000000 are allowed for this request; narrow the block range" },
+        });
       }
       return response({ jsonrpc: "2.0", id: 1, result: [] });
     },
@@ -389,7 +439,10 @@ const log = (address, topic, data = "0x") => ({
   await findSwaps({
     mnemonic: TEST_MNEMONIC,
     chainId: 421614,
-    factories: [{ address: ESCROW, deploymentBlock: 10 }, { address: OTHER_ESCROW, deploymentBlock: 20 }],
+    factories: [
+      { address: ESCROW, deploymentBlock: 10 },
+      { address: OTHER_ESCROW, deploymentBlock: 20 },
+    ],
     toBlock: 100,
     onSpan: (from, to) => spans.push([from, to]),
     evmLogs: async (request) => {

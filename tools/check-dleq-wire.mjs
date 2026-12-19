@@ -29,19 +29,33 @@ const check = (condition, message) => {
 };
 const expectTrue = (label, proof, context = base.context) => {
   let verdict;
-  try { verdict = dleq.verify(proof, context); }
-  catch (error) { problems.push(label + ": threw " + error.message); return; }
+  try {
+    verdict = dleq.verify(proof, context);
+  } catch (error) {
+    problems.push(label + ": threw " + error.message);
+    return;
+  }
   check(verdict.ok === true, label + ": expected a valid proof, got " + (verdict.reason || "no reason"));
 };
 const expectRefusal = (label, mutate) => {
   const proof = clone(base.proof);
-  try { mutate(proof); }
-  catch (error) { problems.push(label + ": the mutation itself failed: " + error.message); return; }
+  try {
+    mutate(proof);
+  } catch (error) {
+    problems.push(label + ": the mutation itself failed: " + error.message);
+    return;
+  }
   let verdict;
-  try { verdict = dleq.verify(proof, base.context); }
-  catch (error) { problems.push(label + ": threw instead of returning a refusal: " + error.message); return; }
-  check(verdict.ok === false && typeof verdict.reason === "string" && verdict.reason.length > 0,
-    label + ": expected a named refusal, got " + JSON.stringify(verdict));
+  try {
+    verdict = dleq.verify(proof, base.context);
+  } catch (error) {
+    problems.push(label + ": threw instead of returning a refusal: " + error.message);
+    return;
+  }
+  check(
+    verdict.ok === false && typeof verdict.reason === "string" && verdict.reason.length > 0,
+    label + ": expected a named refusal, got " + JSON.stringify(verdict),
+  );
 };
 
 expectTrue("the committed vector still verifies", base.proof);
@@ -63,15 +77,25 @@ expectTrue("the committed vector still verifies", base.proof);
 }
 
 // Top-level shapes. A proof is an object with three required members and a list of exactly BITS parts.
-for (const [label, value] of [["a null proof", null], ["an array proof", []], ["a string proof", "proof"]]) {
+for (const [label, value] of [
+  ["a null proof", null],
+  ["an array proof", []],
+  ["a string proof", "proof"],
+]) {
   checks += 1;
   let verdict;
-  try { verdict = dleq.verify(value, base.context); }
-  catch (error) { problems.push(label + ": threw " + error.message); continue; }
+  try {
+    verdict = dleq.verify(value, base.context);
+  } catch (error) {
+    problems.push(label + ": threw " + error.message);
+    continue;
+  }
   check(verdict.ok === false, label + ": expected a refusal");
 }
 for (const field of ["XA", "XB", "proofs", "pokA", "pokB"]) {
-  expectRefusal("missing " + field, (proof) => { delete proof[field]; });
+  expectRefusal("missing " + field, (proof) => {
+    delete proof[field];
+  });
 }
 
 // Point encodings: short, long, invalid prefix and a non-hex value. A malformed point must not become the
@@ -81,43 +105,65 @@ for (const [field, values] of [
   ["XB", ["00", "11".repeat(31), "11".repeat(33), "zz"]],
 ]) {
   for (const value of values) {
-    expectRefusal(field + " = " + JSON.stringify(value), (proof) => { proof[field] = value; });
+    expectRefusal(field + " = " + JSON.stringify(value), (proof) => {
+      proof[field] = value;
+    });
   }
 }
 for (const field of ["cA", "cB"]) {
   for (const value of ["00", "11".repeat(31), "11".repeat(33), "zz"]) {
-    expectRefusal("proofs[0]." + field + " = " + JSON.stringify(value), (proof) => { proof.proofs[0][field] = value; });
+    expectRefusal("proofs[0]." + field + " = " + JSON.stringify(value), (proof) => {
+      proof.proofs[0][field] = value;
+    });
   }
 }
 
 // Scalars and knowledge-proof encodings. The parser must reject a wrong length or type before the arithmetic.
 for (const field of ["R", "s"]) {
   for (const value of ["", "0x", "zz", "0".repeat(63), "0".repeat(65)]) {
-    expectRefusal("pokA." + field + " = " + JSON.stringify(value), (proof) => { proof.pokA[field] = value; });
-    expectRefusal("pokB." + field + " = " + JSON.stringify(value), (proof) => { proof.pokB[field] = value; });
+    expectRefusal("pokA." + field + " = " + JSON.stringify(value), (proof) => {
+      proof.pokA[field] = value;
+    });
+    expectRefusal("pokB." + field + " = " + JSON.stringify(value), (proof) => {
+      proof.pokB[field] = value;
+    });
   }
 }
 for (const field of ["R", "s"]) {
   for (const value of [null, 0, false, []]) {
-    expectRefusal("pokA." + field + " is " + JSON.stringify(value), (proof) => { proof.pokA[field] = value; });
+    expectRefusal("pokA." + field + " is " + JSON.stringify(value), (proof) => {
+      proof.pokA[field] = value;
+    });
   }
 }
 
 // A part is a pair of points and six scalars. Missing, null or wrongly typed members are refusals, never an
 // implicit zero; unknown extra members stay ignored by the separately pinned N2 rule.
-expectRefusal("proofs[0].sig is missing", (proof) => { delete proof.proofs[0].sig; });
+expectRefusal("proofs[0].sig is missing", (proof) => {
+  delete proof.proofs[0].sig;
+});
 for (const value of [null, [], "sig", 0]) {
-  expectRefusal("proofs[0].sig is " + JSON.stringify(value), (proof) => { proof.proofs[0].sig = value; });
+  expectRefusal("proofs[0].sig is " + JSON.stringify(value), (proof) => {
+    proof.proofs[0].sig = value;
+  });
 }
 for (const field of ["eA", "eB", "a0", "a1", "b0", "b1"]) {
-  expectRefusal("proofs[0].sig." + field + " is missing", (proof) => { delete proof.proofs[0].sig[field]; });
+  expectRefusal("proofs[0].sig." + field + " is missing", (proof) => {
+    delete proof.proofs[0].sig[field];
+  });
   for (const value of [null, 0, false, "", "0x", "zz", "0".repeat(63), "0".repeat(65)]) {
-    expectRefusal("proofs[0].sig." + field + " = " + JSON.stringify(value), (proof) => { proof.proofs[0].sig[field] = value; });
+    expectRefusal("proofs[0].sig." + field + " = " + JSON.stringify(value), (proof) => {
+      proof.proofs[0].sig[field] = value;
+    });
   }
 }
 
 // The list cardinality is a statement: 252 parts prove a different statement, 254 parts are not this proof.
-for (const [label, length] of [["an empty proofs list", 0], ["252 parts", 252], ["254 parts", 254]]) {
+for (const [label, length] of [
+  ["an empty proofs list", 0],
+  ["252 parts", 252],
+  ["254 parts", 254],
+]) {
   expectRefusal(label, (proof) => {
     if (length === 0) proof.proofs = [];
     else if (length === 252) proof.proofs = proof.proofs.slice(0, 252);

@@ -77,7 +77,11 @@ export function checkLevels(levels, orientation = "ask") {
     // Equal prices are allowed (two chunks at one price are one level cut in two); a worse price is a NAMED
     // refusal, and the index is translated back to the ORIGINAL numbering so the maker finds the guilty level.
     if (prevPrice !== null && price < prevPrice) {
-      return { ok: false, reason: "levels-not-best-first", index: orientation === "bid" ? levels.length - 1 - index : index };
+      return {
+        ok: false,
+        reason: "levels-not-best-first",
+        index: orientation === "bid" ? levels.length - 1 - index : index,
+      };
     }
     prevPrice = price;
     totalAtomic += amount;

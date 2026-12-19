@@ -39,14 +39,18 @@ const STEPS = ["unlock", "sync", "sweep", "relay"];
 // The transaction ids the signed set can name before the wallet answers. They are a hint for the caller's chain
 // check, not proof that a relay happened.
 const txidsOf = (signed) => {
-  const list = Array.isArray(signed) ? signed : (signed === null || signed === undefined ? [] : [signed]);
+  const list = Array.isArray(signed) ? signed : signed === null || signed === undefined ? [] : [signed];
   const ids = [];
   for (const tx of list) {
     let id = null;
     try {
-      id = tx && typeof tx.getHash === "function" ? tx.getHash()
-        : (tx && (typeof tx.hash === "string" ? tx.hash : (typeof tx.txid === "string" ? tx.txid : null)));
-    } catch { id = null; }
+      id =
+        tx && typeof tx.getHash === "function"
+          ? tx.getHash()
+          : tx && (typeof tx.hash === "string" ? tx.hash : typeof tx.txid === "string" ? tx.txid : null);
+    } catch {
+      id = null;
+    }
     if (typeof id === "string" && id) ids.push(id);
   }
   return ids;
@@ -67,24 +71,53 @@ export function sweepFeeVerdict({ feeAtomic = null, amountAtomic = null, maxFeeA
   let fee;
   let amount;
   let limit;
-  try { fee = BigInt(feeAtomic); amount = amountAtomic === null || amountAtomic === undefined ? null : BigInt(amountAtomic); limit = BigInt(maxFeeAtomic); }
-  catch { return { ok: false, code: "sweep-fee-too-high", why: "unreadable", fee: String(feeAtomic), limit: String(maxFeeAtomic) }; }
-  if (fee < 0n || limit < 0n) return { ok: false, code: "sweep-fee-too-high", why: "negative", fee: fee.toString(), limit: limit.toString() };
-  if (fee > limit) return { ok: false, code: "sweep-fee-too-high", why: "ceiling", fee: fee.toString(), limit: limit.toString(), amount: amount === null ? null : amount.toString() };
-  return { ok: true, checked: true, fee: fee.toString(), limit: limit.toString(), amount: amount === null ? null : amount.toString() };
+  try {
+    fee = BigInt(feeAtomic);
+    amount = amountAtomic === null || amountAtomic === undefined ? null : BigInt(amountAtomic);
+    limit = BigInt(maxFeeAtomic);
+  } catch {
+    return {
+      ok: false,
+      code: "sweep-fee-too-high",
+      why: "unreadable",
+      fee: String(feeAtomic),
+      limit: String(maxFeeAtomic),
+    };
+  }
+  if (fee < 0n || limit < 0n)
+    return { ok: false, code: "sweep-fee-too-high", why: "negative", fee: fee.toString(), limit: limit.toString() };
+  if (fee > limit)
+    return {
+      ok: false,
+      code: "sweep-fee-too-high",
+      why: "ceiling",
+      fee: fee.toString(),
+      limit: limit.toString(),
+      amount: amount === null ? null : amount.toString(),
+    };
+  return {
+    ok: true,
+    checked: true,
+    fee: fee.toString(),
+    limit: limit.toString(),
+    amount: amount === null ? null : amount.toString(),
+  };
 }
 // `revealedHalf()` on the escrow. Public data: the function returns the half the settlement published.
 const REVEALED_HALF_SELECTOR = "0x3f267bb6";
 
-const contentsOf = (file) => (typeof file === "string" ? file : file && typeof file.contents === "string" ? file.contents : null);
+const contentsOf = (file) =>
+  typeof file === "string" ? file : file && typeof file.contents === "string" ? file.contents : null;
 
-const bare = (value) => String(value == null ? "" : value).replace(/^0x/i, "").toLowerCase();
+const bare = (value) =>
+  String(value == null ? "" : value)
+    .replace(/^0x/i, "")
+    .toLowerCase();
 
 // THE JOINT VIEW SECRET IS A SUM, IN MONERO'S BYTE ORDER. The two halves are independent scalars of the same
 // address; the sum is what a wallet watches with. `sweep.keys` returns it little-endian after the spend half is
 // revealed, so this path must use the same notation before any reveal.
-const moneroScalarHex = (value) =>
-  BigInt(value).toString(16).padStart(64, "0").match(/../g).reverse().join("");
+const moneroScalarHex = (value) => BigInt(value).toString(16).padStart(64, "0").match(/../g).reverse().join("");
 
 // A FOUND ORDER AND THE KEY, WITHOUT A FILE. The recovery page used to write the order into the SDK's own payload
 // (buildPayload) in memory; that rule belongs here, next to the withdrawal it feeds. The page keeps the order and
@@ -93,7 +126,8 @@ const moneroScalarHex = (value) =>
 const payloadFromOrder = async (request) => {
   const order = request && request.order;
   if (!order || typeof order !== "object") throw new SdkError("bad-input", { field: "order" });
-  if (typeof request.mnemonic !== "string" || !request.mnemonic.trim()) throw new SdkError("bad-input", { field: "mnemonic" });
+  if (typeof request.mnemonic !== "string" || !request.mnemonic.trim())
+    throw new SdkError("bad-input", { field: "mnemonic" });
   const chainId = Number(request.chainId);
   if (!Number.isSafeInteger(chainId) || chainId <= 0) throw new SdkError("bad-input", { field: "chainId" });
   const network = typeof request.network === "string" ? request.network.trim() : "";
@@ -120,10 +154,16 @@ const payloadFromOrder = async (request) => {
     }
     if (proof) {
       try {
-        acceptCounterparty({ context: contextOf({ ...order, chainId }, { side: "bid", xmrAmount: order.xmrAmount }), side: "bid", counterparty: {
-          proof, edPub: order.edPointLocker, viewPoint: order.edViewPointLocker,
-          commitHalfClaimer: order.commitHalfLocker,
-        } });
+        acceptCounterparty({
+          context: contextOf({ ...order, chainId }, { side: "bid", xmrAmount: order.xmrAmount }),
+          side: "bid",
+          counterparty: {
+            proof,
+            edPub: order.edPointLocker,
+            viewPoint: order.edViewPointLocker,
+            commitHalfClaimer: order.commitHalfLocker,
+          },
+        });
         makerProofVerified = true;
       } catch {
         throw new SdkError("recovery-failed", { step: "order-proof" });
@@ -150,8 +190,11 @@ const payloadFromOrder = async (request) => {
   const otherSpendPoint = "0x" + bare(buy ? order.edPointClaimer : order.edPointLocker);
   const otherViewPoint = "0x" + bare(halves.makerViewPoint);
   const joint = jointAddress({
-    ownSpendHalf: halves.spendHalf, ownViewHalf: halves.viewHalf,
-    otherSpendPoint, otherViewPoint, network: moneroNetwork,
+    ownSpendHalf: halves.spendHalf,
+    ownViewHalf: halves.viewHalf,
+    otherSpendPoint,
+    otherViewPoint,
+    network: moneroNetwork,
   });
   // THE SIGNED XMR AMOUNT TRAVELS WITH THE ESCROW. A recovery file rebuilt from the chain must compare the
   // arrival against the exact integer the order carries, not against the rounded display number.
@@ -159,21 +202,41 @@ const payloadFromOrder = async (request) => {
     try {
       const atomic = BigInt(String(order.xmrAmount));
       return atomic > 0n ? atomic.toString() : null;
-    } catch { return null; }
+    } catch {
+      return null;
+    }
   })();
-  const escrow = { address: order.escrow, readyBy: order.readyBy, t1: order.t1,
-    ...(signedAtomic ? { expectedAtomic: signedAtomic } : {}) };
+  const escrow = {
+    address: order.escrow,
+    readyBy: order.readyBy,
+    t1: order.t1,
+    ...(signedAtomic ? { expectedAtomic: signedAtomic } : {}),
+  };
   const payload = engine.recoveryFile.buildPayload({
     swap: {
-      id: order.escrow, side, network, moneroNetwork,
+      id: order.escrow,
+      side,
+      network,
+      moneroNetwork,
       createdAt: order.blockTime ? Number(order.blockTime) * 1000 : null,
-      payToken: null, payAmount: null, xmrAmount: xmrAmountOf(order.xmrAmount), rate: null, maker: null, quoteSignature: null,
-      escrow, timeline: null,
+      payToken: null,
+      payAmount: null,
+      xmrAmount: xmrAmountOf(order.xmrAmount),
+      rate: null,
+      maker: null,
+      quoteSignature: null,
+      escrow,
+      timeline: null,
     },
     swapWallet: {
-      source: "halves", network: moneroNetwork, address: joint.address,
-      spendHalf: halves.spendHalf, viewHalf: halves.viewHalf,
-      otherSpendPoint, otherViewPoint, otherViewHalf: halves.makerViewHalf,
+      source: "halves",
+      network: moneroNetwork,
+      address: joint.address,
+      spendHalf: halves.spendHalf,
+      viewHalf: halves.viewHalf,
+      otherSpendPoint,
+      otherViewPoint,
+      otherViewHalf: halves.makerViewHalf,
       escrowAddress: order.escrow,
     },
     escrow,
@@ -184,8 +247,9 @@ const payloadFromOrder = async (request) => {
   // `actions.refund` / `actions.claim` need; returning them here keeps the page from rebuilding the order fields.
   // A found order from `findSwaps` carries every field; an incomplete order is refused before a half can be used.
   const action = actionMaterialOf({ order, chainId, half: halves.spendHalf });
-  const viewSecret = moneroScalarHex(engine.halves.createHalves(primitives)
-    .combineHalves(BigInt(halves.viewHalf), BigInt(halves.makerViewHalf)));
+  const viewSecret = moneroScalarHex(
+    engine.halves.createHalves(primitives).combineHalves(BigInt(halves.viewHalf), BigInt(halves.makerViewHalf)),
+  );
   return {
     payload,
     contents: await engine.recoveryFile.createRecoveryFile(payload, passphrase),
@@ -263,14 +327,18 @@ export function createSweep({ call = null, fetchImpl = null } = {}) {
     wallet(request = {}) {
       const moneroTs = request.moneroTs;
       if (!moneroTs || typeof moneroTs !== "object") throw new SdkError("bad-input", { field: "moneroTs" });
-      if (typeof moneroTs.createWalletFull !== "function") throw new SdkError("bad-input", { field: "moneroTs.createWalletFull" });
-      const network = String(request.network || "").trim().toLowerCase();
+      if (typeof moneroTs.createWalletFull !== "function")
+        throw new SdkError("bad-input", { field: "moneroTs.createWalletFull" });
+      const network = String(request.network || "")
+        .trim()
+        .toLowerCase();
       const enumName = NETWORK_ENUM[network] || null;
       const enumValue = enumName && moneroTs.MoneroNetworkType ? moneroTs.MoneroNetworkType[enumName] : undefined;
       if (enumValue === undefined || enumValue === null) {
         throw new SdkError("bad-input", { field: "network", known: Object.keys(NETWORK_ENUM), got: request.network });
       }
-      if (typeof request.serverUri !== "string" || !request.serverUri) throw new SdkError("bad-input", { field: "serverUri" });
+      if (typeof request.serverUri !== "string" || !request.serverUri)
+        throw new SdkError("bad-input", { field: "serverUri" });
       return moneroWalletAdapter({
         createWallet: (config) => moneroTs.createWalletFull({ ...config, networkType: enumValue }),
         network,
@@ -291,10 +359,16 @@ export function createSweep({ call = null, fetchImpl = null } = {}) {
       if (typeof request.passphrase !== "string") throw new SdkError("bad-input", { field: "passphrase" });
       if (typeof request.dest !== "string" || !request.dest.trim()) throw new SdkError("bad-input", { field: "dest" });
       let payload = null;
-      try { payload = await engine.recoveryFile.decryptFile(JSON.parse(contents), request.passphrase); }
-      catch { throw new SdkError("recovery-failed", { step: "decrypt" }); }
-      try { engine.recoveryFile.validatePayload(payload); }
-      catch { throw new SdkError("recovery-failed", { step: "validate" }); }
+      try {
+        payload = await engine.recoveryFile.decryptFile(JSON.parse(contents), request.passphrase);
+      } catch {
+        throw new SdkError("recovery-failed", { step: "decrypt" });
+      }
+      try {
+        engine.recoveryFile.validatePayload(payload);
+      } catch {
+        throw new SdkError("recovery-failed", { step: "validate" });
+      }
       return checkDestination(payload, request.dest);
     },
 
@@ -303,16 +377,31 @@ export function createSweep({ call = null, fetchImpl = null } = {}) {
       const contents = contentsOf(request.file);
       if (!contents) throw new SdkError("bad-input", { field: "file" });
       // EMPTY IS ALLOWED: it opens an unencrypted file. A non-empty one keeps the floor.
-      if (typeof request.passphrase !== "string" || (request.passphrase.length > 0 && request.passphrase.length < MIN_PASSPHRASE)) {
+      if (
+        typeof request.passphrase !== "string" ||
+        (request.passphrase.length > 0 && request.passphrase.length < MIN_PASSPHRASE)
+      ) {
         throw new SdkError("bad-input", { field: "passphrase", min: MIN_PASSPHRASE });
       }
 
       let envelope = null;
-      try { envelope = JSON.parse(contents); } catch { throw new SdkError("recovery-failed", { step: "parse" }); }
+      try {
+        envelope = JSON.parse(contents);
+      } catch {
+        throw new SdkError("recovery-failed", { step: "parse" });
+      }
       let payload = null;
-      try { payload = await engine.recoveryFile.decryptFile(envelope, request.passphrase); } catch { throw new SdkError("recovery-failed", { step: "decrypt" }); }
+      try {
+        payload = await engine.recoveryFile.decryptFile(envelope, request.passphrase);
+      } catch {
+        throw new SdkError("recovery-failed", { step: "decrypt" });
+      }
       // We check the composition BEFORE the work: a file that does not pass its own check is not good for withdrawal.
-      try { engine.recoveryFile.validatePayload(payload); } catch { throw new SdkError("recovery-failed", { step: "validate" }); }
+      try {
+        engine.recoveryFile.validatePayload(payload);
+      } catch {
+        throw new SdkError("recovery-failed", { step: "validate" });
+      }
 
       const wallet = payload.moneroWallet || {};
       const address = wallet.address || null;
@@ -350,7 +439,9 @@ export function createSweep({ call = null, fetchImpl = null } = {}) {
             revealed = true;
             revealedValue = half;
           }
-        } catch { revealed = false; }
+        } catch {
+          revealed = false;
+        }
       }
       if (!revealed) missing.push("revealed-half");
 
@@ -379,8 +470,11 @@ export function createSweep({ call = null, fetchImpl = null } = {}) {
       if (!plan.half) throw new SdkError("bad-input", { field: "revealedHalf", why: "not-revealed" });
       const contents = contentsOf(request.file);
       let payload = null;
-      try { payload = await engine.recoveryFile.decryptFile(JSON.parse(contents), request.passphrase); }
-      catch { throw new SdkError("recovery-failed", { step: "decrypt" }); }
+      try {
+        payload = await engine.recoveryFile.decryptFile(JSON.parse(contents), request.passphrase);
+      } catch {
+        throw new SdkError("recovery-failed", { step: "decrypt" });
+      }
       const wallet = payload.moneroWallet || {};
       const need = ["spendHalf", "viewHalf", "otherSpendPoint", "otherViewHalf"];
       const missingFields = need.filter((k) => wallet[k] === undefined || wallet[k] === null || wallet[k] === "");
@@ -389,8 +483,10 @@ export function createSweep({ call = null, fetchImpl = null } = {}) {
         const halves = engine.halves.createHalves(primitives);
         const keys = engine.halvesSweep.spendKeysFromRevealedHalf({
           halves,
-          ownSpendHalf: wallet.spendHalf, ownViewHalf: wallet.viewHalf,
-          otherSpendPoint: wallet.otherSpendPoint, otherViewHalf: wallet.otherViewHalf,
+          ownSpendHalf: wallet.spendHalf,
+          ownViewHalf: wallet.viewHalf,
+          otherSpendPoint: wallet.otherSpendPoint,
+          otherViewHalf: wallet.otherViewHalf,
           revealedHalf: plan.half,
         });
         return { privateSpendKey: keys.privateSpendKey, privateViewKey: keys.privateViewKey, address: plan.address };
@@ -419,7 +515,12 @@ export function createSweep({ call = null, fetchImpl = null } = {}) {
       }
       const seen = new Set();
       return arrival.outputs.map((output, position) => {
-        if (!output || typeof output !== "object" || !Number.isSafeInteger(Number(output.index)) || Number(output.index) < 0) {
+        if (
+          !output ||
+          typeof output !== "object" ||
+          !Number.isSafeInteger(Number(output.index)) ||
+          Number(output.index) < 0
+        ) {
           throw new SdkError("bad-input", { field: "arrival.outputs", why: "index", position });
         }
         if (output.amountVerified !== true || output.amountAtomic === null || output.amountAtomic === undefined) {
@@ -434,14 +535,19 @@ export function createSweep({ call = null, fetchImpl = null } = {}) {
         let keyImage;
         try {
           keyImage = keyImageFromOutput({
-            outputKey: output.key, derivation: output.derivation, index: Number(output.index),
+            outputKey: output.key,
+            derivation: output.derivation,
+            index: Number(output.index),
             privateSpendKey: keys.privateSpendKey,
           });
         } catch {
           throw new SdkError("bad-input", { field: "arrival.outputs", why: "key-image", position });
         }
-        return { outputKey: String(output.key).replace(/^0x/i, "").toLowerCase(),
-          amountAtomic: String(output.amountAtomic), keyImage };
+        return {
+          outputKey: String(output.key).replace(/^0x/i, "").toLowerCase(),
+          amountAtomic: String(output.amountAtomic),
+          keyImage,
+        };
       });
     },
 
@@ -462,8 +568,11 @@ export function createSweep({ call = null, fetchImpl = null } = {}) {
       // `scanComplete` after the fact and turn the guard off.
       if (merged.wallet && result && typeof result === "object") {
         let scannedDriver = null;
-        try { if (typeof merged.wallet.driver === "function") scannedDriver = merged.wallet.driver(); }
-        catch { scannedDriver = null; }
+        try {
+          if (typeof merged.wallet.driver === "function") scannedDriver = merged.wallet.driver();
+        } catch {
+          scannedDriver = null;
+        }
         scans.set(merged.wallet, {
           scanComplete: result.scanComplete === true,
           ...(result.scanIncompleteReason ? { scanIncompleteReason: result.scanIncompleteReason } : {}),
@@ -506,11 +615,14 @@ export function createSweep({ call = null, fetchImpl = null } = {}) {
       const expectedImages = normalizeKeyImages(request.keyImages);
       // ONE ADAPTER FOR RESTORE AND SIGN. A caller that already holds the opened and synced wallet passes it as
       // `wallet`; a caller that wants the SDK to build one passes `connectWallet`.
-      const wallet = request.wallet !== undefined && request.wallet !== null
-        ? request.wallet
-        : (typeof request.connectWallet === "function"
-          ? await request.connectWallet(plan)
-          : (() => { throw new SdkError("bad-input", { field: "connectWallet" }); })());
+      const wallet =
+        request.wallet !== undefined && request.wallet !== null
+          ? request.wallet
+          : typeof request.connectWallet === "function"
+            ? await request.connectWallet(plan)
+            : (() => {
+                throw new SdkError("bad-input", { field: "connectWallet" });
+              })();
       const role = ["open", "sync", "unlockedBalance", "sweepUnlocked", "relay", "close"];
       const missing = role.filter((name) => !wallet || typeof wallet[name] !== "function");
       if (missing.length) throw new SdkError("bad-input", { field: "wallet", missing });
@@ -532,22 +644,34 @@ export function createSweep({ call = null, fetchImpl = null } = {}) {
       // driver is refused by name; an adapter without `driver` keeps the adapter-level check above.
       if (scan.scannedDriver && typeof wallet.driver === "function") {
         let currentDriver = null;
-        try { currentDriver = wallet.driver(); } catch { currentDriver = null; }
+        try {
+          currentDriver = wallet.driver();
+        } catch {
+          currentDriver = null;
+        }
         if (currentDriver !== scan.scannedDriver) {
-          throw new SdkError("sweep-scan-incomplete", { reason: "wallet-reopened",
+          throw new SdkError("sweep-scan-incomplete", {
+            reason: "wallet-reopened",
             walletHeight: scan.walletHeight !== undefined ? scan.walletHeight : null,
-            nodeHeight: scan.nodeHeight !== undefined ? scan.nodeHeight : null });
+            nodeHeight: scan.nodeHeight !== undefined ? scan.nodeHeight : null,
+          });
         }
       }
       try {
         // A SYNC PASS - BEST-EFFORT, NOT THE VERDICT. A node whose chain the wallet cannot scan makes the library
         // throw; that must not pre-empt the funds verdict below, and it must not leave as raw text.
-        try { await wallet.sync(); } catch { /* the remainder below decides; a real blocker is refused by a code */ }
+        try {
+          await wallet.sync();
+        } catch {
+          /* the remainder below decides; a real blocker is refused by a code */
+        }
         const unlocked = BigInt(await walletStep("unlockedBalance", () => wallet.unlockedBalance()));
         // AN EMPTY REMAINDER STOPS THE WITHDRAWAL BEFORE SIGNING: otherwise the wallet would sign a transaction for
         // zero, and the refusal would look like success.
         if (unlocked <= 0n) throw new SdkError("insufficient-funds", { unlocked: unlocked.toString() });
-        const signed = await walletStep("sweepUnlocked", () => wallet.sweepUnlocked({ address: request.to, relay: false }));
+        const signed = await walletStep("sweepUnlocked", () =>
+          wallet.sweepUnlocked({ address: request.to, relay: false }),
+        );
         // ONE SWAP ADDRESS, ONE TRANSACTION. A wallet that had to split the sweep pays a fee on every part and the
         // page cannot present one withdrawal as several; refuse before the signed set can reach `relay`.
         if (Array.isArray(signed) && signed.length > 1) {
@@ -566,10 +690,18 @@ export function createSweep({ call = null, fetchImpl = null } = {}) {
         const feeVerdict = sweepFeeVerdict({
           feeAtomic: fee,
           amountAtomic: unlocked,
-          ...(request.maxFeeAtomic === undefined || request.maxFeeAtomic === null ? {} : { maxFeeAtomic: request.maxFeeAtomic }),
+          ...(request.maxFeeAtomic === undefined || request.maxFeeAtomic === null
+            ? {}
+            : { maxFeeAtomic: request.maxFeeAtomic }),
         });
-        if (!feeVerdict.ok) throw new SdkError(feeVerdict.code, { fee: feeVerdict.fee, limit: feeVerdict.limit, amount: feeVerdict.amount, why: feeVerdict.why });
-        const token = "sweep-" + (++sessionSeq);
+        if (!feeVerdict.ok)
+          throw new SdkError(feeVerdict.code, {
+            fee: feeVerdict.fee,
+            limit: feeVerdict.limit,
+            amount: feeVerdict.amount,
+            why: feeVerdict.why,
+          });
+        const token = "sweep-" + ++sessionSeq;
         sessions.set(token, { wallet, plan, signed, expectedImages, signedImages, relayAttempted: false, txids: [] });
         return {
           token,
@@ -585,7 +717,11 @@ export function createSweep({ call = null, fetchImpl = null } = {}) {
         };
       } catch (error) {
         // There is no signature - we do not leave an open wallet. Closing must not hide the refusal's reason.
-        try { await wallet.close(); } catch { /* the reason matters more than closing */ }
+        try {
+          await wallet.close();
+        } catch {
+          /* the reason matters more than closing */
+        }
         throw error;
       }
     },
@@ -597,12 +733,18 @@ export function createSweep({ call = null, fetchImpl = null } = {}) {
     // transaction id: the signed set may already be on the Monero network, and deleting the handle would make it
     // impossible to check. The same token never sends that set again; a later call reports the same unknown state.
     async relay(request) {
-      if (!request || typeof request.token !== "string" || !request.token) throw new SdkError("bad-input", { field: "token" });
+      if (!request || typeof request.token !== "string" || !request.token)
+        throw new SdkError("bad-input", { field: "token" });
       const session = sessions.get(request.token);
       if (!session) throw new SdkError("bad-input", { field: "token", why: "no-open-session" });
       if (session.relayAttempted) {
-        throw new SdkError("sweep-relay-unknown", { token: request.token, why: "already-attempted",
-          outcome: "unknown", txids: session.txids, swept: session.plan.address });
+        throw new SdkError("sweep-relay-unknown", {
+          token: request.token,
+          why: "already-attempted",
+          outcome: "unknown",
+          txids: session.txids,
+          swept: session.plan.address,
+        });
       }
       // A FRESH UNSPENT SET IS CHECKED AGAIN BEFORE THE SEND. The signed bytes cannot change, so this comparison is
       // about the caller's new observation: if the set it just verified no longer equals the signed inputs, nothing
@@ -615,17 +757,31 @@ export function createSweep({ call = null, fetchImpl = null } = {}) {
         txids = await wallet.relay(signed);
       } catch {
         session.txids = txidsOf(signed);
-        throw new SdkError("sweep-relay-unknown", { token: request.token, why: "answer-lost",
-          outcome: "unknown", txids: session.txids, swept: plan.address });
+        throw new SdkError("sweep-relay-unknown", {
+          token: request.token,
+          why: "answer-lost",
+          outcome: "unknown",
+          txids: session.txids,
+          swept: plan.address,
+        });
       } finally {
         // Closing must not hide the relay outcome. The session still holds the signed set when the answer is unknown.
-        try { await wallet.close(); } catch { /* the close result is not the transfer result */ }
+        try {
+          await wallet.close();
+        } catch {
+          /* the close result is not the transfer result */
+        }
       }
       const list = Array.isArray(txids) ? txids.filter((txid) => typeof txid === "string" && txid) : [];
       if (!list.length) {
         session.txids = txidsOf(signed);
-        throw new SdkError("sweep-relay-unknown", { token: request.token, why: "answer-txid",
-          outcome: "unknown", txids: session.txids, swept: plan.address });
+        throw new SdkError("sweep-relay-unknown", {
+          token: request.token,
+          why: "answer-txid",
+          outcome: "unknown",
+          txids: session.txids,
+          swept: plan.address,
+        });
       }
       sessions.delete(request.token);
       // NO SERVICE REPORT. The transfer is on the Monero network; the SDK does not ask the page's own host to
@@ -639,7 +795,9 @@ export function createSweep({ call = null, fetchImpl = null } = {}) {
     // positive answer forbids a resend.
     async reconcile(request) {
       if (!request || typeof request !== "object") throw new SdkError("bad-input", { field: "request" });
-      const txid = String(request.txid == null ? "" : request.txid).replace(/^0x/i, "").toLowerCase();
+      const txid = String(request.txid == null ? "" : request.txid)
+        .replace(/^0x/i, "")
+        .toLowerCase();
       if (!/^[0-9a-f]{64}$/.test(txid)) throw new SdkError("bad-input", { field: "txid" });
       if (request.node === undefined || request.node === null) throw new SdkError("bad-input", { field: "node" });
       if (!Array.isArray(request.keyImages) || !request.keyImages.length) {
@@ -653,8 +811,8 @@ export function createSweep({ call = null, fetchImpl = null } = {}) {
         node: request.node,
         txid,
         keyImages,
-        fetch: typeof request.fetch === "function" ? request.fetch
-          : (typeof fetchImpl === "function" ? fetchImpl : undefined),
+        fetch:
+          typeof request.fetch === "function" ? request.fetch : typeof fetchImpl === "function" ? fetchImpl : undefined,
         timeoutMs: request.timeoutMs,
         signal: request.signal,
       });

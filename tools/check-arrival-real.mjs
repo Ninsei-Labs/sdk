@@ -15,13 +15,20 @@ const fixture = JSON.parse(readFileSync(new URL("./fixtures/stagenet-arrival.jso
 const { tx, txid, height, blockHash, address, viewSecret, spendPub, expectedAtomic } = fixture;
 let pass = 0;
 const fails = [];
-const ok = (m) => { pass += 1; console.log("  ok    " + m); };
-const bad = (m) => { fails.push(m); console.log("  FAIL  " + m); };
+const ok = (m) => {
+  pass += 1;
+  console.log("  ok    " + m);
+};
+const bad = (m) => {
+  fails.push(m);
+  console.log("  FAIL  " + m);
+};
 
 console.log("=== 1) THE FIXTURE IS A REAL COMPACT TYPE-6 TRANSACTION ===");
 if (tx.rct_signatures && Number(tx.rct_signatures.type) === 6) ok("rct_signatures.type is 6");
 else bad("type: " + (tx.rct_signatures && tx.rct_signatures.type));
-if (tx.rct_signatures && tx.rct_signatures.ecdhInfo.every((e) => e.mask === undefined)) ok("ecdhInfo has no mask field");
+if (tx.rct_signatures && tx.rct_signatures.ecdhInfo.every((e) => e.mask === undefined))
+  ok("ecdhInfo has no mask field");
 else bad("the fixture carries a mask field");
 
 console.log("=== 2) THE DECODER FINDS THE OUTPUT AND VERIFIES ITS COMMITMENT ===");
@@ -37,15 +44,31 @@ else bad("the amount is not commitment-backed");
 console.log("=== 3) verifyArrival ACCEPTS THE REAL TRANSACTION FROM TWO NODES ===");
 const rpcFor = (body) => async (url, init) => {
   const request = JSON.parse(init.body);
-  if (request.method === "get_info") return { ok: true, json: async () => ({ result: { height: height + 1, synchronized: true } }) };
-  if (request.method === "get_block") return { ok: true, json: async () => ({ result: { block_header: { hash: blockHash }, tx_hashes: [txid] } }) };
-  return { ok: true, json: async () => ({ txs: [{ tx_hash: txid, block_height: height, confirmations: 1 }],
-    txs_as_json: [JSON.stringify(body)] }) };
+  if (request.method === "get_info")
+    return { ok: true, json: async () => ({ result: { height: height + 1, synchronized: true } }) };
+  if (request.method === "get_block")
+    return { ok: true, json: async () => ({ result: { block_header: { hash: blockHash }, tx_hashes: [txid] } }) };
+  return {
+    ok: true,
+    json: async () => ({
+      txs: [{ tx_hash: txid, block_height: height, confirmations: 1 }],
+      txs_as_json: [JSON.stringify(body)],
+    }),
+  };
 };
 const verdict = await verifyArrival({
-  nodes: [{ url: "https://a.example", operator: "A" }, { url: "https://b.example", operator: "B" }],
-  address, viewSecret, spendPub, expectedAtomic, minConfirmations: 1,
-  fromHeight: height, txid, fetch: rpcFor(tx),
+  nodes: [
+    { url: "https://a.example", operator: "A" },
+    { url: "https://b.example", operator: "B" },
+  ],
+  address,
+  viewSecret,
+  spendPub,
+  expectedAtomic,
+  minConfirmations: 1,
+  fromHeight: height,
+  txid,
+  fetch: rpcFor(tx),
 });
 if (verdict.seen === true && verdict.state === "arrived") ok("the real arrival is accepted");
 else bad("verdict: " + JSON.stringify(verdict));
@@ -66,18 +89,30 @@ forged.rct_signatures.ecdhInfo[ownedIndex].amount = Buffer.from(cipher).toString
 let error = null;
 try {
   await verifyArrival({
-    nodes: [{ url: "https://honest.example", operator: "A" }, { url: "https://lying.example", operator: "B" }],
-    address, viewSecret, spendPub, expectedAtomic, minConfirmations: 1,
-    fromHeight: height, txid,
+    nodes: [
+      { url: "https://honest.example", operator: "A" },
+      { url: "https://lying.example", operator: "B" },
+    ],
+    address,
+    viewSecret,
+    spendPub,
+    expectedAtomic,
+    minConfirmations: 1,
+    fromHeight: height,
+    txid,
     fetch: async (url, init) => {
       const body = url.includes("lying") ? forged : tx;
       return rpcFor(body)(url, init);
     },
   });
-} catch (e) { error = e; }
+} catch (e) {
+  error = e;
+}
 if (error && error.code === "xmr-nodes-disagree") ok("an altered amount is refused");
 else bad("altered amount returned " + (error ? error.code : "a verdict"));
 
 console.log("");
-console.log(fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "real arrival: " + pass + " checks passed.");
+console.log(
+  fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "real arrival: " + pass + " checks passed.",
+);
 if (fails.length) process.exit(1);

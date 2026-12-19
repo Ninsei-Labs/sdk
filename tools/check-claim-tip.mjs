@@ -8,7 +8,9 @@ import { claimPriorityFeeOfBlock, claimTipVerdict } from "../src/quotes.mjs";
 export const claimTipCheck = async () => {
   const problems = [];
   const notes = [];
-  const check = (condition, message) => { if (!condition) problems.push(message); };
+  const check = (condition, message) => {
+    if (!condition) problems.push(message);
+  };
 
   const baseFee = 100_000_000n;
   const priority = 2_000_000n;
@@ -26,21 +28,29 @@ export const claimTipCheck = async () => {
   check(zero.ok === true && zero.tipWei === "0", "a zero tip was refused without a block read");
 
   const unchecked = claimTipVerdict({ claimTipWei: 1n });
-  check(unchecked.ok === false && unchecked.code === "quote-tip-unchecked",
-    "a non-zero tip without a base fee was accepted or refused under the wrong code");
+  check(
+    unchecked.ok === false && unchecked.code === "quote-tip-unchecked",
+    "a non-zero tip without a base fee was accepted or refused under the wrong code",
+  );
 
   const unreadable = claimTipVerdict({ claimTipWei: -1n, baseFeeWei: baseFee });
-  check(unreadable.ok === false && unreadable.code === "quote-tip-unreadable",
-    "a negative tip was accepted or refused under the wrong code");
+  check(
+    unreadable.ok === false && unreadable.code === "quote-tip-unreadable",
+    "a negative tip was accepted or refused under the wrong code",
+  );
 
   const accepted = claimTipVerdict({ claimTipWei: 1n, baseFeeWei: baseFee, priorityFeeWei: priority });
   check(accepted.ok === true && accepted.ceilingWei !== null, "a tip at the measured ceiling was refused");
 
   const ceiling = BigInt(accepted.ceilingWei || 0);
   const tooLarge = claimTipVerdict({ claimTipWei: ceiling + 1n, baseFeeWei: baseFee, priorityFeeWei: priority });
-  check(tooLarge.ok === false && tooLarge.code === "quote-tip-too-large",
-    "a tip above the measured ceiling was accepted");
+  check(
+    tooLarge.ok === false && tooLarge.code === "quote-tip-too-large",
+    "a tip above the measured ceiling was accepted",
+  );
 
-  notes.push("the claim tip is bounded by the measured claim cost; a missing base fee and a too-large tip are named refusals");
+  notes.push(
+    "the claim tip is bounded by the measured claim cost; a missing base fee and a too-large tip are named refusals",
+  );
   return { note: "the claim tip is bounded and its refusals are named", problems, notes };
 };

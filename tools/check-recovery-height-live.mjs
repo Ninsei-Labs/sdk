@@ -21,7 +21,10 @@ import { heightAtOrBefore, heightAtOrAfter } from "../src/monero-height.mjs";
 
 const fixture = JSON.parse(readFileSync(new URL("./fixtures/height-ranges.json", import.meta.url), "utf8"));
 const HASH = (height) => height.toString(16).padStart(64, "0");
-const fail = (message) => { console.error("height live: FAILED - " + message); process.exit(1); };
+const fail = (message) => {
+  console.error("height live: FAILED - " + message);
+  process.exit(1);
+};
 const unreachable = (error) => {
   console.error("height live: UNREACHABLE - " + (error && error.message ? error.message : error));
   process.exit(2);
@@ -46,9 +49,11 @@ async function runLocalStand(network, recorded) {
   const byHeight = new Map(headers.map((entry) => [entry.height, entry]));
   const first = headers[0];
   const top = headers[headers.length - 1];
-  const headerAt = (height) => byHeight.get(height) || (Number.isSafeInteger(height)
-    ? { height, timestamp: first.timestamp - (first.height - height) * 120, hash: HASH(height) }
-    : null);
+  const headerAt = (height) =>
+    byHeight.get(height) ||
+    (Number.isSafeInteger(height)
+      ? { height, timestamp: first.timestamp - (first.height - height) * 120, hash: HASH(height) }
+      : null);
   let requests = 0;
   const server = createServer(async (request, response) => {
     if (request.method !== "POST" || !request.url.endsWith("/json_rpc")) {
@@ -59,7 +64,9 @@ async function runLocalStand(network, recorded) {
     let body = "";
     for await (const chunk of request) body += chunk;
     let message;
-    try { message = JSON.parse(body); } catch {
+    try {
+      message = JSON.parse(body);
+    } catch {
       response.writeHead(400).end();
       return;
     }
@@ -89,8 +96,8 @@ async function runLocalStand(network, recorded) {
   await once(server, "listening");
   const { port } = server.address();
   const url = `http://127.0.0.1:${port}`;
-  const exactAt = (height) => byHeight.get(height)?.timestamp
-    ?? headers[0].timestamp - (headers[0].height - height) * 120;
+  const exactAt = (height) =>
+    byHeight.get(height)?.timestamp ?? headers[0].timestamp - (headers[0].height - height) * 120;
   let maxStart = 0;
   let maxEnd = 0;
   try {
@@ -99,9 +106,13 @@ async function runLocalStand(network, recorded) {
       const start = await heightAtOrBefore(targetHeader.timestamp, {
         tip: async () => top.height,
         header: async (height) => (await rpc(url, "get_block_header_by_height", { height })).block_header,
-        range: async (from, to) => (await rpc(url, "get_block_headers_range", {
-          start_height: from, end_height: to,
-        })).headers,
+        range: async (from, to) =>
+          (
+            await rpc(url, "get_block_headers_range", {
+              start_height: from,
+              end_height: to,
+            })
+          ).headers,
       });
       const exactStart = await heightAtOrBefore(targetHeader.timestamp, {
         tip: async () => top.height,
@@ -112,14 +123,20 @@ async function runLocalStand(network, recorded) {
 
       requests = 0;
       const end = await heightAtOrAfter(targetHeader.timestamp, {
-        top: top.height, topHeader: top,
+        top: top.height,
+        topHeader: top,
         header: async (height) => (await rpc(url, "get_block_header_by_height", { height })).block_header,
-        range: async (from, to) => (await rpc(url, "get_block_headers_range", {
-          start_height: from, end_height: to,
-        })).headers,
+        range: async (from, to) =>
+          (
+            await rpc(url, "get_block_headers_range", {
+              start_height: from,
+              end_height: to,
+            })
+          ).headers,
       });
       const exactEnd = await heightAtOrAfter(targetHeader.timestamp, {
-        top: top.height, topHeader: top,
+        top: top.height,
+        topHeader: top,
         headerTimestamp: async (height) => exactAt(height),
       });
       if (end.height < exactEnd.height) fail(`${network}: local end fell below the exact answer`);
@@ -152,23 +169,35 @@ async function runLive(network, url) {
   for (const hours of [1, 12, 72]) {
     const target = Number(topHeader.timestamp) - hours * 3600;
     let calls = 1; // get_info
-    const call = async (method, params) => { calls += 1; return rpc(url, method, params); };
+    const call = async (method, params) => {
+      calls += 1;
+      return rpc(url, method, params);
+    };
     let start;
     let end;
     try {
       start = await heightAtOrBefore(target, {
         tip: async () => top,
         header: async (height) => (await call("get_block_header_by_height", { height })).block_header,
-        range: async (from, to) => (await call("get_block_headers_range", {
-          start_height: from, end_height: to,
-        })).headers,
+        range: async (from, to) =>
+          (
+            await call("get_block_headers_range", {
+              start_height: from,
+              end_height: to,
+            })
+          ).headers,
       });
       end = await heightAtOrAfter(target, {
-        top, topHeader,
+        top,
+        topHeader,
         header: async (height) => (await call("get_block_header_by_height", { height })).block_header,
-        range: async (from, to) => (await call("get_block_headers_range", {
-          start_height: from, end_height: to,
-        })).headers,
+        range: async (from, to) =>
+          (
+            await call("get_block_headers_range", {
+              start_height: from,
+              end_height: to,
+            })
+          ).headers,
       });
     } catch (error) {
       unreachable(error);
@@ -187,4 +216,5 @@ const live = {
 };
 for (const [network, recorded] of Object.entries(fixture.ranges)) await runLocalStand(network, recorded);
 for (const [network, url] of Object.entries(live)) if (url) await runLive(network, url);
-if (!live.stagenet && !live.mainnet) console.log("height live: live endpoints skipped (set HEIGHT_LIVE_STAGENET/HEIGHT_LIVE_MAINNET)");
+if (!live.stagenet && !live.mainnet)
+  console.log("height live: live endpoints skipped (set HEIGHT_LIVE_STAGENET/HEIGHT_LIVE_MAINNET)");

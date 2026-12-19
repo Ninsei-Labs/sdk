@@ -2,11 +2,17 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  decodeBlocksResponse, decodeBlockBlob, decodeTransactionBlob, decodePortableStorage, encodeBlocksByHeightRequest, ParserError,
+  decodeBlocksResponse,
+  decodeBlockBlob,
+  decodeTransactionBlob,
+  decodePortableStorage,
+  encodeBlocksByHeightRequest,
+  ParserError,
 } from "../engine/monero/blocks-parser/index.mjs";
 import { BinaryReader } from "../engine/monero/blocks-parser/binary.mjs";
 
-const fixture = (name) => new Uint8Array(readFileSync(new URL(`./fixtures/monero-blocks-parser/${name}`, import.meta.url)));
+const fixture = (name) =>
+  new Uint8Array(readFileSync(new URL(`./fixtures/monero-blocks-parser/${name}`, import.meta.url)));
 const throwsCode = (fn, code) => assert.throws(fn, (e) => e instanceof ParserError && e.code === code);
 
 const twenty = fixture("stagenet-20.bin");
@@ -24,7 +30,10 @@ test("decodes the recorded 20-block stagenet answer", () => {
   assert.equal(out.blocks.length, 20);
   assert.equal(out.txs.length, 20);
   assert.equal("block_weights" in out, false);
-  assert.deepEqual(out.txs.map((x) => x.length), [0, 2, 1, 3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 2, 0]);
+  assert.deepEqual(
+    out.txs.map((x) => x.length),
+    [0, 2, 1, 3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 2, 0],
+  );
   assert.equal(out.block_hashes[0], "4a5769b9fa9c357640e4e923e606133e1b757e5317aa2cb74d66adf9a2204f9b");
   assert.equal(out.blocks[0].major_version, 16);
   assert.equal(out.blocks[0].miner_tx.version, 2);
@@ -42,7 +51,10 @@ test("decodes v1 coinbase transactions in the first stagenet blocks", () => {
   assert.equal(out.blocks[0].major_version, 1);
   assert.equal(out.blocks[0].miner_tx.version, 1);
   assert.deepEqual(out.blocks[0].miner_tx.signatures, []);
-  assert.deepEqual(out.blocks[0].miner_tx.vout[0].target.key, "df5d56da0c7d643ddd1ce61901c7bdc5fb1738bfe39fbe69c28a3a7032729c0f");
+  assert.deepEqual(
+    out.blocks[0].miner_tx.vout[0].target.key,
+    "df5d56da0c7d643ddd1ce61901c7bdc5fb1738bfe39fbe69c28a3a7032729c0f",
+  );
   assert.equal(out.block_hashes[0], "76ee3cc98646292206cd3e86f74d88b4dcc1d937088645e9b0cbca84b7ce74eb");
 });
 
@@ -61,7 +73,10 @@ test("decodes RCTTypeCLSAG transactions (type 5)", () => {
 test("decodes RCTTypeFull and RCTTypeSimple transactions (types 1 and 2)", () => {
   const out = decodeBlocksResponse(typeOneTwo);
   assert.equal(out.blocks.length, 1);
-  assert.deepEqual(out.txs[0].map((t) => t.rct_signatures.type), [1, 1, 2]);
+  assert.deepEqual(
+    out.txs[0].map((t) => t.rct_signatures.type),
+    [1, 1, 2],
+  );
   for (const tx of out.txs[0]) {
     assert.equal(tx.rct_signatures.ecdhInfo.length, tx.vout.length);
     assert.equal(typeof tx.rct_signatures.ecdhInfo[0].mask, "string");
@@ -88,8 +103,14 @@ test("decodes v1 ring-signature transfers without a per-input count prefix", () 
   const out = decodeBlocksResponse(v1Transfer);
   assert.equal(out.blocks.length, 1);
   assert.equal(out.txs[0].length, 3);
-  assert.deepEqual(out.txs[0].map((t) => t.version), [1, 1, 1]);
-  assert.deepEqual(out.txs[0].map((t) => t.vin.length), [3, 2, 1]);
+  assert.deepEqual(
+    out.txs[0].map((t) => t.version),
+    [1, 1, 1],
+  );
+  assert.deepEqual(
+    out.txs[0].map((t) => t.vin.length),
+    [3, 2, 1],
+  );
   for (const tx of out.txs[0]) assert.equal("signatures" in tx, false);
   const root = decodePortableStorage(v1Transfer);
   const tx = root.blocks[0].txs[1];
@@ -118,9 +139,15 @@ test("decodes uint64 fields above MAX_SAFE_INTEGER as decimal strings", () => {
     return out;
   };
   const tx = Uint8Array.from([
-    1, ...varintBig(2n ** 53n),
-    1, 0xff, 0, // one gen input at height 0
-    1, ...varintBig(10n ** 16n), 0x02, ...new Uint8Array(32),
+    1,
+    ...varintBig(2n ** 53n),
+    1,
+    0xff,
+    0, // one gen input at height 0
+    1,
+    ...varintBig(10n ** 16n),
+    0x02,
+    ...new Uint8Array(32),
     0, // empty extra
   ]);
   const out = decodeTransactionBlob(tx);
@@ -153,20 +180,44 @@ test("rejects oversized transactions", () => {
 
 test("enforces vin count and total key-offset protocol limits", () => {
   throwsCode(() => decodeTransactionBlob(Uint8Array.from([1, 0, ...encodeVarintForTest(31_251)])), "limits");
-  throwsCode(() => decodeTransactionBlob(Uint8Array.from([1, 0, 1, 0x02, 0, ...encodeVarintForTest(31_250)])), "limits");
+  throwsCode(
+    () => decodeTransactionBlob(Uint8Array.from([1, 0, 1, 0x02, 0, ...encodeVarintForTest(31_250)])),
+    "limits",
+  );
 });
 
 test("enforces RingCT proof coverage and input type rules", () => {
   const key = new Uint8Array(32);
   const base = [
-    2, 0, // version, unlock_time
-    1, 0x02, 0, 1, 0, ...key, // one key input, one offset, one key image
-    1, 0, 0x02, ...key, // one output
+    2,
+    0, // version, unlock_time
+    1,
+    0x02,
+    0,
+    1,
+    0,
+    ...key, // one key input, one offset, one key image
+    1,
+    0,
+    0x02,
+    ...key, // one output
     0, // empty extra
   ];
   const type6 = Uint8Array.from([...base, 6, 0, ...new Uint8Array(8), ...key, 0, 0]); // nbp = 0
   throwsCode(() => decodeTransactionBlob(type6), "bad-bulletproof");
-  const type5 = Uint8Array.from([...base, 5, 0, ...new Uint8Array(8), ...new Uint8Array(32), 1, ...new Uint8Array(6 * 32), 1, ...key, 1, ...key]);
+  const type5 = Uint8Array.from([
+    ...base,
+    5,
+    0,
+    ...new Uint8Array(8),
+    ...new Uint8Array(32),
+    1,
+    ...new Uint8Array(6 * 32),
+    1,
+    ...key,
+    1,
+    ...key,
+  ]);
   throwsCode(() => decodeTransactionBlob(type5), "bad-bulletproof");
   throwsCode(() => decodeTransactionBlob(Uint8Array.of(1, 0, 1, 0x03)), "bad-input-type");
   throwsCode(() => decodeTransactionBlob(Uint8Array.of(1, 0, 2, 0xff, 0, 0xff, 0)), "bad-input-type");
@@ -188,7 +239,22 @@ test("rejects malformed transaction, input and output variants", () => {
   throwsCode(() => decodeTransactionBlob(Uint8Array.of(3, 0, 0, 0, 0)), "unsupported-tx-version");
   throwsCode(() => decodeTransactionBlob(Uint8Array.of(2, 0, 0, 0, 0)), "unsupported-transaction");
   throwsCode(() => decodeTransactionBlob(Uint8Array.of(1, 0, 1, 0xff, 0, 1, 0, 0x09)), "bad-output-type");
-  const v2BadRct = Uint8Array.from([2, 0, 1, 0x02, 0, 1, 0, ...new Uint8Array(32), 1, 0, 0x02, ...new Uint8Array(32), 0, 7]);
+  const v2BadRct = Uint8Array.from([
+    2,
+    0,
+    1,
+    0x02,
+    0,
+    1,
+    0,
+    ...new Uint8Array(32),
+    1,
+    0,
+    0x02,
+    ...new Uint8Array(32),
+    0,
+    7,
+  ]);
   throwsCode(() => decodeTransactionBlob(v2BadRct), "bad-rct-type");
 });
 
@@ -196,7 +262,7 @@ test("response contract rejects non-OK status and non-boolean untrusted", () => 
   const header = [0x01, 0x11, 0x01, 0x01, 0x01, 0x01, 0x02, 0x01, 0x01];
   const name = (s) => [s.length, ...Buffer.from(s)];
   const pvar = (n) => [n << 2];
-  const map = (count, fields) => new Uint8Array([...header, (count << 2), ...fields]);
+  const map = (count, fields) => new Uint8Array([...header, count << 2, ...fields]);
   const statusField = (value) => [...name("status"), 10, ...pvar(value.length), ...Buffer.from(value)];
   const ok = map(1, statusField("OK"));
   const out = decodeBlocksResponse(ok);
@@ -211,8 +277,14 @@ test("response contract rejects non-OK status and non-boolean untrusted", () => 
 const pvar = (n) => {
   const v = BigInt(n);
   if (v < 0x40n) return [Number((v << 2n) | 0n)];
-  if (v < 0x4000n) { const x = (v << 2n) | 1n; return [Number(x & 0xffn), Number((x >> 8n) & 0xffn)]; }
-  if (v < 0x40000000n) { const x = (v << 2n) | 2n; return [0, 1, 2, 3].map((i) => Number((x >> BigInt(8 * i)) & 0xffn)); }
+  if (v < 0x4000n) {
+    const x = (v << 2n) | 1n;
+    return [Number(x & 0xffn), Number((x >> 8n) & 0xffn)];
+  }
+  if (v < 0x40000000n) {
+    const x = (v << 2n) | 2n;
+    return [0, 1, 2, 3].map((i) => Number((x >> BigInt(8 * i)) & 0xffn));
+  }
   const x = (v << 2n) | 3n;
   return [0, 1, 2, 3, 4, 5, 6, 7].map((i) => Number((x >> BigInt(8 * i)) & 0xffn));
 };
@@ -224,24 +296,40 @@ const pMap = (fields) => new Uint8Array([...portableHeader, ...pSection(fields)]
 const blockBlob = (fixtureBytes, index = 0) => decodePortableStorage(fixtureBytes).blocks[index].block;
 const pBlocksResponse = (entryFields) => {
   const blocks = [...pvar(1), ...pSection(entryFields)];
-  return pMap([
-    pField("status", 10, pString([0x4f, 0x4b])),
-    pField("blocks", 0x80 | 12, blocks),
-  ]);
+  return pMap([pField("status", 10, pString([0x4f, 0x4b])), pField("blocks", 0x80 | 12, blocks)]);
 };
 
 test("portable-storage malformed pages and contract errors are rejected by specific codes", () => {
   throwsCode(() => decodePortableStorage("not bytes"), "bad-input");
-  throwsCode(() => decodePortableStorage(Uint8Array.from([...portableHeader.slice(0, 8), 2, 0])), "unsupported-version");
-  throwsCode(() => decodePortableStorage(Uint8Array.from([...portableHeader, ...pvar(1), 1, 0x61, 10, ...pvar(5), 0x4f])), "truncated");
+  throwsCode(
+    () => decodePortableStorage(Uint8Array.from([...portableHeader.slice(0, 8), 2, 0])),
+    "unsupported-version",
+  );
+  throwsCode(
+    () => decodePortableStorage(Uint8Array.from([...portableHeader, ...pvar(1), 1, 0x61, 10, ...pvar(5), 0x4f])),
+    "truncated",
+  );
   throwsCode(() => decodePortableStorage(Uint8Array.from([...portableHeader, ...pvar(1), 0, 0, 0])), "bad-name");
-  throwsCode(() => decodePortableStorage(Uint8Array.from([...portableHeader, ...pvar(1), 1, 0x61, 99])), "unsupported-type");
-  throwsCode(() => decodePortableStorage(Uint8Array.from([...portableHeader, ...pvar(1), 1, 0x61, 0x80 | 8, ...pvar(1_000_000)])), "truncated");
+  throwsCode(
+    () => decodePortableStorage(Uint8Array.from([...portableHeader, ...pvar(1), 1, 0x61, 99])),
+    "unsupported-type",
+  );
+  throwsCode(
+    () =>
+      decodePortableStorage(Uint8Array.from([...portableHeader, ...pvar(1), 1, 0x61, 0x80 | 8, ...pvar(1_000_000)])),
+    "truncated",
+  );
   throwsCode(() => decodePortableStorage(Uint8Array.from([...portableHeader, ...pvar(1), 1, 0x61, 11, 2])), "bad-bool");
   throwsCode(() => decodePortableStorage(Uint8Array.from([...portableHeader, ...pvar(2_000_001)])), "limits");
-  throwsCode(() => decodePortableStorage(Uint8Array.from([...portableHeader, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff])), "size-too-large");
+  throwsCode(
+    () => decodePortableStorage(Uint8Array.from([...portableHeader, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff])),
+    "size-too-large",
+  );
   throwsCode(() => decodeBlocksResponse(pMap([pField("status", 10, pString([0xff]))])), "bad-utf8");
-  throwsCode(() => decodeBlocksResponse(pMap([pField("status", 10, pString([0x4f, 0x4b])), pField("blocks", 8, [2])])), "bad-shape");
+  throwsCode(
+    () => decodeBlocksResponse(pMap([pField("status", 10, pString([0x4f, 0x4b])), pField("blocks", 8, [2])])),
+    "bad-shape",
+  );
 });
 
 test("pruned and tx-count mismatches are rejected strictly", () => {

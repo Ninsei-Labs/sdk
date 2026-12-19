@@ -22,16 +22,25 @@ const LICENSE_FILE = /^(?:licen[cs]e|copying|notice)(?:\..+)?$/i;
 
 function report() {
   const raw = execSync("pnpm licenses list --prod --json", {
-    encoding: "utf8", maxBuffer: 32 * 1024 * 1024,
+    encoding: "utf8",
+    maxBuffer: 32 * 1024 * 1024,
   });
-  try { return JSON.parse(raw); } catch { throw new Error("pnpm licenses list did not return JSON"); }
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw new Error("pnpm licenses list did not return JSON");
+  }
 }
 
 const textOf = (file) => readFileSync(file, "utf8").replace(/\r\n/g, "\n").trimEnd();
 
 function packageFiles(dir) {
   let entries = [];
-  try { entries = readdirSync(dir); } catch { return []; }
+  try {
+    entries = readdirSync(dir);
+  } catch {
+    return [];
+  }
   return entries.filter((name) => LICENSE_FILE.test(name)).sort((a, b) => a.localeCompare(b));
 }
 
@@ -44,11 +53,17 @@ export function notices() {
       const files = packageFiles(dir);
       if (!files.length) throw new Error(`no licence file in ${entry.name}@${entry.versions?.join(",")}`);
       const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
-      const repository = typeof manifest.repository === "string" ? manifest.repository
-        : manifest.repository && typeof manifest.repository.url === "string" ? manifest.repository.url : null;
+      const repository =
+        typeof manifest.repository === "string"
+          ? manifest.repository
+          : manifest.repository && typeof manifest.repository.url === "string"
+            ? manifest.repository.url
+            : null;
       rows.push({
-        name: entry.name, versions: Array.isArray(entry.versions) ? entry.versions : [],
-        license, repository: repository || manifest.homepage || null,
+        name: entry.name,
+        versions: Array.isArray(entry.versions) ? entry.versions : [],
+        license,
+        repository: repository || manifest.homepage || null,
         files: files.map((name) => ({ name, text: textOf(join(dir, name)) })),
       });
     }
@@ -56,7 +71,9 @@ export function notices() {
   // THE DLEQ PORT IS PART OF THE PACKAGE, NOT AN NPM DEPENDENCY. `pnpm licenses list` cannot see it, so its
   // licence text is carried explicitly; a consumer of the published package receives the LGPL text with the rest.
   rows.push({
-    name: "go-dleq", versions: [], license: "LGPL-3.0-only",
+    name: "go-dleq",
+    versions: [],
+    license: "LGPL-3.0-only",
     repository: "https://github.com/athanorlabs/go-dleq/tree/d6fd7c03e213683cbb286d4d5bbba1c7e7e1cfe1",
     files: [{ name: "LICENSE", text: textOf(join(ROOT, "test", "dleq-oracle", "LICENSE-GO-DLEQ")) }],
   });
@@ -87,14 +104,19 @@ export function notices() {
       lines.push(`### ${file.name}`, "", "```text", file.text, "```", "");
     }
   }
-  return `${lines.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd()}\n`;
+  return `${lines
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trimEnd()}\n`;
 }
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (isMain) {
   const check = process.argv.includes("--check");
   let expected;
-  try { expected = notices(); } catch (error) {
+  try {
+    expected = notices();
+  } catch (error) {
     console.error("third-party notices: " + (error?.message || error));
     process.exit(2);
   }
@@ -104,7 +126,9 @@ if (isMain) {
       console.error("third-party notices: THIRD_PARTY_NOTICES.md is stale; run `pnpm run notices`");
       process.exit(1);
     }
-    console.log(`third-party notices: ${expected.split("\n").filter((line) => line.startsWith("## ")).length} package(s), current`);
+    console.log(
+      `third-party notices: ${expected.split("\n").filter((line) => line.startsWith("## ")).length} package(s), current`,
+    );
   } else {
     writeFileSync(OUT, expected, "utf8");
     console.log(`third-party notices: wrote ${OUT}`);

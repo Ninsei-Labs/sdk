@@ -33,7 +33,9 @@ const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest(
 const guard = () => {
   try {
     const stdout = execFileSync(process.execPath, [p("tools", "check.mjs"), "--only=refusals"], {
-      cwd: ROOT, stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
+      cwd: ROOT,
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
     });
     return { code: 0, text: stdout.toString() };
   } catch (error) {
@@ -56,40 +58,58 @@ const CASES = [
   {
     name: "no declaration names the union any more",
     wants: "b) a union nobody names is a comment, not a type",
-    edits: [{ file: "index.d.ts", patch: (text) => (text.includes(": readonly RouteRefusalCode[];")
-      ? text.split(": readonly RouteRefusalCode[];").join(": readonly string[];")
-      : text) }],
+    edits: [
+      {
+        file: "index.d.ts",
+        patch: (text) =>
+          text.includes(": readonly RouteRefusalCode[];")
+            ? text.split(": readonly RouteRefusalCode[];").join(": readonly string[];")
+            : text,
+      },
+    ],
     expects: ["never uses it", "RouteRefusalTables declares COW_REFUSAL_CODES without the route refusal type"],
   },
   {
     name: "one table is declared without the refusal type",
     wants: "c) a table declared as a plain readonly string[] is a named problem",
-    edits: [{ file: "index.d.ts", patch: (text) => text.replace(
-      "readonly COW_REFUSAL_CODES: readonly RouteRefusalCode[];",
-      "readonly COW_REFUSAL_CODES: readonly string[];",
-    ) }],
+    edits: [
+      {
+        file: "index.d.ts",
+        patch: (text) =>
+          text.replace(
+            "readonly COW_REFUSAL_CODES: readonly RouteRefusalCode[];",
+            "readonly COW_REFUSAL_CODES: readonly string[];",
+          ),
+      },
+    ],
     expects: ["RouteRefusalTables declares COW_REFUSAL_CODES without the route refusal type"],
   },
   {
     name: "the declared tables lose one of the four",
     wants: "d) a table that ships with no declared type is named, not skipped",
-    edits: [{ file: "index.d.ts", patch: (text) => text.replace(/^[ \t]*readonly COW_REFUSAL_CODES:[^\r\n]*\r?\n/m, "") }],
+    edits: [
+      { file: "index.d.ts", patch: (text) => text.replace(/^[ \t]*readonly COW_REFUSAL_CODES:[^\r\n]*\r?\n/m, "") },
+    ],
     expects: ["RouteRefusalTables does not declare COW_REFUSAL_CODES"],
   },
   {
     name: "a *Gate verdict token is folded into the refusals",
     wants: "e) a gate verdict is not a refusal, and equality alone cannot see this",
     edits: [
-      { file: "src/legs/cow.mjs", patch: (text) => text.replace(
-        "export const COW_REFUSAL_CODES = [",
-        `export const COW_REFUSAL_CODES = [${eol(text)}  "cow-no-order",`,
-      ) },
-      { file: "index.d.ts", patch: (text) => text.replace(
-        `  | "broken";`,
-        `  | "cow-no-order"${eol(text)}  | "broken";`,
-      ) },
+      {
+        file: "src/legs/cow.mjs",
+        patch: (text) =>
+          text.replace(
+            "export const COW_REFUSAL_CODES = [",
+            `export const COW_REFUSAL_CODES = [${eol(text)}  "cow-no-order",`,
+          ),
+      },
+      {
+        file: "index.d.ts",
+        patch: (text) => text.replace(`  | "broken";`, `  | "cow-no-order"${eol(text)}  | "broken";`),
+      },
     ],
-    expects: ["a refusal table names \"cow-no-order\"", "RouteRefusalCode declares \"cow-no-order\""],
+    expects: ['a refusal table names "cow-no-order"', 'RouteRefusalCode declares "cow-no-order"'],
   },
 ];
 
@@ -98,7 +118,15 @@ const main = () => {
   console.log(`THE GUARD BEFORE ANY PATCH: ${baseline.code === 0 ? "GREEN" : `RED (exit ${baseline.code})`}`);
   if (baseline.code !== 0) {
     console.log("a guard that is already red cannot show a bite: fix the check, then run this again");
-    for (const line of baseline.text.split("\n").filter((l) => l.includes("FAIL") || l.trim().startsWith('"') || l.trim().startsWith("a refusal") || l.trim().startsWith("index.d.ts"))) {
+    for (const line of baseline.text
+      .split("\n")
+      .filter(
+        (l) =>
+          l.includes("FAIL") ||
+          l.trim().startsWith('"') ||
+          l.trim().startsWith("a refusal") ||
+          l.trim().startsWith("index.d.ts"),
+      )) {
       console.log(`          ${line.trim()}`);
     }
     process.exitCode = 1;
@@ -115,7 +143,9 @@ const main = () => {
     const missed = patched.findIndex((text, index) => text === before[index].text);
     if (missed >= 0) {
       console.log(`  FAIL  ${item.name}`);
-      console.log(`          the patch did not apply (${item.edits[missed].file}: the anchor is gone), so nothing was proven`);
+      console.log(
+        `          the patch did not apply (${item.edits[missed].file}: the anchor is gone), so nothing was proven`,
+      );
       failed += 1;
       continue;
     }
@@ -137,22 +167,43 @@ const main = () => {
     console.log(`  ${reddened && named && restored ? "ok  " : "FAIL"}  ${item.name} - ${item.wants}`);
     for (const held of before) {
       const after = sha256(held.file);
-      console.log(`          ${held.file.slice(ROOT.length + 1).split("\\").join("/")}: sha256 ${held.sha.slice(0, 16)}... patched, guard ran, restored to ${after.slice(0, 16)}... ${after === held.sha ? "identical, byte for byte" : "DIFFERENT - THE FILE WAS NOT RESTORED"}`);
+      console.log(
+        `          ${held.file
+          .slice(ROOT.length + 1)
+          .split("\\")
+          .join(
+            "/",
+          )}: sha256 ${held.sha.slice(0, 16)}... patched, guard ran, restored to ${after.slice(0, 16)}... ${after === held.sha ? "identical, byte for byte" : "DIFFERENT - THE FILE WAS NOT RESTORED"}`,
+      );
     }
-    console.log(`          the guard ${reddened ? `came back RED (exit ${verdict.code})` : `did NOT redden (exit ${verdict.code})`}${named ? `, naming: ${item.expects.join(" | ")}` : `, and DID NOT name: ${item.expects.filter((f) => !verdict.text.includes(f)).join(" | ")}`}`);
+    console.log(
+      `          the guard ${reddened ? `came back RED (exit ${verdict.code})` : `did NOT redden (exit ${verdict.code})`}${named ? `, naming: ${item.expects.join(" | ")}` : `, and DID NOT name: ${item.expects.filter((f) => !verdict.text.includes(f)).join(" | ")}`}`,
+    );
     if (!named || !reddened) {
-      for (const line of verdict.text.split("\n").filter((l) => l.includes("FAIL") || l.trim().startsWith("a refusal") || l.trim().startsWith("index.d.ts") || l.trim().startsWith("RouteRefusalCode"))) {
+      for (const line of verdict.text
+        .split("\n")
+        .filter(
+          (l) =>
+            l.includes("FAIL") ||
+            l.trim().startsWith("a refusal") ||
+            l.trim().startsWith("index.d.ts") ||
+            l.trim().startsWith("RouteRefusalCode"),
+        )) {
         console.log(`          it said: ${line.trim()}`);
       }
     }
   }
 
   const after = guard();
-  console.log(`THE GUARD AFTER THE LAST RESTORE: ${after.code === 0 ? "GREEN" : `RED (exit ${after.code}) - a file did not come back`}`);
+  console.log(
+    `THE GUARD AFTER THE LAST RESTORE: ${after.code === 0 ? "GREEN" : `RED (exit ${after.code}) - a file did not come back`}`,
+  );
   if (after.code !== 0) failed += 1;
-  console.log(failed
-    ? `FAILED: ${failed} of ${CASES.length + 1} steps`
-    : `PASSED: ${CASES.length} breaking runs, each RED and each naming its own reason, every file restored byte for byte`);
+  console.log(
+    failed
+      ? `FAILED: ${failed} of ${CASES.length + 1} steps`
+      : `PASSED: ${CASES.length} breaking runs, each RED and each naming its own reason, every file restored byte for byte`,
+  );
   process.exitCode = failed ? 1 : 0;
 };
 

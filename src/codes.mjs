@@ -3,15 +3,7 @@
 // Why codes and not texts: wording, translations and tone are the interface's business. The core must name a
 // state so that it can be translated and coloured without parsing a string.
 
-export const STEP_CODES = [
-  "awaiting_funding",
-  "funded",
-  "maker_locking",
-  "xmr_locked",
-  "ready",
-  "claimed",
-  "swept",
-];
+export const STEP_CODES = ["awaiting_funding", "funded", "maker_locking", "xmr_locked", "ready", "claimed", "swept"];
 
 // `declined` IS A TERMINAL STATE OF ITS OWN: the maker refused a funded order, so the whole balance -
 // the fee included - is already back in the depositor's wallet and NO half was revealed. It is told apart from
@@ -252,7 +244,7 @@ export const ERROR_META = Object.freeze({
   "delivery-receipt-bad-signature": { retryable: false, side: "caller" },
   "delivery-receipt-signer-mismatch": { retryable: false, side: "caller" },
   "delivery-receipt-session-binding": { retryable: false, side: "caller" },
-  "unknown": { retryable: false, side: "unknown" },
+  unknown: { retryable: false, side: "unknown" },
 });
 
 // GUARD KIND -> CHECK CODE. Kinds come from the engine (www/js/core/preSignGuards.js), codes are our public
@@ -277,7 +269,7 @@ export const KIND_TO_CHECK = {
   "native-unchecked": "gas",
   // token allowance
   "not-needed": "allowance",
-  "allowed": "allowance",
+  allowed: "allowance",
   "allowance-short": "allowance",
   "allowance-unchecked": "allowance",
   "consent-missing": "consent",
@@ -292,11 +284,11 @@ export const KIND_TO_CHECK = {
   "stand-in-provider": "counterparty",
   "standin-on-production": "counterparty",
   // quote freshness
-  "fresh": "stale",
-  "stale": "stale",
+  fresh: "stale",
+  stale: "stale",
   "no-ttl": "stale",
-  "untimed": "stale",
-  "expired": "stale",
+  untimed: "stale",
+  expired: "stale",
   // deadlines
   "deadlines-ok": "deadline",
   "deadlines-unstated": "deadline",
@@ -308,7 +300,7 @@ export const KIND_TO_CHECK = {
   // ETH cannot be returned until then. It shares the `deadline` code with the other two extremes.
   "deadline-too-far": "deadline",
   // escrow state
-  "new": "escrow-state",
+  new: "escrow-state",
   "already-funded": "escrow-state",
   "already-claimed": "escrow-state",
   "already-refunded": "escrow-state",
@@ -323,7 +315,7 @@ export const KIND_TO_CHECK = {
   "slots-match": "slots",
   "slots-unchecked": "slots",
   // misc
-  "unchecked": "unchecked",
+  unchecked: "unchecked",
 };
 
 export const checkCodeFor = (kind) => KIND_TO_CHECK[kind] || "unknown";

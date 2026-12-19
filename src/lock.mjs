@@ -14,7 +14,13 @@ import { assertWalletChain } from "./chainGuard.mjs";
 
 // Bring these bytes32 fields to 0x form once, at the boundary. The encoder requires the prefix. These are the
 // fields encoded as bytes32 that do not enter the order context string.
-const HEX_POLICY_FIELDS = ["commitHalfLocker", "commitHalfClaimer", "edPointLocker", "edPointClaimer", "edViewPointLocker"];
+const HEX_POLICY_FIELDS = [
+  "commitHalfLocker",
+  "commitHalfClaimer",
+  "edPointLocker",
+  "edPointClaimer",
+  "edViewPointLocker",
+];
 const with0x = (v) => (typeof v === "string" && v && !/^0x/i.test(v) ? "0x" + v : v);
 
 /**
@@ -34,7 +40,17 @@ export function canonicalTerms(request) {
  */
 export function terms(request, nowSec = null) {
   if (!request || typeof request !== "object") throw new SdkError("bad-input", { field: "request" });
-  const need = ["locker", "claimer", "commitHalfLocker", "commitHalfClaimer", "edPointLocker", "edPointClaimer", "amount", "readyBy", "t1"];
+  const need = [
+    "locker",
+    "claimer",
+    "commitHalfLocker",
+    "commitHalfClaimer",
+    "edPointLocker",
+    "edPointClaimer",
+    "amount",
+    "readyBy",
+    "t1",
+  ];
   const missing = need.filter((k) => request[k] === undefined || request[k] === null || request[k] === "");
   if (missing.length) throw new SdkError("bad-input", { field: "terms", missing });
   try {
@@ -42,10 +58,11 @@ export function terms(request, nowSec = null) {
   } catch (error) {
     // We will not parse ANOTHER's text: we name what the contract's rules check, and only if the deadlines are
     // actually violated. Otherwise - a general refusal on the terms.
-    const seconds = Number.isSafeInteger(Number(nowSec)) && Number(nowSec) > 0
-      ? Number(nowSec) : Math.floor(Date.now() / 1000);
+    const seconds =
+      Number.isSafeInteger(Number(nowSec)) && Number(nowSec) > 0 ? Number(nowSec) : Math.floor(Date.now() / 1000);
     if (Number(request.readyBy) <= seconds) throw new SdkError("bad-input", { field: "readyBy", why: "not-in-future" });
-    if (Number(request.t1) <= Number(request.readyBy)) throw new SdkError("bad-input", { field: "t1", why: "not-after-readyBy" });
+    if (Number(request.t1) <= Number(request.readyBy))
+      throw new SdkError("bad-input", { field: "t1", why: "not-after-readyBy" });
     throw new SdkError("bad-input", { field: "terms" });
   }
 }
@@ -53,10 +70,13 @@ export function terms(request, nowSec = null) {
 // SANITISING THE REASON. The engine's messages carry no keys, but sanitising costs one line and covers the case
 // where the engine starts printing a value: 0x + 64 hex is a private key, and it never goes out.
 const sanitizeWhy = (value) =>
-  String(value === undefined || value === null ? "" : value).replace(/0x[0-9a-fA-F]{64}/g, "0x<redacted>").slice(0, 200);
+  String(value === undefined || value === null ? "" : value)
+    .replace(/0x[0-9a-fA-F]{64}/g, "0x<redacted>")
+    .slice(0, 200);
 // A NETWORK REFUSAL IS CALLED A NETWORK ONE, rather than being fitted to a data error: transport and order
 // validation are different things, and the caller needs an answer to "retry or fix".
-const TRANSPORT_WHY = /fetch failed|network|ECONN|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket|timeout|HTTP \d|status \d|non-ok/i;
+const TRANSPORT_WHY =
+  /fetch failed|network|ECONN|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket|timeout|HTTP \d|status \d|non-ok/i;
 const transportish = (why) => TRANSPORT_WHY.test(why);
 
 /**
@@ -99,7 +119,8 @@ export async function send(request, wallet, deps = {}) {
       // receipt(txHash: string). A strict adapter (sdk/src/adapters/evm-wallet.mjs) answers bad-input to an object,
       // the refusal is SWALLOWED by the receipt wait, and the address would silently fall back. We normalise the
       // argument to a string at this boundary so every adapter sees one shape.
-      receipt: (arg) => wallet.receipt(typeof arg === "string" ? arg : (arg && typeof arg.hash === "string" ? arg.hash : arg)),
+      receipt: (arg) =>
+        wallet.receipt(typeof arg === "string" ? arg : arg && typeof arg.hash === "string" ? arg.hash : arg),
     });
   } catch (error) {
     // A named reason passes as is. The adapter and reader codes are the answer and must not be overridden.
@@ -123,7 +144,11 @@ export async function send(request, wallet, deps = {}) {
  */
 export function factoryOf(chainSlug) {
   let address = null;
-  try { address = flow.escrowFactoryAddress(chainSlug); } catch { address = null; }
+  try {
+    address = flow.escrowFactoryAddress(chainSlug);
+  } catch {
+    address = null;
+  }
   if (typeof address !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(address)) {
     throw new SdkError("bad-input", { field: "factory", chain: typeof chainSlug === "string" ? chainSlug : null });
   }

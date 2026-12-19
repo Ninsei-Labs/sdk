@@ -22,7 +22,9 @@ const RELAY_LEVEL_CODES = new Set(["rate_limited", "bad_request", "unsupported_v
  * through a hop any middlebox can read and change.
  */
 export function relayOriginOf(value) {
-  const base = String(value === undefined || value === null ? "" : value).trim().replace(/\/+$/, "");
+  const base = String(value === undefined || value === null ? "" : value)
+    .trim()
+    .replace(/\/+$/, "");
   if (!base) throw new SdkError("bad-input", { field: "relayUrl" });
   if (!/^https:\/\//i.test(base)) throw new SdkError("bad-input", { field: "relayUrl", why: "not-https" });
   return base;
@@ -30,14 +32,19 @@ export function relayOriginOf(value) {
 
 /** A 20-byte address, lower-cased for the path and for comparison. */
 export function addressTextOf(value, field) {
-  const text = String(value === undefined || value === null ? "" : value).trim().toLowerCase();
+  const text = String(value === undefined || value === null ? "" : value)
+    .trim()
+    .toLowerCase();
   if (!ADDRESS.test(text)) throw new SdkError("bad-input", { field });
   return text;
 }
 
 /** The seller's half in the one form the relay accepts: `0x` and exactly 64 hex digits. */
 export function halfTextOf(value) {
-  const text = String(value === undefined || value === null ? "" : value).trim().toLowerCase().replace(/^0x/, "");
+  const text = String(value === undefined || value === null ? "" : value)
+    .trim()
+    .toLowerCase()
+    .replace(/^0x/, "");
   if (!HALF.test(text)) throw new SdkError("bad-input", { field: "halfClaimer", why: "not-in-record" });
   return "0x" + text;
 }
@@ -92,32 +99,58 @@ export async function postRelayClaim({
 
   if (!response.ok) {
     if (code === "claim-unknown" || code === "claim_unknown") {
-      throw new SdkError("claim-unknown", { step: "relay-claim", why: "relay-timeout", code, status: response.status, outcome: "unknown" });
+      throw new SdkError("claim-unknown", {
+        step: "relay-claim",
+        why: "relay-timeout",
+        code,
+        status: response.status,
+        outcome: "unknown",
+      });
     }
     if (code && RELAY_LEVEL_CODES.has(code)) {
-      throw new SdkError("claim-unknown", { step: "relay-claim", why: "relay-" + code,
-        code, status: response.status, outcome: "unknown" });
+      throw new SdkError("claim-unknown", {
+        step: "relay-claim",
+        why: "relay-" + code,
+        code,
+        status: response.status,
+        outcome: "unknown",
+      });
     }
-    if (code && version === 1) throw new SdkError("quote-refused", { step: "relay-claim", code, status: response.status });
+    if (code && version === 1)
+      throw new SdkError("quote-refused", { step: "relay-claim", code, status: response.status });
     // AN UNVERSIONED NON-2XX IS NOT A REFUSAL WE CAN READ. The claim may still have been sent, so it is unknown.
-    throw new SdkError("claim-unknown", { step: "relay-claim", why: "answer-status", status: response.status, outcome: "unknown" });
+    throw new SdkError("claim-unknown", {
+      step: "relay-claim",
+      why: "answer-status",
+      status: response.status,
+      outcome: "unknown",
+    });
   }
   if (!answer || version !== 1) {
     throw new SdkError("claim-unknown", { step: "relay-claim", why: "answer", outcome: "unknown" });
   }
   if (code && RELAY_LEVEL_CODES.has(code)) {
-    throw new SdkError("claim-unknown", { step: "relay-claim", why: "relay-" + code,
-      code, status: response.status, outcome: "unknown" });
+    throw new SdkError("claim-unknown", {
+      step: "relay-claim",
+      why: "relay-" + code,
+      code,
+      status: response.status,
+      outcome: "unknown",
+    });
   }
   if (code) throw new SdkError("quote-refused", { step: "relay-claim", code, status: response.status });
 
   // ONLY A REAL TRANSACTION HASH IS A CLAIM. A body without one leaves the outcome unknown, whether the claim never
   // left the relay or its answer was cut off.
-  const txid = String(answer.txid === undefined || answer.txid === null ? "" : answer.txid).trim().toLowerCase();
+  const txid = String(answer.txid === undefined || answer.txid === null ? "" : answer.txid)
+    .trim()
+    .toLowerCase();
   if (!TXID.test(txid)) {
     throw new SdkError("claim-unknown", { step: "relay-claim", why: "answer-txid", outcome: "unknown" });
   }
-  const from = String(answer.from === undefined || answer.from === null ? "" : answer.from).trim().toLowerCase();
+  const from = String(answer.from === undefined || answer.from === null ? "" : answer.from)
+    .trim()
+    .toLowerCase();
   if (!ADDRESS.test(from)) {
     throw new SdkError("claim-unknown", { step: "relay-claim", why: "answer-from", outcome: "unknown" });
   }
@@ -128,8 +161,12 @@ export async function postRelayClaim({
 
   // THE ANSWER IS BOUND TO THE REQUEST. A relay that answers for another provider, escrow or tip has not reported
   // this sale, and the txid it names is not evidence about this claim.
-  const answerProvider = String(answer.provider === undefined || answer.provider === null ? "" : answer.provider).trim().toLowerCase();
-  const answerEscrow = String(answer.escrow === undefined || answer.escrow === null ? "" : answer.escrow).trim().toLowerCase();
+  const answerProvider = String(answer.provider === undefined || answer.provider === null ? "" : answer.provider)
+    .trim()
+    .toLowerCase();
+  const answerEscrow = String(answer.escrow === undefined || answer.escrow === null ? "" : answer.escrow)
+    .trim()
+    .toLowerCase();
   if (!answerProvider || !answerEscrow) {
     throw new SdkError("claim-unknown", { step: "relay-claim", why: "answer-binding", outcome: "unknown" });
   }
@@ -140,7 +177,12 @@ export async function postRelayClaim({
     throw new SdkError("quote-refused", { step: "relay-claim", why: "answer-escrow" });
   }
   if (BigInt(tipWei) !== BigInt(expectedTipWei)) {
-    throw new SdkError("quote-refused", { step: "relay-claim", why: "tip", tipWei, expectedTipWei: String(expectedTipWei) });
+    throw new SdkError("quote-refused", {
+      step: "relay-claim",
+      why: "tip",
+      tipWei,
+      expectedTipWei: String(expectedTipWei),
+    });
   }
   return { txid, from, tipWei };
 }

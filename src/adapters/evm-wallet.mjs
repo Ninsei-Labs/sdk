@@ -6,7 +6,8 @@
 //
 // The EVM leg driver gets the provider through `driver()` and makes eth_* calls through it. For another VM its own
 // adapter will appear (`tronWallet`, `solanaWallet`), and the core will not need to change for it.
-const hexToInt = (value) => (typeof value === "string" && /^0x[0-9a-f]+$/i.test(value) ? Number.parseInt(value, 16) : null);
+const hexToInt = (value) =>
+  typeof value === "string" && /^0x[0-9a-f]+$/i.test(value) ? Number.parseInt(value, 16) : null;
 const ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
 
 import { SdkError } from "../errors.mjs";
@@ -23,7 +24,8 @@ const isUnknownChain = (error) => {
   const code = error && (error.code || (error.data && error.data.originalError && error.data.originalError.code));
   return code === CHAIN_UNKNOWN || /unrecognized chain|not added/i.test(String((error && error.message) || ""));
 };
-const isRejected = (error) => (error && error.code === 4001) || /rejected|denied/i.test(String((error && error.message) || ""));
+const isRejected = (error) =>
+  (error && error.code === 4001) || /rejected|denied/i.test(String((error && error.message) || ""));
 
 export function evmWallet(provider, { id = "evm" } = {}) {
   const handoff = [];
@@ -76,7 +78,8 @@ export function evmWallet(provider, { id = "evm" } = {}) {
       try {
         await provider.request({ method: "wallet_switchEthereumChain", params: [{ chainId: hex }] });
       } catch (error) {
-        if (!isUnknownChain(error)) throw new SdkError(isRejected(error) ? "wallet-rejected" : "wrong-chain", { vm: "evm" });
+        if (!isUnknownChain(error))
+          throw new SdkError(isRejected(error) ? "wallet-rejected" : "wrong-chain", { vm: "evm" });
         const chain = typeof engineConfig.chainByChainId === "function" ? engineConfig.chainByChainId(target) : null;
         // The network is not in the registry - there is nothing to add it with, and the rpc/explorer must not be
         // invented: we name the refusal with a code.
@@ -84,13 +87,19 @@ export function evmWallet(provider, { id = "evm" } = {}) {
         try {
           await provider.request({
             method: "wallet_addEthereumChain",
-            params: [{
-              chainId: hex,
-              chainName: chain.name,
-              nativeCurrency: { name: chain.native.symbol, symbol: chain.native.symbol, decimals: chain.native.decimals },
-              rpcUrls: [chain.rpcUrl],
-              blockExplorerUrls: [chain.explorerAddr],
-            }],
+            params: [
+              {
+                chainId: hex,
+                chainName: chain.name,
+                nativeCurrency: {
+                  name: chain.native.symbol,
+                  symbol: chain.native.symbol,
+                  decimals: chain.native.decimals,
+                },
+                rpcUrls: [chain.rpcUrl],
+                blockExplorerUrls: [chain.explorerAddr],
+              },
+            ],
           });
         } catch (error2) {
           throw new SdkError(isRejected(error2) ? "wallet-rejected" : "wrong-chain", { vm: "evm" });
@@ -112,7 +121,13 @@ export function evmWallet(provider, { id = "evm" } = {}) {
       // from the wrong key or on the wrong chain.
       const gotChain = hexToInt(await provider.request({ method: "eth_chainId" }).catch(() => null));
       if (!Number.isSafeInteger(gotChain) || gotChain <= 0) {
-        throw new SdkError("wrong-chain", { vm: "evm", step: "send", want: chainId === null || chainId === undefined ? null : Number(chainId), got: null, why: "unreadable" });
+        throw new SdkError("wrong-chain", {
+          vm: "evm",
+          step: "send",
+          want: chainId === null || chainId === undefined ? null : Number(chainId),
+          got: null,
+          why: "unreadable",
+        });
       }
       const wantChain = chainId === null || chainId === undefined ? gotChain : Number(chainId);
       if (!Number.isSafeInteger(wantChain) || wantChain <= 0 || gotChain !== wantChain) {
@@ -120,7 +135,8 @@ export function evmWallet(provider, { id = "evm" } = {}) {
       }
       const accounts = await provider.request({ method: "eth_accounts" });
       const account = Array.isArray(accounts) ? accounts[0] : null;
-      if (typeof account !== "string" || !ADDRESS_RE.test(account)) throw new SdkError("wallet-not-connected", { step: "send" });
+      if (typeof account !== "string" || !ADDRESS_RE.test(account))
+        throw new SdkError("wallet-not-connected", { step: "send" });
       if (expectedFrom !== null && expectedFrom !== undefined) {
         const wantFrom = String(expectedFrom).toLowerCase();
         if (!ADDRESS_RE.test(wantFrom)) throw new SdkError("bad-input", { field: "send.from" });
@@ -142,10 +158,12 @@ export function evmWallet(provider, { id = "evm" } = {}) {
     // mempool; `latest` counts only mined ones. A missing or malformed answer is null, never zero.
     async nonce(block = "pending", account = null) {
       const accounts = await provider.request({ method: "eth_accounts" }).catch(() => null);
-      const selected = ADDRESS_RE.test(String(account)) ? account : (Array.isArray(accounts) ? accounts[0] : null);
+      const selected = ADDRESS_RE.test(String(account)) ? account : Array.isArray(accounts) ? accounts[0] : null;
       if (typeof selected !== "string" || !ADDRESS_RE.test(selected)) return null;
       const tag = block === "latest" ? "latest" : "pending";
-      const raw = await provider.request({ method: "eth_getTransactionCount", params: [selected, tag] }).catch(() => null);
+      const raw = await provider
+        .request({ method: "eth_getTransactionCount", params: [selected, tag] })
+        .catch(() => null);
       const value = hexToInt(raw);
       return Number.isSafeInteger(value) && value >= 0 ? value : null;
     },
@@ -159,7 +177,10 @@ export function evmWallet(provider, { id = "evm" } = {}) {
       const from = Array.isArray(accounts) ? accounts[0] : null;
       if (!from) throw new SdkError("wallet-not-connected", { step: "signTypedData" });
       // The argument order [address, JSON] is as EIP-712 requires and as MetaMask and WalletConnect accept.
-      const signature = await provider.request({ method: "eth_signTypedData_v4", params: [from, JSON.stringify(typedData)] });
+      const signature = await provider.request({
+        method: "eth_signTypedData_v4",
+        params: [from, JSON.stringify(typedData)],
+      });
       if (typeof signature !== "string" || !/^0x[0-9a-fA-F]{130}$/.test(signature)) {
         throw new SdkError("wallet-rejected", { step: "signTypedData", why: "bad-signature-shape" });
       }

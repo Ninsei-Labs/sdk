@@ -62,14 +62,16 @@ const chainConfig = (chain) => ({
   // from the same projection. A projection that drops the field leaves a client built from a network NAME with
   // no vault at all, so every relay quote ends as `no-pinned-cashier` - a defect in the profile, not in the
   // answer. Nothing else fills these fields: the projection is the one place both facades read.
-  escrow: chain.escrow ? {
-    address: chain.escrow.address || null,
-    mode: chain.escrow.mode || null,
-    registry: chain.escrow.registry || null,
-    cashier: chain.escrow.cashier || null,
-    implementationCodeHash: chain.escrow.implementationCodeHash || null,
-    deploymentBlock: Number.isSafeInteger(chain.escrow.deploymentBlock) ? chain.escrow.deploymentBlock : null,
-  } : null,
+  escrow: chain.escrow
+    ? {
+        address: chain.escrow.address || null,
+        mode: chain.escrow.mode || null,
+        registry: chain.escrow.registry || null,
+        cashier: chain.escrow.cashier || null,
+        implementationCodeHash: chain.escrow.implementationCodeHash || null,
+        deploymentBlock: Number.isSafeInteger(chain.escrow.deploymentBlock) ? chain.escrow.deploymentBlock : null,
+      }
+    : null,
 });
 
 // --- ADDRESSES AND PATHS THAT ARE SUPPLIED FROM OUTSIDE ------------------------------------
@@ -115,8 +117,8 @@ export const DEFAULT_XMR_NODES = Object.freeze({
   fakechain: [],
 });
 
-const nodeEntryOk = (raw) => (typeof raw === "string" && raw)
-  || (raw && typeof raw === "object" && typeof raw.url === "string" && raw.url);
+const nodeEntryOk = (raw) =>
+  (typeof raw === "string" && raw) || (raw && typeof raw === "object" && typeof raw.url === "string" && raw.url);
 const nodesArrayOk = (a) => Array.isArray(a) && a.every(nodeEntryOk);
 
 // The resolved node map: the defaults, then the overrides. An unknown network key is a typo, not a silent no-op.
@@ -156,7 +158,8 @@ const nodesOf = (options, selected) => {
 const positive = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null);
 const watchOf = (options) => {
   const w = (options && options.watch) || {};
-  const pollMs = w.pollMs === undefined ? (positive(engine.config.API && engine.config.API.pollMs) || 5000) : Number(w.pollMs);
+  const pollMs =
+    w.pollMs === undefined ? positive(engine.config.API && engine.config.API.pollMs) || 5000 : Number(w.pollMs);
   if (!Number.isFinite(pollMs) || pollMs <= 0) fail("bad-input", { field: "watch.pollMs" });
   const monero = engine.config.MONERO || {};
   const fallback = (positive(monero.blockTimeReal) || 120000) * (positive(monero.confirmTarget) || 10);
@@ -212,8 +215,11 @@ export function escrowOverrideOf(settlement) {
       fail("bad-input", { field: "settlement.escrow.implementationCodeHash" });
     }
   }
-  if (raw.deploymentBlock !== undefined && raw.deploymentBlock !== null
-    && (typeof raw.deploymentBlock !== "number" || !Number.isSafeInteger(raw.deploymentBlock) || raw.deploymentBlock < 0)) {
+  if (
+    raw.deploymentBlock !== undefined &&
+    raw.deploymentBlock !== null &&
+    (typeof raw.deploymentBlock !== "number" || !Number.isSafeInteger(raw.deploymentBlock) || raw.deploymentBlock < 0)
+  ) {
     fail("bad-input", { field: "settlement.escrow.deploymentBlock" });
   }
   return {
@@ -251,9 +257,10 @@ export function buildConfig(options) {
   // One beating another is decided by an explicit order, not by response speed: otherwise the price would change
   // based on who made it over the network first.
   const known = routeProviders();
-  const prefer = Array.isArray(options.routing && options.routing.prefer) && options.routing.prefer.length
-    ? options.routing.prefer.map((id) => String(id))
-    : known.filter((id) => id === "declared");
+  const prefer =
+    Array.isArray(options.routing && options.routing.prefer) && options.routing.prefer.length
+      ? options.routing.prefer.map((id) => String(id))
+      : known.filter((id) => id === "declared");
   for (const id of prefer) {
     if (!known.includes(id)) fail("bad-input", { field: "routing.prefer", unknown: id, known });
   }
@@ -303,7 +310,7 @@ export function buildConfig(options) {
     // THE NODES THE XMR ARRIVAL IS CHECKED AGAINST - by network, with the defaults from the verified list and any
     // overrides the caller (or the user) brought. `nodesFor` is the pick for one network.
     xmrNodes: nodes,
-    nodesFor: (network) => (nodes && nodes[network]) ? nodes[network] : [],
+    nodesFor: (network) => (nodes && nodes[network] ? nodes[network] : []),
     codes: { steps: STEP_CODES, checks: CHECK_CODES, errors: ERROR_CODES },
   };
 }

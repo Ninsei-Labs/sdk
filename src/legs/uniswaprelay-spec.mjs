@@ -143,14 +143,18 @@ export const UNISWAPRELAY_TOKEN_PERMISSIONS_TYPE = typeOf("TokenPermissions", UN
 
 // The reactor's OWN hashing type string: RelayOrderLib.FULL_RELAY_ORDER_TYPESTRING = the order type ++ FeeEscalator
 // ++ Input ++ RelayOrderInfo (the nested types in alphabetical order).
-export const UNISWAPRELAY_HASHED_ORDER_TYPE = UNISWAPRELAY_ORDER_TYPE
-  + UNISWAPRELAY_FEE_TYPE + UNISWAPRELAY_INPUT_TYPE + UNISWAPRELAY_INFO_TYPE;
+export const UNISWAPRELAY_HASHED_ORDER_TYPE =
+  UNISWAPRELAY_ORDER_TYPE + UNISWAPRELAY_FEE_TYPE + UNISWAPRELAY_INPUT_TYPE + UNISWAPRELAY_INFO_TYPE;
 
 // The FULL permit type string Permit2 hashes: the batch witness stub (closed by the witness name) ++ the witness
 // types. RelayOrderLib.PERMIT2_ORDER_TYPE, verbatim in that order.
-export const UNISWAPRELAY_PERMIT_TYPE = typeOf("PermitBatchWitnessTransferFrom", UNISWAPRELAY_PERMIT_FIELDS)
-  + UNISWAPRELAY_FEE_TYPE + UNISWAPRELAY_INPUT_TYPE + UNISWAPRELAY_ORDER_TYPE
-  + UNISWAPRELAY_INFO_TYPE + UNISWAPRELAY_TOKEN_PERMISSIONS_TYPE;
+export const UNISWAPRELAY_PERMIT_TYPE =
+  typeOf("PermitBatchWitnessTransferFrom", UNISWAPRELAY_PERMIT_FIELDS) +
+  UNISWAPRELAY_FEE_TYPE +
+  UNISWAPRELAY_INPUT_TYPE +
+  UNISWAPRELAY_ORDER_TYPE +
+  UNISWAPRELAY_INFO_TYPE +
+  UNISWAPRELAY_TOKEN_PERMISSIONS_TYPE;
 
 // THE REACTOR'S OWN CONSTANT (RelayOrderLib.FULL_RELAY_ORDER_TYPEHASH = keccak256(FULL_RELAY_ORDER_TYPESTRING)) and
 // Permit2's type hash for this witness (keccak256(PERMIT2_ORDER_TYPE)). They are NOT trusted: the check recomputes
@@ -160,14 +164,19 @@ export const UNISWAPRELAY_PERMIT_TYPE_HASH = "0x918f75c8e25ec281e8dc3255229111f4
 
 // Error tokens are SINGLE WORDS (the SDK forbids multi-word literals in sdk/src): the spec names a failure by token
 // and the caller maps it to its own code.
-const boom = (token) => { throw new Error(token); };
+const boom = (token) => {
+  throw new Error(token);
+};
 
 const utf8 = (s) => new TextEncoder().encode(String(s));
 const concat = (...arrays) => {
   const total = arrays.reduce((n, a) => n + a.length, 0);
   const out = new Uint8Array(total);
   let at = 0;
-  for (const a of arrays) { out.set(a, at); at += a.length; }
+  for (const a of arrays) {
+    out.set(a, at);
+    at += a.length;
+  }
   return out;
 };
 const hexToBytes = (hex) => {
@@ -196,7 +205,7 @@ const asBigInt = (v) => {
 const wordUint = (v, bits) => {
   const n = asBigInt(v);
   if (n < 0n) boom("uniswaprelay-negative");
-  if (n >= (1n << BigInt(bits))) boom("uniswaprelay-overflow");
+  if (n >= 1n << BigInt(bits)) boom("uniswaprelay-overflow");
   return hexToBytes("0x" + n.toString(16).padStart(64, "0"));
 };
 const wordAddress = (v) => {
@@ -229,51 +238,67 @@ export const uniswapRelayOrderMissingFields = (order) => {
     const v = order && order.fee ? order.fee[name] : undefined;
     if (v === undefined || v === null || v === "") missing.push("fee." + name);
   }
-  if (!order || order.universalRouterCalldata === undefined || order.universalRouterCalldata === null) missing.push("universalRouterCalldata");
+  if (!order || order.universalRouterCalldata === undefined || order.universalRouterCalldata === null)
+    missing.push("universalRouterCalldata");
   return missing;
 };
 
-const infoHash = (order) => keccak256(concat(
-  keccak256(utf8(UNISWAPRELAY_INFO_TYPE)),
-  wordAddress(order.info.reactor),
-  wordAddress(order.info.swapper),
-  wordUint(order.info.nonce, 256),
-  wordUint(order.info.deadline, 256),
-));
-const inputHash = (input) => keccak256(concat(
-  keccak256(utf8(UNISWAPRELAY_INPUT_TYPE)),
-  wordAddress(input.token),
-  wordUint(input.amount, 256),
-  wordAddress(input.recipient),
-));
-const feeHash = (fee) => keccak256(concat(
-  keccak256(utf8(UNISWAPRELAY_FEE_TYPE)),
-  wordAddress(fee.token),
-  wordUint(fee.startAmount, 256),
-  wordUint(fee.endAmount, 256),
-  wordUint(fee.startTime, 256),
-  wordUint(fee.endTime, 256),
-));
+const infoHash = (order) =>
+  keccak256(
+    concat(
+      keccak256(utf8(UNISWAPRELAY_INFO_TYPE)),
+      wordAddress(order.info.reactor),
+      wordAddress(order.info.swapper),
+      wordUint(order.info.nonce, 256),
+      wordUint(order.info.deadline, 256),
+    ),
+  );
+const inputHash = (input) =>
+  keccak256(
+    concat(
+      keccak256(utf8(UNISWAPRELAY_INPUT_TYPE)),
+      wordAddress(input.token),
+      wordUint(input.amount, 256),
+      wordAddress(input.recipient),
+    ),
+  );
+const feeHash = (fee) =>
+  keccak256(
+    concat(
+      keccak256(utf8(UNISWAPRELAY_FEE_TYPE)),
+      wordAddress(fee.token),
+      wordUint(fee.startAmount, 256),
+      wordUint(fee.endAmount, 256),
+      wordUint(fee.startTime, 256),
+      wordUint(fee.endTime, 256),
+    ),
+  );
 
 // The ORDER HASH - what RelayOrderLib.hash() computes and what the reactor's own Relay event carries as orderHash.
 // It carries NO domain: it is the EIP-712 struct hash of RelayOrder.
-export const uniswapRelayOrderHash = (order) => keccak256(concat(
-  keccak256(utf8(UNISWAPRELAY_HASHED_ORDER_TYPE)),
-  infoHash(order),
-  inputHash(order.input),
-  feeHash(order.fee),
-  keccak256(hexToBytes(order.universalRouterCalldata)),
-));
+export const uniswapRelayOrderHash = (order) =>
+  keccak256(
+    concat(
+      keccak256(utf8(UNISWAPRELAY_HASHED_ORDER_TYPE)),
+      infoHash(order),
+      inputHash(order.input),
+      feeHash(order.fee),
+      keccak256(hexToBytes(order.universalRouterCalldata)),
+    ),
+  );
 export const uniswapRelayOrderHashHex = (order) => bytesToHex(uniswapRelayOrderHash(order));
 
 // Permit2's domain separator: keccak256(abi.encode(TYPE_HASH, keccak256(Permit2), chainId, permit2)). chainId and the
 // contract come LIVE from the order's context, not cached: the digest must change when either does.
-export const uniswapRelayDomainSeparator = ({ chainId, permit2 = UNISWAPRELAY_PERMIT2 }) => keccak256(concat(
-  keccak256(utf8(UNISWAPRELAY_DOMAIN_TYPE)),
-  keccak256(utf8(UNISWAPRELAY_DOMAIN_NAME)),
-  wordUint(chainId, 256),
-  wordAddress(permit2),
-));
+export const uniswapRelayDomainSeparator = ({ chainId, permit2 = UNISWAPRELAY_PERMIT2 }) =>
+  keccak256(
+    concat(
+      keccak256(utf8(UNISWAPRELAY_DOMAIN_TYPE)),
+      keccak256(utf8(UNISWAPRELAY_DOMAIN_NAME)),
+      wordUint(chainId, 256),
+      wordAddress(permit2),
+    ),
+  );
 
 // The digest the swapper's key signs: EIP-712 over Permit2's domain with PermitBatchWitnessTransferFrom as the
 // primary type and the order as the witness. permitted is the input plus the fee (the fee's END amount - the permit
@@ -285,19 +310,25 @@ export const uniswapRelayOrderDigest = ({ order, chainId, permit2 = UNISWAPRELAY
     { token: order.fee.token, amount: order.fee.endAmount },
   ];
   // An array of structs in EIP-712 is the keccak256 of the concatenation of each element's struct hash.
-  const permittedHash = keccak256(concat(...permitted.map((p) => keccak256(concat(
-    keccak256(utf8(UNISWAPRELAY_TOKEN_PERMISSIONS_TYPE)),
-    wordAddress(p.token),
-    wordUint(p.amount, 256),
-  )))));
-  const message = keccak256(concat(
-    keccak256(utf8(UNISWAPRELAY_PERMIT_TYPE)),
-    permittedHash,
-    wordAddress(order.info.reactor),
-    wordUint(order.info.nonce, 256),
-    wordUint(order.info.deadline, 256),
-    uniswapRelayOrderHash(order),
-  ));
+  const permittedHash = keccak256(
+    concat(
+      ...permitted.map((p) =>
+        keccak256(
+          concat(keccak256(utf8(UNISWAPRELAY_TOKEN_PERMISSIONS_TYPE)), wordAddress(p.token), wordUint(p.amount, 256)),
+        ),
+      ),
+    ),
+  );
+  const message = keccak256(
+    concat(
+      keccak256(utf8(UNISWAPRELAY_PERMIT_TYPE)),
+      permittedHash,
+      wordAddress(order.info.reactor),
+      wordUint(order.info.nonce, 256),
+      wordUint(order.info.deadline, 256),
+      uniswapRelayOrderHash(order),
+    ),
+  );
   return keccak256(concat(Uint8Array.from([0x19, 0x01]), uniswapRelayDomainSeparator({ chainId, permit2 }), message));
 };
 export const uniswapRelayOrderDigestHex = (ctx) => bytesToHex(uniswapRelayOrderDigest(ctx));
@@ -366,7 +397,8 @@ export const recoverUniswapRelayOrderSigner = ({ digest, signature }) => {
     if (v >= 27) v -= 27;
     if (v !== 0 && v !== 1) return null;
     const pub = secp256k1.Signature.fromBytes(concat(sig.slice(0, 32), sig.slice(32, 64)))
-      .addRecoveryBit(v).recoverPublicKey(digest);
+      .addRecoveryBit(v)
+      .recoverPublicKey(digest);
     return bytesToHex(keccak256(pub.toBytes(false).slice(1)).slice(12));
   } catch {
     return null;
@@ -391,8 +423,7 @@ const padRight = (hex) => {
 const wordHex = (v) => asBigInt(v).toString(16).padStart(64, "0");
 
 // abi.encode(bytes value) as a standalone value: offset (0x20), length, then the padded bytes.
-export const abiEncodeBytes = (hex) =>
-  "0x" + wordHex(0x20) + wordHex(hexToBytes(hex).length) + padRight(hex);
+export const abiEncodeBytes = (hex) => "0x" + wordHex(0x20) + wordHex(hexToBytes(hex).length) + padRight(hex);
 
 // abi.encode(bytes[] items): length, then one offset word per item, then each item (its own length word + padded
 // bytes). The offsets are relative to the START OF THE OFFSET TABLE, i.e. to the word right after the length - the
@@ -421,7 +452,9 @@ export const uniswapRelayPath = (tokens, fees) => {
     if (!Number.isInteger(fee) || fee < 0 || fee > 0xffffff) boom("uniswaprelay-bad-fee");
     body += fee.toString(16).padStart(UNISWAPRELAY_PATH_FEE_BYTES * 2, "0");
   }
-  body += String(tokens[tokens.length - 1]).replace(/^0x/, "").toLowerCase();
+  body += String(tokens[tokens.length - 1])
+    .replace(/^0x/, "")
+    .toLowerCase();
   return "0x" + body;
 };
 
@@ -450,22 +483,26 @@ export const encodeUnwrapWeth = ({ recipient, amountMinimumWei }) =>
  * (weth): a V3 exact-input swap paying from the router's own balance, followed by unwrapping the whole wrapped
  * balance to `recipient`. This is the shape Uniswap's own relayer tests generate for token -> native.
  */
-export const uniswapRelayRouterCalldata = ({
-  tokenIn, weth, fee, amountInWei, amountOutMinimumWei, recipient,
-}) => {
+export const uniswapRelayRouterCalldata = ({ tokenIn, weth, fee, amountInWei, amountOutMinimumWei, recipient }) => {
   const path = uniswapRelayPath([tokenIn, weth], [fee]);
-  const commands = "0x"
-    + UNISWAPRELAY_UR_COMMAND.v3SwapExactIn.toString(16).padStart(2, "0")
-    + UNISWAPRELAY_UR_COMMAND.unwrapWeth.toString(16).padStart(2, "0");
-  const swap = encodeV3SwapExactIn({ recipient: UNISWAPRELAY_ADDRESS_THIS, amountInWei, amountOutMinimumWei, path, payerIsUser: false });
+  const commands =
+    "0x" +
+    UNISWAPRELAY_UR_COMMAND.v3SwapExactIn.toString(16).padStart(2, "0") +
+    UNISWAPRELAY_UR_COMMAND.unwrapWeth.toString(16).padStart(2, "0");
+  const swap = encodeV3SwapExactIn({
+    recipient: UNISWAPRELAY_ADDRESS_THIS,
+    amountInWei,
+    amountOutMinimumWei,
+    path,
+    payerIsUser: false,
+  });
   const unwrap = encodeUnwrapWeth({ recipient, amountMinimumWei: amountOutMinimumWei });
   const commandsBody = commands.replace(/^0x/, "");
   const commandsEnc = wordHex(hexToBytes(commands).length) + padRight(commandsBody);
   const inputsEnc = abiEncodeBytesArray([swap, unwrap]).replace(/^0x/, "");
   const offsetCommands = 0x40;
   const offsetInputs = 0x40 + commandsEnc.length / 2;
-  return UNISWAPRELAY_EXECUTE_SELECTOR
-    + wordHex(offsetCommands) + wordHex(offsetInputs) + commandsEnc + inputsEnc;
+  return UNISWAPRELAY_EXECUTE_SELECTOR + wordHex(offsetCommands) + wordHex(offsetInputs) + commandsEnc + inputsEnc;
 };
 
 // Reading back the words a calldata carries: the idiom the demo's own DEX leg uses (www/js/evm/dexExec.js
@@ -485,7 +522,9 @@ const wordToAddress = (w) => "0x" + w.toString(16).padStart(40, "0");
  * is checked.
  */
 export const uniswapRelayRouterDecode = (data) => {
-  const body = String(data || "").replace(/^0x/, "").toLowerCase();
+  const body = String(data || "")
+    .replace(/^0x/, "")
+    .toLowerCase();
   if (body.slice(0, 8) !== UNISWAPRELAY_EXECUTE_SELECTOR.slice(2)) return null;
   const args = body.slice(8);
   const w = wordsOf("0x" + args);
@@ -523,7 +562,9 @@ export const uniswapRelayRouterDecode = (data) => {
 // THE PATH READ BACK AS TOKENS AND FEES: the 20+3 byte walk (Uniswap/universal-router Path.sol). Returns the token
 // list and the fee list, or null when an address is not 20 bytes or a fee slot is not 3 bytes.
 export const uniswapRelayDecodePath = (path) => {
-  const body = String(path || "").replace(/^0x/, "").toLowerCase();
+  const body = String(path || "")
+    .replace(/^0x/, "")
+    .toLowerCase();
   if (body.length < 40) return null;
   const tokens = ["0x" + body.slice(0, 40)];
   const fees = [];

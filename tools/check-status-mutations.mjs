@@ -14,8 +14,14 @@ const dir = mkdtempSync(join(tmpdir(), "sdk-status-mutations-"));
 
 let pass = 0;
 const problems = [];
-const ok = (name) => { pass += 1; console.log("  ok    " + name); };
-const bad = (name, why) => { problems.push(name + ": " + why); console.log("  FAIL  " + name + ": " + why); };
+const ok = (name) => {
+  pass += 1;
+  console.log("  ok    " + name);
+};
+const bad = (name, why) => {
+  problems.push(name + ": " + why);
+  console.log("  FAIL  " + name + ": " + why);
+};
 
 try {
   const real = await import(pathToFileURL(join(ROOT, "src", "swaps.mjs")).href);
@@ -29,8 +35,10 @@ try {
   const source = readFileSync(join(ROOT, "src", "swaps.mjs"), "utf8").replace(/\r\n/g, "\n");
   const mutated = source.replace("empty answer status", "status");
   if (mutated === source) throw new Error("the mutation changed nothing");
-  const rewritten = mutated.replace(/from\s+"(\.\.?\/[^"]+)"/g,
-    (whole, rel) => `from "${pathToFileURL(join(ROOT, "src", rel)).href}"`);
+  const rewritten = mutated.replace(
+    /from\s+"(\.\.?\/[^"]+)"/g,
+    (whole, rel) => `from "${pathToFileURL(join(ROOT, "src", rel)).href}"`,
+  );
   const file = join(dir, "swaps.mjs");
   writeFileSync(file, rewritten, "utf8");
   const broken = await import(pathToFileURL(file).href + "?v=" + Date.now());

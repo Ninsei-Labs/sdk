@@ -5,9 +5,12 @@
 // throws the child's count away. Merge equal ranges by summing counts before choosing the innermost range for a
 // line. The line is covered when that merged count is positive.
 
-const validRange = (range) => range
-  && Number.isFinite(range.startOffset) && Number.isFinite(range.endOffset)
-  && range.startOffset >= 0 && range.endOffset >= range.startOffset;
+const validRange = (range) =>
+  range &&
+  Number.isFinite(range.startOffset) &&
+  Number.isFinite(range.endOffset) &&
+  range.startOffset >= 0 &&
+  range.endOffset >= range.startOffset;
 
 export function mergeRanges(groups) {
   const merged = new Map();
@@ -38,9 +41,9 @@ export function lineCoverage(text, ranges) {
     lines += 1;
     // V8 ranges are nested: the module/top-level range covers the whole file and would paint an uncalled function
     // as covered. The shortest containing range describes the line; equal boundaries are one range after merging.
-    const innermost = touching.reduce((best, range) => (
-      range.endOffset - range.startOffset < best.endOffset - best.startOffset ? range : best
-    ));
+    const innermost = touching.reduce((best, range) =>
+      range.endOffset - range.startOffset < best.endOffset - best.startOffset ? range : best,
+    );
     if (innermost.count > 0) covered += 1;
   }
   return { lines, covered, percent: lines ? Number(((covered / lines) * 100).toFixed(1)) : 100 };

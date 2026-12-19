@@ -1,3 +1,7 @@
 [install]
 # HOLD NEW RELEASES FOR THREE DAYS (Bun counts seconds).
 minimumReleaseAge = 259200
+
+[fmt]
+printWidth = 120
+endOfLine = "auto"

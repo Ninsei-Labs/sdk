@@ -40,13 +40,20 @@ function fixture({ account = A, chain = 421614, during = null, zero = false } = 
     },
     removeListener(event, handler) {
       const list = handlers.get(event) || [];
-      handlers.set(event, list.filter((fn) => fn !== handler));
+      handlers.set(
+        event,
+        list.filter((fn) => fn !== handler),
+      );
     },
     emit(event) {
       for (const handler of handlers.get(event) || []) handler();
     },
-    setAccount(next) { accounts = [next]; },
-    setChain(next) { chainId = next; },
+    setAccount(next) {
+      accounts = [next];
+    },
+    setChain(next) {
+      chainId = next;
+    },
   };
   const controls = {
     setAccount: (next) => provider.setAccount(next),
@@ -60,8 +67,12 @@ function fixture({ account = A, chain = 421614, during = null, zero = false } = 
     balances: async ({ address, tokens }) => {
       calls.push({ address, tokens: tokens.map((t) => t.id) });
       if (typeof during === "function") during(controls);
-      return tokens.map((t) => ({ token: t.id, symbol: t.symbol, decimals: t.decimals,
-        amount: zero ? "0" : (t.id === "eth" ? "5" : "101") }));
+      return tokens.map((t) => ({
+        token: t.id,
+        symbol: t.symbol,
+        decimals: t.decimals,
+        amount: zero ? "0" : t.id === "eth" ? "5" : "101",
+      }));
     },
   };
   const wallet = createWallet({ settlement, leg });
@@ -72,7 +83,9 @@ function fixture({ account = A, chain = 421614, during = null, zero = false } = 
 export const walletBalancesCheck = async () => {
   const problems = [];
   const notes = [];
-  const ok = (condition, message) => { if (!condition) problems.push(message); };
+  const ok = (condition, message) => {
+    if (!condition) problems.push(message);
+  };
   const refusal = async (work, expected, label) => {
     try {
       const value = await work();
@@ -87,10 +100,14 @@ export const walletBalancesCheck = async () => {
     const { wallet, calls } = fixture();
     await wallet.connect({ chainId: 421614 });
     const balances = await wallet.balances();
-    ok(balances.length === 2 && balances[0].amount === "5" && balances[1].amount === "101",
-      "a stable wallet did not return both exact balances: " + JSON.stringify(balances));
-    ok(calls.length === 1 && calls[0].address === A && calls[0].tokens.join() === "eth,usdc",
-      "the driver was not called once for the captured account");
+    ok(
+      balances.length === 2 && balances[0].amount === "5" && balances[1].amount === "101",
+      "a stable wallet did not return both exact balances: " + JSON.stringify(balances),
+    );
+    ok(
+      calls.length === 1 && calls[0].address === A && calls[0].tokens.join() === "eth,usdc",
+      "the driver was not called once for the captured account",
+    );
   }
 
   // A measured zero is a number, not a refusal and not an absent row.
@@ -98,8 +115,10 @@ export const walletBalancesCheck = async () => {
     const { wallet } = fixture({ zero: true });
     await wallet.connect({ chainId: 421614 });
     const balances = await wallet.balances();
-    ok(balances.length === 2 && balances.every((row) => row.amount === "0"),
-      "a stable wallet with zero balances did not return measured zeros");
+    ok(
+      balances.length === 2 && balances.every((row) => row.amount === "0"),
+      "a stable wallet with zero balances did not return measured zeros",
+    );
   }
 
   // A stable read after an earlier wallet event still returns numbers: the event belongs to the state before the
@@ -109,8 +128,10 @@ export const walletBalancesCheck = async () => {
     await wallet.connect({ chainId: 421614 });
     provider.emit("chainChanged");
     const balances = await wallet.balances();
-    ok(balances.length === 2 && balances[0].amount === "5" && balances[1].amount === "101",
-      "an earlier chain event turned a stable read into a refusal");
+    ok(
+      balances.length === 2 && balances[0].amount === "5" && balances[1].amount === "101",
+      "an earlier chain event turned a stable read into a refusal",
+    );
   }
 
   // A provider that is already on another chain before the first reply is refused, and the driver is not called.
@@ -122,24 +143,28 @@ export const walletBalancesCheck = async () => {
 
   // A chain event inside the read is a refusal even if the provider returns to the original chain.
   {
-    const { wallet } = fixture({ during: ({ setChain, emit }) => {
-      setChain(1);
-      emit("chainChanged");
-      setChain(421614);
-      emit("chainChanged");
-    } });
+    const { wallet } = fixture({
+      during: ({ setChain, emit }) => {
+        setChain(1);
+        emit("chainChanged");
+        setChain(421614);
+        emit("chainChanged");
+      },
+    });
     await wallet.connect({ chainId: 421614 });
     await refusal(() => wallet.balances(), "wrong-chain", "a chain change and return during the read");
   }
 
   // An account event inside the read is a refusal, including a change to another account and back.
   {
-    const { wallet } = fixture({ during: ({ setAccount, emit }) => {
-      setAccount(B);
-      emit("accountsChanged");
-      setAccount(A);
-      emit("accountsChanged");
-    } });
+    const { wallet } = fixture({
+      during: ({ setAccount, emit }) => {
+        setAccount(B);
+        emit("accountsChanged");
+        setAccount(A);
+        emit("accountsChanged");
+      },
+    });
     await wallet.connect({ chainId: 421614 });
     await refusal(() => wallet.balances(), "wrong-account", "an account change and return during the read");
   }
@@ -147,16 +172,18 @@ export const walletBalancesCheck = async () => {
   // A mixed change names the chain when both sides moved: either refusal is safe, but the chain is the wider
   // statement and must not be hidden by the last event.
   {
-    const { wallet } = fixture({ during: ({ setAccount, setChain, emit }) => {
-      setChain(1);
-      emit("chainChanged");
-      setAccount(B);
-      emit("accountsChanged");
-      setChain(421614);
-      emit("chainChanged");
-      setAccount(A);
-      emit("accountsChanged");
-    } });
+    const { wallet } = fixture({
+      during: ({ setAccount, setChain, emit }) => {
+        setChain(1);
+        emit("chainChanged");
+        setAccount(B);
+        emit("accountsChanged");
+        setChain(421614);
+        emit("chainChanged");
+        setAccount(A);
+        emit("accountsChanged");
+      },
+    });
     await wallet.connect({ chainId: 421614 });
     await refusal(() => wallet.balances(), "wrong-chain", "both sides changed and returned during the read");
   }

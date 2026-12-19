@@ -26,7 +26,7 @@ export function normalizeKeyImages(value) {
 // The wallet library's signed transaction carries `getInputs()` and each input carries its key image. A signed
 // object that cannot answer is unknown, never an empty set: an empty set would falsely match a caller with no images.
 export function signedKeyImages(signed) {
-  const list = Array.isArray(signed) ? signed : (signed === null || signed === undefined ? [] : [signed]);
+  const list = Array.isArray(signed) ? signed : signed === null || signed === undefined ? [] : [signed];
   const images = [];
   for (const tx of list) {
     if (!tx || typeof tx.getInputs !== "function") {
@@ -36,8 +36,12 @@ export function signedKeyImages(signed) {
     if (!Array.isArray(inputs)) throw new SdkError("sweep-inputs-unknown", { why: "inputs-shape" });
     for (const input of inputs) {
       const keyImage = input && typeof input.getKeyImage === "function" ? input.getKeyImage() : input && input.keyImage;
-      const hex = typeof keyImage === "string" ? keyImage
-        : (keyImage && typeof keyImage.getHex === "function" ? keyImage.getHex() : keyImage && keyImage.hex);
+      const hex =
+        typeof keyImage === "string"
+          ? keyImage
+          : keyImage && typeof keyImage.getHex === "function"
+            ? keyImage.getHex()
+            : keyImage && keyImage.hex;
       if (typeof hex !== "string" || !HASH.test(hex)) {
         throw new SdkError("sweep-inputs-unknown", { why: "key-image" });
       }

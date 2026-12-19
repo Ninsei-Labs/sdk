@@ -20,7 +20,12 @@ const text = (value) => (typeof value === "string" ? value.trim() : "");
 export function feeForBytes(feePerByte, bytes) {
   let perByte;
   let size;
-  try { perByte = BigInt(feePerByte); size = BigInt(bytes); } catch { throw new RangeError("feeForBytes: whole numbers only"); }
+  try {
+    perByte = BigInt(feePerByte);
+    size = BigInt(bytes);
+  } catch {
+    throw new RangeError("feeForBytes: whole numbers only");
+  }
   if (perByte < 0n || size < 0n) throw new RangeError("feeForBytes: negative input");
   return (perByte * size).toString();
 }
@@ -29,7 +34,11 @@ const atomicField = (source, ...names) => {
   for (const name of names) {
     const value = source[name];
     if (value === undefined || value === null || value === "") continue;
-    try { return BigInt(value).toString(); } catch { continue; }
+    try {
+      return BigInt(value).toString();
+    } catch {
+      continue;
+    }
   }
   return null;
 };
@@ -49,7 +58,9 @@ export async function moneroFeeEstimate({ url, fetchImpl = globalThis.fetch, tim
   if (!base) return { ok: false, why: "no-url" };
   if (typeof fetchImpl !== "function") return { ok: false, why: "no-fetch" };
   const controller = typeof AbortController === "function" ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), Math.max(1, Number(timeoutMs) || DEFAULT_TIMEOUT_MS)) : null;
+  const timer = controller
+    ? setTimeout(() => controller.abort(), Math.max(1, Number(timeoutMs) || DEFAULT_TIMEOUT_MS))
+    : null;
   let response;
   try {
     response = await fetchImpl(base + "/json_rpc", {
@@ -69,12 +80,14 @@ export async function moneroFeeEstimate({ url, fetchImpl = globalThis.fetch, tim
   }
   let body = null;
   // THE TIMER COVERS THE BODY TOO. The headers do not make the answer complete.
-  try { body = await response.json(); } catch {
+  try {
+    body = await response.json();
+  } catch {
     if (timer) clearTimeout(timer);
     return { ok: false, why: "not-json" };
   }
   if (timer) clearTimeout(timer);
-  if (!body || body.error) return { ok: false, why: "rpc", rpc: body && body.error ? body.error.code ?? null : null };
+  if (!body || body.error) return { ok: false, why: "rpc", rpc: body && body.error ? (body.error.code ?? null) : null };
   const result = body.result || {};
   // THE DAEMON'S OWN UNITS. `fee` and each entry of `fees` are atomic units PER BYTE; `quantization_mask` is the
   // unit the final fee is rounded to. `fee_per_kb` was never sent, so the old read found nothing on a real node and
@@ -86,7 +99,12 @@ export async function moneroFeeEstimate({ url, fetchImpl = globalThis.fetch, tim
   if (Array.isArray(list)) {
     perPriority = [];
     for (const value of list) {
-      try { perPriority.push(BigInt(value).toString()); } catch { perPriority = null; break; }
+      try {
+        perPriority.push(BigInt(value).toString());
+      } catch {
+        perPriority = null;
+        break;
+      }
     }
   }
   if (feePerByte === null && !perPriority) return { ok: false, why: "no-estimate" };

@@ -56,7 +56,13 @@ export const ORDER_QUOTE_VERSION = 10;
 
 // The domain type string is assembled from parts ON PURPOSE. A single literal of it is a phrase of several
 // space-separated words, and the SDK check reads such literals as user-facing text. Do not "simplify" it.
-const DOMAIN_TYPE_PARTS = ["EIP712Domain(", "string name,", "string version,", "uint256 chainId,", "address verifyingContract)"];
+const DOMAIN_TYPE_PARTS = [
+  "EIP712Domain(",
+  "string name,",
+  "string version,",
+  "uint256 chainId,",
+  "address verifyingContract)",
+];
 export const EIP712_DOMAIN_TYPE = DOMAIN_TYPE_PARTS.join("");
 
 // The message, field by field and IN THIS ORDER. The order is the protocol: a rearrangement gives another
@@ -90,14 +96,19 @@ export const ORDER_QUOTE_TYPE = "OrderQuote(" + ORDER_QUOTE_FIELDS.map((f) => f[
 
 // Error tokens are SINGLE WORDS: the SDK forbids multi-word string literals in sdk/src (they would read as
 // user-facing text), so the spec names its failures by token and the caller maps them to its own codes.
-const boom = (token) => { throw new Error(token); };
+const boom = (token) => {
+  throw new Error(token);
+};
 
 const utf8 = (s) => new TextEncoder().encode(String(s));
 const concat = (...arrays) => {
   const total = arrays.reduce((n, a) => n + a.length, 0);
   const out = new Uint8Array(total);
   let at = 0;
-  for (const a of arrays) { out.set(a, at); at += a.length; }
+  for (const a of arrays) {
+    out.set(a, at);
+    at += a.length;
+  }
   return out;
 };
 const hexToBytes = (hex) => {
@@ -126,10 +137,13 @@ const asBigInt = (v) => {
 const wordUint = (v, bits) => {
   const n = asBigInt(v);
   if (n < 0n) boom("eip712-negative");
-  if (n >= (1n << BigInt(bits))) boom("eip712-overflow");
+  if (n >= 1n << BigInt(bits)) boom("eip712-overflow");
   const out = new Uint8Array(32);
   let x = n;
-  for (let i = 31; i >= 0 && x > 0n; i--) { out[i] = Number(x & 0xffn); x >>= 8n; }
+  for (let i = 31; i >= 0 && x > 0n; i--) {
+    out[i] = Number(x & 0xffn);
+    x >>= 8n;
+  }
   return out;
 };
 // FORM IS NORMALISED, NOT DEMANDED. The quote carries ed25519 points WITHOUT the 0x prefix (that is how the
@@ -164,20 +178,23 @@ export const quoteMissingFields = (quote) => {
     if (v === undefined || v === null || v === "") missing.push(name);
   }
   if (quote && (quote.factory === undefined || quote.factory === null || quote.factory === "")) missing.push("factory");
-  if (quote && (quote.signature === undefined || quote.signature === null || quote.signature === "")) missing.push("signature");
+  if (quote && (quote.signature === undefined || quote.signature === null || quote.signature === ""))
+    missing.push("signature");
   return missing;
 };
 
 // The EIP-712 domain. chainId and verifyingContract are taken LIVE from the quote, not cached: the digest must
 // change when either does, otherwise a quote could move between networks or contracts.
 export function quoteDomainSeparator({ crypto, quote }) {
-  return crypto.keccak256(concat(
-    crypto.keccak256(utf8(EIP712_DOMAIN_TYPE)),
-    crypto.keccak256(utf8(ORDER_QUOTE_DOMAIN_NAME)),
-    crypto.keccak256(utf8(ORDER_QUOTE_DOMAIN_VERSION)),
-    wordUint(quote.chainId, 256),
-    wordAddress(quote.factory),
-  ));
+  return crypto.keccak256(
+    concat(
+      crypto.keccak256(utf8(EIP712_DOMAIN_TYPE)),
+      crypto.keccak256(utf8(ORDER_QUOTE_DOMAIN_NAME)),
+      crypto.keccak256(utf8(ORDER_QUOTE_DOMAIN_VERSION)),
+      wordUint(quote.chainId, 256),
+      wordAddress(quote.factory),
+    ),
+  );
 }
 
 export function quoteStructHash({ crypto, quote }) {
@@ -188,7 +205,9 @@ export function quoteStructHash({ crypto, quote }) {
 
 // The digest the wallet key signs. Anything that changes here changes the recovered address.
 export function quoteDigest({ crypto, quote }) {
-  return crypto.keccak256(concat(Uint8Array.from([0x19, 0x01]), quoteDomainSeparator({ crypto, quote }), quoteStructHash({ crypto, quote })));
+  return crypto.keccak256(
+    concat(Uint8Array.from([0x19, 0x01]), quoteDomainSeparator({ crypto, quote }), quoteStructHash({ crypto, quote })),
+  );
 }
 
 // Signature on the wire: r || s || v with v in {27, 28} - the shape ecrecover (and the registry contract)

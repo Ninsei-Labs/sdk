@@ -34,8 +34,14 @@ const features = { quoteKey, relayId: answer.relayId };
 
 let pass = 0;
 const fails = [];
-const ok = (message) => { pass += 1; console.log("  ok    " + message); };
-const bad = (message) => { fails.push(message); console.log("  FAIL  " + message); };
+const ok = (message) => {
+  pass += 1;
+  console.log("  ok    " + message);
+};
+const bad = (message) => {
+  fails.push(message);
+  console.log("  FAIL  " + message);
+};
 const hex = (bytes) => "0x" + Buffer.from(bytes).toString("hex");
 const highSSignature = (signature) => {
   const body = String(signature).replace(/^0x/, "");
@@ -48,10 +54,17 @@ const highSSignature = (signature) => {
 // A PAYLOAD EDIT MUST CARRY ITS OWN OUTER SIGNATURE. `nodeHalf` lives in the outer payload, so the old signed
 // answer cannot be reused after the half changes; this helper signs the modified frame as the quote key.
 const signAnswer = (value, privateKey, relayKey) => {
-  const signature = secp256k1.sign(relayQuoteDigest(value, relayKey),
-    Buffer.from(String(privateKey).replace(/^0x/, ""), "hex"), { format: "recovered", prehash: false });
-  return "0x" + Buffer.from(signature.slice(1, 33)).toString("hex")
-    + Buffer.from(signature.slice(33, 65)).toString("hex") + (27 + signature[0]).toString(16);
+  const signature = secp256k1.sign(
+    relayQuoteDigest(value, relayKey),
+    Buffer.from(String(privateKey).replace(/^0x/, ""), "hex"),
+    { format: "recovered", prehash: false },
+  );
+  return (
+    "0x" +
+    Buffer.from(signature.slice(1, 33)).toString("hex") +
+    Buffer.from(signature.slice(33, 65)).toString("hex") +
+    (27 + signature[0]).toString(16)
+  );
 };
 
 console.log("=== 0) THE COMMITTED VECTOR IS REPRODUCIBLE ===");
@@ -75,12 +88,15 @@ if (buildRelayAnswerFixture() === committed) {
 }
 
 console.log("=== 1) THE OUTER FRAME MATCHES THE VECTOR ===");
-if (hex(relayQuoteDigest(answer, relayKey)) === fixture.answerExpected.digest) ok("the outer digest matches the SDK-generated regression pin");
+if (hex(relayQuoteDigest(answer, relayKey)) === fixture.answerExpected.digest)
+  ok("the outer digest matches the SDK-generated regression pin");
 else bad("outer digest: " + hex(relayQuoteDigest(answer, relayKey)));
 try {
   verifyRelayQuoteFrame(answer, quoteKey, relayKey);
   ok("the outer signature recovers the quote key");
-} catch (error) { bad("outer signature: " + JSON.stringify(error && (error.code || error.message))); }
+} catch (error) {
+  bad("outer signature: " + JSON.stringify(error && (error.code || error.message)));
+}
 {
   const high = highSSignature(answer.signature);
   try {
@@ -96,11 +112,15 @@ try {
 console.log("=== 2) THE ANSWER BINDS THE REQUEST ===");
 try {
   const verified = verifyFirmAnswer({ answer, features, request, now: fixture.now, relayKey });
-  if (verified.quote.xmrAmount === fixture.request.terms.xmrAmount
-    && verified.orderQuote.quoteSignature === JSON.parse(answer.payload).quoteSignature) {
+  if (
+    verified.quote.xmrAmount === fixture.request.terms.xmrAmount &&
+    verified.orderQuote.quoteSignature === JSON.parse(answer.payload).quoteSignature
+  ) {
     ok("the inner quote is bound to the terms and its signature");
   } else bad("verified quote: " + JSON.stringify(verified.quote));
-} catch (error) { bad("valid answer refused: " + JSON.stringify(error && (error.code || error.params || error.message))); }
+} catch (error) {
+  bad("valid answer refused: " + JSON.stringify(error && (error.code || error.params || error.message)));
+}
 
 console.log("=== 2b) AN ASK MAY SIGN MORE XMR; A BID MUST NAME THE EXACT AMOUNT ===");
 {
@@ -109,17 +129,25 @@ console.log("=== 2b) AN ASK MAY SIGN MORE XMR; A BID MUST NAME THE EXACT AMOUNT 
     terms: { ...request.terms, xmrAmount },
   });
   const better = verifyFirmAnswer({
-    answer, features, now: fixture.now, relayKey,
+    answer,
+    features,
+    now: fixture.now,
+    relayKey,
     request: withXmr("999999999999"),
   });
-  if (better && better.quote.xmrAmount === fixture.request.terms.xmrAmount) ok("an ask accepts a signed amount above the request");
+  if (better && better.quote.xmrAmount === fixture.request.terms.xmrAmount)
+    ok("an ask accepts a signed amount above the request");
   else bad("an ask refused a better signed amount");
   try {
     verifyFirmAnswer({ answer, features, now: fixture.now, request: withXmr("1000000000001"), relayKey });
     bad("an ask accepted a signed amount below the request");
   } catch (error) {
-    if (error && error.code === "quote-refused" && error.params && error.params.field === "xmrAmount") ok("an ask refuses a signed amount below the request");
-    else bad("an ask refused a worse amount with " + JSON.stringify(error && (error.code || error.params || error.message)));
+    if (error && error.code === "quote-refused" && error.params && error.params.field === "xmrAmount")
+      ok("an ask refuses a signed amount below the request");
+    else
+      bad(
+        "an ask refused a worse amount with " + JSON.stringify(error && (error.code || error.params || error.message)),
+      );
   }
   const cases = [
     ["ask equal", "ask", "1000000000000", "1000000000000", true],
@@ -156,11 +184,17 @@ console.log("=== 2c) A BID BINDS ITS nodeHalf TO THE SIGNED LOCKER FIELDS ===");
   let bidVerified = null;
   try {
     bidVerified = verifyFirmAnswer({
-      answer: bidFixture.answer, features: bidFeatures, request: bidRequest,
-      now: bidFixture.now, relayKey: bidFixture.relayKey,
+      answer: bidFixture.answer,
+      features: bidFeatures,
+      request: bidRequest,
+      now: bidFixture.now,
+      relayKey: bidFixture.relayKey,
     });
-    if (bidVerified && bidVerified.nodeHalf.commitHalf === bidVerified.quote.commitHalfLocker
-      && bidVerified.nodeHalf.edPoint === bidVerified.quote.edPointLocker) {
+    if (
+      bidVerified &&
+      bidVerified.nodeHalf.commitHalf === bidVerified.quote.commitHalfLocker &&
+      bidVerified.nodeHalf.edPoint === bidVerified.quote.edPointLocker
+    ) {
       ok("a bid answer accepts a nodeHalf that matches its signed locker fields");
     } else bad("a bid answer did not expose the signed locker fields");
   } catch (error) {
@@ -175,19 +209,29 @@ console.log("=== 2c) A BID BINDS ITS nodeHalf TO THE SIGNED LOCKER FIELDS ===");
     const changedAnswer = {
       ...bidFixture.answer,
       payload: JSON.stringify(changed),
-      signature: signAnswer({ ...bidFixture.answer, payload: JSON.stringify(changed) }, bidFixture.keys.quote, bidFixture.relayKey),
+      signature: signAnswer(
+        { ...bidFixture.answer, payload: JSON.stringify(changed) },
+        bidFixture.keys.quote,
+        bidFixture.relayKey,
+      ),
     };
     try {
       verifyFirmAnswer({
-        answer: changedAnswer, features: bidFeatures, request: bidRequest,
-        now: bidFixture.now, relayKey: bidFixture.relayKey,
+        answer: changedAnswer,
+        features: bidFeatures,
+        request: bidRequest,
+        now: bidFixture.now,
+        relayKey: bidFixture.relayKey,
       });
       bad(`a bid with a substituted nodeHalf ${field} passed the answer check`);
     } catch (error) {
       if (error && error.code === "quote-refused" && error.params && error.params.why === "node-half") {
         ok(`a substituted nodeHalf ${field} is refused with quote-refused/node-half`);
       } else {
-        bad(`a substituted nodeHalf ${field} was refused for the wrong reason: ` + JSON.stringify(error && (error.code || error.params || error.message)));
+        bad(
+          `a substituted nodeHalf ${field} was refused for the wrong reason: ` +
+            JSON.stringify(error && (error.code || error.params || error.message)),
+        );
       }
     }
   }
@@ -199,7 +243,10 @@ const proofSide = (half) => ({
   commitHalfClaimer: half.commitHalf,
   proof: half.proof,
 });
-for (const [label, half] of [["client", fixture.request.clientHalf], ["node", JSON.parse(answer.payload).nodeHalf]]) {
+for (const [label, half] of [
+  ["client", fixture.request.clientHalf],
+  ["node", JSON.parse(answer.payload).nodeHalf],
+]) {
   try {
     verifyCounterparty({ side: proofSide(half), order: fixture.request.terms.order });
     ok(`the ${label} side proves knowledge of one half in this order context`);
@@ -224,31 +271,50 @@ for (const [label, change] of [
   ["a changed signature", { signature: "0x" + "00".repeat(65) }],
   ["a changed payload", { payload: answer.payload + " " }],
 ]) {
-  try { verifyRelayQuoteFrame({ ...answer, ...change }, quoteKey, relayKey); bad(label + " passed the outer check"); }
-  catch (error) {
-    if (error?.code === "quote-refused" && error.params?.why === "signature") ok(label + " is refused by the outer signature");
+  try {
+    verifyRelayQuoteFrame({ ...answer, ...change }, quoteKey, relayKey);
+    bad(label + " passed the outer check");
+  } catch (error) {
+    if (error?.code === "quote-refused" && error.params?.why === "signature")
+      ok(label + " is refused by the outer signature");
     else bad(label + " refused for the wrong reason: " + JSON.stringify(error?.params));
   }
 }
 const changedQuote = JSON.parse(answer.payload);
 changedQuote.quote.amount = "1";
 try {
-  verifyFirmAnswer({ answer: { ...answer, payload: JSON.stringify(changedQuote) }, features, request, now: fixture.now, relayKey });
+  verifyFirmAnswer({
+    answer: { ...answer, payload: JSON.stringify(changedQuote) },
+    features,
+    request,
+    now: fixture.now,
+    relayKey,
+  });
   bad("a changed inner amount passed");
 } catch (error) {
-  if (error?.code === "quote-refused" && error.params?.why === "signature") ok("a changed inner amount is refused by the outer signature");
+  if (error?.code === "quote-refused" && error.params?.why === "signature")
+    ok("a changed inner amount is refused by the outer signature");
   else bad("changed inner amount refused for the wrong reason: " + JSON.stringify(error?.params));
 }
 const changedContext = JSON.parse(answer.payload);
 changedContext.context = "other";
 try {
-  verifyFirmAnswer({ answer: { ...answer, payload: JSON.stringify(changedContext) }, features, request, now: fixture.now, relayKey });
+  verifyFirmAnswer({
+    answer: { ...answer, payload: JSON.stringify(changedContext) },
+    features,
+    request,
+    now: fixture.now,
+    relayKey,
+  });
   bad("a changed context passed");
 } catch (error) {
-  if (error?.code === "quote-refused" && error.params?.why === "signature") ok("a changed context is refused by the outer signature");
+  if (error?.code === "quote-refused" && error.params?.why === "signature")
+    ok("a changed context is refused by the outer signature");
   else bad("changed context refused for the wrong reason: " + JSON.stringify(error?.params));
 }
 
 console.log("");
-console.log(fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "relay answer: " + pass + " checks passed.");
+console.log(
+  fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "relay answer: " + pass + " checks passed.",
+);
 if (fails.length) process.exit(1);

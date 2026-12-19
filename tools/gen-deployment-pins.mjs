@@ -73,8 +73,10 @@ function normalize(manifest, file) {
       ...(artifact.codeHash ? { codeHash: artifact.codeHash, hashKind: artifact.hashKind } : {}),
       tx: tx(artifact.tx, `${label}: artifacts.${role}.tx`),
     };
-    if ((role === "factory" || role === "implementation") &&
-        (!hashPattern.test(artifact.codeHash || "") || artifact.hashKind !== "keccak256")) {
+    if (
+      (role === "factory" || role === "implementation") &&
+      (!hashPattern.test(artifact.codeHash || "") || artifact.hashKind !== "keccak256")
+    ) {
       fail(`${label}: artifacts.${role} has no keccak code hash`);
     }
   }
@@ -137,7 +139,10 @@ function generate() {
   const data = Object.fromEntries(Object.entries(deployments).sort(([a], [b]) => a.localeCompare(b)));
   const history = {};
   for (const file of readHistoryFiles()) {
-    const normalized = normalizeHistory(JSON.parse(readFileSync(file, "utf8")), relative(ROOT, file).replaceAll("\\", "/"));
+    const normalized = normalizeHistory(
+      JSON.parse(readFileSync(file, "utf8")),
+      relative(ROOT, file).replaceAll("\\", "/"),
+    );
     const verdict = historyVerdict(normalized, deployments);
     if (!verdict.ok) fail(verdict.why);
     if (history[normalized.network]) fail(`duplicate history for ${normalized.network}`);

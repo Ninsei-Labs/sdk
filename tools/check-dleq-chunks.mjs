@@ -14,16 +14,27 @@ const orderBuilder = createOrderBuilder({ ed25519, secp256k1, keccak256, sha3_51
 const X = 12345678901234567890n;
 const now = Math.floor(Date.now() / 1000);
 const ORDER = {
-  chainId: 421614, factory: "0x" + "11".repeat(20), locker: "0x" + "22".repeat(20),
-  claimer: "0x" + "33".repeat(20), amount: "1000000000000000000",
-  readyBy: now + 7200, t1: now + 14400, salt: "0x" + "44".repeat(32),
+  chainId: 421614,
+  factory: "0x" + "11".repeat(20),
+  locker: "0x" + "22".repeat(20),
+  claimer: "0x" + "33".repeat(20),
+  amount: "1000000000000000000",
+  readyBy: now + 7200,
+  t1: now + 14400,
+  salt: "0x" + "44".repeat(32),
 };
 const CONTEXT = contextOf(ORDER);
 let proof = null;
 let pass = 0;
 const fails = [];
-const ok = (message) => { pass += 1; console.log("  ok    " + message); };
-const bad = (message) => { fails.push(message); console.log("  FAIL  " + message); };
+const ok = (message) => {
+  pass += 1;
+  console.log("  ok    " + message);
+};
+const bad = (message) => {
+  fails.push(message);
+  console.log("  FAIL  " + message);
+};
 
 console.log("=== 1) A CHUNKED PROOF IS THE SAME PROOF ===");
 {
@@ -33,13 +44,24 @@ console.log("=== 1) A CHUNKED PROOF IS THE SAME PROOF ===");
   proof = await dleq.proveChunked(X, CONTEXT, {
     chunkBits: 4,
     prepareChunkBits: 8,
-    yieldTo: async () => { turns += 1; await new Promise((resolve) => setTimeout(resolve, 0)); },
-    onPrepare: () => { prepares += 1; },
-    onBit: (bit, total) => { if (bit === total) lastBit = bit; },
+    yieldTo: async () => {
+      turns += 1;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    },
+    onPrepare: () => {
+      prepares += 1;
+    },
+    onBit: (bit, total) => {
+      if (bit === total) lastBit = bit;
+    },
   });
   if (proof.proofs.length === dleq.BITS && proof.pokA && proof.pokB && lastBit === dleq.BITS) {
     ok("the chunked proof has every bit, both knowledge proofs and a final progress value");
-  } else bad("chunked proof shape: " + JSON.stringify({ bits: proof.proofs.length, lastBit, pokA: !!proof.pokA, pokB: !!proof.pokB }));
+  } else
+    bad(
+      "chunked proof shape: " +
+        JSON.stringify({ bits: proof.proofs.length, lastBit, pokA: !!proof.pokA, pokB: !!proof.pokB }),
+    );
   if (turns >= 20 && prepares >= dleq.BITS) {
     ok("preparation and proof actually yield to the event loop");
   } else bad("yield evidence: turns=" + turns + " prepares=" + prepares);
@@ -49,8 +71,13 @@ console.log("=== 1) A CHUNKED PROOF IS THE SAME PROOF ===");
   let chunkedTurns = 0;
   let finalProgress = 0;
   const chunked = await dleq.verifyChunked(proof, CONTEXT, {
-    yieldTo: async () => { chunkedTurns += 1; await new Promise((resolve) => setTimeout(resolve, 0)); },
-    onProgress: (step) => { if (step && step.phase === "verify") finalProgress = step.done; },
+    yieldTo: async () => {
+      chunkedTurns += 1;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    },
+    onProgress: (step) => {
+      if (step && step.phase === "verify") finalProgress = step.done;
+    },
   });
   if (chunked.ok === true && chunkedTurns >= 20 && finalProgress === dleq.BITS) {
     ok("the chunked verifier accepts the same proof and yields to the event loop");
@@ -69,23 +96,38 @@ console.log("=== 1a) DEFAULTS, A CONFIGURABLE VERIFY BUDGET, AND A MALFORMED PRO
 {
   // DEFAULT CHUNK SIZES ARE A REAL PATH: a caller that passes only `yieldTo` must still get the same proof and real
   // turns. This is not a synthetic option combination; it is the shape a browser uses when it does not tune chunks.
-  let defaultTurns = 0, defaultBits = 0, defaultPrepares = 0;
+  let defaultTurns = 0,
+    defaultBits = 0,
+    defaultPrepares = 0;
   const defaultProof = await dleq.proveChunked(X, CONTEXT, {
-    yieldTo: async () => { defaultTurns += 1; await new Promise((resolve) => setTimeout(resolve, 0)); },
-    onBit: (bit, total) => { if (bit === total) defaultBits = bit; },
-    onPrepare: () => { defaultPrepares += 1; },
+    yieldTo: async () => {
+      defaultTurns += 1;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    },
+    onBit: (bit, total) => {
+      if (bit === total) defaultBits = bit;
+    },
+    onPrepare: () => {
+      defaultPrepares += 1;
+    },
   });
   const defaultVerdict = dleq.verify(defaultProof, CONTEXT);
   if (defaultVerdict.ok === true && defaultBits === dleq.BITS && defaultPrepares > 0 && defaultTurns > 20) {
     ok("the default chunk sizes produce a proof the synchronous verifier accepts");
-  } else bad("default chunked proof: " + JSON.stringify({ ok: defaultVerdict.ok, defaultBits, defaultPrepares, defaultTurns }));
+  } else
+    bad(
+      "default chunked proof: " + JSON.stringify({ ok: defaultVerdict.ok, defaultBits, defaultPrepares, defaultTurns }),
+    );
 
   // THE VERIFY BUDGET IS PART OF THE CONTRACT. A caller with a smaller frame budget can ask for one step per turn;
   // the verdict must not change, and the loop must actually yield more often than the default.
   let budgetTurns = 0;
   const budgetVerdict = await dleq.verifyChunked(proof, CONTEXT, {
     verifyChunkBits: 1,
-    yieldTo: async () => { budgetTurns += 1; await new Promise((resolve) => setTimeout(resolve, 0)); },
+    yieldTo: async () => {
+      budgetTurns += 1;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    },
   });
   if (budgetVerdict.ok === true && budgetTurns >= dleq.BITS) {
     ok("verifyChunkBits: 1 keeps the verdict and yields once per proof bit");
@@ -109,17 +151,32 @@ console.log("=== 2) THE CHUNKED ORDER STEP USES THE SAME PROOF ===");
   const enc = orderBuilder.enc.recipientKeyPair();
   const side = { half, pub, viewHalf, viewPub, enc, proof, standIn: false };
   const counterparty = {
-    proof, edPointClaimer: pub.ed, viewHalfClaimer: viewHalf,
+    proof,
+    edPointClaimer: pub.ed,
+    viewHalfClaimer: viewHalf,
     commitHalfClaimer: orderBuilder.halfCommitment(half),
   };
   let turns = 0;
   try {
     const step = await orderStepChunked({
-      order: ORDER, side, counterparty, network: "stagenet",
-      options: { yieldTo: async () => { turns += 1; await new Promise((resolve) => setTimeout(resolve, 0)); } },
+      order: ORDER,
+      side,
+      counterparty,
+      network: "stagenet",
+      options: {
+        yieldTo: async () => {
+          turns += 1;
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        },
+      },
     });
-    if (step.wallet.address && step.wallet.commitHalfLocker && step.side.half === half
-      && step.counterparty.commitHalfClaimer === counterparty.commitHalfClaimer && turns >= 20) {
+    if (
+      step.wallet.address &&
+      step.wallet.commitHalfLocker &&
+      step.side.half === half &&
+      step.counterparty.commitHalfClaimer === counterparty.commitHalfClaimer &&
+      turns >= 20
+    ) {
       ok("the chunked order step verifies the same proof, builds the address and yields");
     } else bad("chunked order step: " + JSON.stringify({ address: !!step.wallet.address, turns }));
   } catch (error) {
@@ -128,5 +185,7 @@ console.log("=== 2) THE CHUNKED ORDER STEP USES THE SAME PROOF ===");
 }
 
 console.log("");
-console.log(fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "dleq chunks: " + pass + " checks passed.");
+console.log(
+  fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "dleq chunks: " + pass + " checks passed.",
+);
 if (fails.length) process.exit(1);

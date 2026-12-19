@@ -5,7 +5,12 @@
 // the order's public spend key - before any synchronisation. No match: do not sweep and say so.
 // No secrets are created here: both halves already exist for the side (its own in the file, the other on chain).
 export function spendKeysFromRevealedHalf({
-  halves, ownSpendHalf, ownViewHalf, otherSpendPoint, otherViewHalf, revealedHalf,
+  halves,
+  ownSpendHalf,
+  ownViewHalf,
+  otherSpendPoint,
+  otherViewHalf,
+  revealedHalf,
 }) {
   if (!halves) throw new Error("half maths is required");
   for (const [name, v] of Object.entries({ ownSpendHalf, ownViewHalf, otherSpendPoint, otherViewHalf, revealedHalf })) {
@@ -25,7 +30,7 @@ export function spendKeysFromRevealedHalf({
   if (norm(sumPub) !== norm(expected)) {
     throw new Error(
       "revealed half does not match the address: (s_a + s_b)*G != the order spend key. " +
-        "The half is from another order or substituted - sweeping is not allowed"
+        "The half is from another order or substituted - sweeping is not allowed",
     );
   }
   // The full VIEW key is also a sum (own half from the file + the counterparty half); it cannot spend, but
@@ -36,8 +41,8 @@ export function spendKeysFromRevealedHalf({
   // Both monero-ts 0.11.16 builds rejected the reversed key; the workarounds kept elsewhere must not fire.
   //
   // NO 0x PREFIX here: the library returns and accepts 64 hex without it, and rejects "0x"+64 hex at parse.
-  const be32 = (v) => BigInt(v).toString(16).padStart(64, "0");  // ordinary number notation, most significant byte first
-  const le32 = (v) => be32(v).match(/../g).reverse().join("");   // Monero notation: least significant byte first
+  const be32 = (v) => BigInt(v).toString(16).padStart(64, "0"); // ordinary number notation, most significant byte first
+  const le32 = (v) => be32(v).match(/../g).reverse().join(""); // Monero notation: least significant byte first
   return { privateSpendKey: le32(sum), privateViewKey: le32(viewSum) };
 }
 

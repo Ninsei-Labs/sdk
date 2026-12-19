@@ -29,7 +29,9 @@ export async function restoreWalletFromPayload(payload, deps = {}) {
   const wallet = await createSwapWallet({ seed: m.mnemonic, network });
 
   if (wallet.address !== m.address) {
-    throw new Error("the address from the file does not match the one derived from the mnemonic: the file is corrupted or altered");
+    throw new Error(
+      "the address from the file does not match the one derived from the mnemonic: the file is corrupted or altered",
+    );
   }
   // The public keys in the file are a second check on the same thing: the address is built from them, so a
   // mismatch means the file was edited by hand.
@@ -38,7 +40,9 @@ export async function restoreWalletFromPayload(payload, deps = {}) {
     ["publicViewKey", wallet.publicViewKey],
   ]) {
     if (m[field] && m[field] !== value) {
-      throw new Error(`key ${field} from the file does not match the one derived from the mnemonic: the file was altered`);
+      throw new Error(
+        `key ${field} from the file does not match the one derived from the mnemonic: the file was altered`,
+      );
     }
   }
 
@@ -63,30 +67,40 @@ export async function restoreWalletFromPayload(payload, deps = {}) {
 export async function restoreFromHalves(payload, warnings = [], deps = {}) {
   const m = payload.moneroWallet;
   const network = m.network || payload.moneroNetwork;
-  const libs = deps.halves && deps.addressFromKeys
-    ? { halves: deps.halves, addressFromKeys: deps.addressFromKeys, keccak256: deps.keccak256 }
-    : await (async () => {
-        // THE SDK'S OWN PRIMITIVES, NOT A SECOND BROWSER BUNDLE. The five names are the same @noble packages
-        // the package already ships, and a separate build of them was exactly the duplicated crypto path this
-        // recovery branch used to keep alive.
-        const { primitives } = await import("../../src/primitives.mjs");
-        const { createHalves } = await import("../atomic/halves.js");
-        const { addressFromKeys } = await import("../monero/address.js");
-        const halves = createHalves(primitives);
-        return { halves, addressFromKeys, keccak256: primitives.keccak256 };
-      })();
+  const libs =
+    deps.halves && deps.addressFromKeys
+      ? { halves: deps.halves, addressFromKeys: deps.addressFromKeys, keccak256: deps.keccak256 }
+      : await (async () => {
+          // THE SDK'S OWN PRIMITIVES, NOT A SECOND BROWSER BUNDLE. The five names are the same @noble packages
+          // the package already ships, and a separate build of them was exactly the duplicated crypto path this
+          // recovery branch used to keep alive.
+          const { primitives } = await import("../../src/primitives.mjs");
+          const { createHalves } = await import("../atomic/halves.js");
+          const { addressFromKeys } = await import("../monero/address.js");
+          const halves = createHalves(primitives);
+          return { halves, addressFromKeys, keccak256: primitives.keccak256 };
+        })();
   if (!libs.keccak256) throw new Error("no keccak256: the address cannot be checked without it");
 
   const built = swapAddressFromHalves({
-    halves: libs.halves, addressFromKeys: libs.addressFromKeys, deps: { keccak256: libs.keccak256 },
-    ownSpendHalf: m.spendHalf, ownViewHalf: m.viewHalf,
-    otherSpendPoint: m.otherSpendPoint, otherViewPoint: m.otherViewPoint, network,
+    halves: libs.halves,
+    addressFromKeys: libs.addressFromKeys,
+    deps: { keccak256: libs.keccak256 },
+    ownSpendHalf: m.spendHalf,
+    ownViewHalf: m.viewHalf,
+    otherSpendPoint: m.otherSpendPoint,
+    otherViewPoint: m.otherViewPoint,
+    network,
   });
   if (built.address !== m.address) {
-    throw new Error("the address from the file does not match the one built from the halves and counterparty points: the file is corrupted or altered");
+    throw new Error(
+      "the address from the file does not match the one built from the halves and counterparty points: the file is corrupted or altered",
+    );
   }
   const viewSeedHex = watchViewSeedHex({
-    halves: libs.halves, ownViewHalf: m.viewHalf, otherViewHalf: m.otherViewHalf,
+    halves: libs.halves,
+    ownViewHalf: m.viewHalf,
+    otherViewHalf: m.otherViewHalf,
   });
   const wallet = {
     address: built.address,
@@ -126,7 +140,16 @@ export async function restoreFromFile(fileObject, passphrase, deps = {}) {
 export function assertNoSecretsInShare(share, wallet) {
   // spendHalf and viewHalf were added with the halves scheme: secrets as strong as the spend key, they must not
   // reach the server - it sees only the SUM of view halves, enough to see incoming, not to spend.
-  for (const name of ["mnemonic", "seed", "seedHex", "privateSpendKey", "spendKey", "subaddressKeys", "spendHalf", "viewHalf"]) {
+  for (const name of [
+    "mnemonic",
+    "seed",
+    "seedHex",
+    "privateSpendKey",
+    "spendKey",
+    "subaddressKeys",
+    "spendHalf",
+    "viewHalf",
+  ]) {
     if (Object.hasOwn(share, name)) throw new Error("the watch-only share must not contain " + name);
   }
   const json = JSON.stringify(share);
@@ -156,6 +179,6 @@ export function watchOnlyShareFromWallet({ swapId = null, wallet, restoreHeight 
       privateViewKey: wallet.privateViewKey,
       restoreHeight: Number.isFinite(restoreHeight) ? restoreHeight : null,
     },
-    wallet
+    wallet,
   );
 }

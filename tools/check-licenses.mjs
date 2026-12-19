@@ -13,7 +13,15 @@ import { pathToFileURL } from "node:url";
 // The same permissive set the organisation uses for public code. A copyleft, source-available, unknown or
 // "see LICENSE" package is not on this list: it is a decision for a person, not a silent dependency.
 export const ALLOWED = new Set([
-  "MIT", "MIT-0", "ISC", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "Unlicense", "0BSD", "CC0-1.0",
+  "MIT",
+  "MIT-0",
+  "ISC",
+  "Apache-2.0",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "Unlicense",
+  "0BSD",
+  "CC0-1.0",
   "BlueOak-1.0.0",
 ]);
 
@@ -25,7 +33,10 @@ const stripOuter = (text) => {
     for (let i = 0; i < value.length; i += 1) {
       if (value[i] === "(") depth += 1;
       else if (value[i] === ")") depth -= 1;
-      if (depth === 0) { closesAt = i; break; }
+      if (depth === 0) {
+        closesAt = i;
+        break;
+      }
     }
     if (closesAt !== value.length - 1) break;
     value = value.slice(1, -1).trim();
@@ -88,19 +99,29 @@ export function violations(report) {
 export function summary(report) {
   const rows = Object.entries(report || {});
   const packages = rows.reduce((count, [, entries]) => count + (Array.isArray(entries) ? entries.length : 0), 0);
-  return { packages, licenses: rows.map(([license, entries]) => ({ license, count: Array.isArray(entries) ? entries.length : 0 })) };
+  return {
+    packages,
+    licenses: rows.map(([license, entries]) => ({ license, count: Array.isArray(entries) ? entries.length : 0 })),
+  };
 }
 
 function readReport() {
   const stdout = execSync("pnpm licenses list --prod --json", {
-    encoding: "utf8", maxBuffer: 32 * 1024 * 1024,
+    encoding: "utf8",
+    maxBuffer: 32 * 1024 * 1024,
   });
-  try { return JSON.parse(stdout); } catch { throw new Error("pnpm licenses list did not return JSON"); }
+  try {
+    return JSON.parse(stdout);
+  } catch {
+    throw new Error("pnpm licenses list did not return JSON");
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   let report;
-  try { report = readReport(); } catch (error) {
+  try {
+    report = readReport();
+  } catch (error) {
     console.error("license check: " + (error?.message || error));
     process.exit(2);
   }

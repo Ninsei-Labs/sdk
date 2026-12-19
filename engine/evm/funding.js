@@ -40,14 +40,35 @@ export function newSecret() {
 // TWO DEADLINES THAT DO NOT COINCIDE: until readyBy the depositor marks readiness ("I see the XMR"), from t1 a
 // claim is closed and anyone may refund. Coincidence would restore a window where both paths are valid and gas
 // would decide the dispute.
-export function testOrderTerms({ locker, claimer, commitHalfLocker, commitHalfClaimer, edPointLocker, edPointClaimer, edViewPointLocker, amountWei, salt, claimWindowSeconds = 3600, readyWindowSeconds = 14400, readyBy, t1, nowSec = null }) {
+export function testOrderTerms({
+  locker,
+  claimer,
+  commitHalfLocker,
+  commitHalfClaimer,
+  edPointLocker,
+  edPointClaimer,
+  edViewPointLocker,
+  amountWei,
+  salt,
+  claimWindowSeconds = 3600,
+  readyWindowSeconds = 14400,
+  readyBy,
+  t1,
+  nowSec = null,
+}) {
   // THE VIEW POINT IS ON THE REQUIRED LIST: without it the Monero address cannot be assembled from the order
   // fields, and the one who learns about it would be the claimer, after funding.
-  for (const [k, v] of Object.entries({ commitHalfLocker, commitHalfClaimer, edPointLocker, edPointClaimer, edViewPointLocker })) {
+  for (const [k, v] of Object.entries({
+    commitHalfLocker,
+    commitHalfClaimer,
+    edPointLocker,
+    edPointClaimer,
+    edViewPointLocker,
+  })) {
     if (!v) throw new Error("order term not set: " + k);
   }
-  const now = Number.isSafeInteger(Number(nowSec)) && Number(nowSec) > 0
-    ? Number(nowSec) : Math.floor(Date.now() / 1000);
+  const now =
+    Number.isSafeInteger(Number(nowSec)) && Number(nowSec) > 0 ? Number(nowSec) : Math.floor(Date.now() / 1000);
   // DEADLINES MAY BE PASSED IN READY-MADE, AND THAT IS NECESSITY, NOT CONVENIENCE. They enter the canonical order
   // context the proof is bound to, and the proof is computed BEFORE funding. Computing the deadlines here and now
   // would put them AFTER the proof, so the proof would bind one set of deadlines while the contract gets another.
@@ -60,7 +81,10 @@ export function testOrderTerms({ locker, claimer, commitHalfLocker, commitHalfCl
   const t1Value = hasT1 ? Number(t1) : readyByValue + claimWindowSeconds;
   // THE ORDER INVARIANT IS CHECKED HERE: readiness is marked before readyBy, a claim is closed from t1.
   // Coincidence or a swap would give a window where both paths are valid and gas would decide the dispute.
-  if (!(t1Value > readyByValue)) throw new Error("the settlement deadline must be later than the readiness deadline: t1=" + t1Value + ", readyBy=" + readyByValue);
+  if (!(t1Value > readyByValue))
+    throw new Error(
+      "the settlement deadline must be later than the readiness deadline: t1=" + t1Value + ", readyBy=" + readyByValue,
+    );
   // DEADLINES ARE CHECKED NOT ONLY FOR "LATER": an order with a past deadline or too tight a window can neither be
   // marked ready nor claimed - money hanging until refund. The rule (and the thresholds) live in the guard module;
   // here it is a refusal in words.
@@ -69,18 +93,18 @@ export function testOrderTerms({ locker, claimer, commitHalfLocker, commitHalfCl
   return {
     locker,
     claimer,
-    commitHalfLocker,                           // commitment to the depositor's half
-    commitHalfClaimer,                          // commitment to the claimer's half
-    edPointLocker,                              // P_a: the other side assembles the joint address from it
-    edPointClaimer,                             // P_b
-    edViewPointLocker,                          // V_a: the depositor's VIEW half (needed for the Monero address)
+    commitHalfLocker, // commitment to the depositor's half
+    commitHalfClaimer, // commitment to the claimer's half
+    edPointLocker, // P_a: the other side assembles the joint address from it
+    edPointClaimer, // P_b
+    edViewPointLocker, // V_a: the depositor's VIEW half (needed for the Monero address)
     amount: String(amountWei),
     // THE READINESS WINDOW IS ABOUT MONERO, NOT EVM. The maker locks the XMR only after funding, and marking
     // readiness makes sense only once the XMR is really confirmed: Monero blocks are Poisson, about 2.5 minutes on
     // average to the first confirmation, but one slow block easily gives 10-20. Plus the maker's own steps: wallet,
     // fee, send. Fifteen minutes did not fit the tail, so 30 - by measurement, not "just in case".
     readyBy: String(readyByValue),
-    t1: String(t1Value),                        // settlement boundary: one hour by default
+    t1: String(t1Value), // settlement boundary: one hour by default
     // THE SALT ENTERS THE TERMS, IT IS NOT ADDED TO THEM. It determines the escrow address (CREATE2), and predict
     // must compute the address FROM THE SAME FIELDS that go into creation. It used to be added only to the creation
     // call while predict ran without it - and failed its own check in the calldata encoder. "One source of fields"
@@ -140,8 +164,11 @@ export function escrowNativeWei({ quote = null, nativeDecimals = 18 } = {}) {
     return { ok: false, code: "native-amount-unread", reason: "the native amount is not a decimal number" };
   }
   let wei;
-  try { wei = toWei(text, dec); }
-  catch { return { ok: false, code: "native-amount-unread", reason: "the native amount is not a decimal number" }; }
+  try {
+    wei = toWei(text, dec);
+  } catch {
+    return { ok: false, code: "native-amount-unread", reason: "the native amount is not a decimal number" };
+  }
   if (wei <= 0n) {
     return { ok: false, code: "native-amount-unread", reason: "the native amount rounds to zero wei" };
   }
@@ -176,7 +203,7 @@ export function escrowFromReceipt(receipt, { factory = null, expectedEscrow = nu
   for (const log of receipt.logs) {
     // THE EVENT MUST COME FROM THE FACTORY THAT WAS CALLED. Another contract can emit the same topic; accepting
     // it would let a receipt from a different order name the escrow that gets saved and used for the withdrawal.
-    if (wantFactory && String(log && log.address || "").toLowerCase() !== wantFactory) continue;
+    if (wantFactory && String((log && log.address) || "").toLowerCase() !== wantFactory) continue;
     const topics = log.topics || [];
     if (String(topics[0]).toLowerCase() !== ORDER_CREATED_TOPIC) continue;
     if (topics.length < 2) continue;
@@ -220,7 +247,31 @@ async function waitReceipt(receiptReader, hash, { tries = 12, delayMs = 1500 } =
 
 // The full funding path. Steps are returned outward so the interface can show each one: predict is a free call,
 // createOrder and lock are transactions in the user's wallet.
-export async function fundOrder({ factory, locker, claimer, commitHalfLocker, commitHalfClaimer, edPointLocker, edPointClaimer, edViewPointLocker, salt: providedSalt, amountWei, amountLabel, claimWindowSeconds, readyWindowSeconds, readyBy, t1, quote, call, send, receipt, onStep, onPredicted, onSent, nowSec = null }) {
+export async function fundOrder({
+  factory,
+  locker,
+  claimer,
+  commitHalfLocker,
+  commitHalfClaimer,
+  edPointLocker,
+  edPointClaimer,
+  edViewPointLocker,
+  salt: providedSalt,
+  amountWei,
+  amountLabel,
+  claimWindowSeconds,
+  readyWindowSeconds,
+  readyBy,
+  t1,
+  quote,
+  call,
+  send,
+  receipt,
+  onStep,
+  onPredicted,
+  onSent,
+  nowSec = null,
+}) {
   if (!factory) throw new Error("no escrow factory address set for this network");
   if (!locker) throw new Error("no EVM wallet connected: there is nobody to deposit");
   if (!claimer) throw new Error("the order recipient (claimer) is not set");
@@ -229,12 +280,13 @@ export async function fundOrder({ factory, locker, claimer, commitHalfLocker, co
   }
   // A signed quote is mandatory. It carries the fee, the registry address and the provider. Without it, the order
   // cannot be created, and funding would use the wrong amount.
-  if (!quote || typeof quote !== "object") throw new Error("a signed quote is required: the factory takes a quote, not bare order terms");
+  if (!quote || typeof quote !== "object")
+    throw new Error("a signed quote is required: the factory takes a quote, not bare order terms");
   // THE QUOTE'S EXPIRY IS JUDGED AT THE FUNDING BOUNDARY. A device clock behind the chain lets an expired quote
   // reach createOrderAndFund, which reverts after the fee is paid. The caller passes the chain time; when it is
   // absent this is a test seam and the device clock remains the only clock available.
-  const fundingNowSec = Number.isSafeInteger(Number(nowSec)) && Number(nowSec) > 0
-    ? Number(nowSec) : Math.floor(Date.now() / 1000);
+  const fundingNowSec =
+    Number.isSafeInteger(Number(nowSec)) && Number(nowSec) > 0 ? Number(nowSec) : Math.floor(Date.now() / 1000);
   const validUntil = Number(quote.validUntil);
   if (Number.isSafeInteger(validUntil) && validUntil > 0 && validUntil <= fundingNowSec) {
     const error = new Error("the signed quote has expired at the funding boundary");
@@ -248,8 +300,20 @@ export async function fundOrder({ factory, locker, claimer, commitHalfLocker, co
   // The salt determines the escrow address and must exist before the terms are assembled. The terms also go to predict.
   const salt = providedSalt || newSecret(); // CREATE2 salt: determines the escrow address
   const terms = testOrderTerms({
-    locker, claimer, commitHalfLocker, commitHalfClaimer, edPointLocker, edPointClaimer, edViewPointLocker,
-    amountWei, salt, claimWindowSeconds, readyWindowSeconds, readyBy, t1, nowSec,
+    locker,
+    claimer,
+    commitHalfLocker,
+    commitHalfClaimer,
+    edPointLocker,
+    edPointClaimer,
+    edViewPointLocker,
+    amountWei,
+    salt,
+    claimWindowSeconds,
+    readyWindowSeconds,
+    readyBy,
+    t1,
+    nowSec,
   });
   // Reuse the salt from the deal when it already has one. The salt determines the escrow address, so a new salt
   // creates a new escrow while the record keeps the old address. Reuse also makes a retry hit the same address.
@@ -260,14 +324,35 @@ export async function fundOrder({ factory, locker, claimer, commitHalfLocker, co
   // diverge only when one place is edited alone. Keep one source of fields.
   // The depositor's fields go as separate factory arguments, but they are in the signed set. The overwrite below must
   // reproduce the signed values, or the digest check rejects the order.
-  const quoteEnc = { ...quote, commitHalfLocker: terms.commitHalfLocker, edPointLocker: terms.edPointLocker, edViewPointLocker: terms.edViewPointLocker };
+  const quoteEnc = {
+    ...quote,
+    commitHalfLocker: terms.commitHalfLocker,
+    edPointLocker: terms.edPointLocker,
+    edViewPointLocker: terms.edViewPointLocker,
+  };
   // Quote and terms must agree. A divergence moves the escrow address and signs the wrong order.
   // The counterparty's spend half is part of that check. The proof is checked against the counterparty side, while
   // the factory encodes the signed quote.
-  const sameValue = (a, b) => String(a === undefined || a === null ? "" : a).replace(/^0x/i, "").toLowerCase()
-    === String(b === undefined || b === null ? "" : b).replace(/^0x/i, "").toLowerCase();
-  for (const name of ["locker", "claimer", "amount", "readyBy", "t1", "salt", "commitHalfClaimer", "edPointClaimer",
-    "commitHalfLocker", "edPointLocker", "edViewPointLocker"]) {
+  const sameValue = (a, b) =>
+    String(a === undefined || a === null ? "" : a)
+      .replace(/^0x/i, "")
+      .toLowerCase() ===
+    String(b === undefined || b === null ? "" : b)
+      .replace(/^0x/i, "")
+      .toLowerCase();
+  for (const name of [
+    "locker",
+    "claimer",
+    "amount",
+    "readyBy",
+    "t1",
+    "salt",
+    "commitHalfClaimer",
+    "edPointClaimer",
+    "commitHalfLocker",
+    "edPointLocker",
+    "edViewPointLocker",
+  ]) {
     if (!sameValue(quote[name], terms[name])) {
       throw new Error("the quote and the order terms diverge on field " + name);
     }
@@ -293,11 +378,12 @@ export async function fundOrder({ factory, locker, claimer, commitHalfLocker, co
     // AN EMPTY ANSWER IS NO ORDER; A NONEMPTY ANSWER OF THE WRONG LENGTH IS NOT. The first is an address with
     // no contract executing status(). The second means something answered, but not with four words: the state is
     // unknown and must block the signature instead of being read as "nothing is there".
-    stateRead = body.length === 0
-      ? { status: null }
-      : body.length === 256
-        ? { status: decodeStatus(raw) }
-        : { error: "invalid answer status(): expected 128 bytes, got " + (body.length / 2) };
+    stateRead =
+      body.length === 0
+        ? { status: null }
+        : body.length === 256
+          ? { status: decodeStatus(raw) }
+          : { error: "invalid answer status(): expected 128 bytes, got " + body.length / 2 };
   } catch (e) {
     stateRead = { error: String((e && e.message) || e) };
   }
@@ -316,9 +402,7 @@ export async function fundOrder({ factory, locker, claimer, commitHalfLocker, co
   // (on top), a sell is amount (the fee is deducted from the claimer's payout).
   const fee = feeTermsFromQuote(quote);
   const totalValueWei = fee.totalWei;
-  const feeWords = fee.feeWei > 0n
-    ? " (order " + amountWei + " + fee " + fee.feeWei + ")"
-    : "";
+  const feeWords = fee.feeWei > 0n ? " (order " + amountWei + " + fee " + fee.feeWei + ")" : "";
   onStep?.("locking " + (amountLabel || "funds") + feeWords + " in one transaction - confirm in wallet");
   // WHICH FACTORY DOOR THE DEPOSIT GOES THROUGH. There is ONE path: createOrderAndFund, where the wallet that
   // sends the transaction becomes the locker. The sender may not change the order terms - the quote signature
@@ -358,7 +442,9 @@ export async function fundOrder({ factory, locker, claimer, commitHalfLocker, co
       actualEscrow = verdict.escrow;
       birthBlock = verdict.birthBlock;
       if (actualEscrow !== String(escrow).toLowerCase()) {
-        console.warn("[escrow] receipt address " + actualEscrow + " != predicted " + escrow + " - using the receipt one");
+        console.warn(
+          "[escrow] receipt address " + actualEscrow + " != predicted " + escrow + " - using the receipt one",
+        );
         onStep?.("receipt address differs from predicted - using the receipt one");
       }
     } else if (!rc) {
@@ -380,11 +466,26 @@ export async function fundOrder({ factory, locker, claimer, commitHalfLocker, co
   // save it, retire a recovery number for it, or call it xmr-incoming.
   // THE FEE GOES OUTWARD: it went into the transaction and the deal record must keep it - otherwise the record
   // cannot tell how much the person deposited, and it would diverge from what the chain shows.
-  const common = { feeWei: fee.feeWei, feeTotalWei: totalValueWei, feeBps: fee.bps, feeWasLegacyFactory: Boolean(fee.legacy),
-    predictedEscrow: escrow, salt, terms, createHash, lockHash };
+  const common = {
+    feeWei: fee.feeWei,
+    feeTotalWei: totalValueWei,
+    feeBps: fee.bps,
+    feeWasLegacyFactory: Boolean(fee.legacy),
+    predictedEscrow: escrow,
+    salt,
+    terms,
+    createHash,
+    lockHash,
+  };
   if (verdict.status !== "funded") {
     return { ...common, escrow: null, birthBlock: null, funded: false, pending: true, pendingReason: verdict.reason };
   }
-  return { ...common, escrow: actualEscrow, escrowMismatch: actualEscrow !== String(escrow).toLowerCase(),
-    birthBlock, funded: true, pending: false };
+  return {
+    ...common,
+    escrow: actualEscrow,
+    escrowMismatch: actualEscrow !== String(escrow).toLowerCase(),
+    birthBlock,
+    funded: true,
+    pending: false,
+  };
 }

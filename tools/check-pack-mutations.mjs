@@ -59,9 +59,13 @@ const noteOf = (text) => {
 
 // THE TRUTH THE FIXTURES ARE RE-SHAPED FROM: what the real packer on this PATH answers right now, in whichever
 // container it uses. Only the fixtures are built from it - every verdict below comes from the guard.
-const raw = JSON.parse(execSync("npm pack --dry-run --json", { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] }).toString());
+const raw = JSON.parse(
+  execSync("npm pack --dry-run --json", { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] }).toString(),
+);
 const truth = Array.isArray(raw) ? raw[0] : Object.values(raw)[0];
-const shapeHere = Array.isArray(raw) ? "npm 11's - an array of one entry" : "npm 12's - an object keyed by the package name";
+const shapeHere = Array.isArray(raw)
+  ? "npm 11's - an array of one entry"
+  : "npm 12's - an object keyed by the package name";
 
 const dirs = [];
 /** A stub packer answering `listing`, put in front of PATH for one run. */
@@ -128,10 +132,15 @@ const main = () => {
   console.log(`THE PACKER ON THIS PATH ANSWERS WITH: ${shapeHere}, carrying ${truth.files.length} files`);
 
   const baseline = guard();
-  console.log(`THE GUARD BEFORE ANY STUB: ${baseline.code === 0 ? `GREEN - ${noteOf(baseline.text)}` : `RED (exit ${baseline.code})`}`);
+  console.log(
+    `THE GUARD BEFORE ANY STUB: ${baseline.code === 0 ? `GREEN - ${noteOf(baseline.text)}` : `RED (exit ${baseline.code})`}`,
+  );
   if (baseline.code !== 0) {
     console.log("a guard that is already red cannot show a bite: fix the check, then run this again");
-    for (const line of baseline.text.split("\n").filter((l) => l.includes("FAIL") || l.includes("the tarball") || l.includes("packer"))) console.log(`          ${line.trim()}`);
+    for (const line of baseline.text
+      .split("\n")
+      .filter((l) => l.includes("FAIL") || l.includes("the tarball") || l.includes("packer")))
+      console.log(`          ${line.trim()}`);
     process.exitCode = 1;
     return;
   }
@@ -145,7 +154,9 @@ const main = () => {
       const ok = verdict.code === 0 && same;
       if (!ok) failed += 1;
       console.log(`  ${ok ? "ok  " : "FAIL"}  ${item.name} - ${item.wants}`);
-      console.log(`          the stub packer answered, the guard said: ${verdict.code === 0 ? `"${noteOf(verdict.text) || verdict.text.trim()}"` : `RED (exit ${verdict.code})`} ${same ? "- the same listing the real packer reports" : `- NOT the same listing (the real packer reports "${baselineNote}")`}`);
+      console.log(
+        `          the stub packer answered, the guard said: ${verdict.code === 0 ? `"${noteOf(verdict.text) || verdict.text.trim()}"` : `RED (exit ${verdict.code})`} ${same ? "- the same listing the real packer reports" : `- NOT the same listing (the real packer reports "${baselineNote}")`}`,
+      );
       continue;
     }
 
@@ -154,18 +165,27 @@ const main = () => {
     const single = verdict.text.includes("1 problem(s)");
     if (!reddened || !named || !single) failed += 1;
     console.log(`  ${reddened && named && single ? "ok  " : "FAIL"}  ${item.name} - ${item.wants}`);
-    console.log(`          the stub packer answered, the guard ${reddened ? `came back RED (exit ${verdict.code})` : `did NOT redden (exit ${verdict.code})`}${named ? `, naming: ${item.expects}` : `, and DID NOT name: ${item.expects}`}${single ? ", one named problem instead of eight phantom ones" : " - and it did not report exactly one problem"}`);
+    console.log(
+      `          the stub packer answered, the guard ${reddened ? `came back RED (exit ${verdict.code})` : `did NOT redden (exit ${verdict.code})`}${named ? `, naming: ${item.expects}` : `, and DID NOT name: ${item.expects}`}${single ? ", one named problem instead of eight phantom ones" : " - and it did not report exactly one problem"}`,
+    );
     if (!named || !single) {
-      for (const line of verdict.text.split("\n").filter((l) => l.includes("FAIL") || l.includes("packer") || l.includes("tarball"))) console.log(`          it said: ${line.trim()}`);
+      for (const line of verdict.text
+        .split("\n")
+        .filter((l) => l.includes("FAIL") || l.includes("packer") || l.includes("tarball")))
+        console.log(`          it said: ${line.trim()}`);
     }
   }
 
   const after = guard();
-  console.log(`THE GUARD AFTER THE STUBS: ${after.code === 0 ? `GREEN - ${noteOf(after.text)}` : `RED (exit ${after.code}) - a stub was left behind`}`);
+  console.log(
+    `THE GUARD AFTER THE STUBS: ${after.code === 0 ? `GREEN - ${noteOf(after.text)}` : `RED (exit ${after.code}) - a stub was left behind`}`,
+  );
   if (after.code !== 0) failed += 1;
-  console.log(failed
-    ? `FAILED: ${failed} of ${CASES.length + 1} steps`
-    : `PASSED: ${CASES.filter((c) => c.green).length} shapes read (npm 11's array and npm 12's object, the same listing both ways), ${CASES.filter((c) => !c.green).length} unreadable shapes refused, each RED and each naming its own reason in one problem`);
+  console.log(
+    failed
+      ? `FAILED: ${failed} of ${CASES.length + 1} steps`
+      : `PASSED: ${CASES.filter((c) => c.green).length} shapes read (npm 11's array and npm 12's object, the same listing both ways), ${CASES.filter((c) => !c.green).length} unreadable shapes refused, each RED and each naming its own reason in one problem`,
+  );
   process.exitCode = failed ? 1 : 0;
 };
 

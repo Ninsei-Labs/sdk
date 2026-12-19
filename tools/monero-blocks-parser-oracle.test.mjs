@@ -6,8 +6,11 @@ import moneroTs from "monero-ts";
 import { decodeBlocksResponse } from "../engine/monero/blocks-parser/index.mjs";
 
 const { MoneroUtils } = moneroTs;
-const manifest = JSON.parse(readFileSync(new URL("./fixtures/monero-blocks-parser/manifest.json", import.meta.url), "utf8"));
-const fixture = (name) => new Uint8Array(readFileSync(new URL(`./fixtures/monero-blocks-parser/${name}`, import.meta.url)));
+const manifest = JSON.parse(
+  readFileSync(new URL("./fixtures/monero-blocks-parser/manifest.json", import.meta.url), "utf8"),
+);
+const fixture = (name) =>
+  new Uint8Array(readFileSync(new URL(`./fixtures/monero-blocks-parser/${name}`, import.meta.url)));
 
 test("fixture manifest checksums and heights match recorded files", () => {
   assert.ok(manifest.fixtures.length > 0);

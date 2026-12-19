@@ -34,7 +34,8 @@ const CHANNEL_TAGS = { develop: "develop", preview: "preview" };
 
 // X.Y.Z with an optional -prerelease and optional +build metadata. Deliberately stricter than semver: the
 // package's version has exactly this shape, and anything else is a typo worth naming.
-const VERSION_RE = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+const VERSION_RE =
+  /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
 // A dist-tag shares a namespace with version numbers, so npm rejects a tag that reads as a semver range (`v1.4`)
 // and recommends tags that begin with neither a digit nor a `v`.
@@ -63,7 +64,9 @@ export const tagFor = (version) => {
   const channel = prerelease[0];
   const tag = CHANNEL_TAGS[channel];
   if (!tag) {
-    refuse(`prerelease channel ${JSON.stringify(channel)} is not declared (declared: ${Object.keys(CHANNEL_TAGS).join(", ")})`);
+    refuse(
+      `prerelease channel ${JSON.stringify(channel)} is not declared (declared: ${Object.keys(CHANNEL_TAGS).join(", ")})`,
+    );
   }
   return tag;
 };
@@ -83,10 +86,14 @@ export const validateTag = (tag) => {
 export const guard = (version, tag, { override = false } = {}) => {
   const { prerelease } = parseVersion(version);
   if (prerelease.length > 0 && tag === STABLE_TAG) {
-    refuse(`a prerelease (${version}) would take the "${STABLE_TAG}" dist-tag - a prerelease must never move ${STABLE_TAG}`);
+    refuse(
+      `a prerelease (${version}) would take the "${STABLE_TAG}" dist-tag - a prerelease must never move ${STABLE_TAG}`,
+    );
   }
   if (prerelease.length === 0 && tag !== STABLE_TAG && !override) {
-    refuse(`a plain version (${version}) would publish under the "${tag}" dist-tag - that channel belongs to a build for ourselves, and moving it needs an explicit decision (--override ${tag})`);
+    refuse(
+      `a plain version (${version}) would publish under the "${tag}" dist-tag - that channel belongs to a build for ourselves, and moving it needs an explicit decision (--override ${tag})`,
+    );
   }
   return tag;
 };
@@ -121,7 +128,9 @@ const main = () => {
   }
   try {
     const { tag, derived, decision } = resolveTag(version, { override });
-    process.stderr.write(`dist-tag: version ${version} -> ${tag}  [${decision}; the derivation alone would say ${derived}]\n`);
+    process.stderr.write(
+      `dist-tag: version ${version} -> ${tag}  [${decision}; the derivation alone would say ${derived}]\n`,
+    );
     process.stdout.write(`${tag}\n`);
   } catch (error) {
     process.stderr.write(`dist-tag: REFUSED - ${error.message}\n`);

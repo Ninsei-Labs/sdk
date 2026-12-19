@@ -16,20 +16,20 @@ const original = readFileSync(source, "utf8");
 const cases = [
   {
     name: "the late refund opens after t1 instead of at t1",
-    from: "if (blockTimeSec >= t1) return answer(\"refund\", \"late-refund\");",
-    to: "if (blockTimeSec > t1) return answer(\"refund\", \"late-refund\");",
+    from: 'if (blockTimeSec >= t1) return answer("refund", "late-refund");',
+    to: 'if (blockTimeSec > t1) return answer("refund", "late-refund");',
     wants: "a read block at t1 opens the late refund",
   },
   {
     name: "the device clock no longer closes the early refund",
-    from: "if (closingNow >= earlyRefundClosesAt) return answer(\"none\", \"refund-margin\");",
-    to: "if (false) return answer(\"none\", \"refund-margin\");",
+    from: 'if (closingNow >= earlyRefundClosesAt) return answer("none", "refund-margin");',
+    to: 'if (false) return answer("none", "refund-margin");',
     wants: "a device clock 200 s ahead closes the early refund",
   },
   {
     name: "the sale send deadline accepts its boundary second",
-    from: "if (blockTimeSec < sendClosesAt && closingNow < sendClosesAt) return answer(\"sendXmr\", \"send-window\", sendClosesAt);",
-    to: "if (blockTimeSec <= sendClosesAt && closingNow <= sendClosesAt) return answer(\"sendXmr\", \"send-window\", sendClosesAt);",
+    from: 'if (blockTimeSec < sendClosesAt && closingNow < sendClosesAt) return answer("sendXmr", "send-window", sendClosesAt);',
+    to: 'if (blockTimeSec <= sendClosesAt && closingNow <= sendClosesAt) return answer("sendXmr", "send-window", sendClosesAt);',
     wants: "the deadline second is not a send",
   },
   {
@@ -40,8 +40,8 @@ const cases = [
   },
   {
     name: "an overpayment without its excess widens the band",
-    from: '&& (arrival.amountComparison !== "over" || overage > 0n)',
-    to: "&& true",
+    from: '(arrival.amountComparison !== "over" || overage > 0n) &&',
+    to: "true &&",
     wants: "an overpayment verdict without a positive excess opens no claim (null)",
   },
   {
@@ -57,27 +57,39 @@ const cases = [
     wants: "a txid without an output is not a payment",
   },
 ];
-const fail = (message) => { console.log("  FAIL  " + message); process.exitCode = 1; };
+const fail = (message) => {
+  console.log("  FAIL  " + message);
+  process.exitCode = 1;
+};
 const okay = (message) => console.log("  ok    " + message);
 let failed = false;
 
 for (const item of cases) {
   const normalized = original.replace(/\r\n/g, "\n");
   const mutated = normalized.replace(item.from, item.to);
-  if (mutated === normalized) { fail(item.name + ": the anchor was not found"); failed = true; continue; }
+  if (mutated === normalized) {
+    fail(item.name + ": the anchor was not found");
+    failed = true;
+    continue;
+  }
   try {
     writeFileSync(source, mutated, "utf8");
     let text = "";
     try {
       text = execFileSync(process.execPath, [join(ROOT, "tools", "check-action-decision.mjs")], {
-        cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+        cwd: ROOT,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
       });
       fail(item.name + ": the table stayed green");
       failed = true;
     } catch (error) {
       text = `${error.stdout || ""}${error.stderr || ""}`;
       if (text.includes(item.wants)) okay(item.name + " reddens with " + item.wants);
-      else { fail(item.name + ": red without " + JSON.stringify(item.wants)); failed = true; }
+      else {
+        fail(item.name + ": red without " + JSON.stringify(item.wants));
+        failed = true;
+      }
     }
   } finally {
     writeFileSync(source, original, "utf8");

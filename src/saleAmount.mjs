@@ -9,7 +9,11 @@ export const BPS_DENOMINATOR = 10000n;
 
 export function saleAcceptanceLimit(signedAtomic) {
   let signed = null;
-  try { signed = BigInt(signedAtomic); } catch { signed = null; }
+  try {
+    signed = BigInt(signedAtomic);
+  } catch {
+    signed = null;
+  }
   if (signed === null || signed <= 0n) return null;
   return signed + (signed * SALE_OVERPAYMENT_BPS) / BPS_DENOMINATOR;
 }

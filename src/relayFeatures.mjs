@@ -50,7 +50,11 @@ const wireText = (value, field) => {
 };
 const wireNumber = (value, field) => {
   let n = null;
-  try { n = Number(value); } catch { n = null; }
+  try {
+    n = Number(value);
+  } catch {
+    n = null;
+  }
   if (!Number.isFinite(n)) throw new SdkError("bad-input", { field });
   return n;
 };
@@ -59,7 +63,10 @@ const concat = (...arrays) => {
   const total = arrays.reduce((n, a) => n + a.length, 0);
   const out = new Uint8Array(total);
   let at = 0;
-  for (const array of arrays) { out.set(array, at); at += array.length; }
+  for (const array of arrays) {
+    out.set(array, at);
+    at += array.length;
+  }
   return out;
 };
 const hexBytes = (value, field, width) => {
@@ -73,10 +80,17 @@ const hexBytes = (value, field, width) => {
 };
 const numberWord = (value, field, bits) => {
   let n = null;
-  try { n = BigInt(String(value === undefined || value === null ? "" : value).trim()); } catch { n = null; }
-  if (n === null || n < 0n || n >= (1n << BigInt(bits))) throw new SdkError("bad-input", { field });
+  try {
+    n = BigInt(String(value === undefined || value === null ? "" : value).trim());
+  } catch {
+    n = null;
+  }
+  if (n === null || n < 0n || n >= 1n << BigInt(bits)) throw new SdkError("bad-input", { field });
   const out = new Uint8Array(32);
-  for (let i = 31; i >= 0 && n > 0n; i -= 1) { out[i] = Number(n & 0xffn); n >>= 8n; }
+  for (let i = 31; i >= 0 && n > 0n; i -= 1) {
+    out[i] = Number(n & 0xffn);
+    n >>= 8n;
+  }
   return out;
 };
 const addressWord = (value, field) => {
@@ -97,7 +111,11 @@ function firmWindowHash(window) {
   if (!window || typeof window !== "object") throw new SdkError("bad-input", { field: "firmWindows" });
   const parts = [keccak256(utf8(FIRM_WINDOW_TYPE))];
   for (const [field, type] of FIRM_WINDOW_FIELDS) {
-    parts.push(type === "string" ? stringWord(window[field], "firmWindows." + field) : numberWord(window[field], "firmWindows." + field, 32));
+    parts.push(
+      type === "string"
+        ? stringWord(window[field], "firmWindows." + field)
+        : numberWord(window[field], "firmWindows." + field, 32),
+    );
   }
   return keccak256(concat(...parts));
 }
@@ -110,7 +128,8 @@ export function nodeFeaturesStructHash(features) {
     else if (type === "address") parts.push(addressWord(features[field], "features." + field));
     else if (type === "bytes32") parts.push(hexBytes(features[field], "features." + field, 32));
     else if (type === "uint64") parts.push(numberWord(features[field], "features." + field, 64));
-    else if (type === "string[]") parts.push(arrayWord(features[field], "features." + field, (value) => stringWord(value, "features." + field)));
+    else if (type === "string[]")
+      parts.push(arrayWord(features[field], "features." + field, (value) => stringWord(value, "features." + field)));
     else if (type === "FirmWindow[]") parts.push(arrayWord(features[field], "features." + field, firmWindowHash));
     else throw new SdkError("bad-input", { field: "features." + field });
   }
@@ -122,7 +141,9 @@ export function nodeFeaturesDomainSeparator(relayKey) {
 }
 
 export function nodeFeaturesDigest(features, relayKey) {
-  return keccak256(concat(Uint8Array.from([0x19, 0x01]), nodeFeaturesDomainSeparator(relayKey), nodeFeaturesStructHash(features)));
+  return keccak256(
+    concat(Uint8Array.from([0x19, 0x01]), nodeFeaturesDomainSeparator(relayKey), nodeFeaturesStructHash(features)),
+  );
 }
 
 const bytesToHex = (bytes) => {
@@ -138,10 +159,11 @@ function recoverAddress(digest, signature) {
   if (v >= 27) v -= 27;
   if (v !== 0 && v !== 1) return null;
   try {
-    const publicKey = secp256k1.Signature.fromBytes(concat(
-      hexBytes(sig.slice(0, 64), "signature", 32),
-      hexBytes(sig.slice(64, 128), "signature", 32),
-    )).addRecoveryBit(v).recoverPublicKey(digest);
+    const publicKey = secp256k1.Signature.fromBytes(
+      concat(hexBytes(sig.slice(0, 64), "signature", 32), hexBytes(sig.slice(64, 128), "signature", 32)),
+    )
+      .addRecoveryBit(v)
+      .recoverPublicKey(digest);
     return bytesToHex(keccak256(publicKey.toBytes(false).slice(1)).slice(12));
   } catch {
     return null;
@@ -160,11 +182,19 @@ export function verifyNodeFeatures({ features, terms = null, relayKey } = {}) {
   }
   const digest = nodeFeaturesDigest(features, relayKey);
   const recovered = recoverAddress(digest, features.signature);
-  const quoteKey = wireText(features.quoteKey === undefined || features.quoteKey === null ? "" : features.quoteKey, "features.quoteKey").toLowerCase();
+  const quoteKey = wireText(
+    features.quoteKey === undefined || features.quoteKey === null ? "" : features.quoteKey,
+    "features.quoteKey",
+  ).toLowerCase();
   if (recovered === null || recovered !== quoteKey) {
     throw new SdkError("quote-refused", { step: "features", why: "signature" });
   }
-  const hpkeKey = wireText(features.hpkeKey === undefined || features.hpkeKey === null ? "" : features.hpkeKey, "features.hpkeKey").replace(/^0x/, "").toLowerCase();
+  const hpkeKey = wireText(
+    features.hpkeKey === undefined || features.hpkeKey === null ? "" : features.hpkeKey,
+    "features.hpkeKey",
+  )
+    .replace(/^0x/, "")
+    .toLowerCase();
   if (!/^[0-9a-f]{64}$/.test(hpkeKey) || /^0+$/.test(hpkeKey)) {
     throw new SdkError("quote-refused", { step: "features", why: "hpke-key" });
   }
@@ -172,15 +202,24 @@ export function verifyNodeFeatures({ features, terms = null, relayKey } = {}) {
     throw new SdkError("quote-refused", { step: "features", why: "windows" });
   }
   if (terms) {
-    if (wireText(features.provider === undefined || features.provider === null ? "" : features.provider, "features.provider").toLowerCase() !== String(terms.maker || "").toLowerCase()
-      || wireText(features.registry === undefined || features.registry === null ? "" : features.registry, "features.registry").toLowerCase() !== String(terms.registry || "").toLowerCase()) {
+    if (
+      wireText(
+        features.provider === undefined || features.provider === null ? "" : features.provider,
+        "features.provider",
+      ).toLowerCase() !== String(terms.maker || "").toLowerCase() ||
+      wireText(
+        features.registry === undefined || features.registry === null ? "" : features.registry,
+        "features.registry",
+      ).toLowerCase() !== String(terms.registry || "").toLowerCase()
+    ) {
       throw new SdkError("quote-refused", { step: "features", why: "identity" });
     }
     const market = String(terms.market || "");
     const side = String(terms.side || "");
     const network = String(terms.xmrNetwork || "");
-    const window = features.firmWindows.find((entry) => entry
-      && entry.market === market && entry.side === side && entry.xmrNetwork === network);
+    const window = features.firmWindows.find(
+      (entry) => entry && entry.market === market && entry.side === side && entry.xmrNetwork === network,
+    );
     if (!window) throw new SdkError("quote-refused", { step: "features", why: "window" });
     return { featuresHash: bytesToHex(digest), hpkeKey: "0x" + hpkeKey, window };
   }

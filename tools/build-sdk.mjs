@@ -28,7 +28,10 @@ await build({
   define: { global: "globalThis" },
   logLevel: "info",
 });
-const workerVersion = createHash("sha256").update(await readFile(WORKER_OUT)).digest("hex").slice(0, 12);
+const workerVersion = createHash("sha256")
+  .update(await readFile(WORKER_OUT))
+  .digest("hex")
+  .slice(0, 12);
 
 // THE SDK BUNDLE IS THE PAGE ARTIFACT. The worker is built beside it and is not a dependency of the host page:
 // the page loads one bundle and one worker, both from this directory. The host owns any WalletConnect bundle or
@@ -44,7 +47,9 @@ await build({
   define: { global: "globalThis" },
   // The bundle contains the go-dleq port, whose licence differs from the rest of the package. The banner is a legal
   // comment esbuild preserves, so a consumer of the built file sees where the LGPL part and its text live.
-  banner: { js: "/*! @ninsei-labs/sdk includes a port of github.com/athanorlabs/go-dleq, licensed LGPL-3.0-only. See THIRD_PARTY_NOTICES.md. */" },
+  banner: {
+    js: "/*! @ninsei-labs/sdk includes a port of github.com/athanorlabs/go-dleq, licensed LGPL-3.0-only. See THIRD_PARTY_NOTICES.md. */",
+  },
   logLevel: "info",
 });
 console.log("built:", WORKER_OUT, "-", ((await stat(WORKER_OUT)).size / 1024).toFixed(0), "KiB", "v=" + workerVersion);

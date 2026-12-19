@@ -48,7 +48,7 @@ async function withMoneroKeys({ mnemonic: phrase, network = MONERO.networkType }
   const address = addressFromKeys({ network: net, kind: "primary", spendPub, viewPub }, deps);
   const subaddress = addressFromKeys(
     { network: net, kind: "subaddress", spendPub: toHex(sub.publicSpendKey), viewPub: toHex(sub.publicViewKey) },
-    deps
+    deps,
   );
   const addressMainnet = addressFromKeys({ network: "mainnet", kind: "primary", spendPub, viewPub }, deps);
 

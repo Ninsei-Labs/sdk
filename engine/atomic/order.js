@@ -9,7 +9,8 @@
 // and marked standIn: true. This runs the full cycle, but the guarantee only becomes real with a counterparty
 // that has its own key.
 
-import { createHalves } from "./halves.js";import { halfCommitmentHex } from "./orderHalfCommit.js";
+import { createHalves } from "./halves.js";
+import { halfCommitmentHex } from "./orderHalfCommit.js";
 import { createDleq2 } from "./dleq2.js";
 import { createHalfEnc, packSealed } from "./halfenc.js";
 import { addressFromKeys } from "../monero/address.js";
@@ -30,11 +31,11 @@ export function createOrderBuilder({ ed25519, secp256k1, keccak256, sha3_512, ra
   // it cannot be substituted. The DLEQ proof stays on the SPEND half, the one paid for with ETH.
   function newSide(orderContext, standIn = false, onBit) {
     const half = halves.newHalf();
-    const pub = halves.publicHalves(half);                     // ed25519 and secp256k1
+    const pub = halves.publicHalves(half); // ed25519 and secp256k1
     const viewHalf = halves.newHalf();
-    const viewPub = halves.publicHalves(viewHalf).ed;          // view point: the address is built from it
-    const encPair = enc.recipientKeyPair();                    // separate from the spend key
-    const proof = dleq.prove(half, orderContext, onBit);        // bound to the order context
+    const viewPub = halves.publicHalves(viewHalf).ed; // view point: the address is built from it
+    const encPair = enc.recipientKeyPair(); // separate from the spend key
+    const proof = dleq.prove(half, orderContext, onBit); // bound to the order context
     return { half, pub, viewHalf, viewPub, enc: encPair, proof, standIn };
   }
 
@@ -65,7 +66,10 @@ export function createOrderBuilder({ ed25519, secp256k1, keccak256, sha3_512, ra
     // One comparison for both sides: our pub.ed is derived from the half, the counterparty's comes from the quote;
     // in both cases this is THE point the contract will see.
     if (side.pub && side.pub.ed && String(side.proof.XB).toLowerCase() !== String(side.pub.ed).toLowerCase()) {
-      return { ok: false, reason: "the proven ed25519 point does not match the declared one: " + side.proof.XB + " vs " + side.pub.ed };
+      return {
+        ok: false,
+        reason: "the proven ed25519 point does not match the declared one: " + side.proof.XB + " vs " + side.pub.ed,
+      };
     }
     // THE COMMITMENT IS PART OF THE PROOF'S MEANING. The contract does not compare halves to a hash of a number:
     // it compares `half*G` (through ecrecover) with `commitHalfClaimer`. A proof confirms only that XA and XB stand
@@ -81,10 +85,23 @@ export function createOrderBuilder({ ed25519, secp256k1, keccak256, sha3_512, ra
         const point = secp256k1.Point.fromHex(String(side.proof.XA).replace(/^0x/, ""));
         const xy = point.toBytes(false).slice(1);
         provenCommit = "0x" + Array.from(keccak256(xy), (b) => b.toString(16).padStart(2, "0")).join("");
-      } catch { provenCommit = null; }
-      const low160 = (v) => String(v || "").replace(/^0x/, "").toLowerCase().slice(-40);
+      } catch {
+        provenCommit = null;
+      }
+      const low160 = (v) =>
+        String(v || "")
+          .replace(/^0x/, "")
+          .toLowerCase()
+          .slice(-40);
       if (!provenCommit || low160(provenCommit) !== low160(side.commitHalfClaimer)) {
-        return { ok: false, reason: "the proven secp256k1 point does not match commitHalfClaimer: " + (provenCommit || "unparsed") + " vs " + side.commitHalfClaimer };
+        return {
+          ok: false,
+          reason:
+            "the proven secp256k1 point does not match commitHalfClaimer: " +
+            (provenCommit || "unparsed") +
+            " vs " +
+            side.commitHalfClaimer,
+        };
       }
     } else {
       // A REAL COUNTERPARTY MUST CARRY THE COMMITMENT. Accepting a proof without it leaves the link between the
@@ -93,12 +110,19 @@ export function createOrderBuilder({ ed25519, secp256k1, keccak256, sha3_512, ra
     }
     if (sealedPayloadBytes && ownEncPriv) {
       const opened = enc.open(enc.unpackSealed(sealedPayloadBytes), ownEncPriv, side.pub.ed);
-      if (!opened.ok) return { ok: false, reason: "the counterparty envelope does not confirm the half: " + opened.reason };
+      if (!opened.ok)
+        return { ok: false, reason: "the counterparty envelope does not confirm the half: " + opened.reason };
     }
     return { ok: true };
   }
   function verifySide(side, orderContext, sealedPayloadBytes, ownEncPriv) {
-    return verifySideAfterProof(side, orderContext, sealedPayloadBytes, ownEncPriv, dleq.verify(side.proof, orderContext));
+    return verifySideAfterProof(
+      side,
+      orderContext,
+      sealedPayloadBytes,
+      ownEncPriv,
+      dleq.verify(side.proof, orderContext),
+    );
   }
   async function verifySideChunked(side, orderContext, sealedPayloadBytes, ownEncPriv, options = {}) {
     const proofOk = await dleq.verifyChunked(side.proof, orderContext, options);
@@ -143,10 +167,30 @@ export function createOrderBuilder({ ed25519, secp256k1, keccak256, sha3_512, ra
   // THE VIEW KEY IS ASSEMBLED SEPARATELY FROM ITS OWN HALVES: in Monero, view and spend keys are independent.
   function jointAddress({ ownSpendHalf, ownViewHalf, otherSpendPoint, otherViewPoint, network }) {
     return swapAddressFromHalves({
-      halves, addressFromKeys, deps: { keccak256 },
-      ownSpendHalf, ownViewHalf, otherSpendPoint, otherViewPoint, network,
+      halves,
+      addressFromKeys,
+      deps: { keccak256 },
+      ownSpendHalf,
+      ownViewHalf,
+      otherSpendPoint,
+      otherViewPoint,
+      network,
     });
   }
 
-  return { halves, dleq, enc, newSide, newSideChunked, verifySide, verifySideChunked, sealFor, openFrom, jointAddressPoint, pointOf, jointAddress, halfCommitment };
+  return {
+    halves,
+    dleq,
+    enc,
+    newSide,
+    newSideChunked,
+    verifySide,
+    verifySideChunked,
+    sealFor,
+    openFrom,
+    jointAddressPoint,
+    pointOf,
+    jointAddress,
+    halfCommitment,
+  };
 }

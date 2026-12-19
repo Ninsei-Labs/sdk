@@ -38,7 +38,9 @@ function deterministicPrimitives() {
   return { ...primitives, randomBytes };
 }
 
-function scalar(tag) { return BigInt("0x01" + tag.repeat(31)); }
+function scalar(tag) {
+  return BigInt("0x01" + tag.repeat(31));
+}
 
 export function buildRelayAnswerFixture({ seed: seedOverride = null } = {}) {
   const seed = seedOverride ?? JSON.parse(readFileSync(SEED_FILE, "utf8"));
@@ -61,8 +63,16 @@ export function buildRelayAnswerFixture({ seed: seedOverride = null } = {}) {
   // carry the node half in the locker fields so the answer can be checked before the escrow address is predicted.
   const locker = bid ? node : client;
   const claimer = bid ? client : node;
-  const quoteKey = "0x" + Buffer.from(keccak256(secp256k1.Point.BASE.multiply(BigInt(seed.keys.quote)).toBytes(false).slice(1)).slice(12)).toString("hex");
-  const relayKey = "0x" + Buffer.from(keccak256(secp256k1.Point.BASE.multiply(BigInt(seed.keys.relay)).toBytes(false).slice(1)).slice(12)).toString("hex");
+  const quoteKey =
+    "0x" +
+    Buffer.from(
+      keccak256(secp256k1.Point.BASE.multiply(BigInt(seed.keys.quote)).toBytes(false).slice(1)).slice(12),
+    ).toString("hex");
+  const relayKey =
+    "0x" +
+    Buffer.from(
+      keccak256(secp256k1.Point.BASE.multiply(BigInt(seed.keys.relay)).toBytes(false).slice(1)).slice(12),
+    ).toString("hex");
   const quote = {
     provider: terms.maker,
     quoteKey,
@@ -78,7 +88,7 @@ export function buildRelayAnswerFixture({ seed: seedOverride = null } = {}) {
     edPointClaimer: claimer.pub.ed,
     chainId: terms.order.chainId,
     feeBps: seed.quote.feeBps,
-    fee: (BigInt(terms.order.amount) * BigInt(seed.quote.feeBps) / 10000n).toString(),
+    fee: ((BigInt(terms.order.amount) * BigInt(seed.quote.feeBps)) / 10000n).toString(),
     feeRecipient: seed.quote.feeRecipient,
     validUntil: seed.quote.validUntil,
     nonce: seed.quote.nonce,
@@ -121,11 +131,16 @@ export function buildRelayAnswerFixture({ seed: seedOverride = null } = {}) {
   payload.quoteSignature = quoteSignature;
   answer.payload = JSON.stringify(payload);
 
-  const relaySig = secp256k1.sign(relayQuoteDigest(answer, relayKey),
+  const relaySig = secp256k1.sign(
+    relayQuoteDigest(answer, relayKey),
     Buffer.from(String(seed.keys.quote).replace(/^0x/, ""), "hex"),
-    { format: "recovered", prehash: false });
-  answer.signature = "0x" + Buffer.from(relaySig.slice(1, 33)).toString("hex")
-    + Buffer.from(relaySig.slice(33, 65)).toString("hex") + (27 + relaySig[0]).toString(16);
+    { format: "recovered", prehash: false },
+  );
+  answer.signature =
+    "0x" +
+    Buffer.from(relaySig.slice(1, 33)).toString("hex") +
+    Buffer.from(relaySig.slice(33, 65)).toString("hex") +
+    (27 + relaySig[0]).toString(16);
 
   const fixture = {
     about: seed.about,

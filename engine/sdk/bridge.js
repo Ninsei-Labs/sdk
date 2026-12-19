@@ -9,7 +9,14 @@
 // There is no page-side fallback. If the bundle does not load, sdkBundle returns null and the caller sees a named
 // refusal.
 
-import { chainById, DEFAULT_CHAIN, MONERO, allowedProvidersFor, knownFactoryCodesFor, knownImplementationCodesFor } from "../core/config.js";
+import {
+  chainById,
+  DEFAULT_CHAIN,
+  MONERO,
+  allowedProvidersFor,
+  knownFactoryCodesFor,
+  knownImplementationCodesFor,
+} from "../core/config.js";
 import { storage as pageStorage } from "../core/store.js";
 import * as evm from "../evm/index.js";
 // Order terms come from data, not rules: the windows come from the finality policy and the salt from the engine's
@@ -21,9 +28,17 @@ import { newSecret } from "../evm/funding.js";
 // The deal list and its upkeep use core state. The core needs only the page storage.
 //
 // Watching is a page mechanism. The poll tick lives in app.js, and the screen declares it to the shim.
-import { setLiveFocus, dealSwapIds, serverRestoreHeightFor, STEP_LABELS,
-  confirmReady as engineConfirmReady, refundEth as engineRefundEth, sweepNow as engineSweepNow,
-  getSwap as engineGetSwap, saveSwap as engineSaveSwap } from "../core/swap.js";
+import {
+  setLiveFocus,
+  dealSwapIds,
+  serverRestoreHeightFor,
+  STEP_LABELS,
+  confirmReady as engineConfirmReady,
+  refundEth as engineRefundEth,
+  sweepNow as engineSweepNow,
+  getSwap as engineGetSwap,
+  saveSwap as engineSaveSwap,
+} from "../core/swap.js";
 // Fee rate and order state are chain reads with the page wallet. The page gets them here, not from evm/*.
 import { cachedFeeRate } from "../evm/fees.js";
 // Monero address and height are deliberate page reads. The address logic lives in the core; the node height is the
@@ -38,17 +53,24 @@ const SDK_BUNDLE = new URL("../../assets/vendors/sdk/sdk-browser.js?v=31a46581",
 // A named seam for checks. A check can replace the funding step while it drives a stand-in order book. Production
 // never calls it, so the real funding path ships.
 let startSwapOverride = null;
-export function useStartSwap(fn = null) { startSwapOverride = typeof fn === "function" ? fn : null; return Boolean(startSwapOverride); }
+export function useStartSwap(fn = null) {
+  startSwapOverride = typeof fn === "function" ? fn : null;
+  return Boolean(startSwapOverride);
+}
 
 // One load per page. A refusal is a state: it is named in the console and the caller decides.
 let loading = null;
 export async function sdkBundle() {
   if (!loading) {
     loading = (async () => {
-      try { return await import(SDK_BUNDLE); }
-      catch (error) {
-        console.warn("[bridge] the built SDK core was not served to the page (" + ((error && error.message) || error) +
-          "): no page-side fallback; see www/js/sdk/bridge.js");
+      try {
+        return await import(SDK_BUNDLE);
+      } catch (error) {
+        console.warn(
+          "[bridge] the built SDK core was not served to the page (" +
+            ((error && error.message) || error) +
+            "): no page-side fallback; see www/js/sdk/bridge.js",
+        );
         return null;
       }
     })();
@@ -139,27 +161,38 @@ export async function markReadyOrder({ escrow, expect } = {}) {
   const mods = await sdkCoreModules();
   const wallet = mods ? walletFor(mods) : null;
   // THE CORE AND THE WALLET ARE MANDATORY: there is no fallback path (an engine on the page) any more. The refusal is named, not silence.
-  if (!mods || !wallet) throw new Error("[bridge] nothing to sign the readiness mark with: " + (mods ? "wallet not connected" : "the SDK core was not served to the page"));
-  return await mods.actions.createActions({ call: (r) => evm.readContract(r) })
-    .markReady({ escrow, expect }, wallet);
+  if (!mods || !wallet)
+    throw new Error(
+      "[bridge] nothing to sign the readiness mark with: " +
+        (mods ? "wallet not connected" : "the SDK core was not served to the page"),
+    );
+  return await mods.actions.createActions({ call: (r) => evm.readContract(r) }).markReady({ escrow, expect }, wallet);
 }
 
 export async function claimOrder({ escrow, halfClaimer, expect } = {}) {
   const mods = await sdkCoreModules();
   const wallet = mods ? walletFor(mods) : null;
-  if (!mods || !wallet) throw new Error("[bridge] nothing to sign the claim with: " + (mods ? "wallet not connected" : "the SDK core was not served to the page"));
-  return await mods.actions.createActions({ call: (r) => evm.readContract(r) })
+  if (!mods || !wallet)
+    throw new Error(
+      "[bridge] nothing to sign the claim with: " +
+        (mods ? "wallet not connected" : "the SDK core was not served to the page"),
+    );
+  return await mods.actions
+    .createActions({ call: (r) => evm.readContract(r) })
     .claim({ escrow, halfClaimer, expect }, wallet);
 }
 
 export async function refundOrder({ escrow, halfLocker } = {}) {
   const mods = await sdkCoreModules();
   const wallet = mods ? walletFor(mods) : null;
-  if (!mods || !wallet) throw new Error("[bridge] nothing to sign the refund with: " + (mods ? "wallet not connected" : "the SDK core was not served to the page"));
+  if (!mods || !wallet)
+    throw new Error(
+      "[bridge] nothing to sign the refund with: " +
+        (mods ? "wallet not connected" : "the SDK core was not served to the page"),
+    );
   // THERE ARE NO EXPECTATIONS HERE ON PURPOSE: the refund screen did not pass any, and adding them would enable
   // slot comparison where it was not - i.e. change the refund behaviour.
-  return await mods.actions.createActions({ call: (r) => evm.readContract(r) })
-    .refund({ escrow, halfLocker }, wallet);
+  return await mods.actions.createActions({ call: (r) => evm.readContract(r) }).refund({ escrow, halfLocker }, wallet);
 }
 
 // --- AUTOMATIC EARLY REFUND ---------------------------------------------------------------------
@@ -217,7 +250,8 @@ export function sdkOrderTerms({ chain, amountWei, finality = null, salt = null, 
   const escrow = (chain && chain.escrow) || {};
   // THE FEE CASHIER IS PART OF THE ORDER TERMS, like the factory: it comes from the network registry, not from
   // the contract. Without it the order cannot be assembled: the term is mandatory and enters termsHash.
-  if (!escrow.cashier) throw new Error("no fee cashier set on this network (escrow.cashier) - the order cannot be assembled");
+  if (!escrow.cashier)
+    throw new Error("no fee cashier set on this network (escrow.cashier) - the order cannot be assembled");
   return {
     chainId: chain.chainId,
     factory: escrow.address,
@@ -257,14 +291,23 @@ export async function sdkStartSwap(request) {
   // { wallet-unknown } (the live Node run does the same: sdk.wallet.use(...); await sdk.wallet.connect()). The
   // signature does not change: both connecting and sending go through the same page provider.
   if (req.wallet) {
-    try { ctx.sdk.wallet.use(req.wallet); await ctx.sdk.wallet.connect({ chainId: ctx.chain.chainId }); }
-    catch { /* the wallet did not come up - the core itself will name the refusal (network/wallet-unknown), no silence */ }
+    try {
+      ctx.sdk.wallet.use(req.wallet);
+      await ctx.sdk.wallet.connect({ chainId: ctx.chain.chainId });
+    } catch {
+      /* the wallet did not come up - the core itself will name the refusal (network/wallet-unknown), no silence */
+    }
   }
   // No order terms - assemble them from data (see sdkOrderTerms). The StartRequest contract also allows ready
   // ones: then the caller brings its own order side with its own points (record injection).
   if (!req.order) {
-    req.order = sdkOrderTerms({ chain: ctx.chain, amountWei: req.amountWei, finality: req.finality,
-      salt: req.salt, asset: req.receiveAsset });
+    req.order = sdkOrderTerms({
+      chain: ctx.chain,
+      amountWei: req.amountWei,
+      finality: req.finality,
+      salt: req.salt,
+      asset: req.receiveAsset,
+    });
   }
   // THE SIGNED QUOTE COMES FROM THE RELAY PATH AND IS PASSED IN. There is no direct node call to fetch one here:
   // a start without `orderQuote` reaches the lock without a signed set and the core refuses it.
@@ -332,7 +375,9 @@ export async function orderDeadlines(escrow) {
 
 // THE MONERO NODE HEIGHT - A PAGE READ. The core has no node (all chain reads go through the page's wallet
 // adapter), so the height for the scan height is taken here, not invented. The name is kept (nodeHeight).
-export async function nodeHeight() { return nodeHeightValue(); }
+export async function nodeHeight() {
+  return nodeHeightValue();
+}
 
 // --- THE DEMO DEAL STATE AND ACTIONS (the progress screen, progress.js) ---------------------------
 // THE STATE COMES FROM THE CORE: swaps.progress assembles a deal snapshot (record + state output + wallet from halves).
@@ -378,7 +423,11 @@ export async function sdkSetDestination(id, address) {
 export async function sdkAddressNetwork(address) {
   const ctx = await instanceFor(undefined);
   if (ctx) return ctx.sdk.swaps.addressNetwork(address);
-  try { return networkFromShape(address); } catch { return null; }
+  try {
+    return networkFromShape(address);
+  } catch {
+    return null;
+  }
 }
 
 // --- THE PAGE SHOWCASE AND MECHANISMS: FORM, SIGNING, SALE, FOUNDATION ----------------------------
@@ -408,5 +457,21 @@ import { activeSwaps, createSwap, createReverseSwap } from "../core/swap.js";
 export { evm, networkFromShape };
 export * as swapCore from "../core/swap.js";
 export * as moneroNode from "../monero/node.js";
-export { networkLabel, probeMode, createSwapWallet, amountInputValue, refreshChainPrices, priceLabel, orderGasReservePlan, quoteDexOut, dexLegVerdict, toWei, cachedFeeTerms, feeWeiFor, ensureFeeTerms, activeSwaps, createSwap, createReverseSwap };
-
+export {
+  networkLabel,
+  probeMode,
+  createSwapWallet,
+  amountInputValue,
+  refreshChainPrices,
+  priceLabel,
+  orderGasReservePlan,
+  quoteDexOut,
+  dexLegVerdict,
+  toWei,
+  cachedFeeTerms,
+  feeWeiFor,
+  ensureFeeTerms,
+  activeSwaps,
+  createSwap,
+  createReverseSwap,
+};

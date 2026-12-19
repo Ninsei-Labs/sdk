@@ -72,8 +72,15 @@ function unb64(str) {
 export function envelopeAad(envelope) {
   const m = envelope.meta || {};
   return JSON.stringify([
-    envelope.v, envelope.alg, envelope.iter, envelope.salt, envelope.iv,
-    m.id ?? null, m.side ?? null, m.createdAt ?? null, m.termsHash ?? null,
+    envelope.v,
+    envelope.alg,
+    envelope.iter,
+    envelope.salt,
+    envelope.iv,
+    m.id ?? null,
+    m.side ?? null,
+    m.createdAt ?? null,
+    m.termsHash ?? null,
   ]);
 }
 
@@ -84,7 +91,7 @@ async function deriveKey(passphrase, salt, iterations) {
     base,
     { name: AES.name, length: AES.keyBits },
     false,
-    ["encrypt", "decrypt"]
+    ["encrypt", "decrypt"],
   );
 }
 
@@ -188,7 +195,8 @@ export function validatePayload(payload) {
   } else {
     if (!m.mnemonic) fail("no mnemonic - there is nothing that can restore the wallet");
     const words = String(m.mnemonic).trim().split(/\s+/).length;
-    if (words !== 25 && words !== 13 && words !== 24) fail(`the mnemonic does not look like a Monero phrase (${words} words)`);
+    if (words !== 25 && words !== 13 && words !== 24)
+      fail(`the mnemonic does not look like a Monero phrase (${words} words)`);
   }
   if (!m.address) fail("no wallet address - nothing to check the restored one against");
   const net = m.network || payload.moneroNetwork;
@@ -201,7 +209,7 @@ export function validatePayload(payload) {
   if (!Number.isFinite(m.restoreHeight) || m.restoreHeight <= 0) {
     warnings.push(
       "no restore height (restoreHeight): the wallet will scan history from zero, " +
-        "which is tens of hours - set the XMR lock height manually"
+        "which is tens of hours - set the XMR lock height manually",
     );
   }
   if (payload.version === 1) {
@@ -211,23 +219,34 @@ export function validatePayload(payload) {
 }
 
 export async function encryptPayload(payload, passphrase) {
-  const metaOf = () => ({ id: payload.swapId, side: payload.side, createdAt: payload.createdAt, termsHash: payload.termsHash || null });
+  const metaOf = () => ({
+    id: payload.swapId,
+    side: payload.side,
+    createdAt: payload.createdAt,
+    termsHash: payload.termsHash || null,
+  });
   // AN EMPTY PASSPHRASE MEANS NO ENCRYPTION, AND THE ENVELOPE SAYS SO. A provided one keeps the twelve character
   // floor: a short password is worse than none because it looks like protection.
   if (passphrase === "") {
     return { v: UNENCRYPTED_ENVELOPE_VERSION, alg: ALG_NONE, meta: metaOf(), payload };
   }
-  if (typeof passphrase !== "string" || passphrase.length < 12) throw new Error("Passphrase must be at least 12 characters");
+  if (typeof passphrase !== "string" || passphrase.length < 12)
+    throw new Error("Passphrase must be at least 12 characters");
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const key = await deriveKey(passphrase, salt, ITER);
   // The header is built BEFORE encryption: it also serves as the AAD, so the ciphertext is tied to its content.
-  const meta = { id: payload.swapId, side: payload.side, createdAt: payload.createdAt, termsHash: payload.termsHash || null };
+  const meta = {
+    id: payload.swapId,
+    side: payload.side,
+    createdAt: payload.createdAt,
+    termsHash: payload.termsHash || null,
+  };
   const header = { v: ENVELOPE_VERSION, alg: ALG_ID, iter: ITER, salt: b64(salt), iv: b64(iv) };
   const ct = await crypto.subtle.encrypt(
     { name: AES.name, iv, tagLength: AES.tagLength, additionalData: te.encode(envelopeAad({ ...header, meta })) },
     key,
-    te.encode(JSON.stringify(payload, bigintSafe))
+    te.encode(JSON.stringify(payload, bigintSafe)),
   );
   return { ...header, ciphertext: b64(ct), meta };
 }
@@ -242,15 +261,18 @@ export function isEncrypted(fileObject) {
 
 export async function decryptFile(fileObject, passphrase) {
   if (!fileObject || typeof fileObject !== "object") throw new Error("Not a recovery file (expecting JSON)");
-  if (!READABLE_ENVELOPE_VERSIONS.includes(fileObject.v)) throw new Error(`Unsupported recovery file version: ${fileObject.v}`);
+  if (!READABLE_ENVELOPE_VERSIONS.includes(fileObject.v))
+    throw new Error(`Unsupported recovery file version: ${fileObject.v}`);
   if (fileObject.v === UNENCRYPTED_ENVELOPE_VERSION) {
     if (fileObject.alg !== ALG_NONE) throw new Error(`Unknown algorithm: ${fileObject.alg}`);
-    if (!fileObject.payload || typeof fileObject.payload !== "object") throw new Error('Recovery file is missing "payload"');
+    if (!fileObject.payload || typeof fileObject.payload !== "object")
+      throw new Error('Recovery file is missing "payload"');
     return fileObject.payload;
   }
   if (fileObject.alg !== ALG_ID) throw new Error(`Unknown algorithm: ${fileObject.alg}`);
   for (const field of ["salt", "iv", "ciphertext"]) {
-    if (typeof fileObject[field] !== "string" || !fileObject[field]) throw new Error(`Recovery file is missing "${field}"`);
+    if (typeof fileObject[field] !== "string" || !fileObject[field])
+      throw new Error(`Recovery file is missing "${field}"`);
   }
   // THE ITERATION COUNT IS READ FROM THE FILE AND CHECKED. Below the floor - a refusal: a weak count must not lead
   // to a quiet decryption. Above the ceiling - also a refusal: that is no longer a file but an attempt to occupy the CPU.
@@ -286,8 +308,12 @@ export async function decryptFile(fileObject, passphrase) {
   // IN VERSION 1 THE HEADER IS NOT AUTHENTICATED, SO WE CHECK IT AGAINST THE CONTENT. The meta of an old file can
   // be substituted (no AAD), but it cannot disagree with the data inside the ciphertext: the deal id must match.
   // For version 2 this is already redundant - AAD checks it.
-  if (fileObject.meta && fileObject.meta.id != null && payload.swapId != null &&
-      String(fileObject.meta.id) !== String(payload.swapId)) {
+  if (
+    fileObject.meta &&
+    fileObject.meta.id != null &&
+    payload.swapId != null &&
+    String(fileObject.meta.id) !== String(payload.swapId)
+  ) {
     throw new Error("The deal id in the header does not match the file content: the file was altered");
   }
   return payload;
@@ -317,6 +343,10 @@ export function recoveryFileName(swapId) {
   const known = raw && raw !== "pending" ? raw : "pending";
   // Lowercase and safe characters only: the name goes to a filesystem, where case and special characters behave
   // differently on Windows, Linux and macOS.
-  const safe = known.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
+  const safe = known
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
   return `ninsei-${safe}.json.enc`;
 }

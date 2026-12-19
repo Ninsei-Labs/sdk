@@ -21,14 +21,7 @@ import { tmpdir } from "node:os";
 // THE `rfq/` PATH IS A SUPPORTED LAYOUT, NOT A COMMENT: the node tree keeps its settings in `rfq/`, while a
 // checkout run from the repository root has the same file one level down. The local file outranks the production
 // file in BOTH layouts; an explicit --env= still outranks the list.
-export const ENV_CANDIDATES = [
-  "rfq.env.local",
-  "rfq/rfq.env.local",
-  "rfq.env",
-  "rfq/rfq.env",
-  ".env.local",
-  ".env",
-];
+export const ENV_CANDIDATES = ["rfq.env.local", "rfq/rfq.env.local", "rfq.env", "rfq/rfq.env", ".env.local", ".env"];
 
 export function findEnvFile(cwd, candidates = ENV_CANDIDATES) {
   for (const rel of candidates) {
@@ -59,10 +52,17 @@ export function foreignPathProblem(file, values, platform = process.platform) {
 }
 
 export function foreignPathMessage(p) {
-  return "settings file " + p.file + " sets a Windows path in setting " + p.key + " (" + p.value
-    + "), and the system is not Windows. This is how a local file (*.env.local) copied from a developer "
-    + "machine looks: it must not be on the server, the service reads <service>/<service>.env. Delete the local "
-    + "file and repeat.";
+  return (
+    "settings file " +
+    p.file +
+    " sets a Windows path in setting " +
+    p.key +
+    " (" +
+    p.value +
+    "), and the system is not Windows. This is how a local file (*.env.local) copied from a developer " +
+    "machine looks: it must not be on the server, the service reads <service>/<service>.env. Delete the local " +
+    "file and repeat."
+  );
 }
 
 // We read by the systemd rules: comments and broken lines are skipped, export is stripped, quotes are stripped,
@@ -74,7 +74,10 @@ export function readEnvFile(path) {
     if (!line || line.startsWith("#")) continue;
     const eq = line.indexOf("=");
     if (eq < 1) continue;
-    const key = line.slice(0, eq).replace(/^export\s+/, "").trim();
+    const key = line
+      .slice(0, eq)
+      .replace(/^export\s+/, "")
+      .trim();
     let value = line.slice(eq + 1).trim();
     if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
       value = value.slice(1, -1);

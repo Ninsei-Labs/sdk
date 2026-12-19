@@ -99,20 +99,31 @@ export function declineOf({ logs = undefined, status = undefined, escrow = null,
   if (fromChain && fromChain.declined) return fromChain;
   const fromWire = status && typeof status === "object" ? declinedFromStatus(status, { at }) : null;
   if (fromWire && fromWire.declined) return fromWire;
-  if (fromChain) return fromChain;                       // the chain was read: it answered "not declined"
-  if (fromWire) return fromWire;                         // only the wire was read, and it was not a decline
-  return declineNone({ checked: false, at });            // nothing was read, which is NOT "no decline"
+  if (fromChain) return fromChain; // the chain was read: it answered "not declined"
+  if (fromWire) return fromWire; // only the wire was read, and it was not a decline
+  return declineNone({ checked: false, at }); // nothing was read, which is NOT "no decline"
 }
 
 /**
  * The default log reader: `eth_getLogs` through the page wallet, so the reader and the signer use the same provider.
  * `fromBlock` is the caller's. An answer that is not an array is a refusal, not "no decline".
  */
-export async function readDeclinedLogs({ address, topics = [DECLINED_TOPIC0], fromBlock = "earliest", toBlock = "latest" } = {}) {
-  if (typeof address !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(address)) throw new SdkError("bad-input", { field: "logs.address" });
+export async function readDeclinedLogs({
+  address,
+  topics = [DECLINED_TOPIC0],
+  fromBlock = "earliest",
+  toBlock = "latest",
+} = {}) {
+  if (typeof address !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(address))
+    throw new SdkError("bad-input", { field: "logs.address" });
   let provider = null;
-  try { provider = typeof engine.evm.currentProvider === "function" ? engine.evm.currentProvider() : null; } catch { provider = null; }
-  if (!provider || typeof provider.request !== "function") throw new SdkError("bad-input", { field: "evmLogs", why: "no-provider" });
+  try {
+    provider = typeof engine.evm.currentProvider === "function" ? engine.evm.currentProvider() : null;
+  } catch {
+    provider = null;
+  }
+  if (!provider || typeof provider.request !== "function")
+    throw new SdkError("bad-input", { field: "evmLogs", why: "no-provider" });
   const answer = await provider.request({ method: "eth_getLogs", params: [{ address, topics, fromBlock, toBlock }] });
   if (!Array.isArray(answer)) throw new SdkError("server-unavailable", { step: "logs", why: "bad-response" });
   return answer;

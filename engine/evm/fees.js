@@ -52,7 +52,7 @@ const amountWeiOf = (value, what) => {
 export function feeWeiFor(amountWei, feeBps) {
   const amount = amountWeiOf(amountWei, "fee amount");
   const bps = feeBpsOf(feeBps);
-  return (amount * bps) / 10000n;   // DOWN, as in Solidity: amount * feeBps / 10000
+  return (amount * bps) / 10000n; // DOWN, as in Solidity: amount * feeBps / 10000
 }
 
 // THE INVERSE OF A BUY'S TOTAL. A buy pays `p + floor(p*bps/10000)` and the person names the total; this returns the
@@ -70,7 +70,9 @@ const payoutBig = (value, { allowZero = true } = {}) => {
   try {
     const n = BigInt(value);
     return n < 0n || (!allowZero && n === 0n) ? null : n;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 };
 
 /**
@@ -103,8 +105,18 @@ export function salePayoutBeforeClaim({ amountWei, feeWei, claimTipWei } = {}) {
  * caller is not known. A tip that is left out or null is unknown for a third party, never zero. A promised tip is
  * never reported as the seller's payout.
  */
-export function salePayoutAfterClaim({ amountWei, feeWei, claimTipWei, claimed = false, claimSucceeded = false,
-  sender = null, claimer = null, to = null, from = null, escrow = null } = {}) {
+export function salePayoutAfterClaim({
+  amountWei,
+  feeWei,
+  claimTipWei,
+  claimed = false,
+  claimSucceeded = false,
+  sender = null,
+  claimer = null,
+  to = null,
+  from = null,
+  escrow = null,
+} = {}) {
   const amount = payoutBig(amountWei, { allowZero: false });
   const fee = payoutBig(feeWei);
   const tip = payoutBig(claimTipWei);
@@ -115,9 +127,12 @@ export function salePayoutAfterClaim({ amountWei, feeWei, claimTipWei, claimed =
   if (tip !== null && fee + tip > amount) return { outcome: "unknown", payoutWei: null };
   // A DIRECT CLAIM'S `from` IS `msg.sender` ONLY WHEN `to` IS THE ESCROW. A claim routed through another contract
   // has a different caller; without the escrow there is no way to check `to`, so the sender stays unknown.
-  const text = (value) => typeof value === "string" ? value.trim().toLowerCase() : "";
-  const actualSender = text(sender) ? sender
-    : (text(to) && text(from) && text(escrow) && text(to) === text(escrow) ? from : null);
+  const text = (value) => (typeof value === "string" ? value.trim().toLowerCase() : "");
+  const actualSender = text(sender)
+    ? sender
+    : text(to) && text(from) && text(escrow) && text(to) === text(escrow)
+      ? from
+      : null;
   const senderText = text(actualSender);
   const claimerText = text(claimer);
   if (tip === 0n) return { outcome: "claimed", payoutWei: amount - fee };
@@ -143,7 +158,8 @@ export function resetFeeCache() {
 // FEE FROM THE QUOTE. Returns the rate, the amount (verified by the mirror), the recipient and the direction;
 // with a non-zero rate and no recipient - a refusal (the fee would burn). The result is kept in memory for the screen.
 export function feeTermsFromQuote(quote) {
-  if (!quote || typeof quote !== "object") throw new Error("no signed quote: there is nowhere to take the fee and the registry address");
+  if (!quote || typeof quote !== "object")
+    throw new Error("no signed quote: there is nowhere to take the fee and the registry address");
   const amount = BigInt(String(quote.amount));
   let bps;
   try {
@@ -153,14 +169,25 @@ export function feeTermsFromQuote(quote) {
   }
   const fee = feeWeiFor(amount, bps);
   if (BigInt(String(quote.fee === undefined || quote.fee === null ? 0 : quote.fee)) !== fee) {
-    throw new Error("signed fee " + quote.fee + " diverges from the formula amount * rate (" + fee + ") - signature not started");
+    throw new Error(
+      "signed fee " + quote.fee + " diverges from the formula amount * rate (" + fee + ") - signature not started",
+    );
   }
-  if (bps !== 0 && zeroAddr(quote.feeRecipient)) throw new Error("with a non-zero rate the fee recipient must be named");
+  if (bps !== 0 && zeroAddr(quote.feeRecipient))
+    throw new Error("with a non-zero rate the fee recipient must be named");
   const providerIsLocker = sameAddr(quote.locker, quote.provider);
   const providerIsClaimer = sameAddr(quote.claimer, quote.provider);
-  if (providerIsLocker === providerIsClaimer) throw new Error("cannot tell who pays the fee: the provider is named neither as depositor nor as claimer");
-  const feeOnTop = providerIsClaimer;   // the provider takes ETH -> a buy -> fee on top of the deposit
-  const terms = { bps, feeWei: fee, totalWei: feeOnTop ? amount + fee : amount, recipient: quote.feeRecipient || null, feeOnTop, legacy: false };
+  if (providerIsLocker === providerIsClaimer)
+    throw new Error("cannot tell who pays the fee: the provider is named neither as depositor nor as claimer");
+  const feeOnTop = providerIsClaimer; // the provider takes ETH -> a buy -> fee on top of the deposit
+  const terms = {
+    bps,
+    feeWei: fee,
+    totalWei: feeOnTop ? amount + fee : amount,
+    recipient: quote.feeRecipient || null,
+    feeOnTop,
+    legacy: false,
+  };
   lastTerms = terms;
   return terms;
 }

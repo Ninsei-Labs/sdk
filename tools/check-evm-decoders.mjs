@@ -8,8 +8,14 @@ import { decodeAddress, decodeImplementationCodeHash } from "../engine/evm/facto
 
 let pass = 0;
 const fails = [];
-const ok = (m) => { pass += 1; console.log("  ok    " + m); };
-const bad = (m) => { fails.push(m); console.log("  FAIL  " + m); };
+const ok = (m) => {
+  pass += 1;
+  console.log("  ok    " + m);
+};
+const bad = (m) => {
+  fails.push(m);
+  console.log("  FAIL  " + m);
+};
 const word = (hex) => hex.replace(/^0x/, "").padStart(64, "0");
 const bytes32 = "0x" + "11".repeat(32);
 const status = "0x" + [1, 0, 0, 0].map((v) => BigInt(v).toString(16).padStart(64, "0")).join("");
@@ -19,7 +25,8 @@ console.log("=== 1) EXACT ANSWERS DECODE ===");
   if (decodeBytes32(bytes32) === bytes32) ok("a 32-byte word decodes");
   else bad("decodeBytes32 changed its input");
   const decoded = decodeStatus(status);
-  if (decoded.isFunded === true && decoded.isClaimed === false && decoded.balance === 0n) ok("four status words decode");
+  if (decoded.isFunded === true && decoded.isClaimed === false && decoded.balance === 0n)
+    ok("four status words decode");
   else bad("decodeStatus: " + JSON.stringify(decoded));
   if (decodeUint64("0x" + word("2a")) === 42) ok("a uint64 word decodes");
   else bad("decodeUint64 changed its input");
@@ -48,7 +55,11 @@ for (const [label, call] of [
   ["uppercase 0X code hash", () => decodeImplementationCodeHash("0X" + "11".repeat(32))],
 ]) {
   let refused = false;
-  try { call(); } catch (error) { refused = error instanceof Error && !/^0x/i.test(String(error.message)); }
+  try {
+    call();
+  } catch (error) {
+    refused = error instanceof Error && !/^0x/i.test(String(error.message));
+  }
   if (refused) ok(label + " is refused");
   else bad(label + " was accepted or threw an unhelpful value");
 }
@@ -56,12 +67,20 @@ for (const [label, call] of [
 console.log("=== 3) EMPTY AND NONEMPTY WRONG-LENGTH STATUS ANSWERS ARE DIFFERENT ===");
 {
   let empty = null;
-  try { decodeStatus("0x"); } catch (error) { empty = error; }
+  try {
+    decodeStatus("0x");
+  } catch (error) {
+    empty = error;
+  }
   if (empty && /empty answer status\(\)/.test(String(empty.message))) ok("an empty status is named as an empty answer");
   else bad("an empty status was not named: " + String(empty && empty.message));
 
   let invalid = null;
-  try { decodeStatus(status.slice(0, -2)); } catch (error) { invalid = error; }
+  try {
+    decodeStatus(status.slice(0, -2));
+  } catch (error) {
+    invalid = error;
+  }
   if (invalid && /invalid answer status\(\)/.test(String(invalid.message))) {
     ok("a nonempty wrong-length status is named as invalid, not empty");
   } else bad("a nonempty wrong-length status was not named: " + String(invalid && invalid.message));

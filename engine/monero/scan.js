@@ -29,7 +29,9 @@ import { UNLOCK_TIME_BLOCK_MAX, unlockStateOf, laterBoundary } from "./unlock.js
 import { decodeAddressKeys } from "./arrivalRead.js";
 export { UNLOCK_TIME_BLOCK_MAX, unlockStateOf, laterBoundary };
 
-export function keccak(bytes) { return keccak_256(bytes); }
+export function keccak(bytes) {
+  return keccak_256(bytes);
+}
 
 // Order of the edwards25519 group (l). Taken from the curve, not a remembered number: a wrong constant would
 // corrupt the scalar, the derivation and the sum - an "invisible arrival".
@@ -61,7 +63,9 @@ export function hexToBytes(hex) {
   for (let i = 0; i < out.length; i++) out[i] = parseInt(t.substr(i * 2, 2), 16);
   return out;
 }
-export function bytesToHex(b) { return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join(""); }
+export function bytesToHex(b) {
+  return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+}
 
 // BYTE ORDER IS LITTLE-ENDIAN. Monero stores scalars least-significant first, and sc_reduce32 reads the 32 hash
 // bytes that way. Reading them big-endian gives a DIFFERENT number, the derivation does not match, and the
@@ -70,11 +74,16 @@ export function scalarFromBytesLE(bytes) {
   const rev = Uint8Array.from(bytes).reverse();
   return BigInt("0x" + bytesToHex(rev));
 }
-export function scalarFromHexLE(hex) { return scalarFromBytesLE(hexToBytes(hex)); }
+export function scalarFromHexLE(hex) {
+  return scalarFromBytesLE(hexToBytes(hex));
+}
 export function scalarToBytesLE(v, n = 32) {
   const out = new Uint8Array(n);
   let x = BigInt(v);
-  for (let i = 0; i < n; i++) { out[i] = Number(x & 0xffn); x >>= 8n; }
+  for (let i = 0; i < n; i++) {
+    out[i] = Number(x & 0xffn);
+    x >>= 8n;
+  }
   return out;
 }
 
@@ -83,7 +92,10 @@ export function hashToScalar(...parts) {
   const total = parts.reduce((n, p) => n + p.length, 0);
   const buf = new Uint8Array(total);
   let o = 0;
-  for (const p of parts) { buf.set(p, o); o += p.length; }
+  for (const p of parts) {
+    buf.set(p, o);
+    o += p.length;
+  }
   return scalarFromBytesLE(keccak(buf)) % ED_ORDER;
 }
 
@@ -91,14 +103,19 @@ export function hashToScalar(...parts) {
 export function varint(n) {
   const out = [];
   let v = BigInt(n);
-  while (v >= 0x80n) { out.push(Number((v & 0x7fn) | 0x80n)); v >>= 7n; }
+  while (v >= 0x80n) {
+    out.push(Number((v & 0x7fn) | 0x80n));
+    v >>= 7n;
+  }
   out.push(Number(v));
   return new Uint8Array(out);
 }
 
 // The swap public key is checked on parse. One strict decoder serves every point in a transaction, so a
 // non-canonical encoding, identity or torsion point cannot become an output under one code path only.
-function pointFromHex(hex, field = "point") { return decodeEd25519Point(hex, field); }
+function pointFromHex(hex, field = "point") {
+  return decodeEd25519Point(hex, field);
+}
 
 // derivation = 8 * (view_secret * tx_public_key) - exactly what generate_key_derivation does.
 //
@@ -112,7 +129,10 @@ export function viewSecretCandidates(viewSecret) {
   if (!/^[0-9a-fA-F]{64}$/.test(hex)) return [["unparsed", null]];
   // Both forms are reduced mod the group order: without this, a value larger than the order (any garbage string)
   // cannot produce a point and the key check would crash instead of saying "no match".
-  return [["BE-number", BigInt("0x" + hex) % ED_ORDER], ["LE-bytes", scalarFromHexLE(hex) % ED_ORDER]];
+  return [
+    ["BE-number", BigInt("0x" + hex) % ED_ORDER],
+    ["LE-bytes", scalarFromHexLE(hex) % ED_ORDER],
+  ];
 }
 
 // WHETHER THE VIEW KEY MATCHES THE ADDRESS. One comparison: the key point must equal the view point in the
@@ -142,7 +162,9 @@ export function watchedAddressVerdict({ address, viewSecret, spendPub } = {}) {
   if (!keys.network) return { ok: false, code: "bad-input", why: "not-a-primary-address", field: "address" };
   // ARRIVAL DOES NOT NEED THE PRIVATE SPEND KEY. The public spend key is in the address, so a caller that has only
   // the address and the view secret still binds the watched identity; a supplied key is checked against it.
-  const wantedSpend = String(spendPub === undefined || spendPub === null ? "" : spendPub).replace(/^0x/, "").toLowerCase();
+  const wantedSpend = String(spendPub === undefined || spendPub === null ? "" : spendPub)
+    .replace(/^0x/, "")
+    .toLowerCase();
   if (wantedSpend && wantedSpend !== keys.spendPub.toLowerCase()) {
     return { ok: false, code: "xmr-address-mismatch", field: "spendPub" };
   }
@@ -158,11 +180,13 @@ export function watchedAddressVerdict({ address, viewSecret, spendPub } = {}) {
 export function keyDerivation(txPublicKeyHex, viewSecretHex) {
   const txPub = pointFromHex(txPublicKeyHex, "txPublicKey");
   // The view key is accepted both as LE bytes from monero-rpc and as a number if already parsed.
-  const a = (typeof viewSecretHex === "bigint" ? viewSecretHex : scalarFromHexLE(String(viewSecretHex).replace(/^0x/, ""))) % ED_ORDER;
+  const a =
+    (typeof viewSecretHex === "bigint" ? viewSecretHex : scalarFromHexLE(String(viewSecretHex).replace(/^0x/, ""))) %
+    ED_ORDER;
   const shared = txPub.multiply(a);
   // IMPORTANT: return BYTES, not a hex string. A string would later travel as the string's "bytes" (ASCII codes
   // into the hash) and the arrival simply would not be found - silently.
-  return hexToBytes(shared.multiply(8n).toHex());   // 32-byte point (ge_tobytes) - this is the derivation
+  return hexToBytes(shared.multiply(8n).toHex()); // 32-byte point (ge_tobytes) - this is the derivation
 }
 
 // derived_key_i = Hs(derivation || varint(i)) * G + B
@@ -215,7 +239,8 @@ export function txKeysFromExtra(extra) {
   const txPublicKeys = [];
   const additionalPublicKeys = [];
   const invalid = (field, reason, index) => ({
-    txPublicKeys: [], additionalPublicKeys: [],
+    txPublicKeys: [],
+    additionalPublicKeys: [],
     invalid: { code: "xmr-extra-invalid", field, reason, index },
   });
   let i = 0;
@@ -226,7 +251,10 @@ export function txKeysFromExtra(extra) {
       // PADDING IS ONLY TRAILING BYTES IN MONERO. `tx_extra_padding` reads zero bytes until the end; a non-zero
       // byte after padding makes the wallet refuse the whole extra. It also caps the run at 255 bytes.
       let count = 1;
-      while (i < b.length && b[i] === 0x00) { i += 1; count += 1; }
+      while (i < b.length && b[i] === 0x00) {
+        i += 1;
+        count += 1;
+      }
       if (count > 255) return invalid("extra", "padding-too-long", tagIndex);
       if (i < b.length) return invalid("extra", "padding-before-data", tagIndex);
       continue;
@@ -237,13 +265,14 @@ export function txKeysFromExtra(extra) {
       i += 32;
       continue;
     }
-    if (tag === 0x02 || tag === 0x03 || tag === 0xDE) {
+    if (tag === 0x02 || tag === 0x03 || tag === 0xde) {
       const size = readExtraVarint(b, i);
       if (!size) return invalid(tag === 0x02 ? "nonce" : "extra", "bad-length", tagIndex);
       // A NONCE IS AT MOST 255 BYTES. The wallet's `tx_extra_nonce` refuses a longer field, and then the whole
       // transaction is invisible: a key parsed before it must not survive as a partial answer.
       if (tag === 0x02 && size.value > 255n) return invalid("nonce", "too-long", tagIndex);
-      if (size.value > BigInt(b.length - size.next)) return invalid(tag === 0x02 ? "nonce" : "extra", "truncated", tagIndex);
+      if (size.value > BigInt(b.length - size.next))
+        return invalid(tag === 0x02 ? "nonce" : "extra", "truncated", tagIndex);
       i = size.next + Number(size.value);
       continue;
     }
@@ -270,7 +299,7 @@ export function txKeysFromExtra(extra) {
 /** The first tx public key in `extra`, or null. Kept for callers that only need the primary key. */
 export function txPublicKeyFromExtra(extra) {
   const keys = txKeysFromExtra(extra);
-  return keys.invalid ? null : (keys.txPublicKeys[0] || null);
+  return keys.invalid ? null : keys.txPublicKeys[0] || null;
 }
 
 // Amount and mask decryption. THE ENCODING IS CHOSEN BY THE RingCT TYPE, not by a boolean:
@@ -285,7 +314,9 @@ export function txPublicKeyFromExtra(extra) {
 //
 // THE TWO OLD FACTORS ARE DIFFERENT: amount -= Hs(Hs(sharedSec)), mask -= Hs(sharedSec). Using the amount's
 // double hash for the mask (the first version) makes every old-encoding commitment fail.
-function compactEncoding(rctType) { return Number(rctType) >= 4; }
+function compactEncoding(rctType) {
+  return Number(rctType) >= 4;
+}
 function oldFactor(scalarLE, label) {
   const base = hashToScalar(scalarLE);
   if (label === "mask") return base;
@@ -297,7 +328,8 @@ function decodeField(ecdhHex, scalarLE, rctType, label) {
     const enc = hexToBytes(ecdhHex);
     const prefix = new TextEncoder().encode(label);
     const buf = new Uint8Array(prefix.length + scalarLE.length);
-    buf.set(prefix, 0); buf.set(scalarLE, prefix.length);
+    buf.set(prefix, 0);
+    buf.set(scalarLE, prefix.length);
     const factor = keccak(buf);
     const out = enc.slice();
     for (let i = 0; i < out.length && i < factor.length; i++) out[i] ^= factor[i];
@@ -323,13 +355,24 @@ export function decodeMask(ecdhMaskHex, scalarLE, rctType) {
 // key i belongs to output i. Trying only the main key misses those outputs; trying every additional key against
 // every output would be wrong in the other direction and can match another recipient's output. The main key is
 // tried first, then this output's own additional key, exactly as the wallet does.
-export function findOurOutputs({ txPublicKey = null, txPublicKeys = null, additionalPublicKeys = [], viewSecretHex, spendPubHex,
-  spendPoint = null, outputs, ecdhAmounts = [], ecdhMasks = [], outPk = [], rctVersion = 2 }) {
-  const primaryKeys = Array.isArray(txPublicKeys) ? txPublicKeys.filter(Boolean)
-    : (txPublicKey ? [txPublicKey] : []);
+export function findOurOutputs({
+  txPublicKey = null,
+  txPublicKeys = null,
+  additionalPublicKeys = [],
+  viewSecretHex,
+  spendPubHex,
+  spendPoint = null,
+  outputs,
+  ecdhAmounts = [],
+  ecdhMasks = [],
+  outPk = [],
+  rctVersion = 2,
+}) {
+  const primaryKeys = Array.isArray(txPublicKeys) ? txPublicKeys.filter(Boolean) : txPublicKey ? [txPublicKey] : [];
   const additional = Array.isArray(additionalPublicKeys) ? additionalPublicKeys : [];
   const refusals = [];
-  if (!primaryKeys.length && !additional.length) throw new Error("the transaction has no public key (extra tag 0x01/0x04) - nothing to parse");
+  if (!primaryKeys.length && !additional.length)
+    throw new Error("the transaction has no public key (extra tag 0x01/0x04) - nothing to parse");
   // ONE DECODE FOR THE ADDRESS, NOT ONE PER OUTPUT. The spend key is public and the same for every output; decoding
   // it inside derivedOutputKey repeated a strict subgroup check for every candidate of every output.
   const spend = spendPoint || pointFromHex(spendPubHex);
@@ -350,10 +393,13 @@ export function findOurOutputs({ txPublicKey = null, txPublicKeys = null, additi
         const derivation = keyDerivation(key, secret);
         primaryDerivations.push(derivation);
         if (isFirstForm && index === 0) firstPrimaryDerivation = derivation;
-      }
-      catch (error) {
+      } catch (error) {
         // A malformed extra key is still a named refusal, even though the scanner keeps looking at the other keys.
-        refusals.push({ code: error.code || "xmr-point-invalid", field: error.field || "txPublicKey", reason: error.reason || "invalid" });
+        refusals.push({
+          code: error.code || "xmr-point-invalid",
+          field: error.field || "txPublicKey",
+          reason: error.reason || "invalid",
+        });
       }
     }
     const found = [];
@@ -361,13 +407,20 @@ export function findOurOutputs({ txPublicKey = null, txPublicKeys = null, additi
       // COMPARE FIRST; DECODE ONLY A MATCH. A strict decode of every output key (including every foreign output in
       // the block) was the largest added cost in 0.65.0. Only an output whose derived key is the address's output
       // needs its own key and commitment checked; a foreign output cannot become ours by carrying a bad point.
-      const keyText = String(o.key === null || o.key === undefined ? "" : o.key).replace(/^0x/i, "").toLowerCase();
+      const keyText = String(o.key === null || o.key === undefined ? "" : o.key)
+        .replace(/^0x/i, "")
+        .toLowerCase();
       // The main keys first, then only THIS output's additional key.
       const candidates = primaryDerivations.slice();
       if (additional[o.index]) {
-        try { candidates.push(keyDerivation(additional[o.index], secret)); }
-        catch (error) {
-          refusals.push({ code: error.code || "xmr-point-invalid", field: error.field || "additionalPublicKey", reason: error.reason || "invalid" });
+        try {
+          candidates.push(keyDerivation(additional[o.index], secret));
+        } catch (error) {
+          refusals.push({
+            code: error.code || "xmr-point-invalid",
+            field: error.field || "additionalPublicKey",
+            reason: error.reason || "invalid",
+          });
         }
       }
       for (const derivation of candidates) {
@@ -381,47 +434,70 @@ export function findOurOutputs({ txPublicKey = null, txPublicKeys = null, additi
           break;
         }
         // THE OUTPUT PAYS THE ADDRESS. Its key is a money-bearing point now, so the strict decode is still applied.
-        try { pointFromHex(o.key, "output-key"); }
-        catch (error) {
-          refusals.push({ code: error.code || "xmr-point-invalid", field: error.field || "output-key", reason: error.reason || "invalid" });
+        try {
+          pointFromHex(o.key, "output-key");
+        } catch (error) {
+          refusals.push({
+            code: error.code || "xmr-point-invalid",
+            field: error.field || "output-key",
+            reason: error.reason || "invalid",
+          });
           break;
         }
         // The amount decryption uses THIS output's SCALAR, least-significant first.
-        const amount = ecdhAmounts[o.index] ? decodeAmount(ecdhAmounts[o.index], scalarToBytesLE(scalar), rctVersion) : null;
+        const amount = ecdhAmounts[o.index]
+          ? decodeAmount(ecdhAmounts[o.index], scalarToBytesLE(scalar), rctVersion)
+          : null;
         // THE COMMITMENT CHECK: outPk[i] = mask*G + amount*H. A node can flip a bit of the encrypted amount
         // without any key; the commitment is the only figure it cannot forge. A missing or mismatching
         // commitment is named on the output instead of being accepted as an arrival.
         // COMPACT TYPES HAVE NO mask FIELD: it is derived from the same scalar. Old types carry it.
         const mask = compactEncoding(rctVersion)
           ? decodeMask(null, scalarToBytesLE(scalar), rctVersion)
-          : (ecdhMasks[o.index] ? decodeMask(ecdhMasks[o.index], scalarToBytesLE(scalar), rctVersion) : null);
+          : ecdhMasks[o.index]
+            ? decodeMask(ecdhMasks[o.index], scalarToBytesLE(scalar), rctVersion)
+            : null;
         let commitment = null;
         if (outPk[o.index]) {
-          try { commitment = pointFromHex(outPk[o.index], "outPk"); }
-          catch (error) {
-            refusals.push({ code: error.code || "xmr-point-invalid", field: error.field || "outPk", reason: error.reason || "invalid" });
+          try {
+            commitment = pointFromHex(outPk[o.index], "outPk");
+          } catch (error) {
+            refusals.push({
+              code: error.code || "xmr-point-invalid",
+              field: error.field || "outPk",
+              reason: error.reason || "invalid",
+            });
           }
         }
         let amountVerified = false;
         if (amount !== null && mask !== null && commitment) {
           try {
             amountVerified = commitment.toHex().toLowerCase() === amountMaskCommitment(amount, mask).toLowerCase();
-          } catch { amountVerified = false; }
+          } catch {
+            amountVerified = false;
+          }
         }
-        found.push({ index: o.index, key: o.key, amountAtomic: amount, maskAtomic: mask, amountVerified, derivation: bytesToHex(derivation) });
-        break;                                   // one derivation per output; a later key cannot make it ours twice
+        found.push({
+          index: o.index,
+          key: o.key,
+          amountAtomic: amount,
+          maskAtomic: mask,
+          amountVerified,
+          derivation: bytesToHex(derivation),
+        });
+        break; // one derivation per output; a later key cannot make it ours twice
       }
     }
     if (found.length) return { derivation: found[0].derivation, outputs: found, refusals, viewKeyForm: form };
-    }
-    let fallback = firstPrimaryDerivation === null ? null : bytesToHex(firstPrimaryDerivation);
-    return {
-      derivation: fallback,
-      outputs: [],
-      refusals,
-      viewKeyForm: first[0],
-    };
-    }
+  }
+  let fallback = firstPrimaryDerivation === null ? null : bytesToHex(firstPrimaryDerivation);
+  return {
+    derivation: fallback,
+    outputs: [],
+    refusals,
+    viewKeyForm: first[0],
+  };
+}
 
 // ============================================================================================
 // SCANNING A HEIGHT RANGE. This is the indexing itself: read blocks in order, take their transaction hashes
@@ -431,7 +507,6 @@ export function findOurOutputs({ txPublicKey = null, txPublicKeys = null, additi
 // Deliberately NOT here: truncation, "height-based" confirmations, writing state to files. The height is a call
 // parameter; the caller owns the scan state.
 // ============================================================================================
-
 
 // A trailing-slash trim without a backtracking regular expression: the daemon URL is caller input, and CodeQL
 // flags `/+$` on a long run of slashes as a possible denial of service.
@@ -444,10 +519,13 @@ const baseUrl = (value) => {
 export async function fetchBlock(daemonUrl, height, fetchImpl = globalThis.fetch, timeoutMs = 8000) {
   // THE DEADLINE COVERS THE BODY, NOT ONLY THE HEADERS. Without a signal a daemon that sends `{` and stops holds
   // the whole scan forever.
-  const signal = typeof AbortSignal !== "undefined" && AbortSignal.timeout
-    ? AbortSignal.timeout(Math.max(1, Number(timeoutMs) || 8000)) : undefined;
+  const signal =
+    typeof AbortSignal !== "undefined" && AbortSignal.timeout
+      ? AbortSignal.timeout(Math.max(1, Number(timeoutMs) || 8000))
+      : undefined;
   const res = await fetchImpl(`${baseUrl(daemonUrl)}/json_rpc`, {
-    method: "POST", headers: { "Content-Type": "application/json" },
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: "block", method: "get_block", params: { height } }),
     signal,
   });
@@ -475,14 +553,17 @@ export async function fetchTransactions(daemonUrl, hashes, fetchImpl = globalThi
   if (uniqueHashes.length > 100) {
     const out = [];
     for (let from = 0; from < uniqueHashes.length; from += 100) {
-      out.push(...await fetchTransactions(daemonUrl, uniqueHashes.slice(from, from + 100), fetchImpl, timeoutMs));
+      out.push(...(await fetchTransactions(daemonUrl, uniqueHashes.slice(from, from + 100), fetchImpl, timeoutMs)));
     }
     return out;
   }
-  const signal = typeof AbortSignal !== "undefined" && AbortSignal.timeout
-    ? AbortSignal.timeout(Math.max(1, Number(timeoutMs) || 8000)) : undefined;
+  const signal =
+    typeof AbortSignal !== "undefined" && AbortSignal.timeout
+      ? AbortSignal.timeout(Math.max(1, Number(timeoutMs) || 8000))
+      : undefined;
   const res = await fetchImpl(`${baseUrl(daemonUrl)}/get_transactions`, {
-    method: "POST", headers: { "Content-Type": "application/json" },
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ txs_hashes: uniqueHashes, decode_as_json: true }),
     signal,
   });
@@ -496,7 +577,9 @@ export async function fetchTransactions(daemonUrl, hashes, fetchImpl = globalThi
   const requested = [...new Set(hashes.map((h) => String(h).replace(/^0x/, "").toLowerCase()))];
   const byHash = new Map();
   for (const wrapper of wrappers) {
-    const hash = String((wrapper && wrapper.tx_hash) || "").replace(/^0x/, "").toLowerCase();
+    const hash = String((wrapper && wrapper.tx_hash) || "")
+      .replace(/^0x/, "")
+      .toLowerCase();
     if (!hash) continue;
     if (byHash.has(hash)) throw new Error("transactions-duplicate: " + hash);
     byHash.set(hash, wrapper);
@@ -509,7 +592,14 @@ export async function fetchTransactions(daemonUrl, hashes, fetchImpl = globalThi
   if (encoded.length !== wrappers.length) throw new Error("transactions-undecoded");
   // HASH AND HEIGHT LIVE IN THE WRAPPER, not in the parsed body: as_json omits them. Without this stitching a
   // "found transfer" would have neither hash nor height - useless to the caller, yet everything would look successful.
-  const indexOf = new Map(wrappers.map((w, i) => [String((w && w.tx_hash) || "").replace(/^0x/, "").toLowerCase(), i]));
+  const indexOf = new Map(
+    wrappers.map((w, i) => [
+      String((w && w.tx_hash) || "")
+        .replace(/^0x/, "")
+        .toLowerCase(),
+      i,
+    ]),
+  );
   return requested.map((hash) => {
     const w = byHash.get(hash) || {};
     const s = encoded[indexOf.get(hash)];
@@ -556,20 +646,36 @@ function matchBoundTransaction(tx, boundWatched, { height = null, tipHeight = nu
     return String(value).replace(/^0x/i, "").toLowerCase();
   };
   const outputs = (tx.vout || []).map((o, i) => ({ index: i, key: keyOf(o), viewTag: viewTagOfOutput(o) }));
-  const ecdh = ((tx.rct_signatures || {}).ecdhInfo || []);
+  const ecdh = (tx.rct_signatures || {}).ecdhInfo || [];
   const ecdhAmounts = ecdh.map((e) => e.amount);
   const ecdhMasks = ecdh.map((e) => e.mask);
-  const outPk = ((tx.rct_signatures || {}).outPk || []);
+  const outPk = (tx.rct_signatures || {}).outPk || [];
   const rctVersion = (tx.rct_signatures || {}).type || 2;
   for (const { entry: w, bound } of boundWatched) {
     const r = findOurOutputs({
-      txPublicKeys: keys.txPublicKeys, additionalPublicKeys: keys.additionalPublicKeys,
-      viewSecretHex: bound.viewSecret, spendPubHex: bound.spendPub,
+      txPublicKeys: keys.txPublicKeys,
+      additionalPublicKeys: keys.additionalPublicKeys,
+      viewSecretHex: bound.viewSecret,
+      spendPubHex: bound.spendPub,
       spendPoint: bound.spendPoint,
-      outputs, ecdhAmounts, ecdhMasks, outPk, rctVersion: Number(rctVersion) || 1,
+      outputs,
+      ecdhAmounts,
+      ecdhMasks,
+      outPk,
+      rctVersion: Number(rctVersion) || 1,
     });
     transactionRefusals.push(...r.refusals);
-    if (r.outputs.length) out.push({ address: w.address, index: w.index ?? null, outputs: r.outputs, derivation: r.derivation, viewKeyForm: r.viewKeyForm, refusals: r.refusals, unlockTime: Number(tx.unlock_time) || 0, unlock });
+    if (r.outputs.length)
+      out.push({
+        address: w.address,
+        index: w.index ?? null,
+        outputs: r.outputs,
+        derivation: r.derivation,
+        viewKeyForm: r.viewKeyForm,
+        refusals: r.refusals,
+        unlockTime: Number(tx.unlock_time) || 0,
+        unlock,
+      });
   }
   out.refusals = transactionRefusals;
   return out;
@@ -601,11 +707,33 @@ export function matchTransaction(tx, watched, options = {}) {
 
 // Range scan. Returns per address the sum (receivedAtomic - only the UNLOCKED), hashes, the locked sum
 // (lockedAtomic) with its boundary (lockedUntil) and the best (highest) height of a found output.
-export async function scanRange({ daemonUrl, fromHeight, toHeight, watched, log = () => {}, concurrency = 4, nowSec = null, tipHeight = null, fetchImpl = globalThis.fetch }) {
-  const from = Number(fromHeight), to = Number(toHeight);
+export async function scanRange({
+  daemonUrl,
+  fromHeight,
+  toHeight,
+  watched,
+  log = () => {},
+  concurrency = 4,
+  nowSec = null,
+  tipHeight = null,
+  fetchImpl = globalThis.fetch,
+}) {
+  const from = Number(fromHeight),
+    to = Number(toHeight);
   if (!(from >= 0) || !(to >= from)) throw new Error("bad height range: " + fromHeight + ".." + toHeight);
   const acc = new Map();
-  for (const w of watched) acc.set(w.address, { address: w.address, receivedAtomic: 0n, lockedAtomic: 0n, lockedUntil: null, lockedTxids: [], txids: [], bestHeight: null, outputs: 0, viewKeyForm: null });
+  for (const w of watched)
+    acc.set(w.address, {
+      address: w.address,
+      receivedAtomic: 0n,
+      lockedAtomic: 0n,
+      lockedUntil: null,
+      lockedTxids: [],
+      txids: [],
+      bestHeight: null,
+      outputs: 0,
+      viewKeyForm: null,
+    });
   // MATCHES ARE COLLECTED FIRST, THEN AGGREGATED. A key reused in two blocks must remove both outputs, and parallel
   // workers cannot decide which occurrence came first.
   const matches = [];
@@ -624,7 +752,10 @@ export async function scanRange({ daemonUrl, fromHeight, toHeight, watched, log 
     error.code = "block-ambiguous";
     return error;
   };
-  const hashOf = (value) => String(value || "").replace(/^0x/, "").toLowerCase();
+  const hashOf = (value) =>
+    String(value || "")
+      .replace(/^0x/, "")
+      .toLowerCase();
 
   // Bounded parallelism: the node is a shared resource and blocks are independent.
   let cursor = 0;
@@ -638,8 +769,11 @@ export async function scanRange({ daemonUrl, fromHeight, toHeight, watched, log 
         // THE MINER TRANSACTION IS NOT IN `tx_hashes`. A coinbase can pay the watched address too, so read it from
         // the decoded block when the node supplies the body; otherwise fetch it by the header's hash.
         const minerBody = body.miner_tx && typeof body.miner_tx === "object" ? body.miner_tx : null;
-        const minerHash = hashOf(body.miner_tx_hash || (block.block_header && block.block_header.miner_tx_hash)
-          || (minerBody && minerBody.tx_hash));
+        const minerHash = hashOf(
+          body.miner_tx_hash ||
+            (block.block_header && block.block_header.miner_tx_hash) ||
+            (minerBody && minerBody.tx_hash),
+        );
         if (body.miner_tx && !minerHash) throw ambiguousError("miner transaction without a hash");
         if (minerHash && hashes.includes(minerHash)) throw ambiguousError("miner transaction in tx_hashes");
         if (new Set(hashes).size !== hashes.length) throw ambiguousError("duplicate transaction hash in block");
@@ -664,16 +798,27 @@ export async function scanRange({ daemonUrl, fromHeight, toHeight, watched, log 
           }
         }
         for (const tx of txs) {
-          for (const hit of matchBoundTransaction(tx, boundWatched, { height: h, tipHeight: tipHeight === null || tipHeight === undefined ? to : tipHeight, nowSec })) {
+          for (const hit of matchBoundTransaction(tx, boundWatched, {
+            height: h,
+            tipHeight: tipHeight === null || tipHeight === undefined ? to : tipHeight,
+            nowSec,
+          })) {
             if (!acc.has(hit.address)) continue;
             const lockedHere = !!(hit.unlock && hit.unlock.locked);
             const hash = String(tx.tx_hash || "").replace(/^0x/, "");
             for (const o of hit.outputs) {
               matches.push({
-                address: hit.address, key: String(o.key || "").replace(/^0x/i, "").toLowerCase(),
+                address: hit.address,
+                key: String(o.key || "")
+                  .replace(/^0x/i, "")
+                  .toLowerCase(),
                 // AN UNVERIFIED AMOUNT IS NOT MONEY. Until the Pedersen commitment confirms it, the figure is zero.
-                amountAtomic: o.amountVerified ? (o.amountAtomic || 0n) : 0n,
-                locked: lockedHere, hash, height: h, unlock: hit.unlock || null, viewKeyForm: hit.viewKeyForm || null,
+                amountAtomic: o.amountVerified ? o.amountAtomic || 0n : 0n,
+                locked: lockedHere,
+                hash,
+                height: h,
+                unlock: hit.unlock || null,
+                viewKeyForm: hit.viewKeyForm || null,
               });
             }
           }
@@ -693,7 +838,10 @@ export async function scanRange({ daemonUrl, fromHeight, toHeight, watched, log 
   await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, heights.length)) }, worker));
   const keyCounts = new Map();
   for (const match of matches) keyCounts.set(match.key, (keyCounts.get(match.key) || 0) + 1);
-  const duplicateOutputKeys = [...keyCounts].filter(([, count]) => count > 1).map(([key]) => key).sort();
+  const duplicateOutputKeys = [...keyCounts]
+    .filter(([, count]) => count > 1)
+    .map(([key]) => key)
+    .sort();
   const duplicated = new Set(duplicateOutputKeys);
   for (const match of matches) {
     if (duplicated.has(match.key)) continue;
@@ -724,4 +872,3 @@ export async function scanRange({ daemonUrl, fromHeight, toHeight, watched, log 
     ...(missing.length && !ambiguous.length ? { incompleteReason: "blocks-unreadable" } : {}),
   };
 }
-

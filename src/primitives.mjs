@@ -37,7 +37,8 @@ export const keccak256Bytes = (data) => keccak256(data);
 export const randomBytes = (length) => {
   const out = new Uint8Array(length);
   const source = globalThis.crypto;
-  if (!source || typeof source.getRandomValues !== "function") fail("bad-input", { field: "random-bytes", why: "no-source" });
+  if (!source || typeof source.getRandomValues !== "function")
+    fail("bad-input", { field: "random-bytes", why: "no-source" });
   source.getRandomValues(out);
   return out;
 };

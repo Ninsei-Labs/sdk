@@ -48,19 +48,31 @@ export function createRecord(input, { order = null, side: knownSide = null, stor
   if (!input || typeof input !== "object") throw new SdkError("bad-input", { field: "input" });
   const side = knownSide || ownSide(order);
   let swap = null;
-  try { swap = engine.swap.createSwap(input, store); } catch { throw new SdkError("bad-input", { field: "input" }); }
-  const escrow = { ...(swap.escrow || {}),
+  try {
+    swap = engine.swap.createSwap(input, store);
+  } catch {
+    throw new SdkError("bad-input", { field: "input" });
+  }
+  const escrow = {
+    ...(swap.escrow || {}),
     // THE HALVES ARE A HEX STRING (a BigInt does not survive JSON), the points are in canonical form: that is how
     // both the slot check against the chain and the address check read them.
-    half: halfHex(side.half), viewHalf: halfHex(side.viewHalf),
-    edPointLocker: norm(side.pub.ed), edViewPointLocker: norm(side.viewPub) };
+    half: halfHex(side.half),
+    viewHalf: halfHex(side.viewHalf),
+    edPointLocker: norm(side.pub.ed),
+    edViewPointLocker: norm(side.viewPub),
+  };
   // THE XMR AMOUNT THE PROVIDER SIGNED, IN ATOMIC UNITS. The record's `xmrAmount` is a display number rounded
   // from the quote; the signed order carries the exact integer. The arrival check compares against the signed
   // figure, so it must survive the record and the recovery file unchanged (never re-derived from the display
   // number). A malformed value is a refusal before anything is saved.
   if (input.expectedAtomic !== undefined && input.expectedAtomic !== null) {
     let atomic;
-    try { atomic = BigInt(String(input.expectedAtomic)); } catch { throw new SdkError("bad-input", { field: "expectedAtomic" }); }
+    try {
+      atomic = BigInt(String(input.expectedAtomic));
+    } catch {
+      throw new SdkError("bad-input", { field: "expectedAtomic" });
+    }
     if (atomic <= 0n) throw new SdkError("bad-input", { field: "expectedAtomic" });
     escrow.expectedAtomic = atomic.toString();
   }
@@ -78,6 +90,10 @@ export function createRecord(input, { order = null, side: knownSide = null, stor
   // (www/js/ui/views/confirm.js: swap.orderQuoteId = flow.quoteId).
   const quoteId = input && input.orderQuoteId;
   if (quoteId !== undefined && quoteId !== null && quoteId !== "") record.orderQuoteId = quoteId;
-  try { engine.swap.saveSwap(record, store); } catch { throw new SdkError("storage-unavailable", { step: "save-swap" }); }
+  try {
+    engine.swap.saveSwap(record, store);
+  } catch {
+    throw new SdkError("storage-unavailable", { step: "save-swap" });
+  }
   return { swap: record, side, missing: ["counterparty-half"], nextStep: "order" };
 }

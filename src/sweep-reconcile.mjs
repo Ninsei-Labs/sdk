@@ -6,7 +6,10 @@ import { SdkError } from "./errors.mjs";
 
 const HASH64 = /^[0-9a-f]{64}$/;
 
-const normalizedTxid = (value) => String(value == null ? "" : value).replace(/^0x/i, "").toLowerCase();
+const normalizedTxid = (value) =>
+  String(value == null ? "" : value)
+    .replace(/^0x/i, "")
+    .toLowerCase();
 
 /**
  * Turn one trusted-node answer into the reconcile verdict. `read.target` is filled when the signed hash was found in
@@ -16,7 +19,9 @@ export function reconcileVerdict({ read, txid, keyImages }) {
   const hash = normalizedTxid(txid);
   if (!HASH64.test(hash)) throw new SdkError("bad-input", { field: "txid" });
   if (!read || typeof read !== "object") throw new SdkError("bad-input", { field: "read" });
-  const wanted = new Set((keyImages || []).map((image) => normalizedTxid(image && image.keyImage !== undefined ? image.keyImage : image)));
+  const wanted = new Set(
+    (keyImages || []).map((image) => normalizedTxid(image && image.keyImage !== undefined ? image.keyImage : image)),
+  );
   const spent = (read.spends || []).filter((spend) => wanted.has(normalizedTxid(spend.keyImage)));
   if (read.target) {
     return {

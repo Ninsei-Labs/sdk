@@ -29,8 +29,14 @@ const MODULE = join(ROOT, "engine", "core", "deadlineScale.js");
 
 let pass = 0;
 const fails = [];
-const ok = (m) => { pass += 1; console.log("  ok    " + m); };
-const bad = (m) => { fails.push(m); console.log("  FAIL  " + m); };
+const ok = (m) => {
+  pass += 1;
+  console.log("  ok    " + m);
+};
+const bad = (m) => {
+  fails.push(m);
+  console.log("  FAIL  " + m);
+};
 const eq = (name, got, want) => {
   if (JSON.stringify(got) === JSON.stringify(want)) ok(name + " -> " + JSON.stringify(want));
   else bad(name + " -> " + JSON.stringify(got) + ", expected " + JSON.stringify(want));
@@ -52,9 +58,17 @@ console.log("=== 2) THE ONE CONVERSION ===");
 eq("seconds -> milliseconds", msFromOrderSeconds(1_791_828_827), 1_791_828_827_000);
 eq("empty stays unnamed, not zero", msFromOrderSeconds(""), null);
 {
-  for (const [name, value] of [["a value already in milliseconds", 1_791_828_827_449], ["a value in the gap", 5e11], ["a non-number", "soon"]]) {
+  for (const [name, value] of [
+    ["a value already in milliseconds", 1_791_828_827_449],
+    ["a value in the gap", 5e11],
+    ["a non-number", "soon"],
+  ]) {
     let threw = false;
-    try { msFromOrderSeconds(value); } catch { threw = true; }
+    try {
+      msFromOrderSeconds(value);
+    } catch {
+      threw = true;
+    }
     if (threw) ok(name + " is refused");
     else bad(name + " was converted");
   }
@@ -64,7 +78,11 @@ console.log("=== 3) A WRITE GUARD ===");
 {
   eq("milliseconds pass the write guard", assertMsScale(1_791_828_827_449), true);
   let threw = false;
-  try { assertMsScale(1_791_828_827); } catch { threw = true; }
+  try {
+    assertMsScale(1_791_828_827);
+  } catch {
+    threw = true;
+  }
   if (threw) ok("seconds are stopped at the write, not stored");
   else bad("seconds passed the write guard");
 }
@@ -88,16 +106,22 @@ console.log("=== 4) BREAKING RUN A: the conversion multiplies by 1 -> reddens ==
   }, "a");
   try {
     const mod = await importFresh(file);
-    if (mod.msFromOrderSeconds(1_791_828_827) !== 1_791_828_827_000) ok("breaking run A REDDENS: the result stayed in seconds");
+    if (mod.msFromOrderSeconds(1_791_828_827) !== 1_791_828_827_000)
+      ok("breaking run A REDDENS: the result stayed in seconds");
     else bad("breaking run A does not redden");
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 console.log("=== 5) BREAKING RUN B: the gap treated as seconds -> reddens ===");
 {
   const { file, dir } = mutated((src) => {
     const before = src;
-    src = src.replace("  if (n < SECONDS_SCALE_MAX) return DEADLINE_SCALE.seconds;", "  if (n < MS_SCALE_MIN) return DEADLINE_SCALE.seconds;");
+    src = src.replace(
+      "  if (n < SECONDS_SCALE_MAX) return DEADLINE_SCALE.seconds;",
+      "  if (n < MS_SCALE_MIN) return DEADLINE_SCALE.seconds;",
+    );
     if (src === before) throw new Error("mutation B did not apply");
     return src;
   }, "b");
@@ -105,9 +129,13 @@ console.log("=== 5) BREAKING RUN B: the gap treated as seconds -> reddens ===");
     const mod = await importFresh(file);
     if (mod.scaleOf(5e11) === "seconds") ok("breaking run B REDDENS: the gap became seconds");
     else bad("breaking run B does not redden");
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 console.log("");
-console.log(fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "deadline scale: " + pass + " checks passed.");
+console.log(
+  fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "deadline scale: " + pass + " checks passed.",
+);
 if (fails.length) process.exit(1);

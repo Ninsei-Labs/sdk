@@ -22,7 +22,9 @@ const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest(
 const guard = () => {
   try {
     const stdout = execFileSync(process.execPath, [p("tools", "check.mjs"), "--only=native-amount"], {
-      cwd: ROOT, stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
+      cwd: ROOT,
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
     });
     return { code: 0, text: stdout.toString() };
   } catch (error) {
@@ -36,20 +38,22 @@ const CASES = [
     file: "engine/evm/funding.js",
     wants: "the amount must not fund a different value from the signed one",
     expects: "extra decimals accepted",
-    patch: (text) => text.replace(
-      / {2}if \(fraction\.length > dec && \/\[1-9\]\/\.test\(fraction\.slice\(dec\)\)\) \{\r?\n {4}throw new Error\("the amount has more decimal digits than the token"\);\r?\n {2}\}/,
-      "",
-    ),
+    patch: (text) =>
+      text.replace(
+        / {2}if \(fraction\.length > dec && \/\[1-9\]\/\.test\(fraction\.slice\(dec\)\)\) \{\r?\n {4}throw new Error\("the amount has more decimal digits than the token"\);\r?\n {2}\}/,
+        "",
+      ),
   },
   {
     name: "an unsafe numeric amount reaches conversion",
     file: "engine/evm/funding.js",
     wants: "a number above the exact range must be refused before it is parsed",
     expects: "unsafe number accepted",
-    patch: (text) => text.replace(
-      / {2}if \(typeof raw === "number" && Math\.abs\(raw\) > Number\.MAX_SAFE_INTEGER\) \{\r?\n {4}return \{ ok: false, code: "native-amount-unread", reason: "the quote's native amount is not a safe number" \};\r?\n {2}\}/,
-      "",
-    ),
+    patch: (text) =>
+      text.replace(
+        / {2}if \(typeof raw === "number" && Math\.abs\(raw\) > Number\.MAX_SAFE_INTEGER\) \{\r?\n {4}return \{ ok: false, code: "native-amount-unread", reason: "the quote's native amount is not a safe number" \};\r?\n {2}\}/,
+        "",
+      ),
   },
 ];
 
@@ -89,16 +93,24 @@ const main = () => {
     if (!reddened || !named || !restored) failed += 1;
 
     console.log(`  ${reddened && named && restored ? "ok  " : "FAIL"}  ${item.name} - ${item.wants}`);
-    console.log(`          ${item.file}: sha256 ${beforeSha.slice(0, 16)}… patched, guard ran, restored to ${sha256(file).slice(0, 16)}… ${restored ? "identical, byte for byte" : "DIFFERENT - THE FILE WAS NOT RESTORED"}`);
-    console.log(`          the guard ${reddened ? `came back RED (exit ${verdict.code})` : `did NOT redden (exit ${verdict.code})`}${named ? `, naming: ${item.expects}` : `, and DID NOT name: ${item.expects}`}`);
+    console.log(
+      `          ${item.file}: sha256 ${beforeSha.slice(0, 16)}… patched, guard ran, restored to ${sha256(file).slice(0, 16)}… ${restored ? "identical, byte for byte" : "DIFFERENT - THE FILE WAS NOT RESTORED"}`,
+    );
+    console.log(
+      `          the guard ${reddened ? `came back RED (exit ${verdict.code})` : `did NOT redden (exit ${verdict.code})`}${named ? `, naming: ${item.expects}` : `, and DID NOT name: ${item.expects}`}`,
+    );
   }
 
   const after = guard();
-  console.log(`THE GUARD AFTER THE LAST RESTORE: ${after.code === 0 ? "GREEN" : `RED (exit ${after.code}) - a file did not come back`}`);
+  console.log(
+    `THE GUARD AFTER THE LAST RESTORE: ${after.code === 0 ? "GREEN" : `RED (exit ${after.code}) - a file did not come back`}`,
+  );
   if (after.code !== 0) failed += 1;
-  console.log(failed
-    ? `FAILED: ${failed} of ${CASES.length + 1} steps`
-    : `PASSED: ${CASES.length} breaking runs, each RED and each naming its own reason, every file restored byte for byte`);
+  console.log(
+    failed
+      ? `FAILED: ${failed} of ${CASES.length + 1} steps`
+      : `PASSED: ${CASES.length} breaking runs, each RED and each naming its own reason, every file restored byte for byte`,
+  );
   process.exitCode = failed ? 1 : 0;
 };
 

@@ -1,5 +1,11 @@
 // VM-neutral deployment pins generated from deployments/<vm>/<network>.json. No address table is copied below.
-import { DEPLOYMENTS, DEPLOYMENT_CHAINS, DEPLOYMENT_VMS, FACTORY_HISTORY, deploymentFor } from "./deployments.generated.js";
+import {
+  DEPLOYMENTS,
+  DEPLOYMENT_CHAINS,
+  DEPLOYMENT_VMS,
+  FACTORY_HISTORY,
+  deploymentFor,
+} from "./deployments.generated.js";
 
 // Demo configuration. Every number a user sees lives here. Values come from the litepaper and are marked as demo data in the UI.
 //
@@ -28,17 +34,23 @@ import { DEPLOYMENTS, DEPLOYMENT_CHAINS, DEPLOYMENT_VMS, FACTORY_HISTORY, deploy
 // With nothing set, the LOCAL CONTOUR is the honest default (our own Monero node, our own anvil, our own sweep
 // page): checks then run in Node with no live stand, and no production address lives in the code. A deployment
 // overrides all three.
-const BROWSER_DEPLOY = (typeof window !== "undefined" && window.NINSEI_DEPLOY) ? window.NINSEI_DEPLOY : null;
-const NODE_ENV = (typeof process !== "undefined" && process.env) ? process.env : null;
+const BROWSER_DEPLOY = typeof window !== "undefined" && window.NINSEI_DEPLOY ? window.NINSEI_DEPLOY : null;
+const NODE_ENV = typeof process !== "undefined" && process.env ? process.env : null;
 const LOCAL_ENDPOINTS = Object.freeze({
   moneroNode: "http://127.0.0.1:38081",
   evmRpc: "http://127.0.0.1:8545",
   sweepOrigin: "http://localhost:5195",
 });
 export const ENDPOINTS = Object.freeze({
-  moneroNode: (BROWSER_DEPLOY && BROWSER_DEPLOY.moneroNode) || (NODE_ENV && NODE_ENV.NINSEI_MONERO_NODE) || LOCAL_ENDPOINTS.moneroNode,
+  moneroNode:
+    (BROWSER_DEPLOY && BROWSER_DEPLOY.moneroNode) ||
+    (NODE_ENV && NODE_ENV.NINSEI_MONERO_NODE) ||
+    LOCAL_ENDPOINTS.moneroNode,
   evmRpc: (BROWSER_DEPLOY && BROWSER_DEPLOY.evmRpc) || (NODE_ENV && NODE_ENV.NINSEI_EVM_RPC) || LOCAL_ENDPOINTS.evmRpc,
-  sweepOrigin: (BROWSER_DEPLOY && BROWSER_DEPLOY.sweepOrigin) || (NODE_ENV && NODE_ENV.NINSEI_SWEEP_ORIGIN) || LOCAL_ENDPOINTS.sweepOrigin,
+  sweepOrigin:
+    (BROWSER_DEPLOY && BROWSER_DEPLOY.sweepOrigin) ||
+    (NODE_ENV && NODE_ENV.NINSEI_SWEEP_ORIGIN) ||
+    LOCAL_ENDPOINTS.sweepOrigin,
 });
 
 // THE EIP-712 SIGNING DOMAIN (name/version) for a signed order quote. It is NOT a brand literal in the signer: it
@@ -144,25 +156,63 @@ export const DEX_ROUTES = {
     // The demo network: one pool with sensible liquidity is declared. THE PRICE IN IT IS MEASURABLY WRONG
     // (+1738% against the Chainlink reference) - left as an observation, not a verdict: the owner decides.
     USDC: {
-      steps: [{ to: "WETH", fee: 3000, pool: "0x66eeab70ac52459dd74c6ad50d578ef76a441bbf", verified: { at: "2026-09-23", block: 311900041 } }],
+      steps: [
+        {
+          to: "WETH",
+          fee: 3000,
+          pool: "0x66eeab70ac52459dd74c6ad50d578ef76a441bbf",
+          verified: { at: "2026-09-23", block: 311900041 },
+        },
+      ],
     },
   },
   arbitrum: {
     // Declared by the owner on 2026-09-23 from the same day's measurement (block 508125577).
     USDT: {
-      steps: [{ to: "WETH", fee: 500, pool: "0x641c00a822e8b671738d32a431a4fb6074e5c79d", verified: { at: "2026-09-23", block: 508125577 } }], // 0.036707 WETH / 100 USDT, impact -0.004%, gas 93202
+      steps: [
+        {
+          to: "WETH",
+          fee: 500,
+          pool: "0x641c00a822e8b671738d32a431a4fb6074e5c79d",
+          verified: { at: "2026-09-23", block: 508125577 },
+        },
+      ], // 0.036707 WETH / 100 USDT, impact -0.004%, gas 93202
     },
     USDC: {
-      steps: [{ to: "WETH", fee: 100, pool: "0x6f38e884725a116c9c7fbf208e79fe8828a2595f", verified: { at: "2026-09-23", block: 508125577 } }], // 0.036719 WETH / 100 USDC, impact -0.023%, gas 93921
+      steps: [
+        {
+          to: "WETH",
+          fee: 100,
+          pool: "0x6f38e884725a116c9c7fbf208e79fe8828a2595f",
+          verified: { at: "2026-09-23", block: 508125577 },
+        },
+      ], // 0.036719 WETH / 100 USDC, impact -0.023%, gas 93921
     },
     DAI: {
-      steps: [{ to: "WETH", fee: 3000, pool: "0xa961f0473da4864c5ed28e00fcc53a3aab056c1b", verified: { at: "2026-09-23", block: 508125577 } }], // 0.036601 WETH / 100 DAI, impact -0.373%, gas 95653
+      steps: [
+        {
+          to: "WETH",
+          fee: 3000,
+          pool: "0xa961f0473da4864c5ed28e00fcc53a3aab056c1b",
+          verified: { at: "2026-09-23", block: 508125577 },
+        },
+      ], // 0.036601 WETH / 100 DAI, impact -0.373%, gas 95653
     },
     // USDe has no pool against WETH at all - a detour via USDC is declared (measurement: 99.931621 USDC / 100 USDe).
     USDe: {
       steps: [
-        { to: "USDC", fee: 100, pool: "0x3223859e24d5413947761cb79d3094f21be69bfa", verified: { at: "2026-09-23", block: 508125577 } },
-        { to: "WETH", fee: 100, pool: "0x6f38e884725a116c9c7fbf208e79fe8828a2595f", verified: { at: "2026-09-23", block: 508125577 } },
+        {
+          to: "USDC",
+          fee: 100,
+          pool: "0x3223859e24d5413947761cb79d3094f21be69bfa",
+          verified: { at: "2026-09-23", block: 508125577 },
+        },
+        {
+          to: "WETH",
+          fee: 100,
+          pool: "0x6f38e884725a116c9c7fbf208e79fe8828a2595f",
+          verified: { at: "2026-09-23", block: 508125577 },
+        },
       ],
     },
     // USDS AND PyUSD ARE NOT DECLARED HERE AT ALL (the owner's decision): on Arbitrum One they are no longer
@@ -176,34 +226,85 @@ export const DEX_ROUTES = {
   mainnet: {
     // Declared by the owner on 2026-09-23 from the same day's measurement (block 26040283).
     USDT: {
-      steps: [{ to: "WETH", fee: 500, pool: "0x11b815efb8f581194ae79006d24e0d814b7697f6", verified: { at: "2026-09-23", block: 26040283 } }], // 0.036714 WETH / 100 USDT, impact -0.002%, gas 81801
+      steps: [
+        {
+          to: "WETH",
+          fee: 500,
+          pool: "0x11b815efb8f581194ae79006d24e0d814b7697f6",
+          verified: { at: "2026-09-23", block: 26040283 },
+        },
+      ], // 0.036714 WETH / 100 USDT, impact -0.002%, gas 81801
     },
     USDC: {
-      steps: [{ to: "WETH", fee: 100, pool: "0xe0554a476a092703abdb3ef35c80e0d76d32939f", verified: { at: "2026-09-23", block: 26040283 } }], // 0.036717 WETH / 100 USDC, impact -0.002%, gas 87061
+      steps: [
+        {
+          to: "WETH",
+          fee: 100,
+          pool: "0xe0554a476a092703abdb3ef35c80e0d76d32939f",
+          verified: { at: "2026-09-23", block: 26040283 },
+        },
+      ], // 0.036717 WETH / 100 USDC, impact -0.002%, gas 87061
     },
     DAI: {
-      steps: [{ to: "WETH", fee: 500, pool: "0x60594a405d53811d3bc4766596efd80fd545a270", verified: { at: "2026-09-23", block: 26040283 } }], // 0.036707 WETH / 100 DAI, impact -0.006%, gas 79908
+      steps: [
+        {
+          to: "WETH",
+          fee: 500,
+          pool: "0x60594a405d53811d3bc4766596efd80fd545a270",
+          verified: { at: "2026-09-23", block: 26040283 },
+        },
+      ], // 0.036707 WETH / 100 DAI, impact -0.006%, gas 79908
     },
     // USDe: no direct pool against WETH - a detour via USDC is declared (measurement: 99.975800 USDC / 100 USDe).
     USDe: {
       steps: [
-        { to: "USDC", fee: 100, pool: "0xe6d7ebb9f1a9519dc06d557e03c522d53520e76a", verified: { at: "2026-09-23", block: 26040283 } },
-        { to: "WETH", fee: 100, pool: "0xe0554a476a092703abdb3ef35c80e0d76d32939f", verified: { at: "2026-09-23", block: 26040283 } },
+        {
+          to: "USDC",
+          fee: 100,
+          pool: "0xe6d7ebb9f1a9519dc06d557e03c522d53520e76a",
+          verified: { at: "2026-09-23", block: 26040283 },
+        },
+        {
+          to: "WETH",
+          fee: 100,
+          pool: "0xe0554a476a092703abdb3ef35c80e0d76d32939f",
+          verified: { at: "2026-09-23", block: 26040283 },
+        },
       ],
     },
     // USDS: a direct pool against WETH exists but is plainly unusable (0.000867 WETH for 100 USDS), so a detour
     // via USDC is declared (measurement: 99.640880 USDC / 100 USDS at the 0.3% tier).
     USDS: {
       steps: [
-        { to: "USDC", fee: 3000, pool: "0xa66a2770bc0e0c65b63b5a3bb4560e90f95d6146", verified: { at: "2026-09-23", block: 26040283 } },
-        { to: "WETH", fee: 100, pool: "0xe0554a476a092703abdb3ef35c80e0d76d32939f", verified: { at: "2026-09-23", block: 26040283 } },
+        {
+          to: "USDC",
+          fee: 3000,
+          pool: "0xa66a2770bc0e0c65b63b5a3bb4560e90f95d6146",
+          verified: { at: "2026-09-23", block: 26040283 },
+        },
+        {
+          to: "WETH",
+          fee: 100,
+          pool: "0xe0554a476a092703abdb3ef35c80e0d76d32939f",
+          verified: { at: "2026-09-23", block: 26040283 },
+        },
       ],
     },
     // PyUSD: a direct pool against WETH is plainly unusable - a detour via USDC is declared (99.989571 USDC / 100 PyUSD).
     PyUSD: {
       steps: [
-        { to: "USDC", fee: 100, pool: "0x13394005c1012e708fce1eb974f1130fdc73a5ce", verified: { at: "2026-09-23", block: 26040283 } },
-        { to: "WETH", fee: 100, pool: "0xe0554a476a092703abdb3ef35c80e0d76d32939f", verified: { at: "2026-09-23", block: 26040283 } },
+        {
+          to: "USDC",
+          fee: 100,
+          pool: "0x13394005c1012e708fce1eb974f1130fdc73a5ce",
+          verified: { at: "2026-09-23", block: 26040283 },
+        },
+        {
+          to: "WETH",
+          fee: 100,
+          pool: "0xe0554a476a092703abdb3ef35c80e0d76d32939f",
+          verified: { at: "2026-09-23", block: 26040283 },
+        },
       ],
     },
     // WETH is not a swap but an unwrap at WETH9: 1:1. Gas depends on the holder: the 2026-09-23 measurement gave
@@ -279,7 +380,10 @@ export const ASYNC_ROUTE_PROVIDERS = {
       42161: { orderbook: "https://limit-order.kyberswap.com", contract: "0xcab2FA2eeab7065B45CBcF6E3936dDE2506b4f6C" },
       43114: { orderbook: "https://limit-order.kyberswap.com", contract: "0xcab2FA2eeab7065B45CBcF6E3936dDE2506b4f6C" },
       59144: { orderbook: "https://limit-order.kyberswap.com", contract: "0xcab2FA2eeab7065B45CBcF6E3936dDE2506b4f6C" },
-      534352: { orderbook: "https://limit-order.kyberswap.com", contract: "0xcab2FA2eeab7065B45CBcF6E3936dDE2506b4f6C" },
+      534352: {
+        orderbook: "https://limit-order.kyberswap.com",
+        contract: "0xcab2FA2eeab7065B45CBcF6E3936dDE2506b4f6C",
+      },
       81457: { orderbook: "https://limit-order.kyberswap.com", contract: "0xcab2FA2eeab7065B45CBcF6E3936dDE2506b4f6C" },
     },
   },
@@ -304,31 +408,38 @@ export const ASYNC_ROUTE_PROVIDERS = {
     // Uniswap Trading API and an API key, and the order is cosigned by Uniswap Labs).
     settles: "native",
     networks: {
-      1: { orderbook: "https://api.uniswap.org/v2", reactor: "0x00000011F84B9aa48e5f8aA8B9897600006289Be", submitter: "/api/uniswapx/order" },
+      1: {
+        orderbook: "https://api.uniswap.org/v2",
+        reactor: "0x00000011F84B9aa48e5f8aA8B9897600006289Be",
+        submitter: "/api/uniswapx/order",
+      },
     },
   },
-// UNISWAP RELAY - the fourth such provider (step 7), and the one that needs no key. These are Uniswap's own
-// contracts (Uniswap/relayer): RelayOrderReactor takes a signed order and relays one call into the
-// UniversalRouter; the relayer pays the gas and is repaid by the order's fee in the same input token.
-// There is no order book at all: the order is a self-contained Permit2 instruction, and anyone holding the
-// signature may call the reactor. WHAT THIS MEANS IN PRACTICE: Uniswap deploys this reactor on Ethereum
-// mainnet ONLY (Uniswap/relayer README, "Deployment Addresses": 0x0000000000A4e21E2597DCac987455c48b12edBF
-// together with UniversalRouter 0x3fC91A3afd70395Cd496C647d5a6CC9D4B2b7FAD); no Uniswap source places it on
-// Arbitrum; and HOW a signed order reaches a relayer is NOT DESCRIBED in Uniswap's repository (the
-// "Integrating as a filler" section is empty and the UniswapX order service has no relay order type). The
-// entry therefore carries the reactor and the router instead of a book, and the delivery path is refused in
-// the package by name (uniswap-relay-no-discovery) rather than by an invented address.
-// tools/check-buy-async-route.mjs and tools/check-async-route-relay.mjs cross-check this table against
-// sdk/src/legs/uniswaprelay.mjs (reactor and router), so a repeated truth cannot drift silently.
+  // UNISWAP RELAY - the fourth such provider (step 7), and the one that needs no key. These are Uniswap's own
+  // contracts (Uniswap/relayer): RelayOrderReactor takes a signed order and relays one call into the
+  // UniversalRouter; the relayer pays the gas and is repaid by the order's fee in the same input token.
+  // There is no order book at all: the order is a self-contained Permit2 instruction, and anyone holding the
+  // signature may call the reactor. WHAT THIS MEANS IN PRACTICE: Uniswap deploys this reactor on Ethereum
+  // mainnet ONLY (Uniswap/relayer README, "Deployment Addresses": 0x0000000000A4e21E2597DCac987455c48b12edBF
+  // together with UniversalRouter 0x3fC91A3afd70395Cd496C647d5a6CC9D4B2b7FAD); no Uniswap source places it on
+  // Arbitrum; and HOW a signed order reaches a relayer is NOT DESCRIBED in Uniswap's repository (the
+  // "Integrating as a filler" section is empty and the UniswapX order service has no relay order type). The
+  // entry therefore carries the reactor and the router instead of a book, and the delivery path is refused in
+  // the package by name (uniswap-relay-no-discovery) rather than by an invented address.
+  // tools/check-buy-async-route.mjs and tools/check-async-route-relay.mjs cross-check this table against
+  // sdk/src/legs/uniswaprelay.mjs (reactor and router), so a repeated truth cannot drift silently.
   uniswaprelay: {
     venue: "Uniswap Relay",
     shape: "async",
-  // WHAT IT SETTLES: the native coin - a relayed swap unwraps the wrapped native to the recipient, and the
-  // escrow deposit is paid in native, so this provider carries a native need to the END (the native leg of a
-  // composition, or a single route). See the scope note in sdk/src/legs/uniswaprelay.mjs.
+    // WHAT IT SETTLES: the native coin - a relayed swap unwraps the wrapped native to the recipient, and the
+    // escrow deposit is paid in native, so this provider carries a native need to the END (the native leg of a
+    // composition, or a single route). See the scope note in sdk/src/legs/uniswaprelay.mjs.
     settles: "native",
     networks: {
-      1: { reactor: "0x0000000000A4e21E2597DCac987455c48b12edBF", universalRouter: "0x3fC91A3afd70395Cd496C647d5a6CC9D4B2b7FAD" },
+      1: {
+        reactor: "0x0000000000A4e21E2597DCac987455c48b12edBF",
+        universalRouter: "0x3fC91A3afd70395Cd496C647d5a6CC9D4B2b7FAD",
+      },
     },
   },
 };
@@ -349,7 +460,13 @@ export const CHAINS = [
     // The Chainlink feed for the native price. The addresses are confirmed by a chain CALL (description() matched
     // the pair, the value is fresh and within a sensible range). With no feed there is no price: the interface must
     // say "demo", not show yesterday's constant.
-    priceFeed: { address: "0xd30e2101a97dcbAeBCBC04F14C3f624E67A35165", pair: "ETH / USD", decimals: 8, min: 100, max: 20000 },
+    priceFeed: {
+      address: "0xd30e2101a97dcbAeBCBC04F14C3f624E67A35165",
+      pair: "ETH / USD",
+      decimals: 8,
+      min: 100,
+      max: 20000,
+    },
     explorerTx: "https://sepolia.arbiscan.io/tx/",
     explorerAddr: "https://sepolia.arbiscan.io/address/",
     explorerName: "arbiscan (sepolia)",
@@ -361,14 +478,27 @@ export const CHAINS = [
     escrow: deploymentFor("arbitrum-sepolia").escrow,
     tokens: [
       // Test USDC (Circle): decimals 6 and symbol "USDC" verified on chain by the same node.
-      { symbol: "USDC", address: "0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d", decimals: 6, usd: 1, cls: "ar-token-usdc" },
+      {
+        symbol: "USDC",
+        address: "0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d",
+        decimals: 6,
+        usd: 1,
+        cls: "ar-token-usdc",
+      },
       // WETH IS THE SAME ETH, JUST WRAPPED, so no pool is searched for it: WETH -> ETH is a withdraw at WETH9, one
       // to one and without a swap (see the DEX leg below). hidden: true means "do not show in the network showcase
       // (header)", NOT "unsupported": it is in the swap token list (that uses tokensOf; the header filters by hidden).
       // The address is DETERMINED BY MEASUREMENT, not from memory: token0/token1 of the USDC/WETH pool gave it, and
       // symbol()/decimals()/name() answered "WETH"/18/"Wrapped Ether" (checked 2026-09-23).
       // peg: "native" - WETH has no demo price of its own: its dollar price is the ETH price.
-      { symbol: "WETH", address: "0x980B62Da83eFf3D4576C647993b0c1D7faf17c73", decimals: 18, cls: "ar-token-eth", peg: "native", hidden: true },
+      {
+        symbol: "WETH",
+        address: "0x980B62Da83eFf3D4576C647993b0c1D7faf17c73",
+        decimals: 18,
+        cls: "ar-token-eth",
+        peg: "native",
+        hidden: true,
+      },
     ],
     // THIS NETWORK'S DEX LEG (Uniswap v3, read only: eth_call to QuoterV2). THE FACTORY IS NOT IN THE OFFICIAL LIST
     // FOR ARBITRUM SEPOLIA, so the address was OBTAINED BY MEASUREMENT: factory() was read from the pools named in
@@ -401,7 +531,12 @@ export const CHAINS = [
       router: "0x101F443B4d1b059569D643917553c771E1b9663E",
       permit2: "0x000000000022D473030F116dDEE9F6B43aC78BA3",
       // The wrapped native token: the address matches WETH in tokens above - that is checked (check-front).
-      wrapped: { symbol: "WETH", name: "Wrapped Ether", address: "0x980B62Da83eFf3D4576C647993b0c1D7faf17c73", decimals: 18 },
+      wrapped: {
+        symbol: "WETH",
+        name: "Wrapped Ether",
+        address: "0x980B62Da83eFf3D4576C647993b0c1D7faf17c73",
+        decimals: 18,
+      },
       feeTiers: [100, 500, 3000, 10000],
     },
     // THIS NETWORK'S PRICE IS WRONG BY NATURE, AND THAT IS A NETWORK MARK (like hidden/unsupported), not a
@@ -449,7 +584,12 @@ export const CHAINS = [
     // 0xcca1d8bc53d1d1c98901570800e093d0933f84637c6cdc727153b3ef8d8c3c36, the hash the escrow checks).
     // The escrow implementation code hash is keccak256 of NinseiEscrow runtime code from this build. It is a
     // protocol constant for this build, kept per network because a network with an old factory has no policy.
-    escrow: { address: "0xcbEAF3BDe82155F56486Fb5a1072cb8baAf547cc", mode: "live", cashier: "0x1429859428C0aBc9C2C47C8Ee9FBaf82cFA0F20f", implementationCodeHash: "0xfd1ef12c1d96d3ee7060bd5901e06108723783403fad00c9630dcdeb6193674b" },
+    escrow: {
+      address: "0xcbEAF3BDe82155F56486Fb5a1072cb8baAf547cc",
+      mode: "live",
+      cashier: "0x1429859428C0aBc9C2C47C8Ee9FBaf82cFA0F20f",
+      implementationCodeHash: "0xfd1ef12c1d96d3ee7060bd5901e06108723783403fad00c9630dcdeb6193674b",
+    },
     // There are no tokens in the sandbox: payment is native. An empty list is a fact about the sandbox, not an oversight.
     tokens: [],
     // Uniswap is not deployed in the sandbox and is not needed: this is a chain of its own for end-to-end runs, while
@@ -466,7 +606,13 @@ export const CHAINS = [
     // The Chainlink feed for the native price. The addresses are confirmed by a chain CALL (description() matched
     // the pair, the value is fresh and within a sensible range). With no feed there is no price: the interface must
     // say "demo", not show yesterday's constant.
-    priceFeed: { address: "0x639Fe6ab55C921f74e7fac1ee960C0B6293ba612", pair: "ETH / USD", decimals: 8, min: 100, max: 20000 },
+    priceFeed: {
+      address: "0x639Fe6ab55C921f74e7fac1ee960C0B6293ba612",
+      pair: "ETH / USD",
+      decimals: 8,
+      min: 100,
+      max: 20000,
+    },
     explorerTx: "https://arbiscan.io/tx/",
     explorerAddr: "https://arbiscan.io/address/",
     explorerName: "arbiscan",
@@ -475,11 +621,24 @@ export const CHAINS = [
     // No escrow contract on any live network, so the demo simulates funding.
     escrow: { address: null, mode: "simulated" },
     tokens: [
-      { symbol: "USDC", address: "0xaf88d065e77c8cC2239327C5EDb3A432268e5831", decimals: 6, usd: 1, cls: "ar-token-usdc" },
+      {
+        symbol: "USDC",
+        address: "0xaf88d065e77c8cC2239327C5EDb3A432268e5831",
+        decimals: 6,
+        usd: 1,
+        cls: "ar-token-usdc",
+      },
       // The address is the one USDT had on Arbitrum, but the contract now answers symbol="USD₮0": Tether moved it
       // to USDT0 (the migration kept the address, 1:1 to USDT on Ethereum). The id stays USDT - a user switches on
       // "USDT", not "USD₮0".
-      { symbol: "USDT", onChainSymbol: "USD₮0", address: "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9", decimals: 6, usd: 1, cls: "ar-token-usdt" },
+      {
+        symbol: "USDT",
+        onChainSymbol: "USD₮0",
+        address: "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9",
+        decimals: 6,
+        usd: 1,
+        cls: "ar-token-usdt",
+      },
       // DAI and USDe: the addresses are the OWNER'S DECISION (they stood before). Each is confirmed by a chain read
       // on 2026-09-23, block 508109137: code present, symbol()/decimals()/name() read. The pool measurement (getPool
       // on tiers 100/500/3000/10000): USDe has pools at 500 and 3000 with ZERO reserves. This is REFERENCE for a
@@ -487,11 +646,30 @@ export const CHAINS = [
       // USDS AND PyUSD ARE NOT OFFERED ON THIS NETWORK (the owner's decision). Their previous addresses were removed
       // here together with the routes: an asset the network does not offer must neither be drawn in the network's
       // asset row (ui/chainPicker.js) nor enter the swap list (ui/views/swapForm.js). On Ethereum both stay.
-      { symbol: "DAI", address: "0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1", decimals: 18, usd: 1, cls: "ar-token-dai" },
-      { symbol: "USDe", address: "0x5d3a1Ff2b6BAb83b63cd9AD0787074081a52ef34", decimals: 18, usd: 1, cls: "ar-token-usde" },
+      {
+        symbol: "DAI",
+        address: "0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1",
+        decimals: 18,
+        usd: 1,
+        cls: "ar-token-dai",
+      },
+      {
+        symbol: "USDe",
+        address: "0x5d3a1Ff2b6BAb83b63cd9AD0787074081a52ef34",
+        decimals: 18,
+        usd: 1,
+        cls: "ar-token-usde",
+      },
       // WETH: as in arbitrum-sepolia (see the comment there) - no pool is searched, WETH->ETH is an unwrap at
       // WETH9. The address is measured: token0/token1 of the USDC/WETH pools, symbol()="WETH", decimals=18, name()="Wrapped Ether".
-      { symbol: "WETH", address: "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1", decimals: 18, cls: "ar-token-eth", peg: "native", hidden: true },
+      {
+        symbol: "WETH",
+        address: "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1",
+        decimals: 18,
+        cls: "ar-token-eth",
+        peg: "native",
+        hidden: true,
+      },
     ],
     // DEX LEG: the addresses come from the official Uniswap deployment list (deployments/json/42161.json) and are
     // confirmed by chain calls on 2026-09-23: QuoterV2 code 8273 bytes, factory code 24535 bytes, getPool(
@@ -502,7 +680,12 @@ export const CHAINS = [
     uniswap: {
       factory: "0x1F98431c8aD98523631AE4a59f267346ea31F984",
       quoter: "0x61fFE014bA17989E743c5F6cB21bF9697530B21e",
-      wrapped: { symbol: "WETH", name: "Wrapped Ether", address: "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1", decimals: 18 },
+      wrapped: {
+        symbol: "WETH",
+        name: "Wrapped Ether",
+        address: "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1",
+        decimals: 18,
+      },
       feeTiers: [100, 500, 3000, 10000],
     },
   },
@@ -517,7 +700,13 @@ export const CHAINS = [
     // The Chainlink feed for the native price. The addresses are confirmed by a chain CALL (description() matched
     // the pair, the value is fresh and within a sensible range). With no feed there is no price: the interface must
     // say "demo", not show yesterday's constant.
-    priceFeed: { address: "0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419", pair: "ETH / USD", decimals: 8, min: 100, max: 20000 },
+    priceFeed: {
+      address: "0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419",
+      pair: "ETH / USD",
+      decimals: 8,
+      min: 100,
+      max: 20000,
+    },
     explorerTx: "https://etherscan.io/tx/",
     explorerAddr: "https://etherscan.io/address/",
     explorerName: "etherscan",
@@ -525,21 +714,64 @@ export const CHAINS = [
     routeType: "atomic",
     escrow: { address: null, mode: "simulated" },
     tokens: [
-      { symbol: "USDC", address: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", decimals: 6, usd: 1, cls: "ar-token-usdc" },
-      { symbol: "USDT", address: "0xdAC17F958D2ee523a2206206994597C13D831ec7", decimals: 6, usd: 1, cls: "ar-token-usdt" },
+      {
+        symbol: "USDC",
+        address: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+        decimals: 6,
+        usd: 1,
+        cls: "ar-token-usdc",
+      },
+      {
+        symbol: "USDT",
+        address: "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+        decimals: 6,
+        usd: 1,
+        cls: "ar-token-usdt",
+      },
       // DAI, USDe, USDS, PyUSD: USDS and PyUSD are the OWNER'S ADDRESSES, each confirmed by a chain read on
       // 2026-09-23, block 26039940: code present, symbol()/decimals()/name() read (USDS: "USDS"/18/"USDS Stablecoin";
       // PyUSD: "PYUSD"/6/"PayPal USD"). USDS and USDe differ by one letter, so they were confirmed separately. The
       // factory measurement (getPool(token, WETH, fee)) on the same block: USDS pools only at 500 (~2.1 USDS) and 3000
       // (empty); PyUSD at 500 (empty), 3000 (~33.8 PyUSD) and 10000 (~265.8 PyUSD); USDe has NO pool with WETH at any
       // tier. This is REFERENCE, not selection: the list is fixed (DEX_ASSETS).
-      { symbol: "DAI", address: "0x6B175474E89094C44Da98b954EedeAC495271d0F", decimals: 18, usd: 1, cls: "ar-token-dai" },
-      { symbol: "USDe", address: "0x4c9EDD5852cd905f086C759E8383e09bff1E68B3", decimals: 18, usd: 1, cls: "ar-token-usde" },
-      { symbol: "USDS", address: "0xdC035D45d973E3EC169d2276DDab16f1e407384F", decimals: 18, usd: 1, cls: "ar-token-usds" },
-      { symbol: "PyUSD", address: "0x6c3ea9036406852006290770BEdFcAbA0e23A0e8", decimals: 6, usd: 1, cls: "ar-token-pyusd" },
+      {
+        symbol: "DAI",
+        address: "0x6B175474E89094C44Da98b954EedeAC495271d0F",
+        decimals: 18,
+        usd: 1,
+        cls: "ar-token-dai",
+      },
+      {
+        symbol: "USDe",
+        address: "0x4c9EDD5852cd905f086C759E8383e09bff1E68B3",
+        decimals: 18,
+        usd: 1,
+        cls: "ar-token-usde",
+      },
+      {
+        symbol: "USDS",
+        address: "0xdC035D45d973E3EC169d2276DDab16f1e407384F",
+        decimals: 18,
+        usd: 1,
+        cls: "ar-token-usds",
+      },
+      {
+        symbol: "PyUSD",
+        address: "0x6c3ea9036406852006290770BEdFcAbA0e23A0e8",
+        decimals: 6,
+        usd: 1,
+        cls: "ar-token-pyusd",
+      },
       // WETH: no pool searched - WETH->ETH is an unwrap at WETH9 (1:1). hidden: true = do not show in the network
       // showcase but keep in the swap list (see arbitrum-sepolia). The address is confirmed by measurement.
-      { symbol: "WETH", address: "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2", decimals: 18, cls: "ar-token-eth", peg: "native", hidden: true },
+      {
+        symbol: "WETH",
+        address: "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+        decimals: 18,
+        cls: "ar-token-eth",
+        peg: "native",
+        hidden: true,
+      },
     ],
     // DEX LEG: the addresses come from the official Uniswap deployment list (deployments/json/1.json), confirmed by
     // calls: QuoterV2 code 8273 bytes, factory 24535 bytes, USDC|USDT|DAI to WETH pools exist at all four tiers and
@@ -547,7 +779,12 @@ export const CHAINS = [
     uniswap: {
       factory: "0x1F98431c8aD98523631AE4a59f267346ea31F984",
       quoter: "0x61fFE014bA17989E743c5F6cB21bF9697530B21e",
-      wrapped: { symbol: "WETH", name: "Wrapped Ether", address: "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2", decimals: 18 },
+      wrapped: {
+        symbol: "WETH",
+        name: "Wrapped Ether",
+        address: "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+        decimals: 18,
+      },
       feeTiers: [100, 500, 3000, 10000],
     },
   },
@@ -562,7 +799,13 @@ export const CHAINS = [
     // The Chainlink feed for the native price. The addresses are confirmed by a chain CALL (description() matched
     // the pair, the value is fresh and within a sensible range). With no feed there is no price: the interface must
     // say "demo", not show yesterday's constant.
-    priceFeed: { address: "0x71041dddad3595F9CEd3DcCFBe3D1F4b0a16Bb70", pair: "ETH / USD", decimals: 8, min: 100, max: 20000 },
+    priceFeed: {
+      address: "0x71041dddad3595F9CEd3DcCFBe3D1F4b0a16Bb70",
+      pair: "ETH / USD",
+      decimals: 8,
+      min: 100,
+      max: 20000,
+    },
     explorerTx: "https://basescan.org/tx/",
     explorerAddr: "https://basescan.org/address/",
     explorerName: "basescan",
@@ -570,10 +813,34 @@ export const CHAINS = [
     routeType: "atomic",
     escrow: { address: null, mode: "simulated" },
     tokens: [
-      { symbol: "USDC", address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", decimals: 6, usd: 1, cls: "ar-token-usdc" },
-      { symbol: "USDT", address: "0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2", decimals: 6, usd: 1, cls: "ar-token-usdt" },
-      { symbol: "DAI", address: "0x50c5725949A6F0c72E6C4a641F24049A917DB0Cb", decimals: 18, usd: 1, cls: "ar-token-dai" },
-      { symbol: "USDe", address: "0x5d3a1Ff2b6BAb83b63cd9AD0787074081a52ef34", decimals: 18, usd: 1, cls: "ar-token-usde" },
+      {
+        symbol: "USDC",
+        address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        decimals: 6,
+        usd: 1,
+        cls: "ar-token-usdc",
+      },
+      {
+        symbol: "USDT",
+        address: "0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2",
+        decimals: 6,
+        usd: 1,
+        cls: "ar-token-usdt",
+      },
+      {
+        symbol: "DAI",
+        address: "0x50c5725949A6F0c72E6C4a641F24049A917DB0Cb",
+        decimals: 18,
+        usd: 1,
+        cls: "ar-token-dai",
+      },
+      {
+        symbol: "USDe",
+        address: "0x5d3a1Ff2b6BAb83b63cd9AD0787074081a52ef34",
+        decimals: 18,
+        usd: 1,
+        cls: "ar-token-usde",
+      },
     ],
     // THERE IS NO DEX LEG ON THIS NETWORK, and that is NOT "we did not check" but the product state: the network is
     // coming soon, it has no uniswap block and no pools are searched here. What that means for the screen: it must
@@ -598,8 +865,20 @@ export const CHAINS = [
     tokens: [
       // Note: on BSC USDT and USDC have 18 decimals (not 6, as on Ethereum L1 and L2).
       // DAI and USDe are not added on BNB Chain: the demo does not have them there.
-      { symbol: "USDT", address: "0x55d398326f99059fF775485246999027B3197955", decimals: 18, usd: 1, cls: "ar-token-usdt" },
-      { symbol: "USDC", address: "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d", decimals: 18, usd: 1, cls: "ar-token-usdc" },
+      {
+        symbol: "USDT",
+        address: "0x55d398326f99059fF775485246999027B3197955",
+        decimals: 18,
+        usd: 1,
+        cls: "ar-token-usdt",
+      },
+      {
+        symbol: "USDC",
+        address: "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d",
+        decimals: 18,
+        usd: 1,
+        cls: "ar-token-usdc",
+      },
     ],
     // THERE IS NO DEX LEG ON THIS NETWORK: it is coming soon, has no uniswap block, and no pools are searched here.
     // This network's wrapped native is WBNB (its native is BNB, not ETH), but while the network is off the registry
@@ -666,8 +945,20 @@ export const CHAINS = [
     escrow: null,
     tokens: [
       // SPL mint: verified by getAccountInfo (owner Tokenkeg...) and getTokenSupply (decimals 6).
-      { symbol: "USDC", address: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", decimals: 6, usd: 1, cls: "ar-token-usdc" },
-      { symbol: "USDT", address: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", decimals: 6, usd: 1, cls: "ar-token-usdt" },
+      {
+        symbol: "USDC",
+        address: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        decimals: 6,
+        usd: 1,
+        cls: "ar-token-usdc",
+      },
+      {
+        symbol: "USDT",
+        address: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+        decimals: 6,
+        usd: 1,
+        cls: "ar-token-usdt",
+      },
     ],
   },
   {
@@ -690,8 +981,21 @@ export const CHAINS = [
     escrow: { address: null, mode: "simulated" },
     tokens: [
       // USDC (Circle) and USDT0: symbol()/decimals() verified by a call on the Monad network (chainId 143).
-      { symbol: "USDC", address: "0x754704Bc059F8C67012fEd69BC8A327a5aafb603", decimals: 6, usd: 1, cls: "ar-token-usdc" },
-      { symbol: "USDT", onChainSymbol: "USDT0", address: "0xe7cd86e13AC4309349F30B3435a9d337750fC82D", decimals: 6, usd: 1, cls: "ar-token-usdt" },
+      {
+        symbol: "USDC",
+        address: "0x754704Bc059F8C67012fEd69BC8A327a5aafb603",
+        decimals: 6,
+        usd: 1,
+        cls: "ar-token-usdc",
+      },
+      {
+        symbol: "USDT",
+        onChainSymbol: "USDT0",
+        address: "0xe7cd86e13AC4309349F30B3435a9d337750fC82D",
+        decimals: 6,
+        usd: 1,
+        cls: "ar-token-usdt",
+      },
     ],
     // NO DEX LEG HERE: the network is coming soon, pools are not searched and addresses are not written into the
     // registry. No point keeping an address in the interface that cannot be used: what we measured earlier simply
@@ -717,8 +1021,21 @@ export const CHAINS = [
     escrow: { address: null, mode: "simulated" },
     tokens: [
       // USDC and USDT0 (the contract's symbol = "USD₮0"): verified by calls on the network itself (chainId 999).
-      { symbol: "USDC", address: "0xb88339CB7199b77E23DB6E890353E22632Ba630f", decimals: 6, usd: 1, cls: "ar-token-usdc" },
-      { symbol: "USDT", onChainSymbol: "USD₮0", address: "0xB8CE59FC3717ada4C02eaDF9682A9e934F625ebb", decimals: 6, usd: 1, cls: "ar-token-usdt" },
+      {
+        symbol: "USDC",
+        address: "0xb88339CB7199b77E23DB6E890353E22632Ba630f",
+        decimals: 6,
+        usd: 1,
+        cls: "ar-token-usdc",
+      },
+      {
+        symbol: "USDT",
+        onChainSymbol: "USD₮0",
+        address: "0xB8CE59FC3717ada4C02eaDF9682A9e934F625ebb",
+        decimals: 6,
+        usd: 1,
+        cls: "ar-token-usdt",
+      },
     ],
     // NO DEX LEG HERE: the network is coming soon, pools are not searched and addresses are not written into the registry.
   },
@@ -759,11 +1076,13 @@ export function allowedProvidersFor(chainOrId) {
 // record, and its code is compared against this list. Empty for a network = no policy (the factory must still be
 // named by the record and match the signed quote). Filled from the generated deployment pins, per network; a
 // provider's own factory on the same build lands in the same list because the factory has no immutables.
-export const KNOWN_FACTORY_CODES = Object.freeze(Object.fromEntries(
-  Object.values(DEPLOYMENTS)
-    .filter((deployment) => deployment.status === "live" && deployment.knownFactoryCodes.length > 0)
-    .map((deployment) => [deployment.network, [...deployment.knownFactoryCodes]]),
-));
+export const KNOWN_FACTORY_CODES = Object.freeze(
+  Object.fromEntries(
+    Object.values(DEPLOYMENTS)
+      .filter((deployment) => deployment.status === "live" && deployment.knownFactoryCodes.length > 0)
+      .map((deployment) => [deployment.network, [...deployment.knownFactoryCodes]]),
+  ),
+);
 
 export { DEPLOYMENTS, DEPLOYMENT_CHAINS, DEPLOYMENT_VMS, FACTORY_HISTORY, deploymentFor };
 
@@ -832,7 +1151,6 @@ export function tokenById(idOrChainId, symbolMaybe) {
   return list.find((t) => t.symbol === String(symbol).toUpperCase()) || list[0];
 }
 
-
 // The demo's Monero network. The package's own Monero key module supports the mainnet, stagenet and testnet
 // address prefixes. The monero-ts mode (WebAssembly wallet2) also handles stagenet.
 // The order recipient (claimer) for TESTS on test networks.
@@ -880,9 +1198,9 @@ export const API = {
   // more") tells of their existence.
   maxProviders: 5,
   timeoutMs: 60_000, // One request's timeout: a hung backend must not hang the screen. 60 s, not 10: creating the
-    // deal wallet is the only LONG path - it scans the chain from the restore height - and the old 10 s cut off a
-    // WORKING request. From outside it looked like "Swap wallet unavailable". The deadline was raised twice
-    // (8 -> 10 -> 60): a short timeout here is not a guard but a false refusal.
+  // deal wallet is the only LONG path - it scans the chain from the restore height - and the old 10 s cut off a
+  // WORKING request. From outside it looked like "Swap wallet unavailable". The deadline was raised twice
+  // (8 -> 10 -> 60): a short timeout here is not a guard but a false refusal.
 };
 
 // The Monero network for each source. The backend on the server works with a stagenet wallet (monero-wallet-rpc is

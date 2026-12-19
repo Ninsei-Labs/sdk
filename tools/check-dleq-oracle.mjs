@@ -34,8 +34,11 @@ const check = (condition, message) => {
   if (!condition) problems.push(message);
 };
 const run = (bin, args) => {
-  try { return { ok: true, out: execFileSync(bin, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }) }; }
-  catch (error) { return { ok: false, out: String((error && (error.stdout || error.stderr)) || error) }; }
+  try {
+    return { ok: true, out: execFileSync(bin, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }) };
+  } catch (error) {
+    return { ok: false, out: String((error && (error.stdout || error.stderr)) || error) };
+  }
 };
 const clone = (value) => JSON.parse(JSON.stringify(value));
 const verifySdk = (proof, context) => dleq.verify(clone(proof), context);
@@ -66,8 +69,24 @@ const assertVerdict = (label, file, proof, context, expected) => {
 try {
   for (const [name, x, context, seed] of CASES) {
     const goFile = join(temp, name + "-go.json");
-    const gen = run(GO, ["prove", "--x", x, "--context", context, "--bits", "253", "--no-sigs", "--seed", seed, "--out", goFile]);
-    if (!gen.ok) { problems.push(`${name}: Go prove failed: ${gen.out.trim()}`); continue; }
+    const gen = run(GO, [
+      "prove",
+      "--x",
+      x,
+      "--context",
+      context,
+      "--bits",
+      "253",
+      "--no-sigs",
+      "--seed",
+      seed,
+      "--out",
+      goFile,
+    ]);
+    if (!gen.ok) {
+      problems.push(`${name}: Go prove failed: ${gen.out.trim()}`);
+      continue;
+    }
     const goVector = JSON.parse(readFileSync(goFile, "utf8"));
     check(goVector.proof && goVector.proof.pokA && goVector.proof.pokB, `${name}: Go vector has no knowledge proofs`);
 
@@ -112,7 +131,20 @@ try {
     // Negative four: the public keys of a different witness under the same transcript.
     const nextX = (BigInt("0x" + x) + 1n).toString(16);
     const otherFile = join(temp, name + "-other.json");
-    const otherGen = run(GO, ["prove", "--x", nextX, "--context", context, "--bits", "253", "--no-sigs", "--seed", seed, "--out", otherFile]);
+    const otherGen = run(GO, [
+      "prove",
+      "--x",
+      nextX,
+      "--context",
+      context,
+      "--bits",
+      "253",
+      "--no-sigs",
+      "--seed",
+      seed,
+      "--out",
+      otherFile,
+    ]);
     if (!otherGen.ok) {
       problems.push(`${name}: Go alternate-witness prove failed: ${otherGen.out.trim()}`);
     } else {
@@ -135,7 +167,9 @@ try {
 
   // The committed JS fixtures are the historical contract: the SDK, Go and Rust must agree on every one,
   // including the pure-multiple refusal. This is a separate direction from the fresh SDK proof above.
-  for (const name of readdirSync(FIXTURES).filter((file) => file.endsWith(".json")).sort()) {
+  for (const name of readdirSync(FIXTURES)
+    .filter((file) => file.endsWith(".json"))
+    .sort()) {
     const file = join(FIXTURES, name);
     const vector = JSON.parse(readFileSync(file, "utf8"));
     const expected = vector.expect && vector.expect.verify === true;
@@ -152,11 +186,27 @@ try {
   rmSync(temp, { recursive: true, force: true });
 }
 
-notes.push(RUST ? "Go generates v2 vectors; SDK and Rust verify them" : "Go generates v2 vectors; the SDK verifies them (Rust skipped)");
+notes.push(
+  RUST
+    ? "Go generates v2 vectors; SDK and Rust verify them"
+    : "Go generates v2 vectors; the SDK verifies them (Rust skipped)",
+);
 notes.push(RUST ? "SDK proofs are verified by Go and Rust" : "SDK proofs are verified by Go (Rust skipped)");
-notes.push(RUST ? "wrong context, wrong point and wrong witness are refused by every verifier" : "wrong context, wrong point and wrong witness are refused by the SDK and Go");
-notes.push(RUST ? "committed JS fixtures are checked by the SDK, Go and Rust" : "committed JS fixtures are checked by the SDK and Go");
-notes.push(RUST ? "corrupted knowledge proof refused by all three verifiers" : "Rust verifier skipped (DLEQ_RUST_BIN is unset); no Rust verdict is claimed");
+notes.push(
+  RUST
+    ? "wrong context, wrong point and wrong witness are refused by every verifier"
+    : "wrong context, wrong point and wrong witness are refused by the SDK and Go",
+);
+notes.push(
+  RUST
+    ? "committed JS fixtures are checked by the SDK, Go and Rust"
+    : "committed JS fixtures are checked by the SDK and Go",
+);
+notes.push(
+  RUST
+    ? "corrupted knowledge proof refused by all three verifiers"
+    : "Rust verifier skipped (DLEQ_RUST_BIN is unset); no Rust verdict is claimed",
+);
 for (const n of notes) console.log("  note: " + n);
 if (problems.length) {
   for (const p of problems) console.log("  FAIL  " + p);

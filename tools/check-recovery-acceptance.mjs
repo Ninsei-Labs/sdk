@@ -30,7 +30,10 @@ if (!primaryUrl || !witnessUrl) {
   process.exit(0);
 }
 const GRID = GRID_BLOCKS;
-const fail = (message) => { console.error("recovery acceptance: FAILED - " + message); process.exit(1); };
+const fail = (message) => {
+  console.error("recovery acceptance: FAILED - " + message);
+  process.exit(1);
+};
 const unreachable = (error) => {
   console.error("recovery acceptance: UNREACHABLE - " + (error && error.message ? error.message : error));
   process.exit(2);
@@ -41,7 +44,11 @@ const recordingFetch = () => {
     let body = null;
     let bytes = null;
     if (typeof init.body === "string") {
-      try { body = JSON.parse(init.body); } catch { body = null; }
+      try {
+        body = JSON.parse(init.body);
+      } catch {
+        body = null;
+      }
     } else if (init.body && typeof init.body !== "string") {
       bytes = Uint8Array.from(init.body);
     }
@@ -55,7 +62,9 @@ const recordingFetch = () => {
       } else {
         payload = await response.clone().json();
       }
-    } catch { payload = null; }
+    } catch {
+      payload = null;
+    }
     calls.push({ method: (init && init.method) || "GET", url: String(url), body, bytes, payload, binary });
     return response;
   };
@@ -66,14 +75,29 @@ const memoryCheckpoint = () => {
   const counts = { reads: 0, saves: 0 };
   return {
     counts,
-    read: () => { counts.reads += 1; return saved; },
-    save: (value) => { counts.saves += 1; saved = structuredClone(value); },
-    discard: () => { saved = null; },
-    get value() { return saved; },
+    read: () => {
+      counts.reads += 1;
+      return saved;
+    },
+    save: (value) => {
+      counts.saves += 1;
+      saved = structuredClone(value);
+    },
+    discard: () => {
+      saved = null;
+    },
+    get value() {
+      return saved;
+    },
   };
 };
-const requestRecord = (call) => JSON.stringify({ method: call.method, url: call.url, body: call.body,
-  bytes: call.bytes ? Array.from(call.bytes) : null });
+const requestRecord = (call) =>
+  JSON.stringify({
+    method: call.method,
+    url: call.url,
+    body: call.body,
+    bytes: call.bytes ? Array.from(call.bytes) : null,
+  });
 // The binary request layout is pinned by engine/monero/blocks-parser/request.mjs: a 20-byte header then
 // one little-endian uint64 per height.
 const batchRequestHeights = (bytes) => {
@@ -107,7 +131,8 @@ const noExactStart = (calls, label) => {
 };
 const infoOf = async (url) => {
   const response = await fetch(url.replace(/\/+$/, "") + "/json_rpc", {
-    method: "POST", headers: { "Content-Type": "text/plain" },
+    method: "POST",
+    headers: { "Content-Type": "text/plain" },
     body: JSON.stringify({ jsonrpc: "2.0", id: "accept", method: "get_info" }),
   });
   if (!response.ok) throw new Error("get_info answered HTTP " + response.status);
@@ -116,18 +141,25 @@ const infoOf = async (url) => {
 };
 
 const wallet = fromSeed(Uint8Array.from({ length: 32 }, (_, i) => i + 21));
-const address = process.env.RECOVERY_ACCEPTANCE_ADDRESS || addressFromKeys({
-  network: process.env.RECOVERY_LIVE_NETWORK || "testnet",
-  spendPub: Buffer.from(wallet.publicSpendKey).toString("hex"),
-  viewPub: Buffer.from(wallet.publicViewKey).toString("hex"),
-}, { keccak256 });
+const address =
+  process.env.RECOVERY_ACCEPTANCE_ADDRESS ||
+  addressFromKeys(
+    {
+      network: process.env.RECOVERY_LIVE_NETWORK || "testnet",
+      spendPub: Buffer.from(wallet.publicSpendKey).toString("hex"),
+      viewPub: Buffer.from(wallet.publicViewKey).toString("hex"),
+    },
+    { keccak256 },
+  );
 const viewSecret = process.env.RECOVERY_ACCEPTANCE_VIEW || Buffer.from(wallet.privateViewKey).toString("hex");
 const spendPub = process.env.RECOVERY_ACCEPTANCE_SPEND || Buffer.from(wallet.publicSpendKey).toString("hex");
 let primaryInfo, witnessInfo;
 try {
   primaryInfo = await infoOf(primaryUrl);
   witnessInfo = await infoOf(witnessUrl);
-} catch (error) { unreachable(error); }
+} catch (error) {
+  unreachable(error);
+}
 const tipHeight = Math.min(Number(primaryInfo.height), Number(witnessInfo.height)) - 1;
 const boundary = Math.floor(tipHeight / GRID) * GRID;
 if (!Number.isSafeInteger(tipHeight) || tipHeight <= boundary) {
@@ -139,10 +171,17 @@ const primaryStarted = Date.now();
 let primaryRead;
 try {
   primaryRead = await readRecovery({
-    node: { url: primaryUrl, operator: "primary" }, address, viewSecret, spendPub,
-    fromHeight: orderStart, idleTimeoutMs: 8000, fetch: primary.fetchImpl,
+    node: { url: primaryUrl, operator: "primary" },
+    address,
+    viewSecret,
+    spendPub,
+    fromHeight: orderStart,
+    idleTimeoutMs: 8000,
+    fetch: primary.fetchImpl,
   });
-} catch (error) { unreachable(error); }
+} catch (error) {
+  unreachable(error);
+}
 const primaryMs = Date.now() - primaryStarted;
 if (primaryRead.complete !== true) fail("the primary read is incomplete");
 
@@ -152,10 +191,19 @@ const checkpoint = memoryCheckpoint();
 let witnessRead;
 try {
   witnessRead = await readRecoveryWitness({
-    node: { url: witnessUrl, operator: "witness" }, address, viewSecret, spendPub,
-    fromHeight: orderStart, tipHeight, idleTimeoutMs: 8000, fetch: witness.fetchImpl, checkpoint,
+    node: { url: witnessUrl, operator: "witness" },
+    address,
+    viewSecret,
+    spendPub,
+    fromHeight: orderStart,
+    tipHeight,
+    idleTimeoutMs: 8000,
+    fetch: witness.fetchImpl,
+    checkpoint,
   });
-} catch (error) { unreachable(error); }
+} catch (error) {
+  unreachable(error);
+}
 const witnessMs = Date.now() - witnessStarted;
 if (witnessRead.complete !== true) fail("the witness read is incomplete");
 
@@ -163,10 +211,19 @@ const resumedWitness = recordingFetch();
 let resumedRead;
 try {
   resumedRead = await readRecoveryWitness({
-    node: { url: witnessUrl, operator: "witness" }, address, viewSecret, spendPub,
-    fromHeight: orderStart, tipHeight, idleTimeoutMs: 8000, fetch: resumedWitness.fetchImpl, checkpoint,
+    node: { url: witnessUrl, operator: "witness" },
+    address,
+    viewSecret,
+    spendPub,
+    fromHeight: orderStart,
+    tipHeight,
+    idleTimeoutMs: 8000,
+    fetch: resumedWitness.fetchImpl,
+    checkpoint,
   });
-} catch (error) { unreachable(error); }
+} catch (error) {
+  unreachable(error);
+}
 if (resumedRead.complete !== true) fail("the resumed witness read is incomplete");
 
 const primaryTop = primaryRead.through && Number(primaryRead.through.height);
@@ -175,7 +232,13 @@ const expectedPrimaryHeights = [];
 for (let height = orderStart; height <= primaryTop; height += 1) expectedPrimaryHeights.push(height);
 const primaryBlockHeights = absoluteHeights(primary.calls);
 if (JSON.stringify(primaryBlockHeights) !== JSON.stringify(expectedPrimaryHeights)) {
-  fail("the primary did not request the exact range in order (expected " + expectedPrimaryHeights.join(",") + "; got " + primaryBlockHeights.join(",") + ")");
+  fail(
+    "the primary did not request the exact range in order (expected " +
+      expectedPrimaryHeights.join(",") +
+      "; got " +
+      primaryBlockHeights.join(",") +
+      ")",
+  );
 }
 if (!primary.calls.some((call) => new URL(call.url).pathname === "/get_transaction_pool_hashes")) {
   fail("the primary did not read the pool");
@@ -197,12 +260,20 @@ const blockTxs = new Set();
 const batchCovered = new Set();
 for (const call of witness.calls) {
   const result = call.payload && call.payload.result;
-  const hashes = (result && (Array.isArray(result.tx_hashes) ? result.tx_hashes
-    : (result.json && Array.isArray(result.json.tx_hashes) ? result.json.tx_hashes : []))) || [];
+  const hashes =
+    (result &&
+      (Array.isArray(result.tx_hashes)
+        ? result.tx_hashes
+        : result.json && Array.isArray(result.json.tx_hashes)
+          ? result.json.tx_hashes
+          : [])) ||
+    [];
   for (const hash of hashes) blockTxs.add(hash);
   if (call.binary) {
     let decoded;
-    try { decoded = decodeBlocksResponse(call.binary, { includeMinerHashes: true }); } catch (error) {
+    try {
+      decoded = decodeBlocksResponse(call.binary, { includeMinerHashes: true });
+    } catch (error) {
       fail("the witness batch answer did not decode: " + (error && error.message ? error.message : error));
     }
     if (!Array.isArray(decoded.blocks) || !Array.isArray(decoded.txs) || decoded.blocks.length !== decoded.txs.length) {
@@ -239,9 +310,24 @@ const resumedCalls = resumedWitness.calls.map(requestRecord);
 if (firstCalls.length !== resumedCalls.length || firstCalls.some((record, index) => record !== resumedCalls[index])) {
   fail("cold and resumed witness reads issued different requests");
 }
-if (checkpoint.counts.reads < 1 || checkpoint.counts.saves < 1 || !checkpoint.value
-  || checkpoint.value.kind !== "witness" || checkpoint.value.grid !== GRID) {
+if (
+  checkpoint.counts.reads < 1 ||
+  checkpoint.counts.saves < 1 ||
+  !checkpoint.value ||
+  checkpoint.value.kind !== "witness" ||
+  checkpoint.value.grid !== GRID
+) {
   fail("the resumed read did not take a witness checkpoint");
 }
 console.log("recovery acceptance: primary " + primaryMs + " ms, witness " + witnessMs + " ms");
-console.log("recovery acceptance: primary " + orderStart + ".." + primaryTop + ", witness window " + boundary + ".." + tipHeight + ", cold/resume records identical, no exact-start parameter");
+console.log(
+  "recovery acceptance: primary " +
+    orderStart +
+    ".." +
+    primaryTop +
+    ", witness window " +
+    boundary +
+    ".." +
+    tipHeight +
+    ", cold/resume records identical, no exact-start parameter",
+);

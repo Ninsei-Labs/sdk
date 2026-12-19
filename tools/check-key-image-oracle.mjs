@@ -32,7 +32,10 @@ if (!binary) {
 
 const problems = [];
 let checks = 0;
-const check = (condition, message) => { checks += 1; if (!condition) problems.push(message); };
+const check = (condition, message) => {
+  checks += 1;
+  if (!condition) problems.push(message);
+};
 const le32 = (value) => BigInt(value).toString(16).padStart(64, "0").match(/../g).reverse().join("");
 const scalarOf = (label) => {
   const value = hashToScalar(new TextEncoder().encode(label));
@@ -74,7 +77,10 @@ for (const [i, result] of fromRust.entries()) {
 
 // Rust -> SDK. The committed fixture covers this statically; this also checks the live binary and the derivation
 // path, where the output key is not a bare scalar multiple supplied by the caller.
-const seedRequests = Array.from({ length: 32 }, (_, i) => ({ op: "generate", seed: (i + 1).toString(16).padStart(2, "0").repeat(32) }));
+const seedRequests = Array.from({ length: 32 }, (_, i) => ({
+  op: "generate",
+  seed: (i + 1).toString(16).padStart(2, "0").repeat(32),
+}));
 for (const [i, result] of run(seedRequests).entries()) {
   check(result.ok === true, `oracle refused generated vector ${i}: ${result.error || ""}`);
   if (result.ok !== true) continue;
@@ -90,8 +96,18 @@ for (let i = 1; i <= 16; i += 1) {
   const spend = scalarOf("sdk-derivation-" + i);
   const x = (hashToScalar(derivation, varint(index)) + spend) % ED_ORDER;
   const outputKey = ed25519.Point.BASE.multiply(x).toHex();
-  const keyImage = keyImageFromOutput({ outputKey, derivation: Buffer.from(derivation).toString("hex"), index, privateSpendKey: le32(spend) });
-  deriveRequests.push({ op: "derive_key_image", derivation: Buffer.from(derivation).toString("hex"), index, private_spend_key: le32(spend) });
+  const keyImage = keyImageFromOutput({
+    outputKey,
+    derivation: Buffer.from(derivation).toString("hex"),
+    index,
+    privateSpendKey: le32(spend),
+  });
+  deriveRequests.push({
+    op: "derive_key_image",
+    derivation: Buffer.from(derivation).toString("hex"),
+    index,
+    private_spend_key: le32(spend),
+  });
   deriveExpected.push({ outputKey, keyImage });
 }
 for (const [i, result] of run(deriveRequests).entries()) {

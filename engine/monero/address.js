@@ -124,7 +124,10 @@ export function decodeMoneroBase58(str) {
 
   const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
   let offset = 0;
-  for (const c of chunks) { out.set(c, offset); offset += c.length; }
+  for (const c of chunks) {
+    out.set(c, offset);
+    offset += c.length;
+  }
   return out;
 }
 
@@ -195,8 +198,12 @@ export async function checkAddress(addr, opts = {}) {
   }
   const shape = networkFromShape(a);
   if (opts.expectNetwork && shape && shape !== opts.expectNetwork) {
-    return { ok: false, reason: `This is a ${shape} address, but the swap runs on ${opts.expectNetwork}`,
-      network: shape, expectedNetwork: opts.expectNetwork };
+    return {
+      ok: false,
+      reason: `This is a ${shape} address, but the swap runs on ${opts.expectNetwork}`,
+      network: shape,
+      expectedNetwork: opts.expectNetwork,
+    };
   }
   try {
     const bytes = decodeMoneroBase58(a);
@@ -209,15 +216,23 @@ export async function checkAddress(addr, opts = {}) {
     if (!match) {
       // The demo mock addresses (wallet.js, mock mode) intentionally have no checksum: the UI marks them as fake,
       // so a "typo" is not the only explanation for such an address and the text must say so.
-      return { ok: false, reason: "Checksum mismatch: the address has a typo, is corrupted, or is a demo mock address (mock addresses have no checksum)" };
+      return {
+        ok: false,
+        reason:
+          "Checksum mismatch: the address has a typo, is corrupted, or is a demo mock address (mock addresses have no checksum)",
+      };
     }
 
     const prefix = payload[0];
     const meta = PREFIXES[prefix] || { network: "unknown", kind: "unknown" };
     if (meta.network === "unknown") return { ok: false, reason: `Unsupported address prefix ${prefix}` };
     if (opts.expectNetwork && meta.network !== opts.expectNetwork) {
-      return { ok: false, reason: `This is a ${meta.network} address, but the swap runs on ${opts.expectNetwork}`,
-        network: meta.network, expectedNetwork: opts.expectNetwork };
+      return {
+        ok: false,
+        reason: `This is a ${meta.network} address, but the swap runs on ${opts.expectNetwork}`,
+        network: meta.network,
+        expectedNetwork: opts.expectNetwork,
+      };
     }
     return { ok: true, verified: true, network: meta.network, kind: meta.kind, bytes: bytes.length };
   } catch (e) {

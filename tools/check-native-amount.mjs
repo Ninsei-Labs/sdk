@@ -13,8 +13,14 @@ import { createRecord } from "../src/record.mjs";
 
 let pass = 0;
 const fails = [];
-const ok = (m) => { pass += 1; console.log("  ok    " + m); };
-const bad = (m) => { fails.push(m); console.log("  FAIL  " + m); };
+const ok = (m) => {
+  pass += 1;
+  console.log("  ok    " + m);
+};
+const bad = (m) => {
+  fails.push(m);
+  console.log("  FAIL  " + m);
+};
 
 console.log("=== 1) THE NATIVE AMOUNT COMES FROM THE QUOTE ===");
 {
@@ -50,8 +56,16 @@ console.log("=== 1) THE NATIVE AMOUNT COMES FROM THE QUOTE ===");
 
 console.log("=== 2) AN UNREADABLE NATIVE AMOUNT IS A NAMED REFUSAL ===");
 {
-  for (const quote of [null, {}, { payNative: null }, { payNative: "" }, { payNative: "0" }, { payNative: "-1" },
-    { payNative: "not a number" }, { payNative: "0x10" }]) {
+  for (const quote of [
+    null,
+    {},
+    { payNative: null },
+    { payNative: "" },
+    { payNative: "0" },
+    { payNative: "-1" },
+    { payNative: "not a number" },
+    { payNative: "0x10" },
+  ]) {
     const answer = engine.evm.escrowNativeWei({ quote, nativeDecimals: 18 });
     if (!answer.ok && answer.code === "native-amount-unread") ok("refused " + JSON.stringify(quote));
     else bad("not refused: " + JSON.stringify({ quote, answer }));
@@ -66,12 +80,20 @@ console.log("=== 2) AN UNREADABLE NATIVE AMOUNT IS A NAMED REFUSAL ===");
 console.log("=== 3) THE SIGNED XMR INTEGER SURVIVES THE RECORD ===");
 {
   const side = {
-    half: 1n, viewHalf: 2n,
-    pub: { ed: "0x" + "11".repeat(32) }, viewPub: "0x" + "22".repeat(32),
+    half: 1n,
+    viewHalf: 2n,
+    pub: { ed: "0x" + "11".repeat(32) },
+    viewPub: "0x" + "22".repeat(32),
   };
   const input = {
-    side: "buy", chainMode: "live", network: "arbitrum-sepolia", xmrAmount: 0.4,
-    payToken: "USDC", payAmount: 100, rate: 0.004, fee: 0.001,
+    side: "buy",
+    chainMode: "live",
+    network: "arbitrum-sepolia",
+    xmrAmount: 0.4,
+    payToken: "USDC",
+    payAmount: 100,
+    rate: 0.004,
+    fee: 0.001,
     expectedAtomic: "400000000000",
   };
   const made = createRecord(input, { side });
@@ -80,8 +102,11 @@ console.log("=== 3) THE SIGNED XMR INTEGER SURVIVES THE RECORD ===");
 
   for (const value of ["0", "-1", "not an integer"]) {
     let answer = null;
-    try { createRecord({ ...input, expectedAtomic: value }, { side }); }
-    catch (error) { answer = error; }
+    try {
+      createRecord({ ...input, expectedAtomic: value }, { side });
+    } catch (error) {
+      answer = error;
+    }
     if (answer && answer.code === "bad-input" && answer.params && answer.params.field === "expectedAtomic") {
       ok("refused expectedAtomic " + JSON.stringify(value));
     } else bad("expectedAtomic not refused: " + JSON.stringify({ value, code: answer && answer.code }));

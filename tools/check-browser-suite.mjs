@@ -33,7 +33,10 @@ const VIEW = 11n;
 const SPEND = 13n;
 const SPEND_PUB = G.multiply(SPEND).toHex();
 const VIEW_PUB = G.multiply(VIEW).toHex();
-const ADDRESS = addressFromKeys({ network: "stagenet", kind: "primary", spendPub: SPEND_PUB, viewPub: VIEW_PUB }, { keccak256 });
+const ADDRESS = addressFromKeys(
+  { network: "stagenet", kind: "primary", spendPub: SPEND_PUB, viewPub: VIEW_PUB },
+  { keccak256 },
+);
 const FIXTURES = {
   fixture20: { decoded, binary: twenty, hashes: BLOCK_HASHES, topHeight: 2271620 },
   fixture20a: { decoded, binary: twenty, hashes: BLOCK_HASHES, topHeight: 2271620 },
@@ -65,38 +68,70 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const json = (value) => Buffer.from(JSON.stringify(value));
 const send = (res, status, value, path) => {
   const body = Buffer.isBuffer(value) ? value : json(value);
-  const type = path === "/" ? "text/html"
-    : Buffer.isBuffer(value) && path.endsWith(".bin") ? "application/octet-stream"
-      : path.endsWith(".js") ? "text/javascript" : "application/json";
+  const type =
+    path === "/"
+      ? "text/html"
+      : Buffer.isBuffer(value) && path.endsWith(".bin")
+        ? "application/octet-stream"
+        : path.endsWith(".js")
+          ? "text/javascript"
+          : "application/json";
   stats.calls.push({ path, method: "response", bytes: body.length });
   stats.bytes += body.length;
   res.writeHead(status, { "content-type": type, "cache-control": "no-store", "access-control-allow-origin": "*" });
   res.end(body);
 };
 let stats;
-const resetStats = () => { stats = { calls: [], bytes: 0, batchBodies: [] }; };
+const resetStats = () => {
+  stats = { calls: [], bytes: 0, batchBodies: [] };
+};
 resetStats();
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, "http://127.0.0.1");
-  if (url.pathname === "/stats/reset") { resetStats(); return send(res, 200, { ok: true }, "/stats/reset"); }
-  if (url.pathname === "/stats") return send(res, 200, { calls: stats.calls, bytes: stats.bytes, batchBodies: stats.batchBodies }, "/stats");
+  if (url.pathname === "/stats/reset") {
+    resetStats();
+    return send(res, 200, { ok: true }, "/stats/reset");
+  }
+  if (url.pathname === "/stats")
+    return send(res, 200, { calls: stats.calls, bytes: stats.bytes, batchBodies: stats.batchBodies }, "/stats");
   if (url.pathname === "/") return send(res, 200, Buffer.from(html), "/");
   if (url.pathname === "/suite.js") return send(res, 200, readFileSync(join(work, "suite.js")), "/suite.js");
-  if (url.pathname === "/sdk-recovery-worker.js") return send(res, 200, readFileSync(join(ROOT, "assets/vendors/sdk/sdk-recovery-worker.js")), "/sdk-recovery-worker.js");
-  if (url.pathname === "/assets/vendors/sdk/sdk-browser.js") return send(res, 200, readFileSync(join(ROOT, "assets/vendors/sdk/sdk-browser.js")), "/assets/vendors/sdk/sdk-browser.js");
-  if (url.pathname === "/assets/vendors/sdk/sdk-recovery-worker.js") return send(res, 200, readFileSync(join(ROOT, "assets/vendors/sdk/sdk-recovery-worker.js")), "/assets/vendors/sdk/sdk-recovery-worker.js");
+  if (url.pathname === "/sdk-recovery-worker.js")
+    return send(
+      res,
+      200,
+      readFileSync(join(ROOT, "assets/vendors/sdk/sdk-recovery-worker.js")),
+      "/sdk-recovery-worker.js",
+    );
+  if (url.pathname === "/assets/vendors/sdk/sdk-browser.js")
+    return send(
+      res,
+      200,
+      readFileSync(join(ROOT, "assets/vendors/sdk/sdk-browser.js")),
+      "/assets/vendors/sdk/sdk-browser.js",
+    );
+  if (url.pathname === "/assets/vendors/sdk/sdk-recovery-worker.js")
+    return send(
+      res,
+      200,
+      readFileSync(join(ROOT, "assets/vendors/sdk/sdk-recovery-worker.js")),
+      "/assets/vendors/sdk/sdk-recovery-worker.js",
+    );
   const segments = url.pathname.split("/").filter(Boolean);
   const fixtureName = segments.shift();
   const streamMode = fixtureName === "stalled" || fixtureName === "slowbody" ? fixtureName : null;
   const record = FIXTURES[fixtureName] || (streamMode ? FIXTURES.fixture20 : null);
   if (record) {
     const path = "/" + segments.join("/");
-    const body = req.method === "POST" ? await new Promise((resolve) => {
-      const chunks = [];
-      req.on("data", (chunk) => chunks.push(chunk));
-      req.on("end", () => resolve(Buffer.concat(chunks)));
-    }) : Buffer.alloc(0);
+    const body =
+      req.method === "POST"
+        ? await new Promise((resolve) => {
+            const chunks = [];
+            req.on("data", (chunk) => chunks.push(chunk));
+            req.on("end", () => resolve(Buffer.concat(chunks)));
+          })
+        : Buffer.alloc(0);
     stats.bytes += body.length;
     if (path === "/get_blocks_by_height.bin") {
       stats.batchBodies.push({ fixture: fixtureName, hex: body.toString("hex") });
@@ -105,7 +140,13 @@ const server = createServer(async (req, res) => {
         stats.calls.push({ path: url.pathname, method: "stream", bytes: binary.length });
         res.writeHead(200, { "content-type": "application/octet-stream", "cache-control": "no-store" });
         res.write(binary.subarray(0, Math.min(64, binary.length)));
-        const timer = setTimeout(() => { try { res.destroy(); } catch { /* already closed */ } }, 4000);
+        const timer = setTimeout(() => {
+          try {
+            res.destroy();
+          } catch {
+            /* already closed */
+          }
+        }, 4000);
         res.on("close", () => clearTimeout(timer));
         return;
       }
@@ -117,7 +158,10 @@ const server = createServer(async (req, res) => {
         const chunkSize = Math.ceil(binary.length / 8);
         const tick = () => {
           if (res.destroyed) return;
-          if (offset >= binary.length) { res.end(); return; }
+          if (offset >= binary.length) {
+            res.end();
+            return;
+          }
           res.write(binary.subarray(offset, offset + chunkSize));
           offset += chunkSize;
           setTimeout(tick, 80);
@@ -127,30 +171,61 @@ const server = createServer(async (req, res) => {
       }
       return send(res, 200, Buffer.from(record.binary), url.pathname);
     }
-    if (path === "/json_rpc" || path === "/get_transactions" || path === "/get_transaction_pool_hashes" || path === "/is_key_image_spent") {
+    if (
+      path === "/json_rpc" ||
+      path === "/get_transactions" ||
+      path === "/get_transaction_pool_hashes" ||
+      path === "/is_key_image_spent"
+    ) {
       const call = body.length ? JSON.parse(body.toString("utf8")) : {};
       stats.calls.push({ path: url.pathname, method: call.method || path, bytes: body.length });
       if (path === "/json_rpc" && call.method === "get_info") {
-        return send(res, 200, { result: { height: record.topHeight, synchronized: true, nettype: "stagenet" } }, url.pathname);
+        return send(
+          res,
+          200,
+          { result: { height: record.topHeight, synchronized: true, nettype: "stagenet" } },
+          url.pathname,
+        );
       }
       if (path === "/json_rpc" && call.method === "get_block") {
         const height = Number(call.params && call.params.height);
         const index = record.decoded.blocks.findIndex((block) => Number(block.miner_tx.vin[0].gen.height) === height);
         if (index < 0) return send(res, 404, {}, url.pathname);
         const block = record.decoded.blocks[index];
-        return send(res, 200, { result: { block_header: {
-          height, hash: record.hashes[index], prev_hash: block.prev_id,
-          num_txes: block.tx_hashes.length, miner_tx_hash: record.decoded.miner_hashes[index],
-        }, tx_hashes: block.tx_hashes, json: JSON.stringify(block) } }, url.pathname);
+        return send(
+          res,
+          200,
+          {
+            result: {
+              block_header: {
+                height,
+                hash: record.hashes[index],
+                prev_hash: block.prev_id,
+                num_txes: block.tx_hashes.length,
+                miner_tx_hash: record.decoded.miner_hashes[index],
+              },
+              tx_hashes: block.tx_hashes,
+              json: JSON.stringify(block),
+            },
+          },
+          url.pathname,
+        );
       }
       if (path === "/get_transactions") {
         const hashes = call.txs_hashes || [];
-        const txs = [], txsAsJson = [];
+        const txs = [],
+          txsAsJson = [];
         for (const hash of hashes) {
           let found = null;
           for (let i = 0; i < record.decoded.blocks.length && !found; i += 1) {
-            const j = record.decoded.blocks[i].tx_hashes.findIndex((item) => String(item).toLowerCase() === String(hash).toLowerCase());
-            if (j >= 0) found = { height: Number(record.decoded.blocks[i].miner_tx.vin[0].gen.height), tx: record.decoded.txs[i][j] };
+            const j = record.decoded.blocks[i].tx_hashes.findIndex(
+              (item) => String(item).toLowerCase() === String(hash).toLowerCase(),
+            );
+            if (j >= 0)
+              found = {
+                height: Number(record.decoded.blocks[i].miner_tx.vin[0].gen.height),
+                tx: record.decoded.txs[i][j],
+              };
           }
           if (!found) continue;
           txs.push({ tx_hash: hash, block_height: found.height, confirmations: 3 });
@@ -172,7 +247,12 @@ const server = createServer(async (req, res) => {
 await build({
   entryPoints: [join(ROOT, "tools", "browser-suite-entry.mjs")],
   outfile: join(work, "suite.js"),
-  bundle: true, format: "esm", platform: "browser", target: "es2022", minify: true, logLevel: "silent",
+  bundle: true,
+  format: "esm",
+  platform: "browser",
+  target: "es2022",
+  minify: true,
+  logLevel: "silent",
 });
 const html = `<!doctype html><meta charset="utf-8"><script type="module">
 import { readRecovery, readRecoveryWitness, readWithdrawalCheck, verifyRecovery, prepareRecoveryWorker, readRecoveryWithWorker } from "/suite.js";
@@ -267,22 +347,42 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 
 async function launchChrome() {
   const userData = mkdtempSync(join(tmpdir(), "ninsei-suite-chrome-"));
-  const child = spawn(chromeBin, [
-    "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--no-first-run",
-    "--no-default-browser-check", "--remote-debugging-port=0", `--user-data-dir=${userData}`, "about:blank",
-  ], { stdio: ["ignore", "ignore", "pipe"] });
+  const child = spawn(
+    chromeBin,
+    [
+      "--headless=new",
+      "--no-sandbox",
+      "--disable-gpu",
+      "--disable-dev-shm-usage",
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--remote-debugging-port=0",
+      `--user-data-dir=${userData}`,
+      "about:blank",
+    ],
+    { stdio: ["ignore", "ignore", "pipe"] },
+  );
   let stderr = "";
   const wsUrl = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("Chrome did not report a DevTools URL")), 30000);
     child.stderr.on("data", (data) => {
       stderr += data.toString();
       const match = stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-      if (match) { clearTimeout(timer); resolve(match[1]); }
+      if (match) {
+        clearTimeout(timer);
+        resolve(match[1]);
+      }
     });
-    child.on("exit", (code) => { clearTimeout(timer); reject(new Error(`Chrome exited ${code}: ${stderr.slice(-400)}`)); });
+    child.on("exit", (code) => {
+      clearTimeout(timer);
+      reject(new Error(`Chrome exited ${code}: ${stderr.slice(-400)}`));
+    });
   });
   const ws = new WebSocket(wsUrl);
-  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = () => reject(new Error("Chrome DevTools WebSocket failed")); });
+  await new Promise((resolve, reject) => {
+    ws.onopen = resolve;
+    ws.onerror = () => reject(new Error("Chrome DevTools WebSocket failed"));
+  });
   let sequence = 0;
   const pending = new Map();
   ws.onmessage = (event) => {
@@ -293,16 +393,29 @@ async function launchChrome() {
     if (message.error) reject(new Error(message.error.message || JSON.stringify(message.error)));
     else resolve(message.result);
   };
-  const send = (method, params = {}, sessionId = null) => new Promise((resolve, reject) => {
-    const id = ++sequence;
-    pending.set(id, { resolve, reject });
-    ws.send(JSON.stringify(sessionId ? { id, method, params, sessionId } : { id, method, params }));
-  });
+  const send = (method, params = {}, sessionId = null) =>
+    new Promise((resolve, reject) => {
+      const id = ++sequence;
+      pending.set(id, { resolve, reject });
+      ws.send(JSON.stringify(sessionId ? { id, method, params, sessionId } : { id, method, params }));
+    });
   const close = async () => {
-    try { ws.close(); } catch { /* already closed */ }
-    try { child.kill(); } catch { /* already gone */ }
+    try {
+      ws.close();
+    } catch {
+      /* already closed */
+    }
+    try {
+      child.kill();
+    } catch {
+      /* already gone */
+    }
     await sleep(100);
-    try { rmSync(userData, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); } catch { /* Windows can hold the profile briefly */ }
+    try {
+      rmSync(userData, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+    } catch {
+      /* Windows can hold the profile briefly */
+    }
   };
   return { send, close };
 }
@@ -313,7 +426,11 @@ async function applyProfile(cdp, sessionId, profile) {
   await send("Network.setCacheDisabled", { cacheDisabled: true });
   if (profile.phone) {
     await send("Network.emulateNetworkConditions", {
-      offline: false, latency: 240, downloadThroughput: 200000, uploadThroughput: 200000, connectionType: "cellular3g",
+      offline: false,
+      latency: 240,
+      downloadThroughput: 200000,
+      uploadThroughput: 200000,
+      connectionType: "cellular3g",
     });
   }
   if (profile.cpu > 1) await send("Emulation.setCPUThrottlingRate", { rate: profile.cpu });
@@ -331,7 +448,9 @@ async function openPage(cdp, profile) {
     try {
       const result = await send("Runtime.evaluate", { expression: "globalThis.ready === true", returnByValue: true });
       if (result && result.result && result.result.value === true) break;
-    } catch { /* navigation still loading */ }
+    } catch {
+      /* navigation still loading */
+    }
     if (i === 599) throw new Error("page did not become ready");
     await sleep(50);
   }
@@ -343,32 +462,60 @@ async function openPage(cdp, profile) {
     }
     return result && result.result ? result.result.value : undefined;
   };
-  const close = async () => { try { await cdp.send("Target.closeTarget", { targetId }); } catch { /* already closed */ } };
+  const close = async () => {
+    try {
+      await cdp.send("Target.closeTarget", { targetId });
+    } catch {
+      /* already closed */
+    }
+  };
   return { evaluate, close };
 }
 
 const check = (condition, message) => {
-  if (!condition) { console.log("  FAIL  " + message); throw new Error("browser suite failed: " + message); }
+  if (!condition) {
+    console.log("  FAIL  " + message);
+    throw new Error("browser suite failed: " + message);
+  }
   console.log("  ok    " + message);
 };
 const getStats = async () => (await fetch(origin + "/stats")).json();
-const resetFixtureStats = async () => { await fetch(origin + "/stats/reset"); };
-const codeBytes = (statsData, path) => statsData.calls.filter((call) => call.path === path).reduce((sum, call) => sum + call.bytes, 0);
+const resetFixtureStats = async () => {
+  await fetch(origin + "/stats/reset");
+};
+const codeBytes = (statsData, path) =>
+  statsData.calls.filter((call) => call.path === path).reduce((sum, call) => sum + call.bytes, 0);
 const batchCalls = (statsData, fixture) => statsData.batchBodies.filter((entry) => entry.fixture === fixture);
 const rpcCalls = (statsData, fixture) => statsData.calls.filter((call) => call.path.startsWith(`/${fixture}/`));
 const SCENARIOS = [
-  "bundle-smoke", "batch-direct", "batch-worker", "batch-worker-prewarm", "batch-single",
-  "witness", "two-nodes", "withdrawal", "worker-progress", "worker-stalled-timeout",
-  "worker-stalled-abort", "worker-slow-body", "partial",
+  "bundle-smoke",
+  "batch-direct",
+  "batch-worker",
+  "batch-worker-prewarm",
+  "batch-single",
+  "witness",
+  "two-nodes",
+  "withdrawal",
+  "worker-progress",
+  "worker-stalled-timeout",
+  "worker-stalled-abort",
+  "worker-slow-body",
+  "partial",
 ];
 const PROFILES = {
   browser: { cpu: 0, phone: false },
   phone: { cpu: 6, phone: true },
 };
 const ONLY_SCENARIOS = process.env.BROWSER_SUITE_SCENARIOS
-  ? process.env.BROWSER_SUITE_SCENARIOS.split(",").map((value) => value.trim()).filter(Boolean) : null;
+  ? process.env.BROWSER_SUITE_SCENARIOS.split(",")
+      .map((value) => value.trim())
+      .filter(Boolean)
+  : null;
 const ONLY_PROFILES = process.env.BROWSER_SUITE_PROFILES
-  ? process.env.BROWSER_SUITE_PROFILES.split(",").map((value) => value.trim()).filter(Boolean) : null;
+  ? process.env.BROWSER_SUITE_PROFILES.split(",")
+      .map((value) => value.trim())
+      .filter(Boolean)
+  : null;
 const REQ20_HEX = Buffer.from(req20).toString("hex");
 
 let cdp;
@@ -389,69 +536,116 @@ try {
       }
       const statsData = await getStats();
       const elapsed = Math.round(Number(run.elapsed || 0));
-      console.log(`  ${scenario}: elapsed=${elapsed}ms requests=${statsData.calls.length} bytes=${statsData.bytes} codeBytes=${codeBytes(statsData, "/suite.js") + codeBytes(statsData, "/sdk-recovery-worker.js") + codeBytes(statsData, "/assets/vendors/sdk/sdk-browser.js") + codeBytes(statsData, "/assets/vendors/sdk/sdk-recovery-worker.js")}`);
+      console.log(
+        `  ${scenario}: elapsed=${elapsed}ms requests=${statsData.calls.length} bytes=${statsData.bytes} codeBytes=${codeBytes(statsData, "/suite.js") + codeBytes(statsData, "/sdk-recovery-worker.js") + codeBytes(statsData, "/assets/vendors/sdk/sdk-browser.js") + codeBytes(statsData, "/assets/vendors/sdk/sdk-recovery-worker.js")}`,
+      );
       if (scenario === "bundle-smoke") {
         check(Array.isArray(run.missing) && run.missing.length === 0, `${profileName}: bundle exports are present`);
         check(run.workerReady === true && !run.error, `${profileName}: the worker asset becomes ready`);
-        check(Array.isArray(run.resources) && !run.resources.some((name) => /monero-ts|\.wasm(?:$|[?#])/i.test(name)),
-          `${profileName}: no monero-ts or WASM resource is loaded`);
-        check(codeBytes(statsData, "/assets/vendors/sdk/sdk-browser.js") > 0
-          && codeBytes(statsData, "/assets/vendors/sdk/sdk-browser.js") <= 800000,
-        `${profileName}: sdk-browser.js stays inside its size budget`);
-        check(codeBytes(statsData, "/assets/vendors/sdk/sdk-recovery-worker.js") > 0
-          && codeBytes(statsData, "/assets/vendors/sdk/sdk-recovery-worker.js") <= 150000,
-        `${profileName}: sdk-recovery-worker.js stays inside its size budget`);
+        check(
+          Array.isArray(run.resources) && !run.resources.some((name) => /monero-ts|\.wasm(?:$|[?#])/i.test(name)),
+          `${profileName}: no monero-ts or WASM resource is loaded`,
+        );
+        check(
+          codeBytes(statsData, "/assets/vendors/sdk/sdk-browser.js") > 0 &&
+            codeBytes(statsData, "/assets/vendors/sdk/sdk-browser.js") <= 800000,
+          `${profileName}: sdk-browser.js stays inside its size budget`,
+        );
+        check(
+          codeBytes(statsData, "/assets/vendors/sdk/sdk-recovery-worker.js") > 0 &&
+            codeBytes(statsData, "/assets/vendors/sdk/sdk-recovery-worker.js") <= 150000,
+          `${profileName}: sdk-recovery-worker.js stays inside its size budget`,
+        );
         continue;
       }
       if (scenario === "worker-stalled-timeout") {
-        const why = run.error && run.error.why || (run.outcome && run.outcome.failed || []).find((failure) => failure.why)?.why;
+        const why =
+          (run.error && run.error.why) ||
+          ((run.outcome && run.outcome.failed) || []).find((failure) => failure.why)?.why;
         check(why === "timeout", `${profileName}: a stalled worker body stops with the timeout answer`);
         check(elapsed < 3000, `${profileName}: the timeout answer arrives without waiting for the server to close`);
         check(run.nextComplete === true, `${profileName}: a following read on the same page completes`);
         continue;
       }
       if (scenario === "worker-stalled-abort") {
-        const why = run.error && run.error.why || (run.outcome && run.outcome.failed || []).find((failure) => failure.why)?.why;
+        const why =
+          (run.error && run.error.why) ||
+          ((run.outcome && run.outcome.failed) || []).find((failure) => failure.why)?.why;
         check(why === "cancelled", `${profileName}: an aborted worker body stops with the cancelled answer`);
         check(elapsed < 2500, `${profileName}: the abort ends without waiting for the idle bound`);
         continue;
       }
       if (scenario !== "partial") check(run.complete === true, `${profileName}: ${scenario} completes`);
       if (["batch-direct", "batch-worker", "batch-worker-prewarm"].includes(scenario)) {
-        check(run.through && run.through.hash === BLOCK_HASHES[19], `${profileName}: ${scenario} ends at the fixture block hash`);
-        check(batchCalls(statsData, "fixture20").length === 1, `${profileName}: ${scenario} uses one binary batch request`);
-        check(statsData.batchBodies.some((body) => body.hex === REQ20_HEX), `${profileName}: ${scenario} sends the recorded request bytes`);
-        check(!rpcCalls(statsData, "fixture20").some((call) => call.method === "get_block" || call.path.endsWith("/get_transactions")),
-          `${profileName}: ${scenario} does not call the legacy JSON block paths`);
+        check(
+          run.through && run.through.hash === BLOCK_HASHES[19],
+          `${profileName}: ${scenario} ends at the fixture block hash`,
+        );
+        check(
+          batchCalls(statsData, "fixture20").length === 1,
+          `${profileName}: ${scenario} uses one binary batch request`,
+        );
+        check(
+          statsData.batchBodies.some((body) => body.hex === REQ20_HEX),
+          `${profileName}: ${scenario} sends the recorded request bytes`,
+        );
+        check(
+          !rpcCalls(statsData, "fixture20").some(
+            (call) => call.method === "get_block" || call.path.endsWith("/get_transactions"),
+          ),
+          `${profileName}: ${scenario} does not call the legacy JSON block paths`,
+        );
       }
       if (scenario === "batch-single") {
-        check(run.through && run.through.hash === BLOCK_HASHES[19], `${profileName}: single-block walk ends at the fixture hash`);
-        check(rpcCalls(statsData, "fixture20").some((call) => call.method === "get_block"), `${profileName}: single-block walk uses get_block`);
-        check(batchCalls(statsData, "fixture20").length === 0, `${profileName}: single-block walk never calls the batch route`);
+        check(
+          run.through && run.through.hash === BLOCK_HASHES[19],
+          `${profileName}: single-block walk ends at the fixture hash`,
+        );
+        check(
+          rpcCalls(statsData, "fixture20").some((call) => call.method === "get_block"),
+          `${profileName}: single-block walk uses get_block`,
+        );
+        check(
+          batchCalls(statsData, "fixture20").length === 0,
+          `${profileName}: single-block walk never calls the batch route`,
+        );
       }
       if (scenario === "witness") {
         check(batchCalls(statsData, "fixture20").length === 1, `${profileName}: witness uses one batch request`);
-        check(statsData.batchBodies.some((body) => body.hex === REQ20_HEX), `${profileName}: witness requests the whole 20-block grid window`);
+        check(
+          statsData.batchBodies.some((body) => body.hex === REQ20_HEX),
+          `${profileName}: witness requests the whole 20-block grid window`,
+        );
       }
       if (scenario === "two-nodes") {
         check(run.operatorReads === 2, `${profileName}: verifyRecovery reads both operators`);
-        check(batchCalls(statsData, "fixture20a").length === 1 && batchCalls(statsData, "fixture20b").length === 1,
-          `${profileName}: both operators use the binary batch route`);
+        check(
+          batchCalls(statsData, "fixture20a").length === 1 && batchCalls(statsData, "fixture20b").length === 1,
+          `${profileName}: both operators use the binary batch route`,
+        );
       }
       if (scenario === "withdrawal") {
         check(run.fromArrival === false, `${profileName}: withdrawal check falls back to the block walk`);
-        check(batchCalls(statsData, "fixture20").length === 1, `${profileName}: withdrawal fallback uses one batch request`);
+        check(
+          batchCalls(statsData, "fixture20").length === 1,
+          `${profileName}: withdrawal fallback uses one batch request`,
+        );
       }
       if (scenario === "worker-progress") {
         check(run.progress > 0, `${profileName}: worker reports progress`);
         check(run.saved > 0, `${profileName}: worker writes the checkpoint`);
       }
       if (scenario === "partial") {
-        check(run.complete === false && run.through === null
-          && run.failed.some((failure) => failure.why === "partial-answer"),
-        `${profileName}: a partial batch is an incomplete read`);
-        check(!rpcCalls(statsData, "fixture20partial").some((call) => call.method === "get_block"),
-          `${profileName}: a partial batch does not fall back to the legacy route`);
+        check(
+          run.complete === false &&
+            run.through === null &&
+            run.failed.some((failure) => failure.why === "partial-answer"),
+          `${profileName}: a partial batch is an incomplete read`,
+        );
+        check(
+          !rpcCalls(statsData, "fixture20partial").some((call) => call.method === "get_block"),
+          `${profileName}: a partial batch does not fall back to the legacy route`,
+        );
       }
     }
   }

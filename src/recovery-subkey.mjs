@@ -34,6 +34,12 @@ export function recoverySubkeyBinding({ purpose, chainId, factory, order, role =
     throw bad("purpose", "unknown-purpose");
   }
   if (typeof role !== "string" || !ROLE_RE.test(role)) throw bad("role");
-  return [RECOVERY_SUBKEY_DOMAIN, purpose, chainIdOf(chainId), addressOf(factory, "factory"),
-    addressOf(order, "order"), role].join("|");
+  return [
+    RECOVERY_SUBKEY_DOMAIN,
+    purpose,
+    chainIdOf(chainId),
+    addressOf(factory, "factory"),
+    addressOf(order, "order"),
+    role,
+  ].join("|");
 }

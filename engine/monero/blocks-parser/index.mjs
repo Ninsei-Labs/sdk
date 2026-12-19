@@ -12,7 +12,11 @@ const utf8 = new TextDecoder("utf-8", { fatal: true });
 
 const text = (bytes, what) => {
   if (!(bytes instanceof Uint8Array)) fail("bad-shape", `${what} is not a byte string`);
-  try { return utf8.decode(bytes); } catch { fail("bad-utf8", `${what} is not UTF-8`); }
+  try {
+    return utf8.decode(bytes);
+  } catch {
+    fail("bad-utf8", `${what} is not UTF-8`);
+  }
 };
 
 /**
@@ -40,8 +44,14 @@ export function decodeBlocksResponse(bytes, options = {}) {
   const untrusted = root.untrusted === true;
   if (status !== "OK") fail("status-not-ok", `daemon status: ${status}`);
   if (root.blocks === undefined) {
-    return { blocks: [], txs: [], block_hashes: [], status, untrusted,
-      ...(options.includeMinerHashes === true ? { miner_hashes: [] } : {}) };
+    return {
+      blocks: [],
+      txs: [],
+      block_hashes: [],
+      status,
+      untrusted,
+      ...(options.includeMinerHashes === true ? { miner_hashes: [] } : {}),
+    };
   }
   if (!Array.isArray(root.blocks)) fail("bad-shape", "blocks is not an array");
   const blocks = [];
@@ -62,7 +72,10 @@ export function decodeBlocksResponse(bytes, options = {}) {
     const blockTxs = entry.txs ?? [];
     if (!Array.isArray(blockTxs)) fail("bad-shape", `blocks[${i}].txs is not an array`);
     if (blockTxs.length !== decodedBlock.json.tx_hashes.length) {
-      fail("tx-count-mismatch", `blocks[${i}] has ${blockTxs.length} txs for ${decodedBlock.json.tx_hashes.length} hashes`);
+      fail(
+        "tx-count-mismatch",
+        `blocks[${i}] has ${blockTxs.length} txs for ${decodedBlock.json.tx_hashes.length} hashes`,
+      );
     }
     const outTxs = new Array(blockTxs.length);
     for (let j = 0; j < blockTxs.length; j++) {
@@ -78,6 +91,12 @@ export function decodeBlocksResponse(bytes, options = {}) {
     blockHashes.push(decodedBlock.hash);
     if (minerHashes) minerHashes.push(decodedBlock.minerHash);
   }
-  return { blocks, txs, block_hashes: blockHashes, status, untrusted,
-    ...(minerHashes ? { miner_hashes: minerHashes } : {}) };
+  return {
+    blocks,
+    txs,
+    block_hashes: blockHashes,
+    status,
+    untrusted,
+    ...(minerHashes ? { miner_hashes: minerHashes } : {}),
+  };
 }

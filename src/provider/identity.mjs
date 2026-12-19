@@ -23,9 +23,13 @@ export const DISPLAY_NAME_MAX = 48;
 // and must not change when the node restarts. The address IS the identity, so the code survives a key change and does not
 // depend on which of the accepted keys signed the quote this time.
 export function providerCode(address) {
-  const a = String(address == null ? "" : address).trim().toLowerCase();
+  const a = String(address == null ? "" : address)
+    .trim()
+    .toLowerCase();
   if (!/^0x[0-9a-f]{40}$/.test(a)) {
-    throw new Error("provider code is derived from an EVM address, got " + JSON.stringify(String(address).slice(0, 24)));
+    throw new Error(
+      "provider code is derived from an EVM address, got " + JSON.stringify(String(address).slice(0, 24)),
+    );
   }
   return "lp-" + createHash("sha256").update(a).digest("hex").slice(0, 8);
 }

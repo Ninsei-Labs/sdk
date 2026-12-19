@@ -55,7 +55,13 @@ export const KYBER_DOMAIN_VERSION = "1";
 export const KYBER_LIMIT_ORDER_CONTRACT = "0xcab2FA2eeab7065B45CBcF6E3936dDE2506b4f6C";
 
 // The type strings, assembled from their fields so the order is the single source of truth here (as in DSOrderMixin).
-const DOMAIN_TYPE_PARTS = ["EIP712Domain(", "string name,", "string version,", "uint256 chainId,", "address verifyingContract)"];
+const DOMAIN_TYPE_PARTS = [
+  "EIP712Domain(",
+  "string name,",
+  "string version,",
+  "uint256 chainId,",
+  "address verifyingContract)",
+];
 export const KYBER_DOMAIN_TYPE = DOMAIN_TYPE_PARTS.join("");
 
 // The message, field by field and IN THIS ORDER - the order is the protocol (DSOrderMixin.LIMIT_ORDER_TYPEHASH).
@@ -95,14 +101,19 @@ export const KYBER_DS_ORDER_TYPE_HASH = "0xd5012ad50b71ffd4515ff18ee49caf4bcd3d1
 
 // Error tokens are SINGLE WORDS (the SDK forbids multi-word literals in sdk/src): the spec names a failure by token
 // and the caller maps it to its own code.
-const boom = (token) => { throw new Error(token); };
+const boom = (token) => {
+  throw new Error(token);
+};
 
 const utf8 = (s) => new TextEncoder().encode(String(s));
 const concat = (...arrays) => {
   const total = arrays.reduce((n, a) => n + a.length, 0);
   const out = new Uint8Array(total);
   let at = 0;
-  for (const a of arrays) { out.set(a, at); at += a.length; }
+  for (const a of arrays) {
+    out.set(a, at);
+    at += a.length;
+  }
   return out;
 };
 // BYTES ARE ACCEPTED IN EITHER FORM: the order book returns some hex fields WITHOUT a 0x prefix and others WITH one
@@ -134,10 +145,13 @@ const asBigInt = (v) => {
 const wordUint = (v, bits) => {
   const n = asBigInt(v);
   if (n < 0n) boom("kyber-negative");
-  if (n >= (1n << BigInt(bits))) boom("kyber-overflow");
+  if (n >= 1n << BigInt(bits)) boom("kyber-overflow");
   const out = new Uint8Array(32);
   let x = n;
-  for (let i = 31; i >= 0 && x > 0n; i--) { out[i] = Number(x & 0xffn); x >>= 8n; }
+  for (let i = 31; i >= 0 && x > 0n; i--) {
+    out[i] = Number(x & 0xffn);
+    x >>= 8n;
+  }
   return out;
 };
 const wordAddress = (v) => {
@@ -179,13 +193,16 @@ export const kyberOrderMissingFields = (order) => {
 
 // The EIP-712 domain. chainId and verifyingContract come LIVE from the order's context, not cached: the digest must
 // change when either does, else an order could move between networks or contracts.
-export const kyberDomainSeparator = ({ chainId, contract = KYBER_LIMIT_ORDER_CONTRACT }) => keccak256(concat(
-  keccak256(utf8(KYBER_DOMAIN_TYPE)),
-  keccak256(utf8(KYBER_DOMAIN_NAME)),
-  keccak256(utf8(KYBER_DOMAIN_VERSION)),
-  wordUint(chainId, 256),
-  wordAddress(contract),
-));
+export const kyberDomainSeparator = ({ chainId, contract = KYBER_LIMIT_ORDER_CONTRACT }) =>
+  keccak256(
+    concat(
+      keccak256(utf8(KYBER_DOMAIN_TYPE)),
+      keccak256(utf8(KYBER_DOMAIN_NAME)),
+      keccak256(utf8(KYBER_DOMAIN_VERSION)),
+      wordUint(chainId, 256),
+      wordAddress(contract),
+    ),
+  );
 
 export const kyberStructHash = (order) => {
   const parts = [keccak256(utf8(KYBER_ORDER_TYPE))];
@@ -204,7 +221,9 @@ export const kyberOrderDigestHex = (ctx) => bytesToHex(kyberOrderDigest(ctx));
 // the operator role is a value the check can recompute, not only prose. A fill without this signature reverts on
 // chain ("LOP: bad op signature", DSOrderMixin.fillOrderTo).
 export const kyberOperatorDigest = ({ orderHash, opExpireTime, chainId, contract = KYBER_LIMIT_ORDER_CONTRACT }) => {
-  const struct = keccak256(concat(keccak256(utf8(KYBER_DS_ORDER_TYPE)), wordBytes32(orderHash), wordUint(opExpireTime, 32)));
+  const struct = keccak256(
+    concat(keccak256(utf8(KYBER_DS_ORDER_TYPE)), wordBytes32(orderHash), wordUint(opExpireTime, 32)),
+  );
   return keccak256(concat(Uint8Array.from([0x19, 0x01]), kyberDomainSeparator({ chainId, contract }), struct));
 };
 export const kyberOperatorDigestHex = (ctx) => bytesToHex(kyberOperatorDigest(ctx));
@@ -212,7 +231,12 @@ export const kyberOperatorDigestHex = (ctx) => bytesToHex(kyberOperatorDigest(ct
 // The typed data a wallet signs (eth_signTypedData_v4). The message carries every Order field as the order book
 // returns them (strings), so the wallet shows them readably and the contract hashes them identically.
 export const kyberOrderTypedData = ({ order, chainId, contract = KYBER_LIMIT_ORDER_CONTRACT }) => ({
-  domain: { name: KYBER_DOMAIN_NAME, version: KYBER_DOMAIN_VERSION, chainId: Number(chainId), verifyingContract: contract },
+  domain: {
+    name: KYBER_DOMAIN_NAME,
+    version: KYBER_DOMAIN_VERSION,
+    chainId: Number(chainId),
+    verifyingContract: contract,
+  },
   types: {
     EIP712Domain: [
       { name: "name", type: "string" },
@@ -257,7 +281,8 @@ export const recoverKyberOrderSigner = ({ digest, signature }) => {
     if (v >= 27) v -= 27;
     if (v !== 0 && v !== 1) return null;
     const pub = secp256k1.Signature.fromBytes(concat(sig.slice(0, 32), sig.slice(32, 64)))
-      .addRecoveryBit(v).recoverPublicKey(digest);
+      .addRecoveryBit(v)
+      .recoverPublicKey(digest);
     return bytesToHex(keccak256(pub.toBytes(false).slice(1)).slice(12));
   } catch {
     return null;

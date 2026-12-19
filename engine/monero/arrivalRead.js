@@ -59,11 +59,19 @@ export function scalarToLeHex(scalar, bytes = 32) {
   const size = Number(bytes);
   if (!Number.isInteger(size) || size <= 0) throw new Error("scalarToLeHex: bad width");
   let value;
-  try { value = BigInt(scalar); } catch { throw new Error("scalarToLeHex: not an integer"); }
-  if (value < 0n || value >= 1n << BigInt(size * 8)) throw new Error("scalarToLeHex: value does not fit " + size + " bytes");
+  try {
+    value = BigInt(scalar);
+  } catch {
+    throw new Error("scalarToLeHex: not an integer");
+  }
+  if (value < 0n || value >= 1n << BigInt(size * 8))
+    throw new Error("scalarToLeHex: value does not fit " + size + " bytes");
   const out = new Uint8Array(size);
   let rest = value;
-  for (let i = 0; i < size; i++) { out[i] = Number(rest & 0xffn); rest >>= 8n; }
+  for (let i = 0; i < size; i++) {
+    out[i] = Number(rest & 0xffn);
+    rest >>= 8n;
+  }
   return toHex(out);
 }
 
@@ -77,10 +85,16 @@ export function scalarToLeHex(scalar, bytes = 32) {
  * with (an address without a view key, which is not a case this code builds).
  */
 export function viewKeyMatchesAddress(viewScalar, expectedViewPubHex, halves) {
-  const want = String(expectedViewPubHex || "").trim().toLowerCase().replace(/^0x/, "");
+  const want = String(expectedViewPubHex || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^0x/, "");
   if (!want) return null;
-  if (!halves || typeof halves.publicHalves !== "function") throw new Error("viewKeyMatchesAddress: createHalves is required");
-  const got = String(halves.publicHalves(viewScalar).ed || "").toLowerCase().replace(/^0x/, "");
+  if (!halves || typeof halves.publicHalves !== "function")
+    throw new Error("viewKeyMatchesAddress: createHalves is required");
+  const got = String(halves.publicHalves(viewScalar).ed || "")
+    .toLowerCase()
+    .replace(/^0x/, "");
   return got === want;
 }
 

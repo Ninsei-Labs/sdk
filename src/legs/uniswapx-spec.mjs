@@ -1,4 +1,3 @@
-
 // EIP-712 TYPED DATA FOR A UNISWAPX DUTCH (V2) ORDER - THE SPEC, IN THE SDK'S OWN STYLE.
 //
 // WHY A SEPARATE SPEC AND NOT A NEW LIBRARY. This repository builds EIP-712 typed data itself (the same pattern as
@@ -104,8 +103,12 @@ export const UNISWAPX_TOKEN_PERMISSIONS_TYPE = typeOf("TokenPermissions", UNISWA
 // the primary type string WITH the witness type definitions appended, in EIP-712's alphabetical dependency order -
 // the same string the contract's own PERMIT2_ORDER_TYPE builds (DutchOutput, then OrderInfo, then TokenPermissions,
 // then V2DutchOrder). Signing with only the primary part would produce a digest no permit2 call ever verifies.
-export const UNISWAPX_PERMIT_TYPE = typeOf("PermitWitnessTransferFrom", UNISWAPX_PERMIT_FIELDS)
-  + UNISWAPX_OUTPUT_TYPE + UNISWAPX_ORDER_INFO_TYPE + UNISWAPX_TOKEN_PERMISSIONS_TYPE + UNISWAPX_ORDER_TYPE;
+export const UNISWAPX_PERMIT_TYPE =
+  typeOf("PermitWitnessTransferFrom", UNISWAPX_PERMIT_FIELDS) +
+  UNISWAPX_OUTPUT_TYPE +
+  UNISWAPX_ORDER_INFO_TYPE +
+  UNISWAPX_TOKEN_PERMISSIONS_TYPE +
+  UNISWAPX_ORDER_TYPE;
 
 // The reactor's OWN hashing type string (V2DutchOrderLib.ORDER_TYPE = the order type ++ DutchOutput ++ OrderInfo).
 export const UNISWAPX_HASHED_ORDER_TYPE = UNISWAPX_ORDER_TYPE + UNISWAPX_OUTPUT_TYPE + UNISWAPX_ORDER_INFO_TYPE;
@@ -117,14 +120,19 @@ export const UNISWAPX_ORDER_TYPE_HASH = "0x329eaec63622cb5aa75f27611d76543f9d296
 
 // Error tokens are SINGLE WORDS (the SDK forbids multi-word literals in sdk/src): the spec names a failure by token
 // and the caller maps it to its own code.
-const boom = (token) => { throw new Error(token); };
+const boom = (token) => {
+  throw new Error(token);
+};
 
 const utf8 = (s) => new TextEncoder().encode(String(s));
 const concat = (...arrays) => {
   const total = arrays.reduce((n, a) => n + a.length, 0);
   const out = new Uint8Array(total);
   let at = 0;
-  for (const a of arrays) { out.set(a, at); at += a.length; }
+  for (const a of arrays) {
+    out.set(a, at);
+    at += a.length;
+  }
   return out;
 };
 const hexToBytes = (hex) => {
@@ -153,10 +161,13 @@ const asBigInt = (v) => {
 const wordUint = (v, bits) => {
   const n = asBigInt(v);
   if (n < 0n) boom("uniswapx-negative");
-  if (n >= (1n << BigInt(bits))) boom("uniswapx-overflow");
+  if (n >= 1n << BigInt(bits)) boom("uniswapx-overflow");
   const out = new Uint8Array(32);
   let x = n;
-  for (let i = 31; i >= 0 && x > 0n; i--) { out[i] = Number(x & 0xffn); x >>= 8n; }
+  for (let i = 31; i >= 0 && x > 0n; i--) {
+    out[i] = Number(x & 0xffn);
+    x >>= 8n;
+  }
   return out;
 };
 const wordAddress = (v) => {
@@ -185,7 +196,10 @@ export const uniswapxOrderMissingFields = (order) => {
     if (v === undefined || v === null || v === "") missing.push(name);
   }
   const outputs = order ? order.baseOutputs : undefined;
-  if (!Array.isArray(outputs) || outputs.length === 0) { missing.push("baseOutputs"); return missing; }
+  if (!Array.isArray(outputs) || outputs.length === 0) {
+    missing.push("baseOutputs");
+    return missing;
+  }
   for (const output of outputs) {
     for (const [name] of UNISWAPX_OUTPUT_FIELDS) {
       const v = output ? output[name] : undefined;
@@ -196,65 +210,81 @@ export const uniswapxOrderMissingFields = (order) => {
 };
 
 // The struct hash of OrderInfo and of one DutchOutput - the two nested types the reactor hashes for the order.
-const infoHash = (order) => keccak256(concat(
-  keccak256(utf8(UNISWAPX_ORDER_INFO_TYPE)),
-  wordAddress(order.reactor),
-  wordAddress(order.swapper),
-  wordUint(order.nonce, 256),
-  wordUint(order.deadline, 256),
-  wordAddress(order.additionalValidationContract),
-  wordBytes(order.additionalValidationData),
-));
-const outputHash = (output) => keccak256(concat(
-  keccak256(utf8(UNISWAPX_OUTPUT_TYPE)),
-  wordAddress(output.token),
-  wordUint(output.startAmount, 256),
-  wordUint(output.endAmount, 256),
-  wordAddress(output.recipient),
-));
+const infoHash = (order) =>
+  keccak256(
+    concat(
+      keccak256(utf8(UNISWAPX_ORDER_INFO_TYPE)),
+      wordAddress(order.reactor),
+      wordAddress(order.swapper),
+      wordUint(order.nonce, 256),
+      wordUint(order.deadline, 256),
+      wordAddress(order.additionalValidationContract),
+      wordBytes(order.additionalValidationData),
+    ),
+  );
+const outputHash = (output) =>
+  keccak256(
+    concat(
+      keccak256(utf8(UNISWAPX_OUTPUT_TYPE)),
+      wordAddress(output.token),
+      wordUint(output.startAmount, 256),
+      wordUint(output.endAmount, 256),
+      wordAddress(output.recipient),
+    ),
+  );
 // An array of structs in EIP-712 is the keccak256 of the concatenation of each element's struct hash
 // (DutchOrderLib.hash(DutchOutput[])).
 const outputsHash = (outputs) => keccak256(concat(...(outputs || []).map(outputHash)));
 
 // The ORDER HASH - what the reactor calls order.hash() and what the UniswapX order API reports as `orderHash`. It
 // carries NO domain: it is the EIP-712 struct hash of V2DutchOrder. (Recomputed against a real order by the check.)
-export const uniswapxOrderHash = (order) => keccak256(concat(
-  keccak256(utf8(UNISWAPX_HASHED_ORDER_TYPE)),
-  infoHash(order),
-  wordAddress(order.cosigner),
-  wordAddress(order.baseInputToken),
-  wordUint(order.baseInputStartAmount, 256),
-  wordUint(order.baseInputEndAmount, 256),
-  outputsHash(order.baseOutputs),
-));
+export const uniswapxOrderHash = (order) =>
+  keccak256(
+    concat(
+      keccak256(utf8(UNISWAPX_HASHED_ORDER_TYPE)),
+      infoHash(order),
+      wordAddress(order.cosigner),
+      wordAddress(order.baseInputToken),
+      wordUint(order.baseInputStartAmount, 256),
+      wordUint(order.baseInputEndAmount, 256),
+      outputsHash(order.baseOutputs),
+    ),
+  );
 export const uniswapxOrderHashHex = (order) => bytesToHex(uniswapxOrderHash(order));
 
 // Permit2's domain separator: keccak256(abi.encode(TYPE_HASH, keccak256("Permit2"), chainId, permit2)). chainId and
 // the contract come LIVE from the order's context, not cached: the digest must change when either does.
-export const uniswapxDomainSeparator = ({ chainId, permit2 = UNISWAPX_PERMIT2 }) => keccak256(concat(
-  keccak256(utf8(UNISWAPX_DOMAIN_TYPE)),
-  keccak256(utf8(UNISWAPX_DOMAIN_NAME)),
-  wordUint(chainId, 256),
-  wordAddress(permit2),
-));
+export const uniswapxDomainSeparator = ({ chainId, permit2 = UNISWAPX_PERMIT2 }) =>
+  keccak256(
+    concat(
+      keccak256(utf8(UNISWAPX_DOMAIN_TYPE)),
+      keccak256(utf8(UNISWAPX_DOMAIN_NAME)),
+      wordUint(chainId, 256),
+      wordAddress(permit2),
+    ),
+  );
 
 // The digest the swapper's key signs: EIP-712 over Permit2's domain with PermitWitnessTransferFrom as the primary
 // type and the order as the witness. permitted.amount is the order's input END amount and the spender is the reactor
 // (uniswapx-sdk V2DutchOrder.toPermit). The witness field is encoded as the order's struct hash.
 export const uniswapxOrderDigest = ({ order, chainId, permit2 = UNISWAPX_PERMIT2 }) => {
-  const permitted = keccak256(concat(
-    keccak256(utf8(UNISWAPX_TOKEN_PERMISSIONS_TYPE)),
-    wordAddress(order.baseInputToken),
-    wordUint(order.baseInputEndAmount, 256),
-  ));
-  const message = keccak256(concat(
-    keccak256(utf8(UNISWAPX_PERMIT_TYPE)),
-    permitted,
-    wordAddress(order.reactor),
-    wordUint(order.nonce, 256),
-    wordUint(order.deadline, 256),
-    uniswapxOrderHash(order),
-  ));
+  const permitted = keccak256(
+    concat(
+      keccak256(utf8(UNISWAPX_TOKEN_PERMISSIONS_TYPE)),
+      wordAddress(order.baseInputToken),
+      wordUint(order.baseInputEndAmount, 256),
+    ),
+  );
+  const message = keccak256(
+    concat(
+      keccak256(utf8(UNISWAPX_PERMIT_TYPE)),
+      permitted,
+      wordAddress(order.reactor),
+      wordUint(order.nonce, 256),
+      wordUint(order.deadline, 256),
+      uniswapxOrderHash(order),
+    ),
+  );
   return keccak256(concat(Uint8Array.from([0x19, 0x01]), uniswapxDomainSeparator({ chainId, permit2 }), message));
 };
 export const uniswapxOrderDigestHex = (ctx) => bytesToHex(uniswapxOrderDigest(ctx));
@@ -321,7 +351,8 @@ export const recoverUniswapxOrderSigner = ({ digest, signature }) => {
     if (v >= 27) v -= 27;
     if (v !== 0 && v !== 1) return null;
     const pub = secp256k1.Signature.fromBytes(concat(sig.slice(0, 32), sig.slice(32, 64)))
-      .addRecoveryBit(v).recoverPublicKey(digest);
+      .addRecoveryBit(v)
+      .recoverPublicKey(digest);
     return bytesToHex(keccak256(pub.toBytes(false).slice(1)).slice(12));
   } catch {
     return null;

@@ -30,15 +30,20 @@ const hpke = await suite.kem.generateKeyPair(true);
 const hpkePublic = "0x" + Buffer.from(await suite.kem.serializePublicKey(hpke.publicKey)).toString("hex");
 const quotePrivate = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
 const quoteKey = (() => {
-  const publicKey = secp256k1.Point.BASE.multiply(BigInt("0x" + Buffer.from(quotePrivate).toString("hex"))).toBytes(false);
+  const publicKey = secp256k1.Point.BASE.multiply(BigInt("0x" + Buffer.from(quotePrivate).toString("hex"))).toBytes(
+    false,
+  );
   return "0x" + Buffer.from(keccak256(publicKey.slice(1)).slice(12)).toString("hex");
 })();
 const relayPrivate = Uint8Array.from({ length: 32 }, (_, i) => i + 33);
 const relayKey = (() => {
-  const publicKey = secp256k1.Point.BASE.multiply(BigInt("0x" + Buffer.from(relayPrivate).toString("hex"))).toBytes(false);
+  const publicKey = secp256k1.Point.BASE.multiply(BigInt("0x" + Buffer.from(relayPrivate).toString("hex"))).toBytes(
+    false,
+  );
   return "0x" + Buffer.from(keccak256(publicKey.slice(1)).slice(12)).toString("hex");
 })();
-const otherRelayKey = JSON.parse(readFileSync(new URL("./fixtures/relay-rev77.json", import.meta.url), "utf8")).otherRelayRetry.domain.verifyingContract;
+const otherRelayKey = JSON.parse(readFileSync(new URL("./fixtures/relay-rev77.json", import.meta.url), "utf8"))
+  .otherRelayRetry.domain.verifyingContract;
 const provider = "0x" + "a1".repeat(20);
 const registry = "0x" + "c3".repeat(20);
 const user = "0x" + "b2".repeat(20);
@@ -68,17 +73,26 @@ const window = (side) => ({
 // as a real node would.
 const nodeFeatures = (overrides = {}) => {
   const base = {
-    type: "node_features", version: 1, relayId: "test-relay", provider, quoteKey, registry,
-    hpkeKey: hpkePublic, firmWindows: [window("ask"), window("bid")],
-    time: nowSec - 10, nonce: "0x" + "07".repeat(32),
+    type: "node_features",
+    version: 1,
+    relayId: "test-relay",
+    provider,
+    quoteKey,
+    registry,
+    hpkeKey: hpkePublic,
+    firmWindows: [window("ask"), window("bid")],
+    time: nowSec - 10,
+    nonce: "0x" + "07".repeat(32),
     ...overrides,
   };
   const sig = secp256k1.sign(nodeFeaturesDigest(base, relayKey), quotePrivate, { format: "recovered", prehash: false });
   return {
     ...base,
-    signature: "0x" + Buffer.from(sig.slice(1, 33)).toString("hex")
-      + Buffer.from(sig.slice(33, 65)).toString("hex")
-      + (27 + sig[0]).toString(16),
+    signature:
+      "0x" +
+      Buffer.from(sig.slice(1, 33)).toString("hex") +
+      Buffer.from(sig.slice(33, 65)).toString("hex") +
+      (27 + sig[0]).toString(16),
   };
 };
 const features = nodeFeatures();
@@ -97,28 +111,47 @@ const derived = takerHalvesV2({ mnemonic, chainId: order.chainId, factory, salt:
 
 function signRelay(answer) {
   const sig = secp256k1.sign(relayQuoteDigest(answer, relayKey), quotePrivate, { format: "recovered", prehash: false });
-  return "0x" + Buffer.from(sig.slice(1, 33)).toString("hex")
-    + Buffer.from(sig.slice(33, 65)).toString("hex")
-    + (27 + sig[0]).toString(16);
+  return (
+    "0x" +
+    Buffer.from(sig.slice(1, 33)).toString("hex") +
+    Buffer.from(sig.slice(33, 65)).toString("hex") +
+    (27 + sig[0]).toString(16)
+  );
 }
 function signRelayRequest(request) {
-  const sig = secp256k1.sign(relayRequestDigest(request, relayKey), relayPrivate, { format: "recovered", prehash: false });
-  return "0x" + Buffer.from(sig.slice(1, 33)).toString("hex")
-    + Buffer.from(sig.slice(33, 65)).toString("hex")
-    + (27 + sig[0]).toString(16);
+  const sig = secp256k1.sign(relayRequestDigest(request, relayKey), relayPrivate, {
+    format: "recovered",
+    prehash: false,
+  });
+  return (
+    "0x" +
+    Buffer.from(sig.slice(1, 33)).toString("hex") +
+    Buffer.from(sig.slice(33, 65)).toString("hex") +
+    (27 + sig[0]).toString(16)
+  );
 }
-function answerFor(payload, { tamperProof = false, cashierAddress = cashier, validUntil = null, tamperClaimerHalf = false } = {}) {
+function answerFor(
+  payload,
+  { tamperProof = false, cashierAddress = cashier, validUntil = null, tamperClaimerHalf = false } = {},
+) {
   const orderTerm = payload.terms.order;
-  const context = engine.orderContext.orderContextString(orderTerm,
-    { side: payload.terms.side, xmrAmount: payload.terms.xmrAmount });
+  const context = engine.orderContext.orderContextString(orderTerm, {
+    side: payload.terms.side,
+    xmrAmount: payload.terms.xmrAmount,
+  });
   const ask = payload.terms.side === "ask";
   // THE NODE'S HALF FOLLOWS THE ORDER'S FACTORY. A deployed-factory case derives a different maker view half
   // than the fixture factory; using the module-level value would make its perfectly valid answer look changed.
   // Reuse the fixture derivation while the order names the fixture factory; a deployed-factory case derives its own.
-  const nodeDerived = String(orderTerm.factory).toLowerCase() === String(factory).toLowerCase()
-    ? derived : takerHalvesV2({ mnemonic, chainId: orderTerm.chainId, factory: orderTerm.factory, salt: orderTerm.salt });
-  const nodeSide = buildOwnSideFromHalves(orderTerm, { spendHalf: "0x05", viewHalf: nodeDerived.makerViewHalf },
-    { side: payload.terms.side, xmrAmount: payload.terms.xmrAmount });
+  const nodeDerived =
+    String(orderTerm.factory).toLowerCase() === String(factory).toLowerCase()
+      ? derived
+      : takerHalvesV2({ mnemonic, chainId: orderTerm.chainId, factory: orderTerm.factory, salt: orderTerm.salt });
+  const nodeSide = buildOwnSideFromHalves(
+    orderTerm,
+    { spendHalf: "0x05", viewHalf: nodeDerived.makerViewHalf },
+    { side: payload.terms.side, xmrAmount: payload.terms.xmrAmount },
+  );
   const nodeProofPoint = secp256k1.Point.fromHex(nodeSide.side.proof.XA.replace(/^0x/, ""));
   const nodeHalf = {
     commitHalf: "0x" + Buffer.from(keccak256(nodeProofPoint.toBytes(false).slice(1))).toString("hex"),
@@ -136,8 +169,12 @@ function answerFor(payload, { tamperProof = false, cashierAddress = cashier, val
     readyBy: orderTerm.readyBy,
     t1: orderTerm.t1,
     salt: orderTerm.salt,
-    commitHalfClaimer: ask ? nodeHalf.commitHalf : (tamperClaimerHalf ? "0x" + "aa".repeat(32) : payload.clientHalf.commitHalf),
-    edPointClaimer: ask ? nodeHalf.edPoint : (tamperClaimerHalf ? "0x" + "bb".repeat(32) : payload.clientHalf.edPoint),
+    commitHalfClaimer: ask
+      ? nodeHalf.commitHalf
+      : tamperClaimerHalf
+        ? "0x" + "aa".repeat(32)
+        : payload.clientHalf.commitHalf,
+    edPointClaimer: ask ? nodeHalf.edPoint : tamperClaimerHalf ? "0x" + "bb".repeat(32) : payload.clientHalf.edPoint,
     chainId: orderTerm.chainId,
     feeBps: "0",
     fee: "0",
@@ -168,48 +205,108 @@ function answerFor(payload, { tamperProof = false, cashierAddress = cashier, val
     edViewPointClaimer: ask ? nodeSide.viewPoint : payload.edViewPointClient,
   };
   const forwarded = {
-    type: "quote_request", version: 1, relayId: "test-relay", provider: payload.terms.maker,
-    session: "0x" + "01".repeat(32), requestId: "0x" + "02".repeat(32), counter: "1",
-    expiry: nowSec + 600, payload: payload._raw || JSON.stringify(payload), feeBps: "0",
+    type: "quote_request",
+    version: 1,
+    relayId: "test-relay",
+    provider: payload.terms.maker,
+    session: "0x" + "01".repeat(32),
+    requestId: "0x" + "02".repeat(32),
+    counter: "1",
+    expiry: nowSec + 600,
+    payload: payload._raw || JSON.stringify(payload),
+    feeBps: "0",
     feeRecipient: "0x" + "99".repeat(20),
   };
   forwarded.signature = signRelayRequest(forwarded);
   const answer = {
-    type: "quote", version: 1, relayId: "test-relay", provider: payload.terms.maker,
-    session: "0x" + "01".repeat(32), requestId: "0x" + "02".repeat(32), counter: "7",
+    type: "quote",
+    version: 1,
+    relayId: "test-relay",
+    provider: payload.terms.maker,
+    session: "0x" + "01".repeat(32),
+    requestId: "0x" + "02".repeat(32),
+    counter: "7",
     requestHash: "0x" + Buffer.from(relayRequestDigest(forwarded, relayKey)).toString("hex"),
-    payload: JSON.stringify(inner), time: nowSec,
+    payload: JSON.stringify(inner),
+    time: nowSec,
   };
   answer.signature = signRelay(answer);
   return {
-    version: 1, relay: "test-relay", offered: 1, forwarded, answer,
+    version: 1,
+    relay: "test-relay",
+    offered: 1,
+    forwarded,
+    answer,
   };
 }
 
-function relayFetch({ tamperProof = false, cashierAddress = cashier, validUntil = null, tamperClaimerHalf = false } = {}) {
+function relayFetch({
+  tamperProof = false,
+  cashierAddress = cashier,
+  validUntil = null,
+  tamperClaimerHalf = false,
+} = {}) {
   const bodies = [];
   return {
     bodies,
     fetchImpl: async (url, init) => {
       if (String(url).endsWith("/v1/relay")) {
-        return { ok: true, status: 200, json: async () => ({ version: 1, relayId: "test-relay", relayKey, feeRecipient: "0x" + "99".repeat(20), feeBps: "0" }) };
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            version: 1,
+            relayId: "test-relay",
+            relayKey,
+            feeRecipient: "0x" + "99".repeat(20),
+            feeBps: "0",
+          }),
+        };
       }
       const body = JSON.parse(init.body);
       bodies.push(body);
       const payload = JSON.parse(body.payload);
       payload._raw = body.payload;
-      return { ok: true, status: 200, json: async () => answerFor(payload, { tamperProof, cashierAddress, validUntil, tamperClaimerHalf }) };
+      return {
+        ok: true,
+        status: 200,
+        json: async () => answerFor(payload, { tamperProof, cashierAddress, validUntil, tamperClaimerHalf }),
+      };
     },
   };
 }
 
-function makeQuotes({ providerWord = provider, factoryWord = factory, factoryPin = factory, cashierPin = cashier, registryPin = null, denylist = null, now = null, chunkOptions = null, blockTimestamp = null, recipientRefuses = false, providerAllowed = null, xmrNetworks = null } = {}) {
+function makeQuotes({
+  providerWord = provider,
+  factoryWord = factory,
+  factoryPin = factory,
+  cashierPin = cashier,
+  registryPin = null,
+  denylist = null,
+  now = null,
+  chunkOptions = null,
+  blockTimestamp = null,
+  recipientRefuses = false,
+  providerAllowed = null,
+  xmrNetworks = null,
+} = {}) {
   const clock = now || (() => nowSec * 1000);
   return createQuotes({
     denylist,
     chunkOptions,
     providerAllowed,
-    config: { ...(xmrNetworks ? { xmrNetworks } : {}), settlement: { chain: { escrow: { ...(factoryPin ? { address: factoryPin } : {}), ...(cashierPin ? { cashier: cashierPin } : {}), ...(registryPin ? { registry: registryPin } : {}) } } } },
+    config: {
+      ...(xmrNetworks ? { xmrNetworks } : {}),
+      settlement: {
+        chain: {
+          escrow: {
+            ...(factoryPin ? { address: factoryPin } : {}),
+            ...(cashierPin ? { cashier: cashierPin } : {}),
+            ...(registryPin ? { registry: registryPin } : {}),
+          },
+        },
+      },
+    },
     now: clock,
     evmCall: chainReads({ providerWord, factoryWord, recipientRefuses }),
     // THE DECLARED BLOCK SHAPE CARRIES THE CHAIN CLOCK. The adapter's injected `now` and the block timestamp are
@@ -248,37 +345,59 @@ const baseRequest = {
 
 let pass = 0;
 const fails = [];
-const ok = (message) => { pass += 1; console.log("  ok    " + message); };
-const bad = (message) => { fails.push(message); console.log("  FAIL  " + message); };
+const ok = (message) => {
+  pass += 1;
+  console.log("  ok    " + message);
+};
+const bad = (message) => {
+  fails.push(message);
+  console.log("  FAIL  " + message);
+};
 const call = (quotes, overrides = {}) => quotes.firmRelay({ ...baseRequest, order, ...overrides });
 
 console.log("=== 1) A RECOVERY KEY PRODUCES A VERIFIED QUOTE ===");
 const wire = relayFetch();
 try {
   const result = await call(makeQuotes(), { fetchImpl: wire.fetchImpl });
-  if (result.quote.claimer === provider && result.orderQuote.factory === factory) ok("the ask quote carries the provider as claimer");
-  else bad("unexpected roles: " + JSON.stringify({ claimer: result.quote.claimer, factory: result.orderQuote.factory }));
+  if (result.quote.claimer === provider && result.orderQuote.factory === factory)
+    ok("the ask quote carries the provider as claimer");
+  else
+    bad("unexpected roles: " + JSON.stringify({ claimer: result.quote.claimer, factory: result.orderQuote.factory }));
   // THE RECORD TAKES THE SIGNED AMOUNT FROM THE ORDER TERMS, NOT FROM A DISPLAY SIZE.
   if (result.order.xmrAmount === baseRequest.xmrAmount && result.quote.xmrAmount === baseRequest.xmrAmount) {
     ok("the signed XMR amount travels with the order terms");
-  } else bad("the signed XMR amount did not reach the order: " + JSON.stringify({ order: result.order, quote: result.quote }));
+  } else
+    bad(
+      "the signed XMR amount did not reach the order: " + JSON.stringify({ order: result.order, quote: result.quote }),
+    );
   // THE SEAM THE PARTNER'S PROBE FOUND: the record must take the signed figure from exactly the object `swaps.start`
   // receives, not from a rounded display size and not from a field the relay answer never carries.
-  const recordInput = recordInputOf({ side: "buy", quote: result.quote, order: result.order, orderQuote: result.orderQuote });
+  const recordInput = recordInputOf({
+    side: "buy",
+    quote: result.quote,
+    order: result.order,
+    orderQuote: result.orderQuote,
+  });
   if (recordInput.expectedAtomic === baseRequest.xmrAmount) ok("the record input keeps the signed XMR amount");
   else bad("the record input lost the signed XMR amount: " + JSON.stringify(recordInput.expectedAtomic));
   if (result.viewHalfClaimer === derived.makerViewHalf && result.viewHalfPoint === derived.makerViewPoint) {
     ok("the maker view half is derived from the same recovery key");
   } else bad("the maker view half is not the derived one");
-  if (wire.bodies.length === 1 && wire.bodies[0].payload && JSON.parse(wire.bodies[0].payload).terms.order.salt === order.salt) {
+  if (
+    wire.bodies.length === 1 &&
+    wire.bodies[0].payload &&
+    JSON.parse(wire.bodies[0].payload).terms.order.salt === order.salt
+  ) {
     ok("one request with the order salt was sent");
   } else bad("the request did not carry the order salt");
   if (result.recovery && result.recovery.kind === "salt-v2" && result.recovery.salt === order.salt) {
     ok("the adapter reports the salt-v2 derivation");
   } else bad("the derivation was not returned");
-  if (result.counterparty.proof === result.nodeHalf.proof
-    && result.counterparty.commitHalfClaimer === result.quote.commitHalfClaimer
-    && result.counterparty.viewHalfClaimer === derived.makerViewHalf) {
+  if (
+    result.counterparty.proof === result.nodeHalf.proof &&
+    result.counterparty.commitHalfClaimer === result.quote.commitHalfClaimer &&
+    result.counterparty.viewHalfClaimer === derived.makerViewHalf
+  ) {
     ok("the counterparty shape carries the proof and the maker view half");
   } else bad("the counterparty shape is incomplete");
   if (typeof result.jointAddress === "string" && result.jointAddress.length >= 95) {
@@ -288,29 +407,48 @@ try {
   else bad("the escrow address is not the predicted one: " + JSON.stringify(result.escrow));
   if (result.quote.asset === "ETH" && result.quote.token === "eth" && result.quote.id) {
     ok("the relay answer carries the paying asset and a start id");
-  } else bad("start fields: " + JSON.stringify({ asset: result.quote.asset, token: result.quote.token, id: result.quote.id }));
-  if (result.startRequest && result.startRequest.quote === result.quote
-    && result.startRequest.order === result.order
-    && result.startRequest.orderQuote === result.orderQuote && result.startRequest.recoverySalt === order.salt) {
+  } else
+    bad(
+      "start fields: " + JSON.stringify({ asset: result.quote.asset, token: result.quote.token, id: result.quote.id }),
+    );
+  if (
+    result.startRequest &&
+    result.startRequest.quote === result.quote &&
+    result.startRequest.order === result.order &&
+    result.startRequest.orderQuote === result.orderQuote &&
+    result.startRequest.recoverySalt === order.salt
+  ) {
     ok("the relay answer exposes a start request");
   } else bad("start request: " + JSON.stringify(result.startRequest));
   if (result.quote.signature && result.quote.signature === result.orderQuote.signature) {
     ok("the firm answer carries the signature under both names");
-  } else bad("the firm answer did not normalise the signature: "
-    + JSON.stringify({ quote: result.quote.signature || null, orderQuote: result.orderQuote.signature || null }));
+  } else
+    bad(
+      "the firm answer did not normalise the signature: " +
+        JSON.stringify({ quote: result.quote.signature || null, orderQuote: result.orderQuote.signature || null }),
+    );
   // THE PROVIDER POLICY MUST STOP THE REQUEST, NOT ONLY THE ANSWER. A disallowed maker must not receive the sealed
   // view material, so the relay is never called.
   {
     let requests = 0;
     const blockedWire = relayFetch();
-    const counting = async (url, init) => { requests += 1; return blockedWire.fetchImpl(url, init); };
+    const counting = async (url, init) => {
+      requests += 1;
+      return blockedWire.fetchImpl(url, init);
+    };
     let denied = null;
-    try { await call(makeQuotes({ providerAllowed: () => false }), { fetchImpl: counting }); }
-    catch (error) { denied = error; }
+    try {
+      await call(makeQuotes({ providerAllowed: () => false }), { fetchImpl: counting });
+    } catch (error) {
+      denied = error;
+    }
     if (denied && denied.code === "quote-provider-not-allowed" && requests === 0) {
       ok("a disallowed provider is refused before the relay request");
-    } else bad("a disallowed provider reached the relay or was not refused: " +
-      JSON.stringify({ code: denied && denied.code, requests }));
+    } else
+      bad(
+        "a disallowed provider reached the relay or was not refused: " +
+          JSON.stringify({ code: denied && denied.code, requests }),
+      );
   }
   // AN UNKNOWN NETWORK IS NOT A FEATURE-DRIVEN CHOICE. Even a signed feature cannot make the client build a joint
   // address for a network its configuration does not know.
@@ -318,46 +456,106 @@ try {
     const unknown = nodeFeatures({ firmWindows: [{ ...window("ask"), xmrNetwork: "regtest" }] });
     let refused = null;
     let relayed = 0;
-    const noRelay = async () => { relayed += 1; throw new Error("a relay request was not expected"); };
+    const noRelay = async () => {
+      relayed += 1;
+      throw new Error("a relay request was not expected");
+    };
     try {
-      await call(makeQuotes({ xmrNetworks: ["stagenet", "mainnet"] }),
-        { features: unknown, xmrNetwork: "regtest", fetchImpl: noRelay });
-    } catch (error) { refused = error; }
-    if (refused && refused.code === "bad-input" && refused.params
-      && refused.params.field === "xmrNetwork" && refused.params.why === "unknown" && relayed === 0) {
+      await call(makeQuotes({ xmrNetworks: ["stagenet", "mainnet"] }), {
+        features: unknown,
+        xmrNetwork: "regtest",
+        fetchImpl: noRelay,
+      });
+    } catch (error) {
+      refused = error;
+    }
+    if (
+      refused &&
+      refused.code === "bad-input" &&
+      refused.params &&
+      refused.params.field === "xmrNetwork" &&
+      refused.params.why === "unknown" &&
+      relayed === 0
+    ) {
       ok("an XMR network outside the configured set is refused before the relay request");
-    } else bad("an unknown XMR network reached the relay or was not refused: " +
-      JSON.stringify({ code: refused && refused.code, params: refused && refused.params, relayed }));
+    } else
+      bad(
+        "an unknown XMR network reached the relay or was not refused: " +
+          JSON.stringify({ code: refused && refused.code, params: refused && refused.params, relayed }),
+      );
   }
   // TWO NETWORKS FOR ONE MARKET: the request's own network selects the window, not the first entry.
-  const twoNetworkFeatures = nodeFeatures({ firmWindows: [window("ask"), { ...window("ask"), xmrNetwork: "mainnet" }] });
+  const twoNetworkFeatures = nodeFeatures({
+    firmWindows: [window("ask"), { ...window("ask"), xmrNetwork: "mainnet" }],
+  });
   const twoNetworkWire = relayFetch();
   const picked = await call(makeQuotes(), { features: twoNetworkFeatures, fetchImpl: twoNetworkWire.fetchImpl });
   if (picked.readyWindow.xmrNetwork === "stagenet") ok("firmRelay selects the window for the request's Monero network");
   else bad("firmRelay picked another network: " + JSON.stringify(picked.readyWindow));
   let ambiguous = null;
-  try { await call(makeQuotes(), { features: twoNetworkFeatures, xmrNetwork: undefined }); }
-  catch (error) { ambiguous = error; }
-  if (ambiguous && ambiguous.code === "bad-input" && ambiguous.params && ambiguous.params.field === "xmrNetwork"
-    && ambiguous.params.why === "ambiguous") ok("firmRelay refuses an unnamed network when two windows match");
-  else bad("an unnamed ambiguous network was not refused: " + JSON.stringify(ambiguous && (ambiguous.code || ambiguous.message)));
-} catch (error) { bad("valid adapter call failed: " + JSON.stringify(error && (error.code || error.message)) + " " + JSON.stringify(error && error.params)); }
+  try {
+    await call(makeQuotes(), { features: twoNetworkFeatures, xmrNetwork: undefined });
+  } catch (error) {
+    ambiguous = error;
+  }
+  if (
+    ambiguous &&
+    ambiguous.code === "bad-input" &&
+    ambiguous.params &&
+    ambiguous.params.field === "xmrNetwork" &&
+    ambiguous.params.why === "ambiguous"
+  )
+    ok("firmRelay refuses an unnamed network when two windows match");
+  else
+    bad(
+      "an unnamed ambiguous network was not refused: " +
+        JSON.stringify(ambiguous && (ambiguous.code || ambiguous.message)),
+    );
+} catch (error) {
+  bad(
+    "valid adapter call failed: " +
+      JSON.stringify(error && (error.code || error.message)) +
+      " " +
+      JSON.stringify(error && error.params),
+  );
+}
 
 console.log("=== 1b) A BUY QUOTE MUST KEEP THE START MARGIN AND THE PREPARATION TIME ===");
 // A FIXED CLOCK, NOT A SECOND Date.now(). The quote's lifetime and the adapter's answer must be measured from the
 // same instant; otherwise a slow run can turn a 60 s case into a 44 s one and the check fails on timing, not logic.
 const lifeNowMs = Math.floor(Date.now() / 1000) * 1000;
-for (const [left, expected] of [[30, "quote-too-short"], [31, "quote-too-short"], [45, "quote-too-short"], [60, null]]) {
+for (const [left, expected] of [
+  [30, "quote-too-short"],
+  [31, "quote-too-short"],
+  [45, "quote-too-short"],
+  [60, null],
+]) {
   const until = Math.floor(lifeNowMs / 1000) + left;
   try {
-    const result = await call(makeQuotes({ now: () => lifeNowMs }), { fetchImpl: relayFetch({ validUntil: until }).fetchImpl });
+    const result = await call(makeQuotes({ now: () => lifeNowMs }), {
+      fetchImpl: relayFetch({ validUntil: until }).fetchImpl,
+    });
     if (expected === null && result.remainingSec > 45 && result.confirmBySec === until - 45) {
       ok("a buy with " + left + " s left is accepted and reports its confirm deadline");
-    } else bad("a buy with " + left + " s left was accepted without the expected life: " + JSON.stringify({ remainingSec: result.remainingSec, confirmBySec: result.confirmBySec }));
+    } else
+      bad(
+        "a buy with " +
+          left +
+          " s left was accepted without the expected life: " +
+          JSON.stringify({ remainingSec: result.remainingSec, confirmBySec: result.confirmBySec }),
+      );
   } catch (error) {
     if (expected && error && error.code === expected && error.params && error.params.side === "ask") {
       ok("a buy with " + left + " s left is refused before confirmation");
-    } else bad("a buy with " + left + " s left gave " + JSON.stringify(error && (error.code || error.message)) + " " + JSON.stringify(error && error.params));
+    } else
+      bad(
+        "a buy with " +
+          left +
+          " s left gave " +
+          JSON.stringify(error && (error.code || error.message)) +
+          " " +
+          JSON.stringify(error && error.params),
+      );
   }
 }
 
@@ -374,7 +572,12 @@ console.log("=== 1b2) THE ADAPTER PASSES ITS CLOCK TO THE QUOTE VERIFIER ===");
     if (result.quote.validUntil === String(until)) ok("the adapter verified the quote under its injected clock");
     else bad("the adapter changed the quote under its injected clock: " + JSON.stringify(result.quote.validUntil));
   } catch (error) {
-    bad("the adapter ignored its injected clock: " + JSON.stringify(error && (error.code || error.message)) + " " + JSON.stringify(error && error.params));
+    bad(
+      "the adapter ignored its injected clock: " +
+        JSON.stringify(error && (error.code || error.message)) +
+        " " +
+        JSON.stringify(error && error.params),
+    );
   }
 }
 
@@ -384,7 +587,17 @@ console.log("=== 1c) ANOTHER RELAY'S KEY SENDS NO FIRM REQUEST ===");
   let quoteCalls = 0;
   const fetchImpl = async (url, init) => {
     if (String(url).endsWith("/v1/relay")) {
-      return { ok: true, status: 200, json: async () => ({ version: 1, relayId: "test-relay", relayKey: foreignRelayKey, feeRecipient: "0x" + "99".repeat(20), feeBps: "0" }) };
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          version: 1,
+          relayId: "test-relay",
+          relayKey: foreignRelayKey,
+          feeRecipient: "0x" + "99".repeat(20),
+          feeBps: "0",
+        }),
+      };
     }
     quoteCalls += 1;
     return relayFetch().fetchImpl(url, init);
@@ -393,7 +606,12 @@ console.log("=== 1c) ANOTHER RELAY'S KEY SENDS NO FIRM REQUEST ===");
     await call(makeQuotes(), { fetchImpl });
     bad("features signed for another relay key produced a quote");
   } catch (error) {
-    if (error?.code === "quote-refused" && error.params?.step === "features" && error.params?.why === "signature" && quoteCalls === 0) {
+    if (
+      error?.code === "quote-refused" &&
+      error.params?.step === "features" &&
+      error.params?.why === "signature" &&
+      quoteCalls === 0
+    ) {
       ok("features signed for another relay key are refused before any firm request");
     } else bad("another relay key gave " + JSON.stringify({ code: error?.code, params: error?.params, quoteCalls }));
   }
@@ -415,7 +633,10 @@ console.log("=== 1a) THE REGISTRY IS PINNED TO THE NETWORK ===");
     await call(pinned, { fetchImpl: relayFetch().fetchImpl });
     ok("the network's own registry is accepted");
   } catch (error) {
-    bad("the pinned registry was refused: " + JSON.stringify({ code: error && error.code, params: error && error.params }));
+    bad(
+      "the pinned registry was refused: " +
+        JSON.stringify({ code: error && error.code, params: error && error.params }),
+    );
   }
 }
 
@@ -434,33 +655,61 @@ console.log("=== 2) THE BID SIDE KEEPS THE PROVIDER AS LOCKER ===");
 const bidOrder = { ...order, locker: provider, claimer: user };
 try {
   const result = await call(makeQuotes(), { order: bidOrder, side: "bid", fetchImpl: relayFetch().fetchImpl });
-  if (result.quote.locker === provider && result.quote.claimer === user) ok("the bid quote carries the provider as locker");
+  if (result.quote.locker === provider && result.quote.claimer === user)
+    ok("the bid quote carries the provider as locker");
   else bad("unexpected bid roles: " + JSON.stringify({ locker: result.quote.locker, claimer: result.quote.claimer }));
   if (result.viewHalfClaimer === derived.makerViewHalf) ok("the bid uses the same derived maker view half");
   else bad("the bid maker view half is not derived");
-} catch (error) { bad("valid bid call failed: " + JSON.stringify(error && (error.code || error.message)) + " " + JSON.stringify(error && error.params)); }
+} catch (error) {
+  bad(
+    "valid bid call failed: " +
+      JSON.stringify(error && (error.code || error.message)) +
+      " " +
+      JSON.stringify(error && error.params),
+  );
+}
 
 console.log("=== 2a2) A BID QUOTE MUST NAME THE HALF THE SELLER CAN CLAIM ===");
 {
   let error = null;
   try {
-    await call(makeQuotes(), { order: bidOrder, side: "bid", fetchImpl: relayFetch({ tamperClaimerHalf: true }).fetchImpl });
-  } catch (caught) { error = caught; }
+    await call(makeQuotes(), {
+      order: bidOrder,
+      side: "bid",
+      fetchImpl: relayFetch({ tamperClaimerHalf: true }).fetchImpl,
+    });
+  } catch (caught) {
+    error = caught;
+  }
   if (error && error.code === "quote-refused" && error.params && error.params.step === "quote-claimer") {
     ok("a bid quote with another claimer half is refused before the offer is returned");
   } else {
-    bad("a bid quote with another claimer half was accepted: " + JSON.stringify({ code: error && error.code, params: error && error.params }));
+    bad(
+      "a bid quote with another claimer half was accepted: " +
+        JSON.stringify({ code: error && error.code, params: error && error.params }),
+    );
   }
 }
 
 console.log("=== 2b) A SELL QUOTE IS NOT BOUND BY THE BUY START MARGIN ===");
 try {
   const until = Math.floor(Date.now() / 1000) + 30;
-  const result = await call(makeQuotes({ now: () => Date.now() }), { order: bidOrder, side: "bid", fetchImpl: relayFetch({ validUntil: until }).fetchImpl });
-  if (result.remainingSec > 0 && result.remainingSec <= 30) ok("a sell quote with a short life is accepted and reports its life");
-  else bad("a short sell quote was accepted without its life: " + JSON.stringify({ remainingSec: result.remainingSec }));
+  const result = await call(makeQuotes({ now: () => Date.now() }), {
+    order: bidOrder,
+    side: "bid",
+    fetchImpl: relayFetch({ validUntil: until }).fetchImpl,
+  });
+  if (result.remainingSec > 0 && result.remainingSec <= 30)
+    ok("a sell quote with a short life is accepted and reports its life");
+  else
+    bad("a short sell quote was accepted without its life: " + JSON.stringify({ remainingSec: result.remainingSec }));
 } catch (error) {
-  bad("a short sell quote was refused by the buy margin: " + JSON.stringify(error && (error.code || error.message)) + " " + JSON.stringify(error && error.params));
+  bad(
+    "a short sell quote was refused by the buy margin: " +
+      JSON.stringify(error && (error.code || error.message)) +
+      " " +
+      JSON.stringify(error && error.params),
+  );
 }
 
 console.log("=== 2c) A SALE RECIPIENT THAT REFUSES ETH IS REFUSED BEFORE THE RELAY ===");
@@ -469,13 +718,27 @@ console.log("=== 2c) A SALE RECIPIENT THAT REFUSES ETH IS REFUSED BEFORE THE REL
   let error = null;
   try {
     await call(makeQuotes({ recipientRefuses: true }), { order: bidOrder, side: "bid", fetchImpl: refused.fetchImpl });
-  } catch (caught) { error = caught; }
-  if (error && error.code === "quote-recipient-unreceivable" && error.params
-    && error.params.recipient === user && error.params.why === "transfer-reverted" && refused.bodies.length === 0) {
+  } catch (caught) {
+    error = caught;
+  }
+  if (
+    error &&
+    error.code === "quote-recipient-unreceivable" &&
+    error.params &&
+    error.params.recipient === user &&
+    error.params.why === "transfer-reverted" &&
+    refused.bodies.length === 0
+  ) {
     ok("a bid recipient that refuses value is refused with no relay request and no half");
   } else {
-    bad("recipient refusal: " + JSON.stringify({ code: error && error.code, params: error && error.params,
-      relayRequests: refused.bodies.length }));
+    bad(
+      "recipient refusal: " +
+        JSON.stringify({
+          code: error && error.code,
+          params: error && error.params,
+          relayRequests: refused.bodies.length,
+        }),
+    );
   }
   // The ask pays the maker, so the client's own address is not the recipient under test: the same refusing chain
   // answer must not block a buy.
@@ -483,18 +746,31 @@ console.log("=== 2c) A SALE RECIPIENT THAT REFUSES ETH IS REFUSED BEFORE THE REL
   try {
     const result = await call(makeQuotes({ recipientRefuses: true }), { fetchImpl: asked.fetchImpl });
     if (result.quote && asked.bodies.length === 1) ok("an ask does not probe the client as the sale recipient");
-    else bad("ask recipient probe changed the request: " + JSON.stringify({ quote: !!result.quote, requests: asked.bodies.length }));
+    else
+      bad(
+        "ask recipient probe changed the request: " +
+          JSON.stringify({ quote: !!result.quote, requests: asked.bodies.length }),
+      );
   } catch (caught) {
     bad("an ask was refused by the sale-recipient probe: " + JSON.stringify(caught && (caught.code || caught.message)));
   }
 }
 
 console.log("=== 2a) THE DENYLIST CHECKS THE CLIENT ON BOTH SIDES ===");
-for (const [side, requestOrder] of [["ask", order], ["bid", bidOrder]]) {
+for (const [side, requestOrder] of [
+  ["ask", order],
+  ["bid", bidOrder],
+]) {
   let calls = 0;
   try {
-    await call(makeQuotes({ denylist: new Set([user]) }), { order: requestOrder, side,
-      fetchImpl: async () => { calls++; throw new Error("screening must precede the relay"); } });
+    await call(makeQuotes({ denylist: new Set([user]) }), {
+      order: requestOrder,
+      side,
+      fetchImpl: async () => {
+        calls++;
+        throw new Error("screening must precede the relay");
+      },
+    });
     bad(`a denied ${side} client passed`);
   } catch (error) {
     if (error?.code === "address-denied" && calls === 0) ok(`the ${side} client is denied before any relay request`);
@@ -539,19 +815,34 @@ try {
   await call(makeQuotes(), { fetchImpl: relayFetch({ tamperProof: true }).fetchImpl });
   bad("a tampered node proof passed");
 } catch (error) {
-  if (error && error.code === "quote-refused" && error.params && error.params.step === "proof") ok("a tampered node proof is refused");
+  if (error && error.code === "quote-refused" && error.params && error.params.step === "proof")
+    ok("a tampered node proof is refused");
   else bad("wrong tampered-proof code: " + JSON.stringify(error && (error.code || error.message)));
 }
 
 console.log("=== 6) THE ADAPTER DOES NOT TAKE A REFUSAL AS A QUOTE ===");
-const refusal = { fetchImpl: async (url) => String(url).endsWith("/v1/relay")
-  ? { ok: true, status: 200, json: async () => ({ version: 1, relayId: "test-relay", relayKey, feeRecipient: "0x" + "99".repeat(20), feeBps: "0" }) }
-  : { ok: false, status: 409, json: async () => ({ version: 1, code: "price_changed" }) } };
+const refusal = {
+  fetchImpl: async (url) =>
+    String(url).endsWith("/v1/relay")
+      ? {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            version: 1,
+            relayId: "test-relay",
+            relayKey,
+            feeRecipient: "0x" + "99".repeat(20),
+            feeBps: "0",
+          }),
+        }
+      : { ok: false, status: 409, json: async () => ({ version: 1, code: "price_changed" }) },
+};
 try {
   await call(makeQuotes(), refusal);
   bad("a refusal passed");
 } catch (error) {
-  if (error && error.code === "quote-refused" && error.params && error.params.code === "price_changed") ok("the relay refusal keeps its code");
+  if (error && error.code === "quote-refused" && error.params && error.params.code === "price_changed")
+    ok("the relay refusal keeps its code");
   else bad("wrong refusal: " + JSON.stringify(error && (error.code || error.message)));
 }
 
@@ -596,19 +887,33 @@ console.log("=== 8b) A CLIENT BUILT FROM THE NETWORK NAME CARRIES THE NETWORK'S 
     bad("a client built from the chain name has cashier " + JSON.stringify(projected));
   }
   const networkFeatures = nodeFeatures({ registry: deployed.registry });
-  const relayCall = (fetchImpl) => facade.quotes.firmRelay({ ...baseRequest, features: networkFeatures, order: { ...order, factory: deployed.address }, fetchImpl });
+  const relayCall = (fetchImpl) =>
+    facade.quotes.firmRelay({
+      ...baseRequest,
+      features: networkFeatures,
+      order: { ...order, factory: deployed.address },
+      fetchImpl,
+    });
   try {
     await relayCall(relayFetch().fetchImpl);
     ok("a valid relay answer is accepted by a client built from the chain name");
   } catch (error) {
-    bad("a client built from the chain name refused a valid answer: " + JSON.stringify({ code: error && error.code, params: error && error.params }));
+    bad(
+      "a client built from the chain name refused a valid answer: " +
+        JSON.stringify({ code: error && error.code, params: error && error.params }),
+    );
   }
   try {
     await relayCall(relayFetch({ cashierAddress: "0x" + "66".repeat(20) }).fetchImpl);
     bad("a quote naming another vault passed on a client built from the chain name");
   } catch (error) {
-    if (error && error.code === "quote-cashier-mismatch") ok("a quote naming another vault is refused on a client built from the chain name");
-    else bad("wrong foreign-vault code on a client built from the chain name: " + JSON.stringify(error && (error.code || error.message)));
+    if (error && error.code === "quote-cashier-mismatch")
+      ok("a quote naming another vault is refused on a client built from the chain name");
+    else
+      bad(
+        "wrong foreign-vault code on a client built from the chain name: " +
+          JSON.stringify(error && (error.code || error.message)),
+      );
   }
 }
 
@@ -616,13 +921,27 @@ console.log("=== 9) THE FIRM QUOTE USES THE CHUNKED PROOF AND VERIFIER ===");
 {
   let yields = 0;
   try {
-    const result = await call(makeQuotes({ chunkOptions: { yieldTo: async () => { yields += 1; } } }), {
-      fetchImpl: relayFetch().fetchImpl,
-    });
+    const result = await call(
+      makeQuotes({
+        chunkOptions: {
+          yieldTo: async () => {
+            yields += 1;
+          },
+        },
+      }),
+      {
+        fetchImpl: relayFetch().fetchImpl,
+      },
+    );
     if (yields > 0 && result.quote) ok("quotes.firmRelay yields through the chunked proof and verifier");
     else bad("quotes.firmRelay did not reach the chunked path: yields=" + yields);
   } catch (error) {
-    bad("quotes.firmRelay failed on the chunked path: " + JSON.stringify(error && (error.code || error.message)) + " " + JSON.stringify(error && error.params));
+    bad(
+      "quotes.firmRelay failed on the chunked path: " +
+        JSON.stringify(error && (error.code || error.message)) +
+        " " +
+        JSON.stringify(error && error.params),
+    );
   }
 }
 
@@ -636,12 +955,22 @@ console.log("=== 9b) A DEFAULT CLIENT APPLIES THE NETWORK FACTORY POLICY ===");
     evmCode: async () => "0x6000",
   });
   try {
-    await facade.quotes.firmRelay({ ...baseRequest, features: nodeFeatures({ registry: deployedRegistry }), order: { ...order, factory: deploymentFor("arbitrum-sepolia").escrow.address },
-      fetchImpl: relayFetch().fetchImpl });
+    await facade.quotes.firmRelay({
+      ...baseRequest,
+      features: nodeFeatures({ registry: deployedRegistry }),
+      order: { ...order, factory: deploymentFor("arbitrum-sepolia").escrow.address },
+      fetchImpl: relayFetch().fetchImpl,
+    });
     bad("a default client accepted a factory code outside the policy");
   } catch (error) {
     if (error && error.code === "quote-factory-code-unknown") ok("a default client applies the network factory policy");
-    else bad("a default client gave " + JSON.stringify(error && (error.code || error.message)) + " " + JSON.stringify(error && error.params));
+    else
+      bad(
+        "a default client gave " +
+          JSON.stringify(error && (error.code || error.message)) +
+          " " +
+          JSON.stringify(error && error.params),
+      );
   }
 }
 
@@ -650,21 +979,39 @@ console.log("=== 10) THE MANIFEST NAMES THE ONLY FACTORY FOR A NEW QUOTE ===");
   let refused = null;
   try {
     await call(makeQuotes({ factoryPin: "0x" + "22".repeat(20) }), {
-      fetchImpl: async () => { throw new Error("the relay must not be asked for a foreign factory"); },
+      fetchImpl: async () => {
+        throw new Error("the relay must not be asked for a foreign factory");
+      },
     });
-  } catch (error) { refused = error; }
+  } catch (error) {
+    refused = error;
+  }
   if (refused && refused.code === "quote-factory-mismatch" && refused.params && refused.params.step === "factory") {
     ok("a quote for another factory is refused before the relay request");
   } else bad("a foreign manifest factory gave " + JSON.stringify(refused && (refused.code || refused.message)));
   let unknown = null;
   try {
-    await call(makeQuotes({ factoryPin: null }), { fetchImpl: async () => { throw new Error("no request expected"); } });
-  } catch (error) { unknown = error; }
-  if (unknown && unknown.code === "quote-factory-unknown" && unknown.params && unknown.params.why === "manifest-has-no-current-factory") {
+    await call(makeQuotes({ factoryPin: null }), {
+      fetchImpl: async () => {
+        throw new Error("no request expected");
+      },
+    });
+  } catch (error) {
+    unknown = error;
+  }
+  if (
+    unknown &&
+    unknown.code === "quote-factory-unknown" &&
+    unknown.params &&
+    unknown.params.why === "manifest-has-no-current-factory"
+  ) {
     ok("a manifest without a current factory refuses a new quote");
-  } else bad("a manifest without a current factory gave " + JSON.stringify(unknown && (unknown.code || unknown.message)));
+  } else
+    bad("a manifest without a current factory gave " + JSON.stringify(unknown && (unknown.code || unknown.message)));
 }
 
 console.log("");
-console.log(fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "relay adapter: " + pass + " checks passed.");
+console.log(
+  fails.length ? "FAILED: " + fails.length + " (passed " + pass + ")" : "relay adapter: " + pass + " checks passed.",
+);
 if (fails.length) process.exit(1);
