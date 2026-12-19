@@ -190,8 +190,9 @@ console.log("=== 4) BREAKING RUN A: the string goes to the library -> case 1 red
 {
   const { file, dir } = mutated(
     SWEEP,
-    (src) => {
-      const before = src;
+    (source) => {
+      const before = source;
+      let src = source;
       src = src.replace(
         "createWallet: (config) => moneroTs.createWalletFull({ ...config, networkType: enumValue }),",
         "createWallet: (config) => moneroTs.createWalletFull(config),",
@@ -224,8 +225,9 @@ console.log("=== 5) BREAKING RUN B: an unknown nettype defaults -> the null case
 {
   const { file, dir } = mutated(
     NODE_NETWORK,
-    (src) => {
-      const before = src;
+    (source) => {
+      const before = source;
+      let src = source;
       src = src.replace("return KNOWN.has(type) ? type : null;", 'return KNOWN.has(type) ? type : "stagenet";');
       if (src === before) throw new Error("mutation B did not apply");
       return src;

@@ -706,6 +706,7 @@ export const relayClaimCheck = async () => {
     statusUnreadable = false;
     clockMs = (order.readyBy + 10) * 1000;
     let calls = 0;
+    const currentChain = chainStatus;
     const result = await swaps.claimViaRelay({
       id: record.id,
       claimSenders: [relaySender, secondSender],
@@ -714,7 +715,7 @@ export const relayClaimCheck = async () => {
       fetchImpl: async (url) => {
         calls += 1;
         if (url.includes(lower(relaySender))) return refusal(code);
-        chainStatus.claimed = true;
+        currentChain.claimed = true;
         return answer(secondSender, "0x" + "f0".repeat(32));
       },
     });
@@ -1263,12 +1264,13 @@ export const relayClaimCheck = async () => {
       clockMs = options.nowSec * 1000;
       const signed = await selfClaimSigns(options.nowSec);
       let calls = 0;
+      const currentChain = chainStatus;
       const result = await swaps.claimViaRelay({
         id: record.id,
         claimSenders: [relaySender, secondSender],
         fetchImpl: async () => {
           calls += 1;
-          chainStatus.claimed = true;
+          currentChain.claimed = true;
           return answer(relaySender, "0x" + "f0".repeat(32));
         },
       });
@@ -1642,6 +1644,7 @@ export const relayClaimCheck = async () => {
     chainTimestamp = null;
     const started = clockMs;
     let calls = 0;
+    const currentChain = chainStatus;
     const result = await swaps.claimViaRelay({
       id: record.id,
       claimSenders: [relaySender, secondSender],
@@ -1650,7 +1653,7 @@ export const relayClaimCheck = async () => {
       fetchImpl: async () => {
         calls += 1;
         if (calls === 1) throw Object.assign(new Error("lost answer"), { code: "claim-unknown" });
-        chainStatus.claimed = true;
+        currentChain.claimed = true;
         return answer(secondSender, "0x" + "f5".repeat(32));
       },
     });
@@ -2001,13 +2004,14 @@ export const relayClaimCheck = async () => {
       dbg.claimAttempts[dbg.claimAttempts.length - 1] &&
       Number(dbg.claimAttempts[dbg.claimAttempts.length - 1].at);
     let calls = 0;
+    const currentChain = chainStatus;
     const second = await swaps.claimViaRelay({
       id: record.id,
       claimSenders: [relaySender],
       slotMs: TEST_SLOT_MS,
       fetchImpl: async () => {
         calls += 1;
-        chainStatus.claimed = true;
+        currentChain.claimed = true;
         return answer(relaySender, "0x" + "ab".repeat(32));
       },
     });

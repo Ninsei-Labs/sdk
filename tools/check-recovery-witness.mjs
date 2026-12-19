@@ -94,17 +94,17 @@ function daemon({ failAt: initialFailAt = null, shortAt = null, hashShift: initi
     if (body.method === "get_info")
       return { ok: true, json: async () => ({ result: { height, synchronized: true, nettype: "stagenet" } }) };
     if (body.method === "get_block") {
-      const height = Number(body.params.height);
-      if (height === failAt) return { ok: false, status: 503 };
-      const hashes = TXS[height] ? Object.keys(TXS[height]) : [];
+      const blockHeight = Number(body.params.height);
+      if (blockHeight === failAt) return { ok: false, status: 503 };
+      const hashes = TXS[blockHeight] ? Object.keys(TXS[blockHeight]) : [];
       return {
         ok: true,
         json: async () => ({
           result: {
             block_header: {
-              height,
-              hash: H(height + hashShift),
-              prev_hash: H(height - 1 + hashShift),
+              height: blockHeight,
+              hash: H(blockHeight + hashShift),
+              prev_hash: H(blockHeight - 1 + hashShift),
               num_txes: hashes.length,
             },
             tx_hashes: hashes,
@@ -115,13 +115,13 @@ function daemon({ failAt: initialFailAt = null, shortAt = null, hashShift: initi
     if (path.endsWith("/get_transaction_pool_hashes")) return { ok: true, json: async () => ({ tx_hashes: [] }) };
     if (path.endsWith("/get_transactions")) {
       const hashes = body.txs_hashes || [];
-      const height = Number(Object.keys(TXS).find((h) => TXS[h][hashes[0]]));
-      if (height === shortAt) return { ok: true, json: async () => ({ txs: [], txs_as_json: [] }) };
+      const txHeight = Number(Object.keys(TXS).find((h) => TXS[h][hashes[0]]));
+      if (txHeight === shortAt) return { ok: true, json: async () => ({ txs: [], txs_as_json: [] }) };
       return {
         ok: true,
         json: async () => ({
-          txs: hashes.map((hash) => ({ tx_hash: hash, block_height: height, confirmations: 3, in_pool: false })),
-          txs_as_json: hashes.map((hash) => JSON.stringify(TXS[height][hash])),
+          txs: hashes.map((hash) => ({ tx_hash: hash, block_height: txHeight, confirmations: 3, in_pool: false })),
+          txs_as_json: hashes.map((hash) => JSON.stringify(TXS[txHeight][hash])),
         }),
       };
     }

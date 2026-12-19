@@ -171,11 +171,7 @@ function daemon({
         json: async () => ({
           status: "OK",
           spent_status: images.map((image) =>
-            spentStatuses && Object.prototype.hasOwnProperty.call(spentStatuses, image)
-              ? spentStatuses[image]
-              : image === SPENT_IMAGE
-                ? 1
-                : 0,
+            spentStatuses && Object.hasOwn(spentStatuses, image) ? spentStatuses[image] : image === SPENT_IMAGE ? 1 : 0,
           ),
         }),
       };
@@ -704,8 +700,8 @@ check(
 for (const failAt of [5, 6, 7, 8, 9, 10]) {
   const boundary = daemon({ failAt });
   const boundaryCheckpoint = memoryCheckpoint();
-  const first = await readRecovery(request(boundary.fetch, boundaryCheckpoint));
-  check(first.complete === false, `a failure at block ${failAt} leaves the read incomplete`);
+  const firstAtBoundary = await readRecovery(request(boundary.fetch, boundaryCheckpoint));
+  check(firstAtBoundary.complete === false, `a failure at block ${failAt} leaves the read incomplete`);
   boundary.setFailAt(null);
   const resumedAtBoundary = await readRecovery(request(boundary.fetch, boundaryCheckpoint));
   check(
@@ -742,8 +738,8 @@ for (const failAt of [5, 6, 7, 8, 9, 10]) {
     if (new URL(url).pathname.endsWith("/get_transactions")) resumedBatches.push((body.txs_hashes || []).length);
     return resumedBatch.fetch(url, init);
   };
-  const resumed = await readRecovery(request(resumeFetch, batchCheckpoint));
-  check(resumed.complete === true, "the retry completes the block whose second batch failed");
+  const resumedBatchRead = await readRecovery(request(resumeFetch, batchCheckpoint));
+  check(resumedBatchRead.complete === true, "the retry completes the block whose second batch failed");
   check(
     !resumedBlocks.some((height) => height >= 5 && height <= 9),
     "the retry does not re-read the checkpointed prefix",
@@ -885,11 +881,11 @@ check(
   const c = memoryCheckpoint();
   const before = await readRecovery(request(d.fetch, c));
   d.setTopHeight(21);
-  const resumed = await readRecovery(request(d.fetch, c));
-  const transfer = resumed.transfers.find((entry) => entry.height === 6);
+  const resumedAfterGrowth = await readRecovery(request(d.fetch, c));
+  const transfer = resumedAfterGrowth.transfers.find((entry) => entry.height === 6);
   check(
     before.complete &&
-      resumed.complete &&
+      resumedAfterGrowth.complete &&
       transfer &&
       transfer.locked === false &&
       transfer.unlock &&
@@ -1012,7 +1008,7 @@ check(
   // stale unspent result.
   const retryDaemon = daemon({ topHeight: 11 });
   let retryStatusCalls = 0;
-  const retryFetch = async (url, init) => {
+  const boundedRetryFetch = async (url, init) => {
     if (url.endsWith("/is_key_image_spent")) {
       retryStatusCalls += 1;
       retryDaemon.setTopHeight(retryStatusCalls === 1 ? 12 : 13);
@@ -1020,7 +1016,7 @@ check(
     }
     return retryDaemon.fetch(url, init);
   };
-  const retried = await readRecovery(request(retryFetch, null, { toHeight: 9, keyImages }));
+  const retried = await readRecovery(request(boundedRetryFetch, null, { toHeight: 9, keyImages }));
   check(
     retried.complete === false &&
       retried.withdrawalState === "unknown" &&
@@ -1159,14 +1155,14 @@ check(
 
 // A REAL FETCH HONOURS THE SIGNAL ON `get_info` TOO. Cancellation must not look like a node timeout.
 {
-  const controller = new AbortController();
-  controller.abort();
+  const abortController = new AbortController();
+  abortController.abort();
   const aborting = async () => {
     throw Object.assign(new Error("aborted"), { name: "AbortError" });
   };
   let error = null;
   try {
-    await readRecovery(request(aborting, null, { signal: controller.signal }));
+    await readRecovery(request(aborting, null, { signal: abortController.signal }));
   } catch (caught) {
     error = caught;
   }

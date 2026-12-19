@@ -269,8 +269,9 @@ console.log("=== 3b) AN UNREPORTED FEE IS REFUSED BEFORE ANY TRANSACTION IS SENT
 
 console.log("=== 4) BREAKING RUN A: cut the remainder check -> the refusal stops being named ===");
 {
-  const { file, dir } = mutatedModule((src) => {
-    const before = src;
+  const { file, dir } = mutatedModule((source) => {
+    const before = source;
+    let src = source;
     src = src.replace(
       '        if (unlocked <= 0n) throw new SdkError("insufficient-funds", { unlocked: unlocked.toString() });\n',
       "        // BREAKING RUN A: the remainder check is cut.\n",
@@ -300,8 +301,9 @@ console.log("=== 4) BREAKING RUN A: cut the remainder check -> the refusal stops
 
 console.log("=== 5) BREAKING RUN B: cut the wrapper -> code: null + failed to get hashes comes out ===");
 {
-  const { file, dir } = mutatedModule((src) => {
-    const before = src;
+  const { file, dir } = mutatedModule((source) => {
+    const before = source;
+    let src = source;
     src = src.replace(
       '    if (error instanceof SdkError) throw error;\n    throw new SdkError("wallet-rejected", { surface, why: String((error && error.message) || error) });\n',
       "    throw error;\n",

@@ -584,14 +584,14 @@ async function withEventBlockTimes(events, logs, evmBlockTimes) {
   if (typeof evmBlockTimes !== "function") return events.map(attach(null, "no-block-reader"));
   if (!blocks.length) return events.map(attach(null, "no-block-number"));
   let times = null;
-  let failed = false;
+  let blockTimesFailed = false;
   try {
     times = await evmBlockTimes(blocks);
-    if (!times || typeof times.get !== "function") failed = true;
+    if (!times || typeof times.get !== "function") blockTimesFailed = true;
   } catch {
-    failed = true;
+    blockTimesFailed = true;
   }
-  if (failed) return events.map(attach(null, "block-time-read"));
+  if (blockTimesFailed) return events.map(attach(null, "block-time-read"));
   return events.map((event) => {
     const block = Number(event.blockNumber);
     if (!Number.isSafeInteger(block)) return attach(null, "no-block-number")(event);
@@ -851,12 +851,13 @@ export async function readEscrowHistory({
     ),
   ];
   let effectiveFrom = fromBlock;
+  let effectiveTo = toBlock;
   let replayed = false;
   let endBlock = null;
   if (typeof evmBlock === "function") {
     try {
-      endBlock = await evmBlock(toBlock);
-      if (endBlock && endBlock.number !== undefined) toBlock = Number(endBlock.number);
+      endBlock = await evmBlock(effectiveTo);
+      if (endBlock && endBlock.number !== undefined) effectiveTo = Number(endBlock.number);
     } catch {
       endBlock = null;
     }
@@ -886,7 +887,7 @@ export async function readEscrowHistory({
       [ORDER_TERMS_TOPIC, ESCROW_EVENT_TOPICS.halfRevealed, ESCROW_EVENT_TOPICS.ready, ESCROW_EVENT_TOPICS.declined],
     ],
     fromBlock: effectiveFrom,
-    toBlock,
+    toBlock: effectiveTo,
   };
   if (!privateRead) request.address = addresses;
   const logs = privateRead || addresses.length ? await readLogs(evmLogs, request) : [];
@@ -1011,7 +1012,13 @@ export async function readEscrowHistory({
         hash: "0x" + last.blockHash.replace(/^0x/i, "").toLowerCase(),
       };
   }
-  return { escrows: [...byEscrow.values()], checkpoint: checkpointOut, replayed, fromBlock: effectiveFrom, toBlock };
+  return {
+    escrows: [...byEscrow.values()],
+    checkpoint: checkpointOut,
+    replayed,
+    fromBlock: effectiveFrom,
+    toBlock: effectiveTo,
+  };
 }
 
 /** One escrow's creation event, for a lookup that starts from the escrow address rather than a key. */

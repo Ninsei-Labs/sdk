@@ -84,9 +84,9 @@ function le8(value) {
   }
   return out;
 }
-function xorBytes(bytes, factor) {
+function xorBytes(bytes, mask) {
   const out = bytes.slice();
-  for (let i = 0; i < out.length && i < factor.length; i++) out[i] ^= factor[i];
+  for (let i = 0; i < out.length && i < mask.length; i++) out[i] ^= mask[i];
   return out;
 }
 function factor(label, scalarLE) {
@@ -2364,8 +2364,11 @@ export const arrivalRecoveryCheck = async () => {
       const original = readFileSync(join(root, "src", "xmr-arrival.mjs"), "utf8").replace(/\r\n/g, "\n");
       const dir = mkdtempSync(join(tmpdir(), "sdk-arrival-top-mutations-"));
       try {
-        const rewrite = (source) =>
-          source.replace(/from\s+"(\.[^"]+)"/g, (whole, rel) => `from "${pathToFileURL(join(root, "src", rel)).href}"`);
+        const rewrite = (sourceText) =>
+          sourceText.replace(
+            /from\s+"(\.[^"]+)"/g,
+            (whole, rel) => `from "${pathToFileURL(join(root, "src", rel)).href}"`,
+          );
         const movedMutant = original.replace(
           "if (strictTop ? moved <= TOP_TOLERANCE && chainStable : chainStable) {",
           "if (false) {",
@@ -2911,8 +2914,11 @@ export const arrivalRecoveryCheck = async () => {
       const original = readFileSync(join(root, "src", "xmr-arrival.mjs"), "utf8").replace(/\r\n/g, "\n");
       const dir = mkdtempSync(join(tmpdir(), "sdk-withdrawal-height-mutations-"));
       try {
-        const rewrite = (source) =>
-          source.replace(/from\s+"(\.[^"]+)"/g, (whole, rel) => `from "${pathToFileURL(join(root, "src", rel)).href}"`);
+        const rewrite = (sourceText) =>
+          sourceText.replace(
+            /from\s+"(\.[^"]+)"/g,
+            (whole, rel) => `from "${pathToFileURL(join(root, "src", rel)).href}"`,
+          );
         const mutant = original.replace("|| height <= 0) {", "|| height < 0) {");
         if (mutant === original) bad("the height guard anchor was not found");
         const file = join(dir, "arrival-withdrawal-height.mjs");
@@ -3334,8 +3340,7 @@ export const arrivalRecoveryCheck = async () => {
     };
     const hasBlock = (requests) =>
       requests.some(
-        (request) =>
-          request.path.endsWith("/get_block") || (request.path.endsWith("/json_rpc") && request.method === "get_block"),
+        (req) => req.path.endsWith("/get_block") || (req.path.endsWith("/json_rpc") && req.method === "get_block"),
       );
     const shape = (verdict) =>
       verdict.fromArrival === true &&
@@ -3349,14 +3354,12 @@ export const arrivalRecoveryCheck = async () => {
         "spentAtomic",
         "unspentAtomic",
         "availableAtomic",
-      ].every((field) => Object.prototype.hasOwnProperty.call(verdict, field)) &&
+      ].every((field) => Object.hasOwn(verdict, field)) &&
       Array.isArray(verdict.failed) &&
       Array.isArray(verdict.spends) &&
       verdict.transfers.every(
         (transfer) =>
-          ["confirmations", "pool", "locked", "unlock"].every((field) =>
-            Object.prototype.hasOwnProperty.call(transfer, field),
-          ) &&
+          ["confirmations", "pool", "locked", "unlock"].every((field) => Object.hasOwn(transfer, field)) &&
           Array.isArray(transfer.outputs) &&
           transfer.outputs.every(
             (output) =>
@@ -3619,7 +3622,7 @@ export const arrivalRecoveryCheck = async () => {
         typeof spendRow.outputKey === "string",
       "the answer keeps the declared shape and a trusted spend names only its key image",
     );
-    const onlyNode = spend.requests.filter((request) => request.path.endsWith("/is_key_image_spent"));
+    const onlyNode = spend.requests.filter((req) => req.path.endsWith("/is_key_image_spent"));
     const downSpent = await check({ spentMode: "fail" });
     okIf(
       onlyNode.length === 1 &&
@@ -3627,10 +3630,10 @@ export const arrivalRecoveryCheck = async () => {
         !hasBlock(spend.requests) &&
         downSpent.verdict.complete === false &&
         downSpent.requests.every(
-          (request) =>
-            request.path.endsWith("/is_key_image_spent") ||
-            request.path.endsWith("/get_transactions") ||
-            (request.path.endsWith("/json_rpc") && request.method === "get_info"),
+          (req) =>
+            req.path.endsWith("/is_key_image_spent") ||
+            req.path.endsWith("/get_transactions") ||
+            (req.path.endsWith("/json_rpc") && req.method === "get_info"),
         ),
       "the selected node receives the two key images once, and a non-answering node receives no second-node request",
     );
@@ -3700,8 +3703,7 @@ export const arrivalRecoveryCheck = async () => {
       const before = await check(amountRule, [0, 0]);
       const after = await check(amountRule, [1, 0]);
       const hasBlock = before.requests.some(
-        (request) =>
-          request.path.endsWith("/get_block") || (request.path.endsWith("/json_rpc") && request.method === "get_block"),
+        (req) => req.path.endsWith("/get_block") || (req.path.endsWith("/json_rpc") && req.method === "get_block"),
       );
       okIf(
         before.verdict.complete === true &&
@@ -3743,9 +3745,7 @@ export const arrivalRecoveryCheck = async () => {
         const before = await check(amountRule, [0, 0], oneArrived, oneImages);
         const after = await check(amountRule, [1, 0], oneArrived, oneImages);
         const hasBlock = before.requests.some(
-          (request) =>
-            request.path.endsWith("/get_block") ||
-            (request.path.endsWith("/json_rpc") && request.method === "get_block"),
+          (req) => req.path.endsWith("/get_block") || (req.path.endsWith("/json_rpc") && req.method === "get_block"),
         );
         okIf(
           before.verdict.complete === true &&
@@ -3778,8 +3778,8 @@ export const arrivalRecoveryCheck = async () => {
         );
         if (mutant === original) bad("the accepted-output cutoff anchor was not found");
         else {
-          const rewrite = (source) =>
-            source.replace(
+          const rewrite = (sourceText) =>
+            sourceText.replace(
               /from\s+"(\.[^"]+)"/g,
               (whole, rel) => `from "${pathToFileURL(join(root, "src", rel)).href}"`,
             );

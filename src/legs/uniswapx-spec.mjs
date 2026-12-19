@@ -156,7 +156,7 @@ const asBigInt = (v) => {
   const s = String(v === undefined || v === null ? "" : v).trim();
   if (/^0x[0-9a-fA-F]+$/.test(s)) return BigInt(s);
   if (/^[0-9]+$/.test(s)) return BigInt(s);
-  boom("uniswapx-bad-number");
+  return boom("uniswapx-bad-number");
 };
 const wordUint = (v, bits) => {
   const n = asBigInt(v);

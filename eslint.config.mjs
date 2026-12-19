@@ -115,6 +115,15 @@ export default [
       "prefer-rest-params": "error",
       "prefer-spread": "error",
       radix: "error",
+      // The stricter style set: shadowed names, argument mutation, mixed return shapes, `Object.hasOwn`, closures
+      // in loops, redundant concatenation and self-comparison.
+      "consistent-return": "error",
+      "no-loop-func": "error",
+      "no-param-reassign": "error",
+      "no-self-compare": "error",
+      "no-shadow": "error",
+      "no-useless-concat": "error",
+      "prefer-object-has-own": "error",
     },
   },
   {

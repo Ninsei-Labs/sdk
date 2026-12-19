@@ -132,7 +132,7 @@ if (!first.result.complete) {
 if (first.result.pointRefusals && first.result.pointRefusals.length) {
   throw new Error(`the recorded read had point refusals: ${JSON.stringify(first.result.pointRefusals)}`);
 }
-const sorted = runs.map((run) => run.cpuMs).sort((a, b) => a - b);
+const sorted = runs.map((measurement) => measurement.cpuMs).sort((a, b) => a - b);
 const medianCpuMs = sorted[Math.floor(sorted.length / 2)];
 const report = {
   fixture: fixturePath,
@@ -141,18 +141,22 @@ const report = {
   toHeight,
   blocks: fixture.blocks.length,
   transactions: fixture.blocks.reduce((n, block) => n + (block.txs || []).length, 0),
-  runs: runs.map((run) => ({ cpuMs: run.cpuMs, wallMs: run.wallMs, requests: run.calls.length })),
+  runs: runs.map((measurement) => ({
+    cpuMs: measurement.cpuMs,
+    wallMs: measurement.wallMs,
+    requests: measurement.calls.length,
+  })),
   medianCpuMs,
-  medianWallMs: runs.map((run) => run.wallMs).sort((a, b) => a - b)[Math.floor(runs.length / 2)],
+  medianWallMs: runs.map((measurement) => measurement.wallMs).sort((a, b) => a - b)[Math.floor(runs.length / 2)],
   transfers: first.result.transfers.length,
   complete: first.result.complete,
 };
 if (args.has("json")) console.log(JSON.stringify(report, null, 2));
 else {
   console.log(`recorded recovery scan: ${report.blocks} blocks, ${report.transactions} transactions`);
-  for (const [i, run] of report.runs.entries()) {
+  for (const [i, measurement] of report.runs.entries()) {
     console.log(
-      `  run ${i + 1}: cpu ${run.cpuMs.toFixed(1)} ms, wall ${run.wallMs.toFixed(1)} ms, ${run.requests} requests`,
+      `  run ${i + 1}: cpu ${measurement.cpuMs.toFixed(1)} ms, wall ${measurement.wallMs.toFixed(1)} ms, ${measurement.requests} requests`,
     );
   }
   console.log(`  median cpu ${report.medianCpuMs.toFixed(1)} ms; median wall ${report.medianWallMs.toFixed(1)} ms`);

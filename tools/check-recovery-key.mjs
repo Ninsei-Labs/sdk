@@ -83,7 +83,9 @@ export const recoveryKeyCheck = async () => {
       halves.spendCommitment,
     "another factory produced the same half",
   );
-  check(recovery.newRecoverySalt() !== recovery.newRecoverySalt(), "fresh salts repeat");
+  const freshSaltA = recovery.newRecoverySalt();
+  const freshSaltB = recovery.newRecoverySalt();
+  check(freshSaltA !== freshSaltB, "fresh salts repeat");
 
   const orderTerms = {
     chainId: 421614,
@@ -849,10 +851,10 @@ export const recoveryKeyCheck = async () => {
     })) === 2234563,
     "the node height was not read",
   );
-  const twoNodes = (first, second) => async (url) => ({
+  const twoNodes = (first, secondHeight) => async (url) => ({
     ok: true,
     json: async () => ({
-      result: { height: url.includes("one") ? first : second, nettype: "stagenet", synchronized: true },
+      result: { height: url.includes("one") ? first : secondHeight, nettype: "stagenet", synchronized: true },
     }),
   });
   check(
@@ -895,7 +897,7 @@ export const recoveryKeyCheck = async () => {
   // without asking the RPC about each escrow separately.
   {
     const escrow = "0x" + "ab".repeat(20);
-    const foreign = "0x" + "ee".repeat(20);
+    const foreignEscrow = "0x" + "ee".repeat(20);
     const half = "0x" + "cd".repeat(32);
     const words = (values) => "0x" + values.map((value) => BigInt(value).toString(16).padStart(64, "0")).join("");
     const logs = [
@@ -924,7 +926,7 @@ export const recoveryKeyCheck = async () => {
         logIndex: 0,
       },
       {
-        address: foreign,
+        address: foreignEscrow,
         topics: [ESCROW_EVENT_TOPICS.ready, "0x" + "0".repeat(24) + "44".repeat(20)],
         data: "0x",
         blockNumber: 8,
@@ -1002,7 +1004,7 @@ export const recoveryKeyCheck = async () => {
   // decoder takes each escrow from log.address. Two escrows prove the local filter has something to filter.
   {
     const first = "0x" + "ac".repeat(20);
-    const second = "0x" + "bd".repeat(20);
+    const secondEscrow = "0x" + "bd".repeat(20);
     const half = "0x" + "ce".repeat(32);
     const words = (values) => "0x" + values.map((value) => BigInt(value).toString(16).padStart(64, "0")).join("");
     const logs = [
@@ -1015,7 +1017,7 @@ export const recoveryKeyCheck = async () => {
         logIndex: 0,
       },
       {
-        address: second,
+        address: secondEscrow,
         topics: [ESCROW_EVENT_TOPICS.ready, "0x" + "0".repeat(24) + "33".repeat(20)],
         data: "0x",
         blockNumber: 1,
@@ -1049,7 +1051,7 @@ export const recoveryKeyCheck = async () => {
     });
     check(request && !("address" in request), "the topic-only read sent an address filter");
     check(
-      events.length === 2 && events[0].escrow === second && events[1].escrow === first,
+      events.length === 2 && events[0].escrow === secondEscrow && events[1].escrow === first,
       "topic-only events were not decoded or sorted",
     );
     check(
@@ -1061,7 +1063,7 @@ export const recoveryKeyCheck = async () => {
       "topic-only events did not ask for every block in the log answer",
     );
     check(events[0].blockTime === 10 && events[1].blockTime === 20, "topic-only events lost the block time");
-    const failed = await readEscrowEventsByTopic({
+    const failedEvents = await readEscrowEventsByTopic({
       evmLogs: async () => logs,
       evmBlockTimes: async () =>
         new Map([
@@ -1070,17 +1072,22 @@ export const recoveryKeyCheck = async () => {
         ]),
     });
     check(
-      failed[0].blockTime === 10 && failed[1].blockTime === null && failed[1].blockTimeReason === "block-time-missing",
+      failedEvents[0].blockTime === 10 &&
+        failedEvents[1].blockTime === null &&
+        failedEvents[1].blockTimeReason === "block-time-missing",
       "a missing block time was not kept null with its reason",
     );
-    let refused = null;
+    let refusalError = null;
     try {
       await readEscrowEventsByTopic({});
     } catch (error) {
-      refused = error;
+      refusalError = error;
     }
     check(
-      refused && refused.code === "bad-input" && refused.params && refused.params.field === "evmLogs",
+      refusalError &&
+        refusalError.code === "bad-input" &&
+        refusalError.params &&
+        refusalError.params.field === "evmLogs",
       "a topic-only read without a log seam was not refused",
     );
   }

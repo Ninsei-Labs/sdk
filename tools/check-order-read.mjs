@@ -1012,7 +1012,7 @@ const createdLog = ({ removed = false, blockNumber = 100, salt = "0x" + "ab".rep
   );
   let badInput = null;
   try {
-    await factoryEscrow({ factory: FACTORY, salt: "0x" + "12", evmCall: async () => "0x" + "00".repeat(32) });
+    await factoryEscrow({ factory: FACTORY, salt: "0x12", evmCall: async () => "0x" + "00".repeat(32) });
   } catch (error) {
     badInput = error;
   }
@@ -1022,7 +1022,7 @@ const createdLog = ({ removed = false, blockNumber = 100, salt = "0x" + "ab".rep
   );
   let badFactory = null;
   try {
-    await factoryEscrow({ factory: "0x" + "12", salt, evmCall: async () => "0x" + "00".repeat(32) });
+    await factoryEscrow({ factory: "0x12", salt, evmCall: async () => "0x" + "00".repeat(32) });
   } catch (error) {
     badFactory = error;
   }

@@ -115,13 +115,18 @@ const daemon = ({ height = 11 } = {}) => {
     if (body.method === "get_info")
       return { ok: true, json: async () => ({ result: { height, synchronized: true, nettype: "stagenet" } }) };
     if (body.method === "get_block") {
-      const height = Number(body.params.height);
-      const hashes = TX[height] ? Object.keys(TX[height]) : [];
+      const blockHeight = Number(body.params.height);
+      const hashes = TX[blockHeight] ? Object.keys(TX[blockHeight]) : [];
       return {
         ok: true,
         json: async () => ({
           result: {
-            block_header: { height, hash: H(height), prev_hash: H(height - 1), num_txes: hashes.length },
+            block_header: {
+              height: blockHeight,
+              hash: H(blockHeight),
+              prev_hash: H(blockHeight - 1),
+              num_txes: hashes.length,
+            },
             tx_hashes: hashes,
           },
         }),

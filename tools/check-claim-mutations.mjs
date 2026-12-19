@@ -47,7 +47,7 @@ const cases = [
     check: "relay-claim",
     source: "src/swaps.mjs",
     name: "a matching list keeps the retired scalar",
-    from: 'if (Object.prototype.hasOwnProperty.call(swap, "claimSender")) {',
+    from: 'if (Object.hasOwn(swap, "claimSender")) {',
     to: "if (false) {",
     wants: "a matching list kept the retired scalar",
   },

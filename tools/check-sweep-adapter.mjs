@@ -125,7 +125,7 @@ export const sweepAdapterCheck = async () => {
   // THE EXPORTED WITHDRAWAL ADAPTER MUST BE THE SAME WALLET THE RESTORE PASS SCANNED. Without `driver()` the
   // package advertised a wallet that `sweep.restore` refused before it read the chain.
   {
-    const library = {
+    const adapterLibrary = {
       async getAddress() {
         return ADDRESS;
       },
@@ -146,12 +146,15 @@ export const sweepAdapterCheck = async () => {
       },
     };
     const withdrawal = moneroWallet({
-      createWallet: async () => library,
+      createWallet: async () => adapterLibrary,
       networkType: "stagenet",
       serverUri: "https://node.example",
     });
     await withdrawal.open({ address: ADDRESS, restoreHeight: 100 });
-    check(withdrawal.driver() === library, "the exported withdrawal adapter does not expose the wallet it opened");
+    check(
+      withdrawal.driver() === adapterLibrary,
+      "the exported withdrawal adapter does not expose the wallet it opened",
+    );
     const restored = await createSweep().restore({ wallet: withdrawal, fromHeight: 100 });
     check(
       restored.scanComplete === true && restored.unlocked === "5",

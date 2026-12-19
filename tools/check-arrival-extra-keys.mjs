@@ -55,9 +55,9 @@ function le8(value) {
   }
   return out;
 }
-function xorBytes(bytes, factor) {
+function xorBytes(bytes, mask) {
   const out = bytes.slice();
-  for (let i = 0; i < out.length && i < factor.length; i++) out[i] ^= factor[i];
+  for (let i = 0; i < out.length && i < mask.length; i++) out[i] ^= mask[i];
   return out;
 }
 function factor(label, scalarLE) {

@@ -132,7 +132,7 @@ const asBigInt = (v) => {
   const s = String(v === undefined || v === null ? "" : v).trim();
   if (/^0x[0-9a-fA-F]+$/.test(s)) return BigInt(s);
   if (/^[0-9]+$/.test(s)) return BigInt(s);
-  boom("eip712-bad-number");
+  return boom("eip712-bad-number");
 };
 const wordUint = (v, bits) => {
   const n = asBigInt(v);
@@ -166,7 +166,7 @@ const encodeField = (type, value) => {
   if (type === "bytes32") return wordBytes32(value);
   if (type === "uint64") return wordUint(value, 64);
   if (type === "uint256") return wordUint(value, 256);
-  boom("eip712-bad-type");
+  return boom("eip712-bad-type");
 };
 
 // The fields a signed set cannot do without. An absent field is not "probably zero": the caller must refuse,

@@ -106,8 +106,9 @@ const importFresh = (file) => import(pathToFileURL(file).href + "?run=" + Math.r
 
 console.log("=== 5) BREAKING RUN A: format through Number -> the large value is rounded ===");
 {
-  const { file, dir } = mutated((src) => {
-    const before = src;
+  const { file, dir } = mutated((source) => {
+    const before = source;
+    let src = source;
     src = src.replace(
       "const abs = negative ? -value : value;",
       "const abs = BigInt(Number(negative ? -value : value));",
@@ -132,8 +133,9 @@ console.log("=== 5) BREAKING RUN A: format through Number -> the large value is 
 
 console.log("=== 6) BREAKING RUN B: truncate instead of refusing -> more than twelve decimals is accepted ===");
 {
-  const { file, dir } = mutated((src) => {
-    const before = src;
+  const { file, dir } = mutated((source) => {
+    const before = source;
+    let src = source;
     src = src.replace("if (digits.length > DECIMALS) return null;", "const cut = digits.slice(0, DECIMALS);");
     if (src === before) throw new Error("mutation B did not apply");
     src = src.replace('BigInt((digits || "0").padEnd(DECIMALS, "0"))', 'BigInt((cut || "0").padEnd(DECIMALS, "0"))');
