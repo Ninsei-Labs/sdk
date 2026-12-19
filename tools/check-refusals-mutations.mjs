@@ -7,7 +7,8 @@
 //   b) the union is USED - a declaration outside its own names it (a union nobody names constrains nothing);
 //   c) every table the package ships is declared `readonly RouteRefusalCode[]`, by NAME;
 //   d) that declaration does not lose a table it must carry;
-//   e) the `*Gate` verdict vocabulary stays OUT of the tables and out of the union.
+//   e) the `*Gate` verdict vocabulary stays OUT of the tables and out of the union;
+//   f) every `*Gate` no-order verdict is produced by CALLING the gate, not by matching its source text.
 //
 // A CASE MAY TOUCH TWO FILES. (e) is the reason the shape allows it: a gate token put into a table ALONE would
 // redden (a) instead, so the case patches the table AND the union together and the guard must still catch it - that
@@ -110,6 +111,66 @@ const CASES = [
       },
     ],
     expects: ['a refusal table names "cow-no-order"', 'RouteRefusalCode declares "cow-no-order"'],
+  },
+  {
+    name: "the cowGate no-order verdict is bypassed",
+    wants: "f) a no-order gate must be called and answer its named blocked verdict",
+    edits: [
+      {
+        file: "src/legs/cow.mjs",
+        patch: (text) =>
+          text.replace(
+            '  if (!order) return { ok: false, blocked: true, reason: "cow-no-order", checks: [] };',
+            '  if (false) return { ok: false, blocked: true, reason: "cow-no-order", checks: [] };',
+          ),
+      },
+    ],
+    expects: ['cowGate({}) did not answer the named blocked verdict "cow-no-order"'],
+  },
+  {
+    name: "the kyberGate no-order verdict is bypassed",
+    wants: "f) a no-order gate must be called and answer its named blocked verdict",
+    edits: [
+      {
+        file: "src/legs/kyber.mjs",
+        patch: (text) =>
+          text.replace(
+            '  if (!order) return { ok: false, blocked: true, reason: "kyber-no-order", checks: [] };',
+            '  if (false) return { ok: false, blocked: true, reason: "kyber-no-order", checks: [] };',
+          ),
+      },
+    ],
+    expects: ['kyberGate({}) did not answer the named blocked verdict "kyber-no-order"'],
+  },
+  {
+    name: "the uniswapxGate no-order verdict is bypassed",
+    wants: "f) a no-order gate must be called and answer its named blocked verdict",
+    edits: [
+      {
+        file: "src/legs/uniswapx.mjs",
+        patch: (text) =>
+          text.replace(
+            '  if (!order) return { ok: false, blocked: true, reason: "uniswapx-no-order", checks: [] };',
+            '  if (false) return { ok: false, blocked: true, reason: "uniswapx-no-order", checks: [] };',
+          ),
+      },
+    ],
+    expects: ['uniswapxGate({}) did not answer the named blocked verdict "uniswapx-no-order"'],
+  },
+  {
+    name: "the uniswapRelayGate no-order verdict is bypassed",
+    wants: "f) a no-order gate must be called and answer its named blocked verdict",
+    edits: [
+      {
+        file: "src/legs/uniswaprelay.mjs",
+        patch: (text) =>
+          text.replace(
+            '  if (!order) return { ok: false, blocked: true, reason: "uniswap-relay-no-order", checks: [] };',
+            '  if (false) return { ok: false, blocked: true, reason: "uniswap-relay-no-order", checks: [] };',
+          ),
+      },
+    ],
+    expects: ['uniswapRelayGate({}) did not answer the named blocked verdict "uniswap-relay-no-order"'],
   },
 ];
 
