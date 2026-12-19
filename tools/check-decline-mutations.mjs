@@ -71,7 +71,7 @@ const CASES = [
     expects: "the record of a declined swap does not report the state",
     patch: (text) =>
       text.replace(
-        / {8}try \{ engine\.swap\.saveSwap\(swap(?:, store)?\); \} catch \{ throw new SdkError\("storage-unavailable", \{ step: "decline" \}\); \}\r?\n/,
+        / {8}try \{\r?\n {10}engine\.swap\.saveSwap\(swap, store\);\r?\n {8}\} catch \{\r?\n {10}throw new SdkError\("storage-unavailable", \{ step: "decline" \}\);\r?\n {8}\}\r?\n/,
         "        // BREAKING RUN D: the record is not written.\n",
       ),
   },

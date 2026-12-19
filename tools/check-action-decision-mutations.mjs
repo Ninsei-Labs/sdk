@@ -40,8 +40,8 @@ const cases = [
   },
   {
     name: "an overpayment without its excess widens the band",
-    from: '&& (arrival.amountComparison !== "over" || overage > 0n)',
-    to: "&& true",
+    from: '(arrival.amountComparison !== "over" || overage > 0n) &&',
+    to: "true &&",
     wants: "an overpayment verdict without a positive excess opens no claim (null)",
   },
   {
