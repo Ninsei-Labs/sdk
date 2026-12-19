@@ -3163,8 +3163,8 @@ export const refusalTableNameOf = (source) => {
  * `cowGate` and its three siblings answer `{ ok: false, blocked: true, reason: "cow-no-order", checks: [] }` while
  * there is no order to check yet: that word says "do not sign THIS", while a refusal code says "the provider
  * answered, and this is why it would not". Two vocabularies, two audiences - so this check holds them APART in both
- * directions: every token below must still be in its provider's own source (the note below cannot go stale in
- * silence), and no token below may appear in a refusal table or in `RouteRefusalCode`.
+ * directions: every gate below is CALLED with no order and must answer its named blocked verdict, and no token
+ * below may appear in a refusal table or in `RouteRefusalCode`.
  */
 export const GATE_REASONS = {
   cow: ["cow-no-order"],
@@ -3173,7 +3173,14 @@ export const GATE_REASONS = {
   "uniswap-relay": ["uniswap-relay-no-order"],
 };
 
-export const refusalsCheck = () => {
+const GATE_FUNCTIONS = {
+  cow: "cowGate",
+  kyber: "kyberGate",
+  uniswapx: "uniswapxGate",
+  "uniswap-relay": "uniswapRelayGate",
+};
+
+export const refusalsCheck = async () => {
   const problems = [];
   const notes = [];
   const named = new Set();
@@ -3258,19 +3265,39 @@ export const refusalsCheck = () => {
     }
   }
 
-  // THE `*Gate` VOCABULARY STAYS OUT. Folding one of its tokens into a table AND into the union would leave the
-  // equality above green while the union quietly started to claim a word that is not a refusal - so both directions
-  // of the note below are checked, not written.
+  // THE `*Gate` VOCABULARY IS CALLED, NOT MATCHED IN SOURCE. Folding one of its tokens into a table AND into the
+  // union would leave the equality above green while the union quietly started to claim a word that is not a
+  // refusal - so both directions of the note below are checked, not written.
   const gateTokens = [];
   for (const [family, tokens] of Object.entries(GATE_REASONS)) {
     const parts = REFUSAL_TABLES[family];
-    const source = read(p(...parts));
+    const gateName = GATE_FUNCTIONS[family];
+    const mod = await loadFresh(p(...parts));
+    const gate = mod[gateName];
     for (const token of tokens) {
       gateTokens.push(token);
-      if (!source.includes(`"${token}"`))
-        problems.push(
-          `${parts.join("/")}: the gate verdict reason "${token}" is gone from this provider: the separate vocabulary the note below names has moved, so the note is out of date`,
-        );
+      if (typeof gate !== "function") {
+        problems.push(`${parts.join("/")}: ${gateName} is not exported, so its no-order verdict cannot be read`);
+      } else {
+        let verdict;
+        try {
+          verdict = gate({});
+        } catch (error) {
+          verdict = { error: String((error && error.message) || error) };
+        }
+        const answered = verdict && verdict.ok === false && verdict.blocked === true && verdict.reason === token;
+        if (!answered) {
+          let shown;
+          try {
+            shown = JSON.stringify(verdict);
+          } catch {
+            shown = String(verdict);
+          }
+          problems.push(
+            `${parts.join("/")}: ${gateName}({}) did not answer the named blocked verdict "${token}" (got ${shown})`,
+          );
+        }
+      }
       if (named.has(token))
         problems.push(
           `a refusal table names "${token}", which is a gate VERDICT ("no order to check yet - do not sign"), not a code a provider refuses with: the *Gate vocabulary must stay out of the refusals`,
