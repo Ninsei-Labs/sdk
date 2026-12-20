@@ -115,6 +115,29 @@ export async function feesCheck() {
   assert.equal(BigInt(sent[0].value), 334332n, "buy funding includes 999 wei fee on 333333 wei principal");
   assert.equal("gas" in sent[0], false, "funding leaves the gas limit to the wallet's own sizing");
   assert.equal(reads.length, 2, "funding predicts and checks the escrow before sending");
+  const removedFunding = await fundOrder({
+    ...quote,
+    amountWei: quote.amount,
+    quote,
+    nowSec: 1999996400,
+    call: async (request) => (request.to === factory ? "0x" + escrow.slice(2).padStart(64, "0") : "0x"),
+    send: async () => hash,
+    receipt: async () => ({
+      status: "0x1",
+      transactionHash: hash,
+      logs: [
+        {
+          address: factory,
+          removed: true,
+          topics: [ORDER_CREATED_TOPIC, "0x" + escrow.slice(2).padStart(64, "0")],
+          data: "0x",
+        },
+      ],
+    }),
+  });
+  assert.equal(removedFunding.funded, false, "a removed OrderCreated log does not fund the order");
+  assert.equal(removedFunding.pending, true, "a removed OrderCreated log leaves funding pending");
+  assert.equal(removedFunding.escrow, null, "a removed OrderCreated log names no escrow");
   const expiredSent = [];
   let expiredError = null;
   try {
