@@ -925,6 +925,48 @@ console.log("=== 1d1a5) A REVERTED DEPOSIT THAT LEFT GAS UNSPENT IS A CONTRACT R
   }
 }
 
+console.log("=== 1d1a6) A RESUMED REVERTED DEPOSIT NAMES THE REASON AND THE NEXT START GOES THROUGH ===");
+{
+  const first = await startPending({ receipt: null });
+  const second = await startPending({
+    fresh: false,
+    receipt: { status: "0x0", gasUsed: "0x100", logs: [], blockNumber: 11 },
+  });
+  const after = Object.values((loadState() && loadState().swaps) || {})[0];
+  const third = await startPending({ fresh: false, receipt: createdReceipt() });
+  if (
+    first.result &&
+    first.result.step === "funding-pending" &&
+    second.result &&
+    second.result.code === "unknown" &&
+    second.result.params &&
+    second.result.params.why === "out-of-gas" &&
+    second.sent === 0 &&
+    after &&
+    after.escrow &&
+    after.escrow.fundingPending !== true &&
+    after.escrow.fundingReason === "send-reverted" &&
+    after.escrow.sendAttempted === false &&
+    third.result &&
+    third.result.step === "xmr-incoming" &&
+    third.sent === 1
+  ) {
+    ok("a resumed reverted deposit clears the intent, shows the gas reason and the following start sends once");
+  } else {
+    bad(
+      "resumed revert: " +
+        JSON.stringify({
+          first: first.result && first.result.step,
+          secondCode: second.result && second.result.code,
+          secondParams: second.result && second.result.params,
+          record: after && after.escrow,
+          third: third.result && third.result.step,
+          thirdSent: third.sent,
+        }),
+    );
+  }
+}
+
 console.log("=== 1d2) A RETRY READS THE SAME HASH AND DOES NOT SEND AGAIN ===");
 {
   const first = await startPending();

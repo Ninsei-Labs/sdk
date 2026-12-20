@@ -112,12 +112,18 @@ const PROVIDER_STRING_CODES = new Set([
 const isCallerRefusal = (code) =>
   typeof code === "string" && !ERROR_CODES.includes(code) && !PROVIDER_STRING_CODES.has(code);
 const isGasFailure = (error) => {
-  const gasText =
-    messageOfError(error) +
-    " " +
-    String(codeOfError(error) || "") +
-    " " +
-    String((error && (error.reason || (error.info && error.info.error && error.info.error.message))) || "");
+  const nested = error && error.data && error.data.originalError;
+  const gasText = [
+    messageOfError(error),
+    codeOfError(error),
+    error && error.reason,
+    error && error.info && error.info.error && error.info.error.message,
+    nested && nested.message,
+    nested && nested.code,
+  ]
+    .filter((part) => part !== undefined && part !== null && part !== "")
+    .map(String)
+    .join(" ");
   return /out of gas|gas required exceeds allowance|exceeds block gas limit|intrinsic gas too low|gas limit reached|cannot estimate gas|failed to estimate gas|could not estimate gas|unable to estimate gas|gas estimation (?:failed|error)|unpredictable[ _]gas[ _]limit/i.test(
     gasText,
   );

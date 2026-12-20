@@ -30,7 +30,7 @@ import { predictEscrow } from "./predictEscrow.mjs";
 // Locking the funds: sending goes through the already-finished step (`lock.send`), the wallet is an adapter from outside.
 import * as lock from "./lock.mjs";
 import * as flow from "./swap-flow.mjs";
-import { fundingReceiptVerdict, escrowFromReceipt } from "../engine/evm/funding.js";
+import { fundingRevertReason, fundingReceiptVerdict, escrowFromReceipt } from "../engine/evm/funding.js";
 import { ORDER_CREATED_TOPIC } from "../engine/evm/factory.js";
 import { vmOfChain, legFor } from "./legs/index.mjs";
 // THE VIEW HALVES - from the core's primitives: the sum of two halves is the key the wallet sees incoming payments
@@ -778,8 +778,18 @@ export function createSwaps({
       expectedEscrow: escrowRecord.address || null,
     });
     if (verdict.status === "reverted" && !(onChain && onChain.isFunded)) {
-      // A MINED REVERTED DEPOSIT LOCKED NOTHING. Clear the pending intent so the next start sizes a new deposit
-      // instead of reading this receipt forever; the hash stays as the record's history.
+      // A MINED REVERTED DEPOSIT LOCKED NOTHING. Clear the pending intent and name the reason once; the next
+      // start sizes a new deposit instead of reading this receipt forever, while the person still sees why the
+      // previous transaction failed. The hash stays as the record's history.
+      let revertedTx = null;
+      if (request.wallet && typeof request.wallet.transaction === "function" && txHash) {
+        try {
+          revertedTx = await request.wallet.transaction(txHash);
+        } catch {
+          revertedTx = null;
+        }
+      }
+      const why = fundingRevertReason(receipt, revertedTx);
       delete swap.fundingPending;
       swap.escrow = {
         ...escrowRecord,
@@ -793,7 +803,8 @@ export function createSwaps({
       } catch {
         throw new SdkError("storage-unavailable", { step: "save-pending" });
       }
-      return null;
+      if (why === "out-of-gas") throw new SdkError("unknown", { step: "lock", why: "out-of-gas" });
+      throw new SdkError("contract-reverted", { step: "lock", why: "revert" });
     }
     if (verdict.status === "funded" || (onChain && onChain.isFunded)) {
       const escrow = verdict.status === "funded" ? verdict.escrow : escrowRecord.address;
