@@ -778,7 +778,22 @@ export function createSwaps({
       expectedEscrow: escrowRecord.address || null,
     });
     if (verdict.status === "reverted" && !(onChain && onChain.isFunded)) {
-      throw new SdkError("contract-reverted", { step: "funding" });
+      // A MINED REVERTED DEPOSIT LOCKED NOTHING. Clear the pending intent so the next start sizes a new deposit
+      // instead of reading this receipt forever; the hash stays as the record's history.
+      delete swap.fundingPending;
+      swap.escrow = {
+        ...escrowRecord,
+        fundingPending: false,
+        fundingReason: "send-reverted",
+        sendAttempted: false,
+        funded: false,
+      };
+      try {
+        engine.swap.saveSwap(swap, store);
+      } catch {
+        throw new SdkError("storage-unavailable", { step: "save-pending" });
+      }
+      return null;
     }
     if (verdict.status === "funded" || (onChain && onChain.isFunded)) {
       const escrow = verdict.status === "funded" ? verdict.escrow : escrowRecord.address;
@@ -2094,7 +2109,10 @@ export function createSwaps({
             "address-denied",
           ]).has(classified.code) ||
           (classified.code === "wallet-not-connected" &&
-            ["unauthorized", "request-pending"].includes(classified.params && classified.params.why));
+            ["unauthorized", "request-pending"].includes(classified.params && classified.params.why)) ||
+          // A GAS REFUSAL FROM THE WALLET'S SIZING HAPPENS BEFORE SIGNING. It proves no transaction was sent,
+          // so the purchase can be tried again and a new wallet request sizes the deposit from scratch.
+          (classified.code === "unknown" && classified.params && classified.params.why === "out-of-gas");
         if (record.swap.escrow && record.swap.escrow.fundingReason === "not-sent") {
           if (refusedBeforeSend) {
             delete record.swap.fundingPending;
@@ -2119,6 +2137,26 @@ export function createSwaps({
             engine.swap.saveSwap(record.swap, store);
           } catch {
             /* the pending record stays; never resend blind */
+          }
+        } else if (
+          record.swap.escrow &&
+          record.swap.escrow.fundingReason === "no-receipt" &&
+          (Number(error && error.receiptStatus) === 0 || Number(error && error.receipt && error.receipt.status) === 0)
+        ) {
+          // A MINED REVERTED DEPOSIT LOCKED NOTHING. The transaction hash stays on the record as history, but the
+          // intent is no longer pending: the next start sizes a new deposit instead of reading this receipt forever.
+          delete record.swap.fundingPending;
+          record.swap.escrow = {
+            ...record.swap.escrow,
+            fundingPending: false,
+            fundingReason: "send-reverted",
+            sendAttempted: false,
+            funded: false,
+          };
+          try {
+            engine.swap.saveSwap(record.swap, store);
+          } catch {
+            /* the record keeps its details; the next start reconciles it */
           }
         }
         // A NUMERIC WALLET ERROR IS NOT A SERVER FAILURE. Use the same classifier as markReady/claim/refund:

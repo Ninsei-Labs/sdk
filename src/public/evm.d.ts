@@ -257,12 +257,16 @@ export interface SalePayoutAfterClaim {
 /** The seller's payout after a claim, judged by the contract's `msg.sender`. */
 export declare function salePayoutAfterClaim(request: SalePayoutAfterClaimRequest): SalePayoutAfterClaim;
 
-/** The gas limit of `createOrderAndFund`, the funding deposit. */
+/**
+ * The funding deposit's gas reserve ceiling in gas. The wallet sizes each deposit at its own request; this number
+ * is what the Max reserve must cover (1,200,000 gas), not a limit sent with the transaction.
+ */
 export declare const GAS_CREATE_ORDER_AND_FUND: bigint;
 
 export declare const ORDER_READY_GAS_LIMIT: bigint;
 export declare const ORDER_REFUND_GAS_LIMIT: bigint;
 export declare const ORDER_GAS_LIMIT: bigint;
+/** The deposit reserve ceiling used by the Max reserve; the wallet still sizes the transaction. */
 export declare const ORDER_DEPOSIT_GAS_LIMIT: bigint;
 
 /** What the mark and possible refund reserve; the deposit is opt-in through `depositGasLimit`. */
