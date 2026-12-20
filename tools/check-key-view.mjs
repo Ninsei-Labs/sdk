@@ -100,12 +100,14 @@ async function startWith(view, salt = order.salt, extra = {}, autoSalt = false, 
   if (options.fresh !== false) setStorage(memoryStorage());
   let sent = 0;
   let atSend = null;
+  const sentTxs = [];
   const failure = options.failure || Object.assign(new Error("stop before broadcast"), { code: "wallet-rejected" });
   const wallet = {
     chainId: async () => order.chainId,
     address: async () => order.locker,
-    send: async () => {
+    send: async (tx) => {
       sent += 1;
+      sentTxs.push(tx);
       atSend = loadState();
       throw failure;
     },
@@ -145,7 +147,7 @@ async function startWith(view, salt = order.salt, extra = {}, autoSalt = false, 
   })
     .start(request)
     .catch((error) => error);
-  return { result, sent, atSend };
+  return { result, sent, atSend, sentTxs };
 }
 
 console.log("=== 0) A NUMERIC SALT IS CANONICALISED, NOT A DIFFERENT SALT ===");
@@ -354,6 +356,7 @@ async function startPending({
   receiptProbe = null,
   nonce = null,
   retryUnknownSend = false,
+  transaction = null,
 } = {}) {
   if (fresh) setStorage(memoryStorage());
   let sent = 0;
@@ -378,6 +381,7 @@ async function startPending({
             return nonce;
           },
         }),
+    ...(transaction === null ? {} : { transaction: async () => transaction }),
   };
   const counterparty = {
     proof: maker.side.proof,
@@ -753,6 +757,213 @@ console.log("=== 1d1b) THE LOCK RESERVES THE NEXT BLOCK, NOT THE PREPARATION AGA
     ok("a quote with 35 s left reaches the lock after the answer already paid the preparation");
   } else {
     bad("lock life: " + JSON.stringify({ code: result && result.code, params: result && result.params, sent }));
+  }
+}
+
+console.log("=== 1d1a1) THE WALLET SIZES THE DEPOSIT, NOT A FIXED GAS LIMIT ===");
+{
+  const { result, sent, sentTxs } = await startWith(derived.makerViewHalf, order.salt);
+  const tx = sentTxs[0];
+  if (
+    result &&
+    result.code === "wallet-rejected" &&
+    sent === 1 &&
+    tx &&
+    tx.to === order.factory &&
+    tx.chainId === order.chainId &&
+    typeof tx.data === "string" &&
+    tx.value &&
+    tx.gas === undefined &&
+    !("gas" in tx)
+  ) {
+    ok("the deposit is sent with the exact value and no gas limit, so the wallet sizes it");
+  } else {
+    bad("deposit request: " + JSON.stringify({ code: result && result.code, sent, tx }));
+  }
+}
+
+console.log("=== 1d1a2) AN UNREADABLE WALLET ESTIMATE KEEPS THE GAS REASON AND ALLOWS A RETRY ===");
+{
+  const failure = Object.assign(
+    new Error("cannot estimate gas; transaction may fail or may require manual gas limit"),
+    {
+      code: "UNPREDICTABLE_GAS_LIMIT",
+    },
+  );
+  const first = await startWith(derived.makerViewHalf, order.salt, {}, false, { failure });
+  const state = loadState();
+  const record = Object.values((state && state.swaps) || {})[0];
+  const second = await startPending({ fresh: false, receipt: createdReceipt() });
+  if (
+    first.result &&
+    first.result.code === "unknown" &&
+    first.result.params &&
+    first.result.params.why === "out-of-gas" &&
+    first.sent === 1 &&
+    record &&
+    record.escrow &&
+    record.escrow.fundingPending !== true &&
+    record.escrow.fundingReason === "send-rejected" &&
+    record.escrow.sendAttempted === false &&
+    second.result &&
+    second.result.step === "xmr-incoming" &&
+    second.sent === 1
+  ) {
+    ok("a wallet that cannot size the deposit refuses before signing, clears the intent and the next attempt succeeds");
+  } else {
+    bad(
+      "estimate refusal: " +
+        JSON.stringify({
+          code: first.result && first.result.code,
+          params: first.result && first.result.params,
+          record: record && record.escrow,
+          second: second.result && second.result.step,
+          secondSent: second.sent,
+        }),
+    );
+  }
+}
+
+console.log("=== 1d1a3) A GAS REFUSAL WITHOUT A PROVIDER CODE ALSO CLEARS THE INTENT ===");
+{
+  const failure = new Error("gas required exceeds allowance or always failing transaction");
+  const first = await startWith(derived.makerViewHalf, order.salt, {}, false, { failure });
+  const state = loadState();
+  const record = Object.values((state && state.swaps) || {})[0];
+  const second = await startPending({ fresh: false, receipt: createdReceipt() });
+  if (
+    first.result &&
+    first.result.code === "unknown" &&
+    first.result.params &&
+    first.result.params.why === "out-of-gas" &&
+    record &&
+    record.escrow &&
+    record.escrow.fundingPending !== true &&
+    record.escrow.fundingReason === "send-rejected" &&
+    record.escrow.sendAttempted === false &&
+    second.result &&
+    second.result.step === "xmr-incoming" &&
+    second.sent === 1
+  ) {
+    ok("a plain gas refusal from the wallet is classified and retried as a new request");
+  } else {
+    bad(
+      "plain gas refusal: " +
+        JSON.stringify({
+          code: first.result && first.result.code,
+          params: first.result && first.result.params,
+          record: record && record.escrow,
+          second: second.result && second.result.step,
+          secondSent: second.sent,
+        }),
+    );
+  }
+}
+
+console.log("=== 1d1a4) A MINED OUT-OF-GAS DEPOSIT CLEARS THE INTENT AND THE NEXT ATTEMPT GOES THROUGH ===");
+{
+  const first = await startPending({ receipt: { status: "0x0", gasUsed: "0x100", logs: [], blockNumber: 11 } });
+  const record = Object.values((loadState() && loadState().swaps) || [])[0];
+  const second = await startPending({ fresh: false, receipt: createdReceipt() });
+  if (
+    first.result &&
+    first.result.code === "unknown" &&
+    first.result.params &&
+    first.result.params.why === "out-of-gas" &&
+    first.sent === 1 &&
+    record &&
+    record.escrow &&
+    record.escrow.fundingPending !== true &&
+    record.escrow.fundingReason === "send-reverted" &&
+    record.escrow.sendAttempted === false &&
+    second.result &&
+    second.result.step === "xmr-incoming" &&
+    second.sent === 1
+  ) {
+    ok("a reverted deposit reports the gas reason, locks nothing and the retry sizes a new transaction");
+  } else {
+    bad(
+      "mined out-of-gas: " +
+        JSON.stringify({
+          code: first.result && first.result.code,
+          params: first.result && first.result.params,
+          record: record && record.escrow,
+          second: second.result && second.result.step,
+          secondSent: second.sent,
+        }),
+    );
+  }
+}
+
+console.log("=== 1d1a5) A REVERTED DEPOSIT THAT LEFT GAS UNSPENT IS A CONTRACT REVERT ===");
+{
+  const first = await startPending({
+    receipt: { status: "0x0", gasUsed: "0x100", logs: [], blockNumber: 11 },
+    transaction: { gas: "0x200" },
+  });
+  const record = Object.values((loadState() && loadState().swaps) || [])[0];
+  if (
+    first.result &&
+    first.result.code === "contract-reverted" &&
+    first.result.params &&
+    first.result.params.why === "revert" &&
+    record &&
+    record.escrow &&
+    record.escrow.fundingPending !== true &&
+    record.escrow.fundingReason === "send-reverted"
+  ) {
+    ok("a reverted receipt with unspent gas keeps the contract-revert reason");
+  } else {
+    bad(
+      "short revert: " +
+        JSON.stringify({
+          code: first.result && first.result.code,
+          params: first.result && first.result.params,
+          record: record && record.escrow,
+        }),
+    );
+  }
+}
+
+console.log("=== 1d1a6) A RESUMED REVERTED DEPOSIT NAMES THE REASON AND THE NEXT START GOES THROUGH ===");
+{
+  const first = await startPending({ receipt: null });
+  const second = await startPending({
+    fresh: false,
+    receipt: { status: "0x0", gasUsed: "0x100", logs: [], blockNumber: 11 },
+  });
+  const after = Object.values((loadState() && loadState().swaps) || {})[0];
+  const third = await startPending({ fresh: false, receipt: createdReceipt() });
+  if (
+    first.result &&
+    first.result.step === "funding-pending" &&
+    second.result &&
+    second.result.code === "unknown" &&
+    second.result.params &&
+    second.result.params.why === "out-of-gas" &&
+    second.sent === 0 &&
+    after &&
+    after.escrow &&
+    after.escrow.fundingPending !== true &&
+    after.escrow.fundingReason === "send-reverted" &&
+    after.escrow.sendAttempted === false &&
+    third.result &&
+    third.result.step === "xmr-incoming" &&
+    third.sent === 1
+  ) {
+    ok("a resumed reverted deposit clears the intent, shows the gas reason and the following start sends once");
+  } else {
+    bad(
+      "resumed revert: " +
+        JSON.stringify({
+          first: first.result && first.result.step,
+          secondCode: second.result && second.result.code,
+          secondParams: second.result && second.result.params,
+          record: after && after.escrow,
+          third: third.result && third.result.step,
+          thirdSent: third.sent,
+        }),
+    );
   }
 }
 

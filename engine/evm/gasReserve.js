@@ -30,9 +30,10 @@ import { GAS_CREATE_ORDER_AND_FUND } from "./funding.js";
 export const ORDER_READY_GAS_LIMIT = 125_000n; // markReady - current wallet estimate
 export const ORDER_REFUND_GAS_LIMIT = 255_000n; // refund   - current wallet estimate
 export const ORDER_GAS_LIMIT = ORDER_READY_GAS_LIMIT + ORDER_REFUND_GAS_LIMIT;
-// THE ESCROW DEPOSIT'S OWN GAS LIMIT - the same number funding sends createOrderAndFund with. It is NOT folded
-// into ORDER_GAS_LIMIT (that constant's meaning - the mark and the refund - stays intact for the checks that pin
-// it); it is added ON TOP when the path pays the deposit separately (the no-own-native path), see
+// THE ESCROW DEPOSIT'S OWN RESERVE CEILING - the wallet sizes each deposit at its request; this ceiling is the
+// most gas the Max reserve must cover (GAS_CREATE_ORDER_AND_FUND, 1,200,000 gas). It is NOT folded into
+// ORDER_GAS_LIMIT (that constant's meaning - the mark and the refund - stays intact for the checks that pin it);
+// it is added ON TOP when the path pays the deposit separately (the no-own-native path), see
 // orderGasReserveWei's `depositGasLimit`.
 export const ORDER_DEPOSIT_GAS_LIMIT = GAS_CREATE_ORDER_AND_FUND;
 
@@ -72,9 +73,9 @@ export function orderGasReserveWei({
   return gp * (ready + refund + deposit) + extra;
 }
 
-// THE FUNDING RESERVE FOR MAX. The deposit is a separate transaction (`createOrderAndFund`) with its own gas limit;
-// the balance must keep that limit times the maximum fee per gas. `orderGasReserveWei` remains the mark/refund
-// reserve and does NOT include this deposit by default.
+// THE FUNDING RESERVE FOR MAX. The deposit is a separate transaction (`createOrderAndFund`) sized by the wallet
+// at its request; the balance must keep the reserve ceiling times the maximum fee per gas. `orderGasReserveWei`
+// remains the mark/refund reserve and does NOT include this deposit by default.
 export function fundingGasReserveWei({ gasLimit = GAS_CREATE_ORDER_AND_FUND, maxFeePerGasWei } = {}) {
   const limit = toBig(gasLimit);
   const maxFee = toBig(maxFeePerGasWei);

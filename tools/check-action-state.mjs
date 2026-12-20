@@ -420,6 +420,34 @@ export const actionStateCheck = async () => {
     }
   }
 
+  // A WALLET THAT CANNOT SIZE THE CALL ALSO KEEPS THE GAS REASON. Provider libraries name this
+  // UNPREDICTABLE_GAS_LIMIT with a "cannot estimate gas" message; it is not a transport failure.
+  {
+    const error = Object.assign(
+      new Error("cannot estimate gas; transaction may fail or may require manual gas limit"),
+      {
+        code: "UNPREDICTABLE_GAS_LIMIT",
+      },
+    );
+    const named = walletError(error, "lock");
+    if (named.code !== "unknown" || !named.params || named.params.why !== "out-of-gas") {
+      problems.push("an unreadable wallet estimate did not keep its reason: " + JSON.stringify(named && named.params));
+    }
+  }
+
+  // A WRAPPED PROVIDER ERROR IS STILL A GAS REFUSAL. WalletConnect and MetaMask nest the node's message under
+  // error.data.originalError; reading only the outer "Internal JSON-RPC error" would leave the purchase pending.
+  {
+    const wrapped = Object.assign(new Error("Internal JSON-RPC error."), {
+      code: -32603,
+      data: { originalError: { code: -32000, message: "gas required exceeds allowance (0)" } },
+    });
+    const named = walletError(wrapped, "lock");
+    if (named.code !== "unknown" || !named.params || named.params.why !== "out-of-gas") {
+      problems.push("a wrapped gas error did not keep its reason: " + JSON.stringify(named && named.params));
+    }
+  }
+
   // THE OUTER DECISION AND THE SIGNING PATH MUST USE THE SAME LEAD. `refundIfXmrMissing` decides with the record's
   // window and then calls the real actions.refund; a second decision with the default 780 s used to turn that valid
   // offer into a rejected promise. This runs the actual refund path end to end against the fake chain.

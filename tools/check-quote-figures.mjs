@@ -435,8 +435,19 @@ const OTHER = "0x" + "22".repeat(20);
   const priority = 2_000_000_000n;
   const maxFee = claimMaxFeePerGasWei({ baseFeeWei: base, priorityFeeWei: priority });
   const reserve = fundingGasReserveWei({ maxFeePerGasWei: maxFee });
-  equal(GAS_CREATE_ORDER_AND_FUND, 700_000n, "the funding gas limit is the measured constant");
-  equal(reserve, 700_000n * (2n * base + priority), "the Max reserve is the funding limit times the max fee");
+  equal(GAS_CREATE_ORDER_AND_FUND, 1_200_000n, "the funding reserve ceiling is 1,200,000 gas");
+  equal(reserve, 1_200_000n * (2n * base + priority), "the Max reserve is the funding ceiling times the max fee");
+  equal(
+    fundingGasReserveWei({ maxFeePerGasWei: 40_000_000n }),
+    48_000_000_000_000n,
+    "a 40,000,000 wei max fee reserves 48,000,000,000,000 wei for the deposit",
+  );
+  const depositAtBase = 1_200_000n * 20_000_000n;
+  const markAndRefundAtMax = orderGasReserveWei({ gasPriceWei: 40_000_000n });
+  check(
+    48_000_000_000_000n > depositAtBase && 48_000_000_000_000n - depositAtBase > markAndRefundAtMax,
+    "a 1,200,000 gas deposit at the base fee leaves more than the mark and refund need at the max fee",
+  );
   check(reserve !== orderGasReserveWei({ gasPriceWei: maxFee }), "it is not the mark/refund reserve");
   // THE ACTION RESERVE COVERS THE CURRENT DIRECT-ACTION CEILINGS AT THE WALLET'S MAX FEE: 40,000,000 wei/gas
   // requires 15,200,000,000,000 wei for a 125,000-gas mark and a 255,000-gas refund.

@@ -111,6 +111,24 @@ const PROVIDER_STRING_CODES = new Set([
 ]);
 const isCallerRefusal = (code) =>
   typeof code === "string" && !ERROR_CODES.includes(code) && !PROVIDER_STRING_CODES.has(code);
+const isGasFailure = (error) => {
+  const nested = error && error.data && error.data.originalError;
+  const gasText = [
+    messageOfError(error),
+    codeOfError(error),
+    error && error.reason,
+    error && error.info && error.info.error && error.info.error.message,
+    nested && nested.message,
+    nested && nested.code,
+  ]
+    .filter((part) => part !== undefined && part !== null && part !== "")
+    .map(String)
+    .join(" ");
+  return /out of gas|gas required exceeds allowance|exceeds block gas limit|intrinsic gas too low|gas limit reached|cannot estimate gas|failed to estimate gas|could not estimate gas|unable to estimate gas|gas estimation (?:failed|error)|unpredictable[ _]gas[ _]limit/i.test(
+    gasText,
+  );
+};
+export { isGasFailure };
 const actionFailure = (error, step) => {
   // ERRORS ALREADY NAMED BY THE SDK KEEP THEIR CODE. The flow and the chain guards speak the same vocabulary;
   // wrapping them a second time would erase `why` and turn a named refusal into a generic one.
@@ -125,17 +143,10 @@ const actionFailure = (error, step) => {
     code === 4001 ||
     code === "ACTION_REJECTED" ||
     /user rejected|user denied|rejected by user|denied by user|action_rejected/i.test(message);
-  // OUT OF GAS IS A NAMED OUTCOME, NOT A TRANSPORT FAILURE. The wallet now sizes each request itself; if that
-  // allowance is too small at inclusion, the person must see the gas reason instead of "wallet not connected".
-  const gasText =
-    message +
-    " " +
-    String((error && (error.reason || (error.info && error.info.error && error.info.error.message))) || "");
-  if (
-    /out of gas|gas required exceeds allowance|exceeds block gas limit|intrinsic gas too low|gas limit reached/i.test(
-      gasText,
-    )
-  ) {
+  // OUT OF GAS OR AN UNREADABLE WALLET ESTIMATE IS A NAMED OUTCOME, NOT A TRANSPORT FAILURE. The wallet now sizes
+  // each request itself; if it cannot size the call or its allowance is too small at inclusion, the person must
+  // see the gas reason instead of "wallet not connected", and a pre-send refusal can clear the purchase.
+  if (isGasFailure(error)) {
     throw new SdkError("unknown", { step, why: "out-of-gas" });
   }
   // A NAMED REVERT WINS OVER A MESSAGE THAT MENTIONS "revert"; a wallet's own 4001 wins over generic

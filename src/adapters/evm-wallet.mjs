@@ -144,8 +144,8 @@ export function evmWallet(provider, { id = "evm" } = {}) {
           throw new SdkError("wrong-account", { vm: "evm", step: "send", want: wantFrom, got: account });
         }
       }
-      // GAS IS PASSED IF THE CALLER SET IT: every contract call has its own estimate (marking ready, claiming,
-      // refunding), and it comes from the same place as the calldata - the engine's EVM layer.
+      // GAS IS PASSED ONLY WHEN THE CALLER SET IT. The funding deposit and the direct actions leave the limit
+      // out, so the signing wallet sizes each request at the conditions it can see (including Arbitrum L1 cost).
       const tx = { from: account, to, data, value: hex(value), chainId: hexChainId(gotChain) };
       if (gas !== null && gas !== undefined) tx.gas = hex(gas);
       return await provider.request({ method: "eth_sendTransaction", params: [tx] });
@@ -153,6 +153,13 @@ export function evmWallet(provider, { id = "evm" } = {}) {
     async receipt(txHash) {
       if (typeof txHash !== "string" || !txHash) throw new SdkError("bad-input", { field: "receipt.txHash" });
       return await provider.request({ method: "eth_getTransactionReceipt", params: [txHash] });
+    },
+    // THE TRANSACTION BEHIND A HASH, when the provider can answer. The funding path compares its gas limit with
+    // the receipt's gasUsed to tell an out-of-gas deposit from a contract revert. Optional for callers that use
+    // another adapter; a failed read is ignored by the caller.
+    async transaction(txHash) {
+      if (typeof txHash !== "string" || !txHash) throw new SdkError("bad-input", { field: "transaction.txHash" });
+      return await provider.request({ method: "eth_getTransactionByHash", params: [txHash] });
     },
     // THE ACCOUNT'S NEXT NONCE, when the provider can answer. `pending` sees a transaction still in a node's
     // mempool; `latest` counts only mined ones. A missing or malformed answer is null, never zero.
