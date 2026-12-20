@@ -254,15 +254,47 @@ export function fundingRevertReason(receipt, transaction = null) {
 
 // Wait for a receipt: right after signing there is none, which is normal. Waiting forever is not allowed - we say so honestly.
 // A receipt that just appeared can still be taken back by a reorg. When a head reader is supplied, the receipt must sit
-// `confirmations` blocks deep and is re-read on every poll; a moved or vanished receipt starts over. Without a head
-// reader the legacy single-read wait remains for callers that have no block seam.
+// `confirmations` blocks deep and its block hash must still be the one on the current chain; the receipt is re-read on
+// every poll, so a moved or vanished receipt starts over. Without a head reader the legacy single-read wait remains
+// for callers that have no block seam.
 const FUNDING_CONFIRMATIONS = 2;
+function confirmationDepth(value) {
+  const n = value === undefined || value === null ? FUNDING_CONFIRMATIONS : Number(value);
+  if (!Number.isSafeInteger(n) || n < 1) throw new Error("confirmations must be a positive integer");
+  return n;
+}
+const sameHash = (a, b) => Boolean(a) && Boolean(b) && String(a).toLowerCase() === String(b).toLowerCase();
+// A SINGLE RECEIPT ON THE CURRENT BRANCH. Used by resume and reconcile, which cannot wait through a poll loop.
+export async function receiptConfirmed(
+  receipt,
+  { blockNumber = null, blockHash = null, confirmations = FUNDING_CONFIRMATIONS } = {},
+) {
+  if (!receipt || typeof receipt !== "object") return false;
+  if (typeof blockNumber !== "function") return true; // legacy: no head seam supplied
+  const need = confirmationDepth(confirmations);
+  let head = null;
+  try {
+    head = Number(await blockNumber());
+  } catch {
+    return false;
+  }
+  const at = Number(receipt.blockNumber);
+  if (!Number.isFinite(head) || !Number.isFinite(at) || head - at + 1 < need) return false;
+  if (typeof blockHash !== "function") return false; // a head without a block hash cannot pin the receipt
+  let current = null;
+  try {
+    current = await blockHash(at);
+  } catch {
+    return false;
+  }
+  return sameHash(current, receipt.blockHash);
+}
 async function waitReceipt(
   receiptReader,
   hash,
-  { tries = 12, delayMs = 1500, blockNumber = null, confirmations = FUNDING_CONFIRMATIONS } = {},
+  { tries = 20, delayMs = 1500, blockNumber = null, blockHash = null, confirmations = FUNDING_CONFIRMATIONS } = {},
 ) {
-  const need = Math.max(1, Math.trunc(Number(confirmations) || 1));
+  const need = confirmationDepth(confirmations);
   for (let i = 0; i < tries; i += 1) {
     const r = await receiptReader({ hash }).catch(() => null);
     if (r) {
@@ -274,7 +306,21 @@ async function waitReceipt(
         head = null;
       }
       const at = Number(r.blockNumber);
-      if (Number.isFinite(head) && Number.isFinite(at) && head - at + 1 >= need) return r;
+      if (Number.isFinite(head) && Number.isFinite(at) && head - at + 1 >= need) {
+        if (typeof blockHash === "function") {
+          let current = null;
+          try {
+            current = await blockHash(at);
+          } catch {
+            current = null;
+          }
+          if (sameHash(current, r.blockHash)) return r;
+        } else {
+          // No block-hash reader: re-read the receipt after the head read and require the same block.
+          const again = await receiptReader({ hash }).catch(() => null);
+          if (again && sameHash(again.blockHash, r.blockHash) && Number(again.blockNumber) === at) return r;
+        }
+      }
     }
     if (i + 1 < tries) await new Promise((res) => setTimeout(res, delayMs));
   }
@@ -305,8 +351,9 @@ export async function fundOrder({
   receipt,
   transaction = null,
   blockNumber = null,
+  blockHash = null,
   confirmations = FUNDING_CONFIRMATIONS,
-  receiptTries = 12,
+  receiptTries = 20,
   receiptDelayMs = 1500,
   onStep,
   onPredicted,
@@ -474,6 +521,7 @@ export async function fundOrder({
       tries: receiptTries,
       delayMs: receiptDelayMs,
       blockNumber,
+      blockHash,
       confirmations,
     });
     verdict = fundingReceiptVerdict(rc, { factory, expectedEscrow: escrow });

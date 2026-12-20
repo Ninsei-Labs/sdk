@@ -57,8 +57,28 @@ export {
 export { connectInjected, restoreInjected };
 // IMPORTANT: this is an import, not a re-export. `export { X } from...` only re-exports and does NOT create
 // a local name, while fundOrderLive uses sendTransaction/readContract directly - this already broke twice.
-import { sendTransaction, readContract, readReceipt, readCode, readBlockNumber } from "./session.js";
-export { sendTransaction, readContract, readReceipt, readCode, readBlockNumber };
+import {
+  sendTransaction,
+  readContract,
+  readReceipt,
+  readCode,
+  readBlockNumber,
+  readBlockHash,
+  readProviderBlockNumber,
+  readProviderBlockHash,
+  parseBlockQuantity,
+} from "./session.js";
+export {
+  sendTransaction,
+  readContract,
+  readReceipt,
+  readCode,
+  readBlockNumber,
+  readBlockHash,
+  readProviderBlockNumber,
+  readProviderBlockHash,
+  parseBlockQuantity,
+};
 
 // The browser wallets available here (EIP-6963, falling back to window.ethereum). An empty list is normal:
 // no extension is installed; the host can still bring its own connector and pass its provider to the SDK.
@@ -134,6 +154,7 @@ export async function fundOrderLive({
     send: sendTransaction,
     receipt: readReceipt, // the escrow address comes from the receipt, not from a prediction
     blockNumber: readBlockNumber,
+    blockHash: readBlockHash,
     onStep,
   });
 }

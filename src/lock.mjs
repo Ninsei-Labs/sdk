@@ -106,24 +106,21 @@ export async function send(request, wallet, deps = {}) {
   // address - and then "the address from the receipt" would remain an argument on trust, not a verified property.
   const reader = typeof deps.call === "function" ? deps.call : evm.readContract;
   const driver = typeof wallet.driver === "function" ? wallet.driver() : null;
+  const provider = driver && typeof driver.request === "function" ? driver : null;
   const head =
-    typeof deps.head === "function"
-      ? deps.head
-      : driver && typeof driver.request === "function"
-        ? async () => {
-            const raw = await driver.request({ method: "eth_blockNumber", params: [] });
-            const n = typeof raw === "string" && /^0x[0-9a-f]+$/i.test(raw) ? Number.parseInt(raw, 16) : Number(raw);
-            if (!Number.isSafeInteger(n) || n < 0) {
-              throw new Error("unexpected answer to eth_blockNumber: " + String(raw).slice(0, 60));
-            }
-            return n;
-          }
+    typeof deps.head === "function" ? deps.head : provider ? () => evm.readProviderBlockNumber(provider) : null;
+  const blockHash =
+    typeof deps.blockHash === "function"
+      ? deps.blockHash
+      : provider
+        ? (at) => evm.readProviderBlockHash(provider, at)
         : null;
   try {
     return await evm.fundOrder({
       ...canonical,
       call: reader,
       blockNumber: head,
+      blockHash,
       nowSec: Number.isSafeInteger(Number(deps.nowSec)) && Number(deps.nowSec) > 0 ? Number(deps.nowSec) : null,
       onPredicted: deps.onPredicted,
       onSent: deps.onSent,
