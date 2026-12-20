@@ -519,6 +519,30 @@ const cases = [
     to: "const failure = failureOf(error, node);\n      return {\n        transfers: [],\n        tip: info.height,\n        fromHeight,\n        toHeight,\n        ...UNKNOWN_TOTALS,\n        complete: false,\n        through: null,\n        checkpoint: null,\n        blocked: false,\n        failed: [failure],\n      };",
     wants: "a second reorg in readRecoveryWitness is named reorg, not network, with availableAtomic null",
   },
+  {
+    check: "fees",
+    source: "engine/evm/funding.js",
+    name: "the fixed funding gas limit is restored",
+    from: '  const createHash = await send({\n    to: factory,\n    data: createData,\n    value: "0x" + totalValueWei.toString(16),\n  });',
+    to: '  const createHash = await send({\n    to: factory,\n    data: createData,\n    value: "0x" + totalValueWei.toString(16),\n    gas: GAS_CREATE_ORDER_AND_FUND,\n  });',
+    wants: "funding leaves the gas limit to the wallet's own sizing",
+  },
+  {
+    check: "action-state",
+    source: "src/actions.mjs",
+    name: "the wallet gas failure classifier is removed",
+    from: '  if (isGasFailure(error)) {\n    throw new SdkError("unknown", { step, why: "out-of-gas" });',
+    to: '  if (false) {\n    throw new SdkError("unknown", { step, why: "out-of-gas" });',
+    wants: "an out-of-gas wallet error did not keep its reason",
+  },
+  {
+    check: "action-state",
+    source: "src/actions.mjs",
+    name: "a wrapped provider gas message is ignored",
+    from: "    nested && nested.message,\n",
+    to: "    false,\n",
+    wants: "a wrapped gas error did not keep its reason",
+  },
 ];
 
 // TWO BALANCED CORE GROUPS. The split is by check, so a check's baseline is paid once per group and the two jobs

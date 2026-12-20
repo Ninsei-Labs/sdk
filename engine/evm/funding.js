@@ -175,18 +175,13 @@ export function escrowNativeWei({ quote = null, nativeDecimals = 18 } = {}) {
   return { ok: true, wei: wei.toString(), source: "native" };
 }
 
-// WE SET THE GAS OURSELVES, WITH A MARGIN - A CURE FOR A REAL BUG, NOT CAUTION.
-// createOrderAndFund goes as ONE transaction, but the wallet estimates it at an address where the escrow does NOT
-// exist yet: instead of cloning and recording the deposit it counts a plain transfer (21000 plus data). The wallet
-// estimate cannot be trusted here, so the limit is set explicitly, with a margin over the MEASURED value.
-// MEASURED: a full createOrderAndFund after the move to EIP-1167 clones - 315 530 gas (the old whole contract was
-// 1,190,683). The limit is about twice the measured value: a shortfall costs the person a signature, while spare
-// gas in a limit costs almost nothing.
-// EXPORTED ON PURPOSE: the buyer's gas reserve (evm/gasReserve.js) must account for THIS deposit on the path
-// where the wallet holds no native of its own - there the deposit is paid AFTER the swap, not before it, so
-// its gas is part of what the wallet has to be able to afford. One constant, one source (the check ties the
-// reserve's copy to this declaration).
-export const GAS_CREATE_ORDER_AND_FUND = 700_000n;
+// THE WALLET SIZES THE DEPOSIT; THIS NUMBER IS THE RESERVE CEILING, NOT A GAS LIMIT SENT WITH THE TRANSACTION.
+// Arbitrum charges execution and the variable L1 data cost against the wallet's own allowance. A fixed limit
+// below that cost makes a deposit fail on a dear L1 block, so `createOrderAndFund` is sent without a gas limit
+// and every new attempt is sized at its own wallet request. The ceiling below (1,200,000 gas; a measured
+// Arbitrum Sepolia deposit used 740,745 gas) is what the buyer's Max reserve must cover, see evm/gasReserve.js.
+// EXPORTED ON PURPOSE: the site and the buyer reserve read this public constant; one source of truth.
+export const GAS_CREATE_ORDER_AND_FUND = 1_200_000n;
 // There is no separate "create without a deposit" constant. Each order escrow is an EIP-1167 clone, the terms live in
 // the clone code, and the factory only has createOrderAndFund. The deposit rides in the same transaction.
 
@@ -235,6 +230,25 @@ export function fundingReceiptVerdict(receipt, { factory = null, expectedEscrow 
   return { status: "funded", escrow, birthBlock: Number.isFinite(blockNumber) ? blockNumber : null };
 }
 
+// A REVERTED FUNDING RECEIPT MAY BE AN OUT-OF-GAS DEPOSIT OR A CONTRACT REFUSAL. A transaction that uses its
+// whole wallet-sized limit ran out of gas (the rising L1 cost is charged against the same allowance); one that
+// reverted earlier left gas unspent. When the provider can give the transaction, compare the two; without that
+// evidence a reverted deposit names the gas reason, because the wallet sized the call and the cost can move.
+export function fundingRevertReason(receipt, transaction = null) {
+  const quantity = (value) => {
+    if (value === undefined || value === null || value === "") return null;
+    try {
+      return BigInt(value);
+    } catch {
+      return null;
+    }
+  };
+  const used = quantity(receipt && receipt.gasUsed);
+  const limit = quantity(transaction && transaction.gas);
+  if (used !== null && limit !== null && used < limit) return "revert";
+  return "out-of-gas";
+}
+
 // Wait for a receipt: right after signing there is none, which is normal. Waiting forever is not allowed - we say so honestly.
 async function waitReceipt(receiptReader, hash, { tries = 12, delayMs = 1500 } = {}) {
   for (let i = 0; i < tries; i += 1) {
@@ -267,6 +281,7 @@ export async function fundOrder({
   call,
   send,
   receipt,
+  transaction = null,
   onStep,
   onPredicted,
   onSent,
@@ -416,7 +431,6 @@ export async function fundOrder({
     to: factory,
     data: createData,
     value: "0x" + totalValueWei.toString(16),
-    gas: GAS_CREATE_ORDER_AND_FUND,
   });
   // THE HASH IS A RECORD FACT BEFORE THE RECEIPT WAIT. A process can die while the receipt is still missing; the
   // caller's record must already name the transaction so a reload reads it instead of asking for a second deposit.
@@ -433,9 +447,21 @@ export async function fundOrder({
     const rc = await waitReceipt(receipt, createHash);
     verdict = fundingReceiptVerdict(rc, { factory, expectedEscrow: escrow });
     if (verdict.status === "reverted") {
-      const error = new Error("the funding transaction reverted");
-      error.code = "contract-reverted";
+      let tx = null;
+      if (typeof transaction === "function") {
+        try {
+          tx = await transaction(createHash);
+        } catch {
+          tx = null;
+        }
+      }
+      const why = fundingRevertReason(rc, tx);
+      const error = new Error(
+        why === "out-of-gas" ? "the funding transaction ran out of gas" : "the funding transaction reverted",
+      );
+      error.code = why === "out-of-gas" ? "unknown" : "contract-reverted";
       error.receiptStatus = 0;
+      error.params = { step: "lock", why };
       throw error;
     }
     if (verdict.status === "funded") {

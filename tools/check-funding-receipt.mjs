@@ -4,7 +4,7 @@
 // The receipt is the only evidence that the factory created the order: status 1, an OrderCreated from the factory
 // that was called, for the predicted escrow. A missing receipt or a different event is pending, not funded.
 import { ORDER_CREATED_TOPIC } from "../engine/evm/factory.js";
-import { escrowFromReceipt, fundingReceiptVerdict } from "../engine/evm/funding.js";
+import { escrowFromReceipt, fundingReceiptVerdict, fundingRevertReason } from "../engine/evm/funding.js";
 import { samePendingFunding, pendingFundingVerdict } from "../src/swaps.mjs";
 
 const factory = "0x" + "11".repeat(20);
@@ -73,6 +73,20 @@ console.log("=== 4) ONLY STATUS 1 WITH THE EXPECTED EVENT IS FUNDED ===");
   const direct = escrowFromReceipt(receipt("0x1", [event()]), { factory, expectedEscrow: escrow });
   if (direct === escrow) ok("escrowFromReceipt keeps the expected address");
   else bad("escrowFromReceipt -> " + JSON.stringify(direct));
+}
+
+console.log("=== 4b) A REVERTED DEPOSIT NAMES OUT-OF-GAS WHEN THE CALL USED ITS LIMIT ===");
+{
+  const spent = { status: "0x0", gasUsed: "0x100", logs: [] };
+  const usedAll = fundingRevertReason(spent, { gas: "0x100" });
+  if (usedAll === "out-of-gas") ok("gasUsed equals the wallet-sized gas limit -> out-of-gas");
+  else bad("used-all revert: " + usedAll);
+  const short = fundingRevertReason(spent, { gas: "0x200" });
+  if (short === "revert") ok("gasUsed below the transaction limit -> contract revert");
+  else bad("short revert: " + short);
+  const unknown = fundingRevertReason(spent, null);
+  if (unknown === "out-of-gas") ok("without the transaction the deposit names the gas reason");
+  else bad("unknown revert: " + unknown);
 }
 
 console.log("=== 5) A PENDING FUNDING IS RESUMED ONLY FOR THE SAME ORDER ===");

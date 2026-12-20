@@ -113,6 +113,7 @@ export async function feesCheck() {
   assert.equal(sent.length, 1, "funding sends exactly one transaction");
   assert.equal(sent[0].to, factory, "funding targets the requested factory");
   assert.equal(BigInt(sent[0].value), 334332n, "buy funding includes 999 wei fee on 333333 wei principal");
+  assert.equal("gas" in sent[0], false, "funding leaves the gas limit to the wallet's own sizing");
   assert.equal(reads.length, 2, "funding predicts and checks the escrow before sending");
   const expiredSent = [];
   let expiredError = null;

@@ -456,7 +456,8 @@ export interface WalletAdapter {
   close?(): Promise<void>;
   /**
    * Send a leg transaction (lock, marking ready, claim, refund). The request shape is what this VM calls a transfer;
-   * for EVM it is `{ to, data, value }` and the transaction hash in response.
+   * for EVM it is `{ to, data, value }` and the transaction hash in response. When `gas` is omitted the wallet
+   * sizes the request itself.
    */
   send(request: {
     readonly to: string;
@@ -471,6 +472,12 @@ export interface WalletAdapter {
    * by the caller, not the adapter - otherwise two calls would wait differently.
    */
   receipt(txHash: string): Promise<unknown>;
+  /**
+   * The transaction behind a hash, when this wallet can read it. Optional: the funding path compares its gas limit
+   * with the receipt's gasUsed to tell an out-of-gas deposit from a contract revert; without it a reverted
+   * deposit reports the gas reason.
+   */
+  transaction?(txHash: string): Promise<unknown>;
   /**
    * The account's transaction count, when this wallet can read it. `pending` includes a transaction that is still
    * in a node's mempool; `latest` counts only mined ones. Optional: a wallet without it still funds, but the
