@@ -47,6 +47,19 @@ Limits are enforced before allocation: `MAX_TX_BYTES` (1,000,000), `MAX_BLOCK_BY
 `MAX_RESPONSE_BYTES` (16 MiB), a 2,000,000-byte total `extra` budget per response, and Monero's vin, vout and
 key-offset caps. `untrusted` is returned as a real boolean; a string value is refused with `bad-bool`.
 
+## FCMP++ / Carrot boundary
+
+The decoder covers the transaction format of the current release line: RingCT types 0 through 6 and the
+legacy output variants. FCMP++ transactions are not decoded yet:
+
+- RingCT type 7 is refused with `bad-rct-type` (`unsupported RingCT type 7`);
+- a version 2 output carrying tag `0x01` is the Carrot output variant, and is refused with `bad-output-type`
+  instead of being read as the old `txout_to_scripthash` variant;
+- a version 1 `txout_to_scripthash` output remains readable.
+
+The boundary is fail-closed: a batch containing an FCMP++ transaction fails with a `ParserError` and is never
+reported as an empty range or as a partial block.
+
 ## SDK integration and switch
 
 The recovery reads use a block-read strategy selected by `blockRead`:

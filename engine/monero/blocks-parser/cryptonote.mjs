@@ -89,7 +89,7 @@ const readVin = (r) => {
   return { vin };
 };
 
-const readVout = (r, max = MAX_NON_COINBASE_VOUT_COUNT) => {
+const readVout = (r, version, max = MAX_NON_COINBASE_VOUT_COUNT) => {
   const count = r.count(max);
   if (count > Math.floor(r.remaining() / 2)) fail("truncated", `need ${count} outputs`, r.pos);
   const vout = new Array(count);
@@ -111,7 +111,8 @@ const readVout = (r, max = MAX_NON_COINBASE_VOUT_COUNT) => {
         break;
       }
       case 0x01: {
-        // txout_to_scripthash
+        // txout_to_scripthash (v1) or a Carrot v1 output in the FCMP++ format
+        if (version === 2) fail("bad-output-type", "Carrot tx output variant tag 0x1 is not supported", r.pos - 1);
         target = { scripthash: { hash: r.hash() } };
         break;
       }
@@ -240,7 +241,7 @@ const readTransactionBody = (r, options = {}) => {
   const unlockTime = r.varint();
   const { vin } = readVin(r);
   const coinbase = vin.length === 1 && vin[0].gen;
-  const vout = readVout(r, coinbase ? MAX_COINBASE_VOUT_COUNT : MAX_NON_COINBASE_VOUT_COUNT);
+  const vout = readVout(r, version, coinbase ? MAX_COINBASE_VOUT_COUNT : MAX_NON_COINBASE_VOUT_COUNT);
   const extraBytes = r.blob(MAX_TX_BYTES);
   if (options.extraBudget) {
     options.extraBudget.remaining -= extraBytes.length;

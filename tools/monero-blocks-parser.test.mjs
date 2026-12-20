@@ -235,6 +235,21 @@ function encodeVarintForTest(n) {
   return out;
 }
 
+test("refuses FCMP++ RingCT type 7 and Carrot outputs instead of decoding a partial prefix", () => {
+  const key = new Uint8Array(32).fill(0x11);
+  const base = [2, 0, 1, 0x02, 0, 1, 0, ...key, 1, 0];
+  const fcmpRct = Uint8Array.from([...base, 0x03, ...key, 0x05, 0, 7]);
+  throwsCode(() => decodeTransactionBlob(fcmpRct), "bad-rct-type");
+  const carrotOutput = Uint8Array.from([...base, 0x01, ...key, 0x11, 0x22, 0x33, ...new Uint8Array(16), 0, 7]);
+  assert.throws(
+    () => decodeTransactionBlob(carrotOutput),
+    (e) => e instanceof ParserError && e.code === "bad-output-type" && /Carrot/.test(e.message),
+  );
+  const v1Scripthash = Uint8Array.from([1, 0, 1, 0x02, 0, 1, 0, ...key, 1, 0, 0x01, ...key, 0, ...new Uint8Array(64)]);
+  const decoded = decodeTransactionBlob(v1Scripthash);
+  assert.equal(decoded.json.vout[0].target.scripthash.hash, "11".repeat(32));
+});
+
 test("rejects malformed transaction, input and output variants", () => {
   throwsCode(() => decodeTransactionBlob(Uint8Array.of(3, 0, 0, 0, 0)), "unsupported-tx-version");
   throwsCode(() => decodeTransactionBlob(Uint8Array.of(2, 0, 0, 0, 0)), "unsupported-transaction");
