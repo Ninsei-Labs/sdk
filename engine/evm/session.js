@@ -474,6 +474,38 @@ export async function readReceipt({ hash } = {}) {
   return r;
 }
 
+// THE CHAIN HEAD. A receipt confirms only after its block has enough confirmations; the
+// reader returns the latest block number as a safe integer, or throws on an unreadable answer.
+export function parseBlockQuantity(raw) {
+  const n = typeof raw === "string" && /^0x[0-9a-f]+$/i.test(raw) ? Number.parseInt(raw, 16) : Number(raw);
+  if (!Number.isSafeInteger(n) || n < 0) {
+    throw new Error("unexpected block quantity: " + String(raw).slice(0, 60));
+  }
+  return n;
+}
+export async function readProviderBlockNumber(provider) {
+  if (!provider || typeof provider.request !== "function") throw new Error("no provider to read the block number with");
+  return parseBlockQuantity(await provider.request({ method: "eth_blockNumber", params: [] }));
+}
+export async function readProviderBlockHash(provider, blockNumber) {
+  if (!provider || typeof provider.request !== "function") throw new Error("no provider to read a block hash with");
+  const at = parseBlockQuantity(blockNumber);
+  const block = await provider.request({
+    method: "eth_getBlockByNumber",
+    params: ["0x" + at.toString(16), false],
+  });
+  if (!block || typeof block !== "object" || typeof block.hash !== "string") return null;
+  return block.hash;
+}
+export async function readBlockNumber() {
+  if (!provider) throw new Error("wallet not connected: nothing to read the block number with");
+  return readProviderBlockNumber(provider);
+}
+export async function readBlockHash(blockNumber) {
+  if (!provider) throw new Error("wallet not connected: nothing to read a block hash with");
+  return readProviderBlockHash(provider, blockNumber);
+}
+
 export async function sendTransaction({ to, data, value = "0x0", gas } = {}) {
   if (!provider) throw new Error("wallet not connected: nothing to send with");
   if (!to) throw new Error("no contract address given");

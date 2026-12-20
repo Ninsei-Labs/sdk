@@ -138,6 +138,111 @@ export async function feesCheck() {
   assert.equal(removedFunding.funded, false, "a removed OrderCreated log does not fund the order");
   assert.equal(removedFunding.pending, true, "a removed OrderCreated log leaves funding pending");
   assert.equal(removedFunding.escrow, null, "a removed OrderCreated log names no escrow");
+  const eventLog = {
+    address: factory,
+    topics: [ORDER_CREATED_TOPIC, "0x" + escrow.slice(2).padStart(64, "0")],
+    data: "0x",
+  };
+  const blockHashFor = (blockNumber) => "0x" + Number(blockNumber).toString(16).padStart(64, "0");
+  const liveReceipt = (blockNumber, blockHash = blockHashFor(blockNumber)) => ({
+    status: "0x1",
+    blockNumber: "0x" + Number(blockNumber).toString(16),
+    blockHash,
+    transactionHash: hash,
+    logs: [eventLog],
+  });
+  const fundingCall = async (request) => (request.to === factory ? "0x" + escrow.slice(2).padStart(64, "0") : "0x");
+  let headReads = 0;
+  const confirmedFunding = await fundOrder({
+    ...quote,
+    amountWei: quote.amount,
+    quote,
+    nowSec: 1999996400,
+    call: fundingCall,
+    send: async () => hash,
+    receipt: async () => liveReceipt(100),
+    blockNumber: async () => (++headReads === 1 ? 100 : 101),
+    blockHash: async (at) => blockHashFor(at),
+    confirmations: 2,
+    receiptTries: 4,
+    receiptDelayMs: 1,
+  });
+  assert.equal(confirmedFunding.funded, true, "a receipt two confirmations deep funds the order");
+  assert.equal(confirmedFunding.escrow, escrow, "a confirmed receipt names the escrow");
+  let movedReads = 0;
+  const reorgedFunding = await fundOrder({
+    ...quote,
+    amountWei: quote.amount,
+    quote,
+    nowSec: 1999996400,
+    call: fundingCall,
+    send: async () => hash,
+    receipt: async () => (++movedReads === 1 ? liveReceipt(100) : null),
+    blockNumber: async () => 100,
+    blockHash: async (at) => blockHashFor(at),
+    confirmations: 2,
+    receiptTries: 3,
+    receiptDelayMs: 1,
+  });
+  assert.equal(reorgedFunding.funded, false, "a receipt that disappears after one poll does not fund the order");
+  assert.equal(reorgedFunding.pending, true, "a disappeared receipt leaves funding pending");
+  assert.equal(reorgedFunding.escrow, null, "a disappeared receipt names no escrow");
+  const shallowFunding = await fundOrder({
+    ...quote,
+    amountWei: quote.amount,
+    quote,
+    nowSec: 1999996400,
+    call: fundingCall,
+    send: async () => hash,
+    receipt: async () => liveReceipt(100),
+    blockNumber: async () => 100,
+    blockHash: async (at) => blockHashFor(at),
+    confirmations: 2,
+    receiptTries: 3,
+    receiptDelayMs: 1,
+  });
+  assert.equal(shallowFunding.funded, false, "a one-confirmation receipt does not fund the order");
+  assert.equal(shallowFunding.pending, true, "a shallow receipt leaves funding pending");
+  const replacedFunding = await fundOrder({
+    ...quote,
+    amountWei: quote.amount,
+    quote,
+    nowSec: 1999996400,
+    call: fundingCall,
+    send: async () => hash,
+    receipt: async () => liveReceipt(100, "0x" + "aa".repeat(32)),
+    blockNumber: async () => 101,
+    blockHash: async () => "0x" + "bb".repeat(32),
+    confirmations: 2,
+    receiptTries: 3,
+    receiptDelayMs: 1,
+  });
+  assert.equal(replacedFunding.funded, false, "a receipt from a replaced block does not fund the order");
+  assert.equal(replacedFunding.pending, true, "a receipt from a replaced block leaves funding pending");
+  let invalidConfirmations = null;
+  try {
+    await fundOrder({
+      ...quote,
+      amountWei: quote.amount,
+      quote,
+      nowSec: 1999996400,
+      call: fundingCall,
+      send: async () => hash,
+      receipt: async () => liveReceipt(100),
+      blockNumber: async () => 101,
+      blockHash: async (at) => blockHashFor(at),
+      confirmations: 0,
+      receiptTries: 2,
+      receiptDelayMs: 1,
+    });
+  } catch (error) {
+    invalidConfirmations = error;
+  }
+  assert.equal(
+    invalidConfirmations && invalidConfirmations.message,
+    "confirmations must be a positive integer",
+    "a non-positive confirmation depth is refused",
+  );
   const expiredSent = [];
   let expiredError = null;
   try {

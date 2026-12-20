@@ -152,6 +152,61 @@ await check("a reverted receipt is not-funded when the escrow is empty", async (
   return result.state === "not-funded" && result.evidence === "receipt" && result.reason === "reverted";
 });
 
+await check("a reconcile will not promote a receipt that is only one confirmation deep", async () => {
+  const blockHash = "0x" + "ab".repeat(32);
+  const receipt = { status: "0x1", blockNumber: "0x64", blockHash, logs: [log()] };
+  const provider = {
+    request: async ({ method }) => {
+      if (method === "eth_blockNumber") return "0x64";
+      if (method === "eth_getBlockByNumber") return { number: "0x64", hash: blockHash };
+      throw new Error("unexpected provider method " + method);
+    },
+  };
+  const wallet = { receipt: async () => receipt, driver: () => provider };
+  const { api, store } = fixture({ escrowPatch: { fundTx: txHash } });
+  const result = await api.reconcileFunding({ id: "funding-reconcile-1", wallet });
+  const saved = engine.swap.getSwap("funding-reconcile-1", store);
+  return (
+    result.state === "pending" &&
+    result.evidence === "receipt" &&
+    result.reason === "receipt-unconfirmed" &&
+    saved &&
+    saved.escrow.funded !== true
+  );
+});
+
+await check("a reconcile promotes a receipt confirmed two blocks deep on the same branch", async () => {
+  const blockHash = "0x" + "ab".repeat(32);
+  const receipt = { status: "0x1", blockNumber: "0x64", blockHash, logs: [log()] };
+  const provider = {
+    request: async ({ method }) => {
+      if (method === "eth_blockNumber") return "0x65";
+      if (method === "eth_getBlockByNumber") return { number: "0x64", hash: blockHash };
+      throw new Error("unexpected provider method " + method);
+    },
+  };
+  const wallet = { receipt: async () => receipt, driver: () => provider };
+  const { api, store } = fixture({ escrowPatch: { fundTx: txHash } });
+  const result = await api.reconcileFunding({ id: "funding-reconcile-1", wallet });
+  const saved = engine.swap.getSwap("funding-reconcile-1", store);
+  return result.state === "funded" && result.evidence === "receipt" && saved && saved.escrow.funded === true;
+});
+
+await check("a reconcile rejects a receipt whose block was replaced on the current branch", async () => {
+  const receipt = { status: "0x1", blockNumber: "0x64", blockHash: "0x" + "aa".repeat(32), logs: [log()] };
+  const provider = {
+    request: async ({ method }) => {
+      if (method === "eth_blockNumber") return "0x65";
+      if (method === "eth_getBlockByNumber") return { number: "0x64", hash: "0x" + "bb".repeat(32) };
+      throw new Error("unexpected provider method " + method);
+    },
+  };
+  const wallet = { receipt: async () => receipt, driver: () => provider };
+  const { api } = fixture({ escrowPatch: { fundTx: txHash } });
+  const result = await api.reconcileFunding({ id: "funding-reconcile-1", wallet });
+  return result.state === "pending" && result.reason === "receipt-unconfirmed";
+});
+
 await check("a record without a send attempt and without a hash is not-found", async () => {
   const { api } = fixture({ escrowPatch: { sendAttempted: false, fundingPending: false } });
   const result = await api.reconcileFunding({ id: "funding-reconcile-1" });

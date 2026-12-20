@@ -30,7 +30,13 @@ import { predictEscrow } from "./predictEscrow.mjs";
 // Locking the funds: sending goes through the already-finished step (`lock.send`), the wallet is an adapter from outside.
 import * as lock from "./lock.mjs";
 import * as flow from "./swap-flow.mjs";
-import { fundingRevertReason, fundingReceiptVerdict, escrowFromReceipt } from "../engine/evm/funding.js";
+import {
+  fundingRevertReason,
+  fundingReceiptVerdict,
+  escrowFromReceipt,
+  receiptConfirmed,
+} from "../engine/evm/funding.js";
+import { readProviderBlockNumber, readProviderBlockHash } from "../engine/evm/session.js";
 import { ORDER_CREATED_TOPIC } from "../engine/evm/factory.js";
 import { vmOfChain, legFor } from "./legs/index.mjs";
 // THE VIEW HALVES - from the core's primitives: the sum of two halves is the key the wallet sees incoming payments
@@ -480,6 +486,23 @@ function swapByEscrow(store, escrow) {
   return null;
 }
 
+// THE READERS A WALLET CAN GIVE A RECEIPT CHECK. A pending resume and a reconcile read the receipt once; they
+// still have to prove that receipt is on the current branch, like the funding wait does.
+function walletFundingReaders(wallet, request = {}) {
+  const driver = wallet && typeof wallet.driver === "function" ? wallet.driver() : null;
+  const provider = driver && typeof driver.request === "function" ? driver : null;
+  return {
+    blockNumber:
+      typeof request.head === "function" ? request.head : provider ? () => readProviderBlockNumber(provider) : null,
+    blockHash:
+      typeof request.blockHash === "function"
+        ? request.blockHash
+        : provider
+          ? (at) => readProviderBlockHash(provider, at)
+          : null,
+  };
+}
+
 export function createSwaps({
   preflight,
   createRecord,
@@ -764,6 +787,7 @@ export function createSwaps({
       };
     }
     const wallet = request.wallet;
+    const readers = walletFundingReaders(wallet, request);
     let receipt = null;
     if (txHash && wallet && typeof wallet.receipt === "function") {
       try {
@@ -773,10 +797,13 @@ export function createSwaps({
       }
     }
     const order = request.order && typeof request.order === "object" ? request.order : {};
-    const verdict = fundingReceiptVerdict(receipt, {
-      factory: order.factory || (request.orderQuote && request.orderQuote.factory) || null,
-      expectedEscrow: escrowRecord.address || null,
-    });
+    const verdict =
+      receipt && !(await receiptConfirmed(receipt, { ...readers, confirmations: request.confirmations }))
+        ? { status: "pending", reason: "receipt-unconfirmed", birthBlock: null }
+        : fundingReceiptVerdict(receipt, {
+            factory: order.factory || (request.orderQuote && request.orderQuote.factory) || null,
+            expectedEscrow: escrowRecord.address || null,
+          });
     if (verdict.status === "reverted" && !(onChain && onChain.isFunded)) {
       // A MINED REVERTED DEPOSIT LOCKED NOTHING. Clear the pending intent and name the reason once; the next
       // start sizes a new deposit instead of reading this receipt forever, while the person still sees why the
@@ -806,7 +833,7 @@ export function createSwaps({
       if (why === "out-of-gas") throw new SdkError("unknown", { step: "lock", why: "out-of-gas" });
       throw new SdkError("contract-reverted", { step: "lock", why: "revert" });
     }
-    if (verdict.status === "funded" || (onChain && onChain.isFunded)) {
+    if (verdict.status === "funded" || (onChain && onChain.isFunded && verdict.reason !== "receipt-unconfirmed")) {
       const escrow = verdict.status === "funded" ? verdict.escrow : escrowRecord.address;
       if (!escrow) throw new SdkError("funding-pending", { reason: "no-escrow-address" });
       // A REVERTED RECEIPT DOES NOT UNLOCK A FUNDED ESCROW. The escrow read is the stronger fact; the hash stays on
@@ -877,7 +904,11 @@ export function createSwaps({
         receipt = null;
       }
     }
-    const verdict = fundingReceiptVerdict(receipt, { factory, expectedEscrow: address });
+    const readers = walletFundingReaders(request.wallet, request);
+    const verdict =
+      receipt && !(await receiptConfirmed(receipt, { ...readers, confirmations: request.confirmations }))
+        ? { status: "pending", reason: "receipt-unconfirmed", birthBlock: null }
+        : fundingReceiptVerdict(receipt, { factory, expectedEscrow: address });
     let orderLog = null;
     const receiptLogReader = logReaderOf(typeof request.evmLogs === "function" ? request.evmLogs : chainLogs);
     if (!fundTx && receiptLogReader && address && factory) {
@@ -932,7 +963,7 @@ export function createSwaps({
     let evidence = null;
     let reason = null;
     let blockNumber = null;
-    if (verdict.status === "funded" || (onChain && onChain.isFunded)) {
+    if (verdict.status === "funded" || (onChain && onChain.isFunded && verdict.reason !== "receipt-unconfirmed")) {
       state = "funded";
       evidence = verdict.status === "funded" ? "receipt" : "escrow-status";
       blockNumber = Number.isSafeInteger(Number(verdict.birthBlock)) ? Number(verdict.birthBlock) : null;

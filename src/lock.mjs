@@ -105,10 +105,22 @@ export async function send(request, wallet, deps = {}) {
   // can substitute its own. Without this capability the lock step could not be checked beyond predicting the
   // address - and then "the address from the receipt" would remain an argument on trust, not a verified property.
   const reader = typeof deps.call === "function" ? deps.call : evm.readContract;
+  const driver = typeof wallet.driver === "function" ? wallet.driver() : null;
+  const provider = driver && typeof driver.request === "function" ? driver : null;
+  const head =
+    typeof deps.head === "function" ? deps.head : provider ? () => evm.readProviderBlockNumber(provider) : null;
+  const blockHash =
+    typeof deps.blockHash === "function"
+      ? deps.blockHash
+      : provider
+        ? (at) => evm.readProviderBlockHash(provider, at)
+        : null;
   try {
     return await evm.fundOrder({
       ...canonical,
       call: reader,
+      blockNumber: head,
+      blockHash,
       nowSec: Number.isSafeInteger(Number(deps.nowSec)) && Number(deps.nowSec) > 0 ? Number(deps.nowSec) : null,
       onPredicted: deps.onPredicted,
       onSent: deps.onSent,
