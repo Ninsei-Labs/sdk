@@ -12,6 +12,7 @@
 import { randomBytes } from "node:crypto";
 import { halfCommitmentHex } from "../engine/atomic/orderHalfCommit.js";
 import { encodeCreateOrderAndFund, encodePredict, decodeAddress, ORDER_CREATED_TOPIC } from "../engine/evm/factory.js";
+import { fundOrder } from "../engine/evm/funding.js";
 import { ed25519, keccak256, secp256k1 } from "../src/primitives.mjs";
 import { quoteDigest, signQuoteDigest } from "../src/quoteEip712Spec.mjs";
 import { deploymentFor } from "../engine/core/config.js";
@@ -91,9 +92,7 @@ async function registerProvider(factory) {
   return "0x" + answer.slice(-40).toLowerCase();
 }
 
-async function runOrder({ salt, nonce, label, mode = "claim", claimTip = 0n, claimSender = PROVIDER }) {
-  const latest = await rpc("eth_getBlockByNumber", ["latest", false]);
-  const now = Number(BigInt(latest.timestamp));
+function buildQuote({ salt, nonce, now, claimTip = 0n }) {
   const readyBy = now + 3600;
   const t1 = readyBy + 3600;
   const halves = {
@@ -130,6 +129,13 @@ async function runOrder({ salt, nonce, label, mode = "claim", claimTip = 0n, cla
     digest: quoteDigest({ crypto: { secp256k1, keccak256 }, quote }),
     privateKey: PROVIDER_KEY,
   });
+  return quote;
+}
+
+async function runOrder({ salt, nonce, label, mode = "claim", claimTip = 0n, claimSender = PROVIDER }) {
+  const latest = await rpc("eth_getBlockByNumber", ["latest", false]);
+  const now = Number(BigInt(latest.timestamp));
+  const quote = buildQuote({ salt, nonce, now, claimTip });
 
   const predicted = decodeAddress(await call(FACTORY, encodePredict(quote)));
   const hash = await send(LOCKER, FACTORY, encodeCreateOrderAndFund(quote), AMOUNT);
@@ -322,6 +328,94 @@ try {
   else bad("duplicate salt: " + JSON.stringify(duplicate));
 } catch (error) {
   bad("negative matrix: " + String(error.message || error));
+}
+
+console.log("");
+console.log("=== 6) A FUNDING RECEIPT MUST SURVIVE CONFIRMATIONS AND A REORG ===");
+try {
+  const latest = await rpc("eth_getBlockByNumber", ["latest", false]);
+  const now = Number(BigInt(latest.timestamp));
+  const sdkSend = async (tx) => send(LOCKER, tx.to, tx.data, BigInt(tx.value));
+  const sdkCall = async ({ to, data }) => call(to, data);
+  const sdkReceipt = async ({ hash }) => rpc("eth_getTransactionReceipt", [hash]);
+
+  const reorgSalt = "0x" + randomBytes(32).toString("hex");
+  const reorgQuote = buildQuote({ salt: reorgSalt, nonce: 20, now });
+  const reorgPredicted = decodeAddress(await call(FACTORY, encodePredict(reorgQuote)));
+  let armed = true;
+  const reorgFunding = await fundOrder({
+    ...reorgQuote,
+    amountWei: AMOUNT,
+    quote: reorgQuote,
+    nowSec: now,
+    call: sdkCall,
+    send: sdkSend,
+    receipt: sdkReceipt,
+    blockNumber: async () => {
+      const head = Number(await rpc("eth_blockNumber"));
+      if (armed) {
+        armed = false;
+        await rpc("anvil_reorg", [1, []]);
+      }
+      return head;
+    },
+    confirmations: 2,
+    receiptTries: 8,
+    receiptDelayMs: 25,
+  });
+  if (reorgFunding.funded === false && reorgFunding.pending === true && reorgFunding.escrow === null)
+    ok("a funding transaction orphaned before confirmation stays pending");
+  else bad("reorged funding: " + JSON.stringify(reorgFunding));
+  const goneCode = await rpc("eth_getCode", [reorgPredicted, "latest"]);
+  if (goneCode === "0x") ok("the reorged escrow has no code after anvil_reorg");
+  else bad("reorged escrow code survived: " + String(goneCode).slice(0, 18));
+
+  const confirmedSalt = "0x" + randomBytes(32).toString("hex");
+  const confirmedQuote = buildQuote({ salt: confirmedSalt, nonce: 21, now });
+  const confirmedPredicted = decodeAddress(await call(FACTORY, encodePredict(confirmedQuote)));
+  let headReads = 0;
+  const confirmedFunding = await fundOrder({
+    ...confirmedQuote,
+    amountWei: AMOUNT,
+    quote: confirmedQuote,
+    nowSec: now,
+    call: sdkCall,
+    send: sdkSend,
+    receipt: sdkReceipt,
+    blockNumber: async () => {
+      headReads += 1;
+      if (headReads === 2) await rpc("anvil_mine", ["0x1"]);
+      return Number(await rpc("eth_blockNumber"));
+    },
+    confirmations: 2,
+    receiptTries: 8,
+    receiptDelayMs: 25,
+  });
+  if (confirmedFunding.funded === true && confirmedFunding.escrow === confirmedPredicted.toLowerCase())
+    ok("a funding receipt confirmed two blocks deep funds the predicted escrow");
+  else bad("confirmed funding: " + JSON.stringify(confirmedFunding));
+  const liveCode = await rpc("eth_getCode", [confirmedPredicted, "latest"]);
+  if (liveCode !== "0x") ok("the confirmed escrow has code on the fork");
+  else bad("the confirmed escrow has no code");
+
+  const mark = selector("markReady()");
+  await receipt(await send(LOCKER, confirmedPredicted, mark));
+  const claim = selector("claim(bytes32)");
+  const claimHash = await send(PROVIDER, confirmedPredicted, claim + word(7n));
+  await receipt(claimHash);
+  const claimedBefore = BigInt(await call(confirmedPredicted, selector("claimed()")));
+  await rpc("anvil_reorg", [1, []]);
+  const claimedAfter = BigInt(await call(confirmedPredicted, selector("claimed()")));
+  const halfAfter = await call(confirmedPredicted, selector("revealedHalf()"));
+  if (claimedBefore === 1n && claimedAfter === 0n && BigInt(halfAfter) === 0n)
+    ok("a claim orphaned by anvil_reorg leaves the escrow unclaimed and the half hidden");
+  else bad("claim reorg: " + JSON.stringify({ claimedBefore, claimedAfter, half: BigInt(halfAfter).toString() }));
+  await receipt(await send(PROVIDER, confirmedPredicted, claim + word(7n)));
+  const claimedAgain = BigInt(await call(confirmedPredicted, selector("claimed()")));
+  if (claimedAgain === 1n) ok("a claim after the reorg settles the same escrow once");
+  else bad("claim after reorg: " + claimedAgain.toString());
+} catch (error) {
+  bad("funding reorg: " + String(error.message || error));
 }
 
 console.log("");
