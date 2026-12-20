@@ -1,6 +1,7 @@
 ## 0.68.0 — 2026-12-20
 
 - **Breaking:** the witness-v1 slice client is removed. `swaps.verifyArrivalShadow`, the node `protocol` and `operatorKey` fields, the shadow types, the signed checkpoint parser and the slice recovery path are gone; a node entry carrying `protocol` or `operatorKey` is refused as `bad-input`. Arrival and recovery continue over ordinary Monero nodes read in whole 20-block grid windows.
+- Buyer deposits are now sized by the signing wallet at each request instead of a fixed 700,000 gas limit, so the allowance covers execution and the variable Arbitrum L1 posting cost. A wallet gas refusal clears the pending purchase for a retry, a mined reverted deposit reports the gas reason and can be retried, and the buyer's Max reserve now covers a 1,200,000-gas deposit (`GAS_CREATE_ORDER_AND_FUND`).
 - The binary `/get_blocks_by_height.bin` batch request now sends `Content-Type: text/plain`, so a browser does not need a CORS preflight; daemons parse the body by route.
 - The recovery key file header now names the main site, `https://ninsei.finance`, as the restore address.
 - The default mainnet and stagenet Monero nodes were re-verified and refreshed. Browser nodes must answer `get_info`, `/get_blocks_by_height.bin`, `/get_transactions`, `/get_transaction_pool_hashes` and CORS; `pnpm run check:public-nodes -- --live` checks the defaults.
