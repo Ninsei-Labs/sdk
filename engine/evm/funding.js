@@ -196,8 +196,11 @@ export function escrowFromReceipt(receipt, { factory = null, expectedEscrow = nu
   const wantFactory = factory ? String(factory).toLowerCase() : null;
   const wantEscrow = expectedEscrow ? String(expectedEscrow).toLowerCase() : null;
   for (const log of receipt.logs) {
-    // THE EVENT MUST COME FROM THE FACTORY THAT WAS CALLED. Another contract can emit the same topic; accepting
-    // it would let a receipt from a different order name the escrow that gets saved and used for the withdrawal.
+    // A REMOVED LOG IS NOT A CURRENT ORDER. A reorg can leave an OrderCreated that the chain took back; it must not
+    // name the escrow or count as funding.
+    if (log && log.removed === true) continue;
+    // THE EVENT MUST COME FROM THE FACTORY THAT WAS CALLED. Another contract can emit the same topic; accepting it
+    // would let a receipt from a different order name the escrow that gets saved and used for the withdrawal.
     if (wantFactory && String((log && log.address) || "").toLowerCase() !== wantFactory) continue;
     const topics = log.topics || [];
     if (String(topics[0]).toLowerCase() !== ORDER_CREATED_TOPIC) continue;

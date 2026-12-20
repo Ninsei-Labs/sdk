@@ -89,7 +89,23 @@ console.log("=== 4b) A REVERTED DEPOSIT NAMES OUT-OF-GAS WHEN THE CALL USED ITS 
   else bad("unknown revert: " + unknown);
 }
 
-console.log("=== 5) A PENDING FUNDING IS RESUMED ONLY FOR THE SAME ORDER ===");
+console.log("=== 5) A REMOVED ORDER-CREATED LOG IS NOT A FUNDED ESCROW ===");
+{
+  const removed = { ...event(), removed: true };
+  const v = fundingReceiptVerdict(receipt("0x1", [removed]), { factory, expectedEscrow: escrow });
+  if (v.status === "pending" && v.reason === "no-order-created")
+    ok("a removed OrderCreated log is pending, not funded");
+  else bad("removed log verdict -> " + JSON.stringify(v));
+  const direct = escrowFromReceipt(receipt("0x1", [removed]), { factory, expectedEscrow: escrow });
+  if (direct === null) ok("escrowFromReceipt ignores a removed OrderCreated log");
+  else bad("escrowFromReceipt accepted a removed log: " + direct);
+  const liveEvent = event();
+  const both = fundingReceiptVerdict(receipt("0x1", [removed, liveEvent]), { factory, expectedEscrow: escrow });
+  if (both.status === "funded" && both.escrow === escrow) ok("a live OrderCreated beside a removed one still funds");
+  else bad("removed plus live verdict -> " + JSON.stringify(both));
+}
+
+console.log("=== 6) A PENDING FUNDING IS RESUMED ONLY FOR THE SAME ORDER ===");
 {
   const chainId = 42161;
   const identity = { salt: "aa".repeat(32), chainId, factory, escrow };
