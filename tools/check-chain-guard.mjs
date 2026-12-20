@@ -10,6 +10,7 @@ import { createActions } from "../src/actions.mjs";
 import { send as fund } from "../src/lock.mjs";
 import * as engine from "../src/engine.mjs";
 import { halfCommitmentHex } from "../engine/atomic/orderHalfCommit.js";
+import { ORDER_CREATED_TOPIC } from "../engine/evm/factory.js";
 import { keccak256, secp256k1 } from "../src/primitives.mjs";
 
 export const chainGuardCheck = async () => {
@@ -413,6 +414,64 @@ export const chainGuardCheck = async () => {
       check(error && error.code === "wrong-account", "funding from another account did not name wrong-account");
     }
     check(foreignSent.length === 0, "a foreign-account funding reached eth_sendTransaction");
+
+    // THE WALLET'S OWN DRIVER SUPPLIES THE HEAD AND BLOCK HASH. The first head is one confirmation deep; the
+    // second is one block later, so the same wallet funds only after the second poll pins the receipt's block.
+    {
+      const hash = "0x" + "cc".repeat(32);
+      const blockHash = "0x" + "ab".repeat(32);
+      const receipt = {
+        status: "0x1",
+        blockNumber: "0x64",
+        blockHash,
+        transactionHash: hash,
+        logs: [
+          {
+            address: factory,
+            topics: [
+              ORDER_CREATED_TOPIC,
+              "0x" + escrow.slice(2).padStart(64, "0"),
+              "0x" + locker.slice(2).padStart(64, "0"),
+              "0x" + claimer.slice(2).padStart(64, "0"),
+            ],
+            data: "0x" + "00".repeat(12 * 32),
+            blockNumber: "0x64",
+          },
+        ],
+      };
+      let headReads = 0;
+      let hashReads = 0;
+      const provider = {
+        request: async ({ method, params }) => {
+          if (method === "eth_chainId") return "0x1";
+          if (method === "eth_accounts") return [locker];
+          if (method === "eth_sendTransaction") {
+            return hash;
+          }
+          if (method === "eth_getTransactionReceipt") return receipt;
+          if (method === "eth_blockNumber") {
+            headReads += 1;
+            return headReads === 1 ? "0x64" : "0x65";
+          }
+          if (method === "eth_getBlockByNumber") {
+            hashReads += 1;
+            return { number: params[0], hash: blockHash };
+          }
+          throw new Error("unexpected " + method);
+        },
+      };
+      const wallet = evmWallet(provider);
+      try {
+        const result = await fund(request, wallet, { call });
+        check(
+          result && result.funded === true && result.escrow === escrow,
+          "the wallet driver head did not confirm funding",
+        );
+        check(headReads === 2 && hashReads > 0, "funding did not pin the receipt through the wallet driver");
+      } catch (error) {
+        check(false, "wallet driver funding refused: " + (error && error.code));
+      }
+    }
   }
 
   // THE ACTION READS THROUGH ITS OWN WALLET, NOT THE PROCESS-WIDE ENGINE PROVIDER. No `call` seam is passed:

@@ -357,6 +357,8 @@ async function startPending({
   nonce = null,
   retryUnknownSend = false,
   transaction = null,
+  head = null,
+  blockHash = null,
 } = {}) {
   if (fresh) setStorage(memoryStorage());
   let sent = 0;
@@ -404,6 +406,8 @@ async function startPending({
     onRecoveryKey: async () => true,
     ...(escrow ? { escrow } : {}),
     ...(retryUnknownSend ? { retryUnknownSend: true } : {}),
+    ...(head ? { head } : {}),
+    ...(blockHash ? { blockHash } : {}),
   };
   const fundedStatus = "0x" + [1, 0, 0, 0].map((value) => BigInt(value).toString(16).padStart(64, "0")).join("");
   const result = await createSwaps({
@@ -433,6 +437,7 @@ const createdReceipt = ({ status = "0x1", escrow = predictedEscrow } = {}) => {
   return {
     status,
     blockNumber: 11,
+    blockHash: "0x" + "ab".repeat(32),
     logs:
       status === "0x1"
         ? [
@@ -470,6 +475,48 @@ console.log("=== 1c3) A RELOADED PENDING RETRY FINDS THE SAME ESCROW ===");
           same: second.result && first.result && second.result.id === first.result.id,
           sent: second.sent,
           records,
+        }),
+    );
+  }
+}
+
+console.log("=== 1c3b) A RESUMED RECEIPT NEEDS TWO CONFIRMATIONS ON THE SAME BRANCH ===");
+{
+  const first = await startPending();
+  const receipt = createdReceipt();
+  const shallow = await startPending({
+    fresh: false,
+    receipt,
+    head: async () => 11,
+    blockHash: async () => receipt.blockHash,
+  });
+  const good = await startPending({
+    fresh: false,
+    receipt,
+    head: async () => 12,
+    blockHash: async () => receipt.blockHash,
+  });
+  if (
+    first.result &&
+    first.result.step === "funding-pending" &&
+    shallow.result &&
+    shallow.result.step === "funding-pending" &&
+    shallow.result.reason === "receipt-unconfirmed" &&
+    shallow.sent === 0 &&
+    good.result &&
+    good.result.step === "xmr-incoming" &&
+    good.sent === 0
+  ) {
+    ok("a resumed receipt one block deep stays pending and a two-block receipt funds");
+  } else {
+    bad(
+      "resumed confirmations: " +
+        JSON.stringify({
+          first: first.result && first.result.step,
+          shallow: shallow.result && { step: shallow.result.step, reason: shallow.result.reason },
+          shallowSent: shallow.sent,
+          good: good.result && { step: good.result.step, code: good.result.code },
+          goodSent: good.sent,
         }),
     );
   }

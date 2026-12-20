@@ -338,6 +338,10 @@ try {
   const sdkSend = async (tx) => send(LOCKER, tx.to, tx.data, BigInt(tx.value));
   const sdkCall = async ({ to, data }) => call(to, data);
   const sdkReceipt = async ({ hash }) => rpc("eth_getTransactionReceipt", [hash]);
+  const sdkBlockHash = async (at) => {
+    const block = await rpc("eth_getBlockByNumber", ["0x" + Number(at).toString(16), false]);
+    return block && typeof block.hash === "string" ? block.hash : null;
+  };
 
   const reorgSalt = "0x" + randomBytes(32).toString("hex");
   const reorgQuote = buildQuote({ salt: reorgSalt, nonce: 20, now });
@@ -359,6 +363,7 @@ try {
       }
       return head;
     },
+    blockHash: sdkBlockHash,
     confirmations: 2,
     receiptTries: 8,
     receiptDelayMs: 25,
@@ -369,6 +374,38 @@ try {
   const goneCode = await rpc("eth_getCode", [reorgPredicted, "latest"]);
   if (goneCode === "0x") ok("the reorged escrow has no code after anvil_reorg");
   else bad("reorged escrow code survived: " + String(goneCode).slice(0, 18));
+
+  const raceSalt = "0x" + randomBytes(32).toString("hex");
+  const raceQuote = buildQuote({ salt: raceSalt, nonce: 22, now });
+  const racePredicted = decodeAddress(await call(FACTORY, encodePredict(raceQuote)));
+  let raceArmed = true;
+  const raceFunding = await fundOrder({
+    ...raceQuote,
+    amountWei: AMOUNT,
+    quote: raceQuote,
+    nowSec: now,
+    call: sdkCall,
+    send: sdkSend,
+    receipt: sdkReceipt,
+    blockNumber: async () => {
+      if (raceArmed) {
+        raceArmed = false;
+        await rpc("anvil_reorg", [1, []]);
+        await rpc("anvil_mine", ["0x1"]);
+      }
+      return Number(await rpc("eth_blockNumber"));
+    },
+    blockHash: sdkBlockHash,
+    confirmations: 2,
+    receiptTries: 6,
+    receiptDelayMs: 25,
+  });
+  if (raceFunding.funded === false && raceFunding.pending === true && raceFunding.escrow === null)
+    ok("a reorg between the receipt and the head read does not fund the order");
+  else bad("receipt/head race funding: " + JSON.stringify(raceFunding));
+  const raceCode = await rpc("eth_getCode", [racePredicted, "latest"]);
+  if (raceCode === "0x") ok("the race-reorged escrow has no code");
+  else bad("race escrow code survived: " + String(raceCode).slice(0, 18));
 
   const confirmedSalt = "0x" + randomBytes(32).toString("hex");
   const confirmedQuote = buildQuote({ salt: confirmedSalt, nonce: 21, now });
@@ -387,6 +424,7 @@ try {
       if (headReads === 2) await rpc("anvil_mine", ["0x1"]);
       return Number(await rpc("eth_blockNumber"));
     },
+    blockHash: sdkBlockHash,
     confirmations: 2,
     receiptTries: 8,
     receiptDelayMs: 25,
