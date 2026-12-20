@@ -280,6 +280,22 @@ const cases = [
     wants: "status 0",
   },
   {
+    check: "funding-receipt",
+    source: "engine/evm/funding.js",
+    name: "a removed OrderCreated log is accepted",
+    from: "if (log && log.removed === true) continue;",
+    to: "if (false) continue;",
+    wants: "removed log verdict",
+  },
+  {
+    check: "fees",
+    source: "engine/evm/funding.js",
+    name: "the funding receipt confirmation depth is ignored",
+    from: "if (Number.isFinite(head) && Number.isFinite(at) && head - at + 1 >= need) return r;",
+    to: "return r;",
+    wants: "a receipt that disappears after one poll does not fund the order",
+  },
+  {
     check: "order-proof",
     source: "engine/atomic/order.js",
     name: "the proof-to-commitment binding is removed",

@@ -474,6 +474,18 @@ export async function readReceipt({ hash } = {}) {
   return r;
 }
 
+// THE CHAIN HEAD. A receipt confirms only after its block has enough confirmations; the
+// reader returns the latest block number as a safe integer, or throws on an unreadable answer.
+export async function readBlockNumber() {
+  if (!provider) throw new Error("wallet not connected: nothing to read the block number with");
+  const raw = await provider.request({ method: "eth_blockNumber", params: [] });
+  const n = typeof raw === "string" && /^0x[0-9a-f]+$/i.test(raw) ? Number.parseInt(raw, 16) : Number(raw);
+  if (!Number.isSafeInteger(n) || n < 0) {
+    throw new Error("unexpected answer to eth_blockNumber: " + String(raw).slice(0, 60));
+  }
+  return n;
+}
+
 export async function sendTransaction({ to, data, value = "0x0", gas } = {}) {
   if (!provider) throw new Error("wallet not connected: nothing to send with");
   if (!to) throw new Error("no contract address given");

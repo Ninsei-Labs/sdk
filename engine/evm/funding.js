@@ -253,11 +253,30 @@ export function fundingRevertReason(receipt, transaction = null) {
 }
 
 // Wait for a receipt: right after signing there is none, which is normal. Waiting forever is not allowed - we say so honestly.
-async function waitReceipt(receiptReader, hash, { tries = 12, delayMs = 1500 } = {}) {
+// A receipt that just appeared can still be taken back by a reorg. When a head reader is supplied, the receipt must sit
+// `confirmations` blocks deep and is re-read on every poll; a moved or vanished receipt starts over. Without a head
+// reader the legacy single-read wait remains for callers that have no block seam.
+const FUNDING_CONFIRMATIONS = 2;
+async function waitReceipt(
+  receiptReader,
+  hash,
+  { tries = 12, delayMs = 1500, blockNumber = null, confirmations = FUNDING_CONFIRMATIONS } = {},
+) {
+  const need = Math.max(1, Math.trunc(Number(confirmations) || 1));
   for (let i = 0; i < tries; i += 1) {
     const r = await receiptReader({ hash }).catch(() => null);
-    if (r) return r;
-    await new Promise((res) => setTimeout(res, delayMs));
+    if (r) {
+      if (typeof blockNumber !== "function") return r;
+      let head = null;
+      try {
+        head = Number(await blockNumber());
+      } catch {
+        head = null;
+      }
+      const at = Number(r.blockNumber);
+      if (Number.isFinite(head) && Number.isFinite(at) && head - at + 1 >= need) return r;
+    }
+    if (i + 1 < tries) await new Promise((res) => setTimeout(res, delayMs));
   }
   return null;
 }
@@ -285,6 +304,10 @@ export async function fundOrder({
   send,
   receipt,
   transaction = null,
+  blockNumber = null,
+  confirmations = FUNDING_CONFIRMATIONS,
+  receiptTries = 12,
+  receiptDelayMs = 1500,
   onStep,
   onPredicted,
   onSent,
@@ -447,7 +470,12 @@ export async function fundOrder({
   let birthBlock = null;
   let verdict = { status: "pending", reason: "no-receipt-reader" };
   if (typeof receipt === "function") {
-    const rc = await waitReceipt(receipt, createHash);
+    const rc = await waitReceipt(receipt, createHash, {
+      tries: receiptTries,
+      delayMs: receiptDelayMs,
+      blockNumber,
+      confirmations,
+    });
     verdict = fundingReceiptVerdict(rc, { factory, expectedEscrow: escrow });
     if (verdict.status === "reverted") {
       let tx = null;

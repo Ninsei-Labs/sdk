@@ -138,6 +138,65 @@ export async function feesCheck() {
   assert.equal(removedFunding.funded, false, "a removed OrderCreated log does not fund the order");
   assert.equal(removedFunding.pending, true, "a removed OrderCreated log leaves funding pending");
   assert.equal(removedFunding.escrow, null, "a removed OrderCreated log names no escrow");
+  const eventLog = {
+    address: factory,
+    topics: [ORDER_CREATED_TOPIC, "0x" + escrow.slice(2).padStart(64, "0")],
+    data: "0x",
+  };
+  const liveReceipt = (blockNumber) => ({
+    status: "0x1",
+    blockNumber: "0x" + Number(blockNumber).toString(16),
+    transactionHash: hash,
+    logs: [eventLog],
+  });
+  let headReads = 0;
+  const confirmedFunding = await fundOrder({
+    ...quote,
+    amountWei: quote.amount,
+    quote,
+    nowSec: 1999996400,
+    call: async (request) => (request.to === factory ? "0x" + escrow.slice(2).padStart(64, "0") : "0x"),
+    send: async () => hash,
+    receipt: async () => liveReceipt(100),
+    blockNumber: async () => (++headReads === 1 ? 100 : 101),
+    confirmations: 2,
+    receiptTries: 4,
+    receiptDelayMs: 1,
+  });
+  assert.equal(confirmedFunding.funded, true, "a receipt two confirmations deep funds the order");
+  assert.equal(confirmedFunding.escrow, escrow, "a confirmed receipt names the escrow");
+  let movedReads = 0;
+  const reorgedFunding = await fundOrder({
+    ...quote,
+    amountWei: quote.amount,
+    quote,
+    nowSec: 1999996400,
+    call: async (request) => (request.to === factory ? "0x" + escrow.slice(2).padStart(64, "0") : "0x"),
+    send: async () => hash,
+    receipt: async () => (++movedReads === 1 ? liveReceipt(100) : null),
+    blockNumber: async () => 100,
+    confirmations: 2,
+    receiptTries: 3,
+    receiptDelayMs: 1,
+  });
+  assert.equal(reorgedFunding.funded, false, "a receipt that disappears after one poll does not fund the order");
+  assert.equal(reorgedFunding.pending, true, "a disappeared receipt leaves funding pending");
+  assert.equal(reorgedFunding.escrow, null, "a disappeared receipt names no escrow");
+  const shallowFunding = await fundOrder({
+    ...quote,
+    amountWei: quote.amount,
+    quote,
+    nowSec: 1999996400,
+    call: async (request) => (request.to === factory ? "0x" + escrow.slice(2).padStart(64, "0") : "0x"),
+    send: async () => hash,
+    receipt: async () => liveReceipt(100),
+    blockNumber: async () => 100,
+    confirmations: 2,
+    receiptTries: 3,
+    receiptDelayMs: 1,
+  });
+  assert.equal(shallowFunding.funded, false, "a one-confirmation receipt does not fund the order");
+  assert.equal(shallowFunding.pending, true, "a shallow receipt leaves funding pending");
   const expiredSent = [];
   let expiredError = null;
   try {
