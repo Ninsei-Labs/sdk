@@ -253,17 +253,27 @@ test("refuses FCMP++ RingCT type 7 and Carrot outputs instead of decoding a part
 test("a batch containing an FCMP++ Carrot transaction fails closed instead of looking empty", () => {
   const key = new Uint8Array(32).fill(0x11);
   const carrotTx = Uint8Array.from([
-    2, 0,
-    1, 0x02, 0, 1, 0, ...key,
-    1, 0, 0x01, ...key, 0x11, 0x22, 0x33, ...new Uint8Array(16),
-    0, 7,
+    2,
+    0,
+    1,
+    0x02,
+    0,
+    1,
+    0,
+    ...key,
+    1,
+    0,
+    0x01,
+    ...key,
+    0x11,
+    0x22,
+    0x33,
+    ...new Uint8Array(16),
+    0,
+    7,
   ]);
   const txHash = new Array(32).fill(0xaa);
-  const block = Uint8Array.from([
-    2, 0, 0, ...new Array(32).fill(0), 0, 0, 0, 0,
-    1, 0, 1, 0xff, 1, 0, 0,
-    1, ...txHash,
-  ]);
+  const block = Uint8Array.from([2, 0, 0, ...new Array(32).fill(0), 0, 0, 0, 0, 1, 0, 1, 0xff, 1, 0, 0, 1, ...txHash]);
   const response = pBlocksResponse([
     pField("block", 10, pString(block)),
     pField("txs", 0x80 | 10, [...pvar(1), ...pString(carrotTx)]),
