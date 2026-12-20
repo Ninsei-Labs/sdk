@@ -1,7 +1,9 @@
-## Unreleased — 2026-12-18
+## 0.68.0 — 2026-12-20
 
 - **Breaking:** the witness-v1 slice client is removed. `swaps.verifyArrivalShadow`, the node `protocol` and `operatorKey` fields, the shadow types, the signed checkpoint parser and the slice recovery path are gone; a node entry carrying `protocol` or `operatorKey` is refused as `bad-input`. Arrival and recovery continue over ordinary Monero nodes read in whole 20-block grid windows.
 - The binary `/get_blocks_by_height.bin` batch request now sends `Content-Type: text/plain`, so a browser does not need a CORS preflight; daemons parse the body by route.
+- The recovery key file header now names the main site, `https://ninsei.finance`, as the restore address.
+- The default mainnet and stagenet Monero nodes were re-verified and refreshed. Browser nodes must answer `get_info`, `/get_blocks_by_height.bin`, `/get_transactions`, `/get_transaction_pool_hashes` and CORS; `pnpm run check:public-nodes -- --live` checks the defaults.
 
 ## 0.67.2 — 2026-12-16
 
