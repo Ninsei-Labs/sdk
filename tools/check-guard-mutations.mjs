@@ -288,6 +288,14 @@ const cases = [
     wants: "removed log verdict",
   },
   {
+    check: "funding-receipt",
+    source: "engine/evm/funding.js",
+    name: "the EIP-150 gas reserve is treated as a contract revert",
+    from: 'if (used * 64n >= limit * 63n) return "out-of-gas";',
+    to: 'if (used === limit) return "out-of-gas";',
+    wants: "a deposit that kept the EIP-150 1/64 reserve is still out-of-gas",
+  },
+  {
     check: "fees",
     source: "engine/evm/funding.js",
     name: "the funding receipt confirmation depth is ignored",
@@ -566,6 +574,14 @@ const cases = [
     from: "    /execution reverted|revert/i.test(text)\n",
     to: "    false\n",
     wants: "a failed estimate with a revert reason was not a contract revert",
+  },
+  {
+    check: "action-state",
+    source: "src/actions.mjs",
+    name: "an estimate failure is no longer named pre-send",
+    from: '  if (isEstimateFailure(error)) {\n    throw new SdkError("unknown", { step, why: "unclassified", preSend: true });',
+    to: '  if (false) {\n    throw new SdkError("unknown", { step, why: "unclassified", preSend: true });',
+    wants: "an unreadable wallet estimate did not stay unclassified",
   },
   {
     check: "action-state",

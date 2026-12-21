@@ -83,7 +83,7 @@ console.log("=== 4b) A REVERTED DEPOSIT NAMES ONLY THE REASON THE GAS NUMBERS TE
   else bad("used-all revert: " + usedAll);
   const keptReserve = fundingRevertReason({ ...spent, gasUsed: "0xfc" }, { gas: "0x100" });
   if (keptReserve === "out-of-gas") ok("a deposit that kept the EIP-150 1/64 reserve is still out-of-gas");
-  else bad("kept-reserve revert: " + keptReserve);
+  else bad("a deposit that kept the EIP-150 1/64 reserve is still out-of-gas: " + keptReserve);
   const short = fundingRevertReason(spent, { gas: "0x200" });
   if (short === "revert") ok("gasUsed clearly below the transaction limit -> contract revert");
   else bad("short revert: " + short);

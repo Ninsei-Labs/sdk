@@ -462,7 +462,7 @@ export const actionStateCheck = async () => {
     }
   }
 
-  // A MINED REVERT RECEIPT WITHOUT GAS NUMBERS NAMES NEITHER GAS NOR REVERT.
+  // A STATUS-0 RECEIPT IN AN ACTION ERROR KEEPS THE CONTRACT-REVERT NAME.
   {
     const receipt = { status: 0 };
     const named = walletError(Object.assign(new Error("transaction failed"), { receipt }), "lock");
