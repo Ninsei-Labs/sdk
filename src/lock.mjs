@@ -134,7 +134,7 @@ export async function send(request, wallet, deps = {}) {
       receipt: (arg) =>
         wallet.receipt(typeof arg === "string" ? arg : arg && typeof arg.hash === "string" ? arg.hash : arg),
       // The mined transaction's own gas limit, when the wallet can read it, separates an out-of-gas deposit
-      // from a contract revert. Optional: without it a reverted deposit reports the gas reason.
+      // from a contract revert. Optional: without it a reverted deposit names neither reason.
       transaction: typeof wallet.transaction === "function" ? (hash) => wallet.transaction(hash) : null,
     });
   } catch (error) {

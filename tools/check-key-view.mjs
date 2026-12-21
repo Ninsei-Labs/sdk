@@ -829,7 +829,7 @@ console.log("=== 1d1a1) THE WALLET SIZES THE DEPOSIT, NOT A FIXED GAS LIMIT ==="
   }
 }
 
-console.log("=== 1d1a2) AN UNREADABLE WALLET ESTIMATE KEEPS THE GAS REASON AND ALLOWS A RETRY ===");
+console.log("=== 1d1a2) AN UNREADABLE WALLET ESTIMATE NAMES NEITHER GAS NOR REVERT AND ALLOWS A RETRY ===");
 {
   const failure = Object.assign(
     new Error("cannot estimate gas; transaction may fail or may require manual gas limit"),
@@ -845,7 +845,8 @@ console.log("=== 1d1a2) AN UNREADABLE WALLET ESTIMATE KEEPS THE GAS REASON AND A
     first.result &&
     first.result.code === "unknown" &&
     first.result.params &&
-    first.result.params.why === "out-of-gas" &&
+    first.result.params.why === "unclassified" &&
+    first.result.params.preSend === true &&
     first.sent === 1 &&
     record &&
     record.escrow &&
@@ -856,7 +857,9 @@ console.log("=== 1d1a2) AN UNREADABLE WALLET ESTIMATE KEEPS THE GAS REASON AND A
     second.result.step === "xmr-incoming" &&
     second.sent === 1
   ) {
-    ok("a wallet that cannot size the deposit refuses before signing, clears the intent and the next attempt succeeds");
+    ok(
+      "a wallet that cannot size the deposit sends nothing, names no reason it cannot tell, and the next attempt succeeds",
+    );
   } else {
     bad(
       "estimate refusal: " +
@@ -909,7 +912,10 @@ console.log("=== 1d1a3) A GAS REFUSAL WITHOUT A PROVIDER CODE ALSO CLEARS THE IN
 
 console.log("=== 1d1a4) A MINED OUT-OF-GAS DEPOSIT CLEARS THE INTENT AND THE NEXT ATTEMPT GOES THROUGH ===");
 {
-  const first = await startPending({ receipt: { status: "0x0", gasUsed: "0x100", logs: [], blockNumber: 11 } });
+  const first = await startPending({
+    receipt: { status: "0x0", gasUsed: "0x100", logs: [], blockNumber: 11 },
+    transaction: { gas: "0x100" },
+  });
   const record = Object.values((loadState() && loadState().swaps) || [])[0];
   const second = await startPending({ fresh: false, receipt: createdReceipt() });
   if (
@@ -972,12 +978,50 @@ console.log("=== 1d1a5) A REVERTED DEPOSIT THAT LEFT GAS UNSPENT IS A CONTRACT R
   }
 }
 
+console.log("=== 1d1a5b) A REVERTED DEPOSIT WITHOUT GAS NUMBERS NAMES NEITHER REASON ===");
+{
+  const first = await startPending({
+    receipt: { status: "0x0", gasUsed: "0x100", logs: [], blockNumber: 11 },
+  });
+  const record = Object.values((loadState() && loadState().swaps) || [])[0];
+  const second = await startPending({ fresh: false, receipt: createdReceipt() });
+  if (
+    first.result &&
+    first.result.code === "unknown" &&
+    first.result.params &&
+    first.result.params.why === "unclassified" &&
+    first.sent === 1 &&
+    record &&
+    record.escrow &&
+    record.escrow.fundingPending !== true &&
+    record.escrow.fundingReason === "send-reverted" &&
+    record.escrow.sendAttempted === false &&
+    second.result &&
+    second.result.step === "xmr-incoming" &&
+    second.sent === 1
+  ) {
+    ok("a reverted deposit without the transaction names neither gas nor revert and the next attempt succeeds");
+  } else {
+    bad(
+      "undecidable mined revert: " +
+        JSON.stringify({
+          code: first.result && first.result.code,
+          params: first.result && first.result.params,
+          record: record && record.escrow,
+          second: second.result && second.result.step,
+          secondSent: second.sent,
+        }),
+    );
+  }
+}
+
 console.log("=== 1d1a6) A RESUMED REVERTED DEPOSIT NAMES THE REASON AND THE NEXT START GOES THROUGH ===");
 {
   const first = await startPending({ receipt: null });
   const second = await startPending({
     fresh: false,
     receipt: { status: "0x0", gasUsed: "0x100", logs: [], blockNumber: 11 },
+    transaction: { gas: "0x100" },
   });
   const after = Object.values((loadState() && loadState().swaps) || {})[0];
   const third = await startPending({ fresh: false, receipt: createdReceipt() });
@@ -1009,6 +1053,41 @@ console.log("=== 1d1a6) A RESUMED REVERTED DEPOSIT NAMES THE REASON AND THE NEXT
           record: after && after.escrow,
           third: third.result && third.result.step,
           thirdSent: third.sent,
+        }),
+    );
+  }
+}
+
+console.log("=== 1d1a6b) A RESUMED REVERTED DEPOSIT WITHOUT GAS NUMBERS NAMES NEITHER REASON ===");
+{
+  const first = await startPending();
+  const second = await startPending({
+    fresh: false,
+    receipt: { status: "0x0", gasUsed: "0x100", logs: [], blockNumber: 11 },
+  });
+  const record = Object.values((loadState() && loadState().swaps) || [])[0];
+  if (
+    first.result &&
+    first.result.step === "funding-pending" &&
+    second.result &&
+    second.result.code === "unknown" &&
+    second.result.params &&
+    second.result.params.why === "unclassified" &&
+    second.sent === 0 &&
+    record &&
+    record.escrow &&
+    record.escrow.fundingPending !== true &&
+    record.escrow.fundingReason === "send-reverted"
+  ) {
+    ok("a resumed reverted deposit without gas numbers names neither gas nor revert");
+  } else {
+    bad(
+      "resumed undecidable revert: " +
+        JSON.stringify({
+          first: first.result && first.result.step,
+          second: second.result && { code: second.result.code, params: second.result.params },
+          secondSent: second.sent,
+          record: record && record.escrow,
         }),
     );
   }

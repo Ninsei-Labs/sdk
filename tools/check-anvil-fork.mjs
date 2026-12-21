@@ -12,7 +12,7 @@
 import { randomBytes } from "node:crypto";
 import { halfCommitmentHex } from "../engine/atomic/orderHalfCommit.js";
 import { encodeCreateOrderAndFund, encodePredict, decodeAddress, ORDER_CREATED_TOPIC } from "../engine/evm/factory.js";
-import { fundOrder } from "../engine/evm/funding.js";
+import { fundOrder, fundingRevertReason } from "../engine/evm/funding.js";
 import { ed25519, keccak256, secp256k1 } from "../src/primitives.mjs";
 import { quoteDigest, signQuoteDigest } from "../src/quoteEip712Spec.mjs";
 import { deploymentFor } from "../engine/core/config.js";
@@ -68,6 +68,16 @@ const call = (to, data) => rpc("eth_call", [{ to, data }, "latest"]);
 const ethBalance = async (a) => BigInt(await rpc("eth_getBalance", [a, "latest"]));
 const send = (from, to, data, value = 0) =>
   rpc("eth_sendTransaction", [{ from, to, data, value: "0x" + BigInt(value).toString(16), gas: "0xc3500" }]);
+const sendWithGas = (from, to, data, value, gas) =>
+  rpc("eth_sendTransaction", [
+    {
+      from,
+      to,
+      data,
+      value: "0x" + BigInt(value).toString(16),
+      gas: "0x" + BigInt(gas).toString(16),
+    },
+  ]);
 async function receipt(hash) {
   for (let i = 0; i < 40; i += 1) {
     const r = await rpc("eth_getTransactionReceipt", [hash]);
@@ -454,6 +464,45 @@ try {
   else bad("claim after reorg: " + claimedAgain.toString());
 } catch (error) {
   bad("funding reorg: " + String(error.message || error));
+}
+
+console.log("");
+console.log("=== 7) OUT-OF-GAS DEPOSITS NAME GAS; A CONTRACT REFUSAL NAMES REVERT ===");
+try {
+  const latest = await rpc("eth_getBlockByNumber", ["latest", false]);
+  const now = Number(BigInt(latest.timestamp));
+  const limits = [140000n, 180000n, 220000n, 260000n, 300000n, 330000n];
+  let outOfGas = 0;
+  let gasReasons = 0;
+  for (let index = 0; index < limits.length; index += 1) {
+    const salt = "0x" + randomBytes(32).toString("hex");
+    const quote = buildQuote({ salt, nonce: 30 + index, now });
+    const hash = await sendWithGas(LOCKER, FACTORY, encodeCreateOrderAndFund(quote), AMOUNT, limits[index]);
+    const mined = await receipt(hash);
+    const tx = await rpc("eth_getTransactionByHash", [hash]);
+    if (Number(mined.status) === 0) outOfGas += 1;
+    if (fundingRevertReason(mined, tx) === "out-of-gas") gasReasons += 1;
+  }
+  if (outOfGas === limits.length && gasReasons === limits.length)
+    ok("every deposit that ran out of gas at a different limit is named out-of-gas");
+  else bad("gas-limit matrix: " + JSON.stringify({ outOfGas, gasReasons, limits: limits.map(String) }));
+
+  const salt = "0x" + randomBytes(32).toString("hex");
+  const quote = buildQuote({ salt, nonce: 40, now });
+  const createData = encodeCreateOrderAndFund(quote);
+  await receipt(await sendWithGas(LOCKER, FACTORY, createData, AMOUNT, 900000n));
+  const duplicateHash = await sendWithGas(LOCKER, FACTORY, createData, AMOUNT, 900000n);
+  const duplicate = await receipt(duplicateHash);
+  const duplicateTx = await rpc("eth_getTransactionByHash", [duplicateHash]);
+  if (Number(duplicate.status) === 0 && fundingRevertReason(duplicate, duplicateTx) === "revert")
+    ok("a contract refusal of the same deposit is named a revert, not out-of-gas");
+  else
+    bad(
+      "contract refusal: " +
+        JSON.stringify({ status: duplicate.status, why: fundingRevertReason(duplicate, duplicateTx) }),
+    );
+} catch (error) {
+  bad("gas reason matrix: " + String(error.message || error));
 }
 
 console.log("");

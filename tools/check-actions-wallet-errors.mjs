@@ -106,6 +106,31 @@ const cases = [
     "revert",
   ],
   [
+    "estimate with revert",
+    Object.assign(
+      new Error(
+        "cannot estimate gas; transaction may fail or may require manual gas limit: execution reverted: BadHalf",
+      ),
+      { code: "UNPREDICTABLE_GAS_LIMIT" },
+    ),
+    "contract-reverted",
+    "revert",
+  ],
+  [
+    "estimate without a reason",
+    Object.assign(new Error("cannot estimate gas; transaction may fail or may require manual gas limit"), {
+      code: "UNPREDICTABLE_GAS_LIMIT",
+    }),
+    "unknown",
+    "unclassified",
+  ],
+  [
+    "plain gas refusal",
+    Object.assign(new Error("gas required exceeds allowance (0)"), { code: "CALL_EXCEPTION" }),
+    "unknown",
+    "out-of-gas",
+  ],
+  [
     "status-0 receipt",
     Object.assign(new Error("transaction failed"), { receipt: { status: 0 } }),
     "contract-reverted",
