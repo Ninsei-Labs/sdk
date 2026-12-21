@@ -8,7 +8,7 @@ import or copy `engine/monero/keyImage.js`.
 ## Build
 
 ```sh
-cargo build --release
+cargo build --release --locked
 ```
 
 ## Check both directions

@@ -4,6 +4,10 @@
 packages:
   - "."
 
+# Keep one @noble/hashes line: @scure/bip39@2.5.0 pins 2.5.0 while the SDK pins 2.5.1.
+overrides:
+  "@scure/bip39@2.5.0>@noble/hashes": "2.5.1"
+
 # HOLD NEW RELEASES FOR THREE DAYS (pnpm counts minutes): a malicious or broken
 # version is usually caught and pulled before this window ends.
 minimumReleaseAge: 4320

@@ -9,13 +9,10 @@ import { createWallet } from "./wallet.mjs";
 import { legFor } from "./legs/index.mjs";
 import * as engine from "./engine.mjs";
 import { createSwaps } from "./swaps.mjs";
-// ORDER ACTIONS - ON THE FACADE: marking ready, claiming and refunding go through the same chain-read seam as
-// the lock. The page gets them from the facade, not by importing the module separately.
+// Order actions run on the facade through the same chain-read seam as the lock.
 import { createActions } from "./actions.mjs";
 import { contextOf, verifyCounterparty, jointAddress } from "./order.mjs";
-// THE DEAL ENGINE, NOW A PACKAGE MODULE (#32, wave 3): the order flow used to be an engine file the page pulled
-// out of www/js. It is declared here so the facade carries the order READS the page needs (state and deadlines)
-// on the same chain-read seam as the actions.
+// The order reads (state and deadlines) share that chain-read seam.
 import * as orderFlow from "./swap-flow.mjs";
 import { orderHistory, orderLookup, orderFunding } from "./order-read.mjs";
 import { createSweep } from "./sweep.mjs";

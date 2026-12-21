@@ -1,17 +1,15 @@
 // SWAPS: READING STATE AND STARTING.
 //
-// Here the SDK shows what already lies in storage (the engine's swap records) and starts a new swap. The SDK holds
-// the step order of a start, not the interface: guards -> record and recovery file -> the person's confirmation ->
-// order and halves -> server -> watching the Monero address. A lock without a recovery file is a lock with nothing
-// to open it with if the browser is lost, so the confirmation stands BEFORE anything that locks funds.
+// Here the SDK reads stored swap records and starts a new swap. The SDK owns the step order, not the interface:
+// guards -> record and recovery key -> the person's confirmation -> order and halves -> watching the Monero
+// address. The recovery key is the only way to recover funds if the browser is lost, so its confirmation stands
+// before anything that locks funds.
 import { SdkError } from "./errors.mjs";
 import { prepareRecoveryWorker, readRecoveryWithWorker } from "./recovery-worker.mjs";
 import { checkAddressOrThrow } from "./addressGuard.mjs";
 import { quoteLifeVerdict } from "./quotePolicy.mjs";
 import * as engine from "./engine.mjs";
-// The name is NOT `record`: inside start there is a variable with that name, and referencing the module before it
-// ran into "Cannot access 'record' before initialization" - a refusal without a code, that is, a breakdown. A check
-// showed exactly that.
+// Alias the module so it does not collide with the local `record` variable during initialization.
 import * as recordModule from "./record.mjs";
 // The order: our own side is built by the engine's builder, the counterparty's side is verified and accepted, and
 // the joint address is assembled from the halves. There are no formulas of our own in the core - see order.mjs.
@@ -363,9 +361,8 @@ export async function startHeightFromNodes({ nodes = [], network = null, fetchIm
   throw new SdkError("xmr-no-nodes", { step: "restore-height", network: network || null, why });
 }
 
-// THE SELL WAIT MUST OUTLIVE THE READY DEADLINE. The old fixed 20-minute wait equalled the mean time of ten
-// Monero blocks, so about half of honest sales expired before `ready`. A caller may set an explicit timeout;
-// otherwise the configured wait is extended to cover the remaining time to `readyBy` plus one confirmation margin.
+// THE SELL WAIT MUST OUTLIVE THE READY DEADLINE. A caller may set an explicit timeout; otherwise the configured
+// wait extends to cover the remaining time to `readyBy` plus one confirmation margin.
 const SELL_WATCH_MARGIN_SEC = 300;
 export function sellWatchTimeoutMs({
   configuredMs = 1_200_000,
@@ -382,6 +379,10 @@ export function sellWatchTimeoutMs({
 
 export function statusAnswerIsEmpty(error) {
   return /empty answer status\(\)/.test(String((error && error.message) || error));
+}
+
+export function escrowIsOpenFunded(status) {
+  return !!status && status.isFunded === true && status.isClaimed !== true && status.isRefunded !== true;
 }
 
 // A PENDING FUNDING IS RESUMED ONLY FOR THE SAME ORDER, NOT MERELY THE SAME NONCE. The quote nonce is the maker's
@@ -443,6 +444,43 @@ export function samePendingFunding(swap, identity = {}) {
   if (recorded.salt !== wanted.salt || recorded.escrow !== wanted.escrow) return false;
   // A RECORD WRITTEN BEFORE THE IDENTITY FIELDS STILL HAS ONE OPINION: its salt and its escrow address. Missing
   // chain/factory fields are wildcards only for that old shape; a record that carries them must match them exactly.
+  if (Number.isSafeInteger(recorded.chainId) && recorded.chainId > 0 && recorded.chainId !== wanted.chainId)
+    return false;
+  if (recorded.factory && recorded.factory !== wanted.factory) return false;
+  return true;
+}
+
+// A PURCHASE CAN STILL BE THE SAME ONE AFTER ITS PENDING MARK WAS CLEARED. A refused or reverted later request
+// removes that mark, but the salt, chain, factory and predicted escrow still name the purchase whose deposit may
+// already be on chain. These matches do not authorise a send; they only select the row to read the escrow for.
+function samePurchaseBase(swap, identity = {}) {
+  if (!swap) return false;
+  const recorded = pendingFundingIdentity(swap);
+  const wanted = {
+    salt: pendingSalt(identity.salt),
+    chainId: Number(identity.chainId),
+    factory: pendingAddress(identity.factory),
+  };
+  if (!wanted.salt || !wanted.factory || !Number.isSafeInteger(wanted.chainId) || wanted.chainId <= 0) return false;
+  if (recorded.salt !== wanted.salt) return false;
+  if (recorded.factory && recorded.factory !== wanted.factory) return false;
+  if (Number.isSafeInteger(recorded.chainId) && recorded.chainId > 0 && recorded.chainId !== wanted.chainId)
+    return false;
+  return true;
+}
+
+export function samePurchaseFunding(swap, identity = {}) {
+  if (!swap) return false;
+  const recorded = pendingFundingIdentity(swap);
+  const wanted = {
+    salt: pendingSalt(identity.salt),
+    chainId: Number(identity.chainId),
+    factory: pendingAddress(identity.factory),
+    escrow: pendingAddress(identity.escrow),
+  };
+  if (!wanted.salt || !wanted.factory || !wanted.escrow || !Number.isSafeInteger(wanted.chainId) || wanted.chainId <= 0)
+    return false;
+  if (recorded.salt !== wanted.salt || recorded.escrow !== wanted.escrow) return false;
   if (Number.isSafeInteger(recorded.chainId) && recorded.chainId > 0 && recorded.chainId !== wanted.chainId)
     return false;
   if (recorded.factory && recorded.factory !== wanted.factory) return false;
@@ -632,8 +670,7 @@ export function createSwaps({
     // for hosts that did not configure `evmBlock` at all (simulation and tests).
     if (typeof evmBlock === "function") return null;
     if (typeof now === "function") {
-      // AN INJECTED CLOCK THAT IS NOT A NUMBER IS NOT A DEVICE CLOCK. The old `clockMs` fallback turned NaN into
-      // Date.now(), so a broken caller clock silently became a valid one.
+      // An injected clock that is not a positive number is unreadable, not a device clock.
       const value = Math.floor(Number(now()) / 1000);
       return Number.isSafeInteger(value) && value > 0 ? value : null;
     }
@@ -742,6 +779,7 @@ export function createSwaps({
         else onChain = null;
       }
     }
+    const escrowUnreadable = Boolean(escrowRecord.address) && onChain === null;
     // A PROCESS THAT DIED BETWEEN THE PRE-SEND RECORD AND THE WALLET CALL LEFT "not-sent" BEHIND. The chain was
     // read and the escrow is not funded, so no transaction can be in flight: clear the mark and let the caller
     // build the same salt/address again. If the wallet was already asked (`sendAttempted`), a hash may be on its way
@@ -804,7 +842,20 @@ export function createSwaps({
             factory: order.factory || (request.orderQuote && request.orderQuote.factory) || null,
             expectedEscrow: escrowRecord.address || null,
           });
-    if (verdict.status === "reverted" && !(onChain && onChain.isFunded)) {
+    if (verdict.status === "reverted" && !escrowIsOpenFunded(onChain)) {
+      // AN UNREADABLE ESCROW IS NOT AN EMPTY ONE. A reverted later request must not clear the pending intent
+      // while an earlier deposit could still be on chain.
+      if (escrowUnreadable) {
+        return {
+          id: swap.id || null,
+          escrow: escrowRecord.address || null,
+          address: (record.swapWallet && record.swapWallet.address) || null,
+          step: "funding-pending",
+          txHash,
+          reason: "escrow-unreadable",
+          next: "receipt",
+        };
+      }
       // A MINED REVERTED DEPOSIT LOCKED NOTHING. Clear the pending intent and name the reason once; the next
       // start sizes a new deposit instead of reading this receipt forever, while the person still sees why the
       // previous transaction failed. The hash stays as the record's history.
@@ -834,7 +885,11 @@ export function createSwaps({
       if (why === "revert") throw new SdkError("contract-reverted", { step: "lock", why: "revert" });
       throw new SdkError("unknown", { step: "lock", why: "unclassified" });
     }
-    if (verdict.status === "funded" || (onChain && onChain.isFunded && verdict.reason !== "receipt-unconfirmed")) {
+    const escrowClosed = !!(onChain && (onChain.isClaimed === true || onChain.isRefunded === true));
+    if (
+      !escrowClosed &&
+      (verdict.status === "funded" || (escrowIsOpenFunded(onChain) && verdict.reason !== "receipt-unconfirmed"))
+    ) {
       const escrow = verdict.status === "funded" ? verdict.escrow : escrowRecord.address;
       if (!escrow) throw new SdkError("funding-pending", { reason: "no-escrow-address" });
       // A REVERTED RECEIPT DOES NOT UNLOCK A FUNDED ESCROW. The escrow read is the stronger fact; the hash stays on
@@ -872,6 +927,53 @@ export function createSwaps({
       next: "receipt",
     };
   }
+  // A PURCHASE WHOSE ESCROW ALREADY HOLDS THE DEPOSIT CONTINUES EVEN IF A LATER REQUEST FAILED. The pending mark
+  // may be gone after a mined revert or a wallet refusal; the chain read is the stronger fact. An unreadable
+  // escrow is not permission to send again: it stays pending and asks the wallet for no transaction.
+  async function resumeFundedPurchase(record) {
+    const swap = record.swap || record;
+    const escrowRecord = swap.escrow && typeof swap.escrow === "object" ? swap.escrow : {};
+    const address = escrowRecord.address || swap.predictedEscrow || null;
+    if (!address) return null;
+    let onChain = null;
+    try {
+      onChain = await flow.orderStatus(address, { call: reader });
+    } catch (error) {
+      if (statusAnswerIsEmpty(error)) onChain = { isFunded: false, absent: true };
+      else {
+        return {
+          id: swap.id || null,
+          escrow: address,
+          address: (record.swapWallet && record.swapWallet.address) || null,
+          step: "funding-pending",
+          txHash: escrowRecord.fundTx || swap.fundTx || null,
+          reason: "escrow-unreadable",
+          next: "receipt",
+        };
+      }
+    }
+    if (!escrowIsOpenFunded(onChain)) return null;
+    swap.escrow = {
+      ...escrowRecord,
+      address,
+      fundingPending: false,
+      fundingReason: null,
+      funded: true,
+    };
+    delete swap.fundingPending;
+    try {
+      engine.swap.saveSwap(swap, store);
+    } catch {
+      throw new SdkError("storage-unavailable", { step: "save-escrow" });
+    }
+    return {
+      id: swap.id || null,
+      escrow: address,
+      address: (record.swapWallet && record.swapWallet.address) || null,
+      step: "xmr-incoming",
+      next: "watch",
+    };
+  }
 
   // READ THE FUNDING RECORD WITHOUT SIGNING. The caller decides what to do with `unknown`; this method only reports
   // what the record, the escrow, the optional receipt, the factory logs and the optional wallet nonce can prove.
@@ -897,6 +999,7 @@ export function createSwaps({
         else onChain = null;
       }
     }
+    const escrowUnreadable = Boolean(address) && onChain === null;
     let receipt = null;
     if (fundTx && request.wallet && typeof request.wallet.receipt === "function") {
       try {
@@ -968,6 +1071,9 @@ export function createSwaps({
       state = "funded";
       evidence = verdict.status === "funded" ? "receipt" : "escrow-status";
       blockNumber = Number.isSafeInteger(Number(verdict.birthBlock)) ? Number(verdict.birthBlock) : null;
+    } else if (verdict.status === "reverted" && escrowUnreadable) {
+      state = "unknown";
+      reason = "escrow-unreadable";
     } else if (verdict.status === "reverted") {
       state = "not-funded";
       evidence = "receipt";
@@ -983,6 +1089,9 @@ export function createSwaps({
     } else if (sendAttempted || escrowRecord.fundingPending === true) {
       state = "unknown";
       reason = sendAttempted ? "hash-unrecorded" : "no-transaction-hash";
+    } else if (escrowUnreadable) {
+      state = "unknown";
+      reason = "escrow-unreadable";
     } else {
       state = "not-found";
       reason = "no-transaction-hash";
@@ -1420,9 +1529,8 @@ export function createSwaps({
               if (!window) throw new SdkError("bad-input", { field: "readyWindow", why: "not-in-record" });
               return readyLeadSec(readReadyWindow(window, { field: "readyWindow" }));
             })();
-      // THE WALK STARTS AT THE SWAP'S BIRTH, NEVER AT GENESIS. A missing height used to become block 0, so a refund
-      // check on a real chain would walk every block ever mined. The record carries the measured height; a caller
-      // that has neither an explicit height nor a record height is refused rather than given a scan of the whole chain.
+      // THE WALK STARTS AT THE SWAP'S BIRTH, NEVER AT GENESIS. The record or the caller supplies the height; a
+      // missing height is refused rather than becoming a full-chain scan.
       const fromHeight =
         request.fromHeight !== undefined && request.fromHeight !== null
           ? Number(request.fromHeight)
@@ -1474,9 +1582,8 @@ export function createSwaps({
       // ONE ESCROW CUT FOR THE DECISION, ONLY AFTER THE ARRIVAL GUARDS. An arrived payment must report `arrived`
       // even when the EVM read is down; an absent read is the case that needs the cut's margin and age.
       //
-      // THE WALLET IS A CHAIN READER TOO. A caller that passed only `wallet` has a provider behind `driver()`, and
-      // that is the same provider the signing path will use. Without this seam the helper used to return
-      // `escrow-unknown` after zero reads even though the wallet could answer the block and the escrow.
+      // THE WALLET IS A CHAIN READER TOO: its `driver()` provider is the same one the signing path uses, so a
+      // wallet-only caller can still read the block and the escrow.
       let walletReads = null;
       if (request.wallet && typeof request.wallet.driver === "function") {
         try {
@@ -1699,6 +1806,43 @@ export function createSwaps({
       }
       if (pendingRecord) {
         const resumed = await resumePendingFunding(pendingRecord, request);
+        if (resumed) return resumed;
+      }
+      // A LATER REQUEST CAN FAIL AFTER THE FIRST DEPOSIT LANDED. Its refusal or mined revert clears the pending
+      // mark, but the row still names the purchase. Read that escrow before building a new side or asking the
+      // wallet again: a funded escrow wins, and an unreadable one holds without a transaction.
+      let purchaseRecord = null;
+      const purchaseBase = records().filter((swap) => samePurchaseBase(swap, resumeIdentity));
+      if (purchaseBase.length) {
+        if (!resumeIdentity.escrow) {
+          const stored = purchaseBase
+            .map((swap) => {
+              const identity = pendingFundingIdentity(swap);
+              if (!identity.escrow) return null;
+              return (swap.escrow && swap.escrow.address) || swap.predictedEscrow || null;
+            })
+            .find(Boolean);
+          // A STORED ADDRESS IS CROSS-CHECKED AGAINST THE SAME QUOTE PREDICTION THE SEND USES. Trusting the row
+          // alone would let a corrupt address read as the purchase; the stored value is only a fallback when
+          // no signed quote can predict the address at all.
+          const predicted = await predictedEscrowForRetry(request);
+          if (predicted) {
+            if (stored && pendingAddress(stored) !== pendingAddress(predicted)) {
+              throw new SdkError("bad-input", { field: "escrow", why: "escrow-mismatch" });
+            }
+            resumeIdentity.escrow = predicted;
+          } else if (stored) {
+            resumeIdentity.escrow = stored;
+          }
+        } else if (!pendingAddress(resumeIdentity.escrow)) {
+          throw new SdkError("bad-input", { field: "escrow", why: "unreadable" });
+        }
+        if (resumeIdentity.escrow) {
+          purchaseRecord = records().find((swap) => samePurchaseFunding(swap, resumeIdentity)) || null;
+        }
+      }
+      if (purchaseRecord) {
+        const resumed = await resumeFundedPurchase(purchaseRecord);
         if (resumed) return resumed;
       }
       // A NEW BUY TAKES ITS FACTORY FROM THE ORDER IT WILL FUND. Refuse a missing order before the factory gate, so
@@ -2260,9 +2404,8 @@ export function createSwaps({
           fundingPending: false,
           fundingReason: null,
           funded: true,
-          // THE SETTLEMENT-CHAIN HEIGHT, NAMED AS SUCH. It is for the OrderCreated/Declined log search; the XMR
-          // watch and the recovery file take the Monero height measured above. The old name `birthHeight` stays
-          // readable on records written before this split.
+          // The settlement-chain height for the OrderCreated/Declined log search; the XMR watch and recovery key
+          // use the Monero height measured above. `birthHeight` remains readable on older records.
           evmBirthBlock:
             Number(funded.birthBlock) > 0
               ? Number(funded.birthBlock)
@@ -2277,10 +2420,10 @@ export function createSwaps({
         // THE SALT IS THE RECOVERY BINDING; there is no index reservation to commit here.
       }
 
-      // THE START ENDS AT THE JOINT ADDRESS. There is no backend step any more: the retired node routes are gone,
-      // and the caller watches the chain through `swaps.watch` with its own node list.
-      // THE STATE IS NAMED, NOT PASSED OFF AS COMPLETION: the swap reached exactly "waiting for XMR at the joint address",
-      // and there is no arrival yet - `receivedXmr` is never implied by zero.
+      // THE START ENDS AT THE JOINT ADDRESS. There is no backend step; the caller watches the chain through
+      // `swaps.watch` with its own node list.
+      // THE STATE IS NAMED, NOT PASSED OFF AS COMPLETION: the swap reached "waiting for XMR at the joint
+      // address", and zero XMR is never implied.
       return {
         id: record.swap.id || null,
         escrow: escrowAddress,
@@ -2360,9 +2503,8 @@ export function createSwaps({
         Number.isFinite(Number(request.minConfirmations)) && Number(request.minConfirmations) > 0
           ? Math.trunc(Number(request.minConfirmations))
           : limitOf("xmrConfirmations", 10);
-      // THE CLIENT-SIDE CHECK IS THE WATCH: it needs the joint address, the joint view secret and the joint spend
-      // public key - all of which the client has and the backend no longer needs. Without them the wait is refused
-      // by name (`bad-input`/`verify`); the retired service answer is not a fallback.
+      // THE CLIENT-SIDE CHECK IS THE WATCH: it needs the joint address, view secret and spend public key. Without
+      // them the wait is refused by name (`bad-input`/`verify`).
       const verifyRequest =
         request.verify && typeof request.verify === "object"
           ? {
@@ -3359,9 +3501,9 @@ export function createSwaps({
         "claim-half-invalid",
       ]);
       // NO TIP IS PAID WITHOUT PROOF. The escrow status alone does not name the claimer, and a relay answer is not
-      // proof that its transaction is the one that landed. Under the #409 rule the sender is known only from a
-      // confirmed direct claim's `{ to, from }`; this method has neither, so `tipWei` stays null. The signed tip is
-      // still named, for display, as `promisedTipWei`.
+      // proof that its transaction is the one that landed. The sender is known only from a confirmed direct
+      // claim's `{ to, from }`; this method has neither, so `tipWei` stays null and the signed value is exposed
+      // for display as `promisedTipWei`.
       const claimedByEscrow = (sender = null, answer = null, tried = []) => ({
         id,
         state: "claimed",

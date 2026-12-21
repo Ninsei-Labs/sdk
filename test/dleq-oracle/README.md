@@ -7,8 +7,8 @@ bundle; `package.json` `files` does not include `test/`.
 
 - `go/` — a fork of go-dleq with full `prove` and `verify`, a deterministic keccak DRBG, and SDK mode only:
   SHA3-512 read little-endian on both curves, `BITS = 253`, UTF-8 context, right-aligned scalar reduction.
-  The reference implementation's left-aligned reduction (the review's R-REF-1) is **not** selected here; the
-  differential reference mode remains in the private `dleq-review` repository.
+  The reference implementation's left-aligned reduction is **not** selected here; the differential reference
+  mode remains in the private review harness.
 - `rust/` — an independently written verifier (from the construction and the reference source), extended to
   `ninsei-dleq-vector/2` with `pokA`/`pokB` and the pure-multiple refusal. It does not generate proofs.
 
@@ -39,5 +39,5 @@ The corpus uses fixed witnesses, contexts and DRBG seeds; proofs are regenerated
 
 ## Provenance
 
-The Go tree is derived from `AthanorLabs/go-dleq` (LGPL-3.0-only; see `LICENSE-GO-DLEQ`) and the review harness in `dleq-review`. The Rust verifier (Rust 1.100.1 or newer)
-is the review's from-spec verifier. Keep the copyright/licence notices when editing either tree.
+The Go tree is derived from `AthanorLabs/go-dleq` (LGPL-3.0-only; see `LICENSE-GO-DLEQ`) and the review harness. The
+Rust verifier is the review's from-spec verifier. Keep the copyright/licence notices when editing either tree.

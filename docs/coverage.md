@@ -14,10 +14,10 @@ instruments:
 ## Invariants
 
 The current map covers sender/chain binding (`SEND-01`), quote policy and TTL (`QUOTE-POLICY-01`,
-`QUOTE-TTL-01`), DLEQ knowledge proofs (`DLEQ-01`), recovery derivation and sweeps (`RECOVERY-01`), storage
-failures and isolation (`STORE-01`), relay transcript/retry (`RELAY-01`), terminal state (`STATE-01`), XMR arrival
-(`ARRIVAL-01`), DEX routes (`ROUTE-01`), amount exactness (`AMOUNT-01`) and the production adapter surface
-(`ADAPTER-01`).
+`QUOTE-TTL-01`), the claim-tip cap (`QUOTE-TIP-01`), DLEQ knowledge proofs (`DLEQ-01`), recovery derivation and
+sweeps (`RECOVERY-01`), storage failures and isolation (`STORE-01`), relay transcript/retry (`RELAY-01`), terminal
+state (`STATE-01`), XMR arrival (`ARRIVAL-01`), DEX routes (`ROUTE-01`), amount exactness (`AMOUNT-01`) and the
+production adapter surface (`ADAPTER-01`).
 
 The map is deliberately small. A new security-critical file must be added to `SECURITY_CRITICAL_FILES` and to at
 least one invariant; a new invariant must point at a real check script.
@@ -48,11 +48,11 @@ when the total number of never-loaded files grows. `src/adapters/index.mjs` is t
 file; it is named explicitly so a new unloaded file cannot hide behind the same count. Raise a floor only after the
 new behaviour has tests that reach it.
 
-## What is still missing
+## Known gaps
 
 - Branch coverage needs instrumentation that V8's raw format does not expose directly. It should be added with a
   dedicated coverage tool only after an explicit dependency decision.
-- A numeric gate should be set per critical module, not for the whole package. Start with “no regression against
-  the baseline”, then add per-file minimums where the invariant map shows a small, stable surface.
-- Mutation testing remains a separate contour; the existing `*-mutations.mjs` checks are targeted breaking runs, not a
-  full mutation score.
+- The critical-file floors are a no-regression baseline with a tolerance; raise them when new behaviour has tests
+  that reach it.
+- Mutation testing remains a separate contour; the existing `*-mutations.mjs` checks are targeted breaking runs, not
+  a full mutation score.

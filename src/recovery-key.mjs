@@ -1,17 +1,12 @@
 // ONE RECOVERY KEY FOR EVERY SWAP: THE TAKER'S KEY, ITS HALVES, ITS FILE, AND THE SEARCH.
 //
-// The taker used to make a random secret per swap and ask a person to save a file before funding. One BIP39 key,
-// made once and saved once, removes that step. The seeds of this module are the ONLY source of the taker's
-// halves: the spend and view halves for an order come from halfFromSeed with a v2 binding that names the chain,
-// the role, the public order salt and the factory. The factory is part of the binding, so a redeployment produces
-// different halves; recovery must read the factory the order names.
+// One BIP39 key, made once and saved once, is the only source of the taker's halves. The spend and view halves
+// for an order come from halfFromSeed with a v2 binding that names the chain, role, public order salt and
+// factory; a different factory or role therefore produces different halves, and recovery reads the factory the
+// order names.
 //
 // THE KEY NEVER LEAVES THE CLIENT. The search sends an address and the OrderCreated topic to a log reader; it
-// never sends the words, the seed, a half or a commitment. A service that answered "which of these are mine"
-// would learn that the orders belong to one person.
-//
-// THIS MODULE DOES NOT SWITCH swaps.start. It is the foundation: the current per-swap flow keeps working until
-// the node accepts the taker's maker view half and the page is rebuilt around the key.
+// never sends the words, the seed, a half or a commitment.
 
 import { generateMnemonic, mnemonicToSeedSync, validateMnemonic } from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
@@ -1233,8 +1228,7 @@ async function recoveredStartHeight(
   ) {
     return { startHeight: null, startHeightReason: readersReason || "no-height-readers", blockTime: null };
   }
-  // THE BLOCK TIME IS PART OF THE FOUND ORDER. The page used to read the block again just to show a date; the
-  // timestamp is already needed here for the Monero height, so it is returned with it.
+  // THE BLOCK TIME IS PART OF THE FOUND ORDER: it is needed for the Monero height and returned with it.
   let timestamp = cache.get(order.blockNumber);
   if (timestamp === undefined) {
     // ONE UNREADABLE BLOCK TIME MUST NOT THROW AWAY THE ORDERS ALREADY MATCHED. The order is still a fact from

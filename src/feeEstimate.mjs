@@ -1,21 +1,19 @@
 // WHAT A TRANSACTION WILL COST, ASKED FROM THE NODE THAT WILL CARRY IT.
 //
-// THE FEE = THE PRICE OF A BYTE × THE SIZE OF THE TRANSACTION. The price belongs to the network, not to the wallet:
-// on Monero it moves with the median block load, so it is not set but ASKED - `get_fee_estimate` returns a price per
-// byte for several priorities. The size is known only after the transaction is assembled (rings, inputs, outputs),
-// so this module answers the PRICE, and `feeForBytes` is the only arithmetic that turns it into a sum.
+// THE FEE = THE PRICE OF A BYTE × THE SIZE OF THE TRANSACTION. The price belongs to the network, not the wallet:
+// on Monero it moves with median block load, so `get_fee_estimate` asks the node for a per-byte price at several
+// priorities. The size is known only after the transaction is assembled, so this module returns the price and
+// `feeForBytes` turns it into a sum.
 //
-// The page used to learn the fee only after signing; a person deciding whether to withdraw should see it before.
-//
-// THE DAEMON ANSWERS IN snake_case AND THE LIBRARY RENAMES IT - both forms are accepted. A field the node did not send
-// is null, never zero: zero is a legal price and would read as a free transaction.
+// THE DAEMON ANSWERS IN snake_case AND THE LIBRARY RENAMES IT - both forms are accepted. A missing field is
+// null, never zero: zero is a legal price and would read as a free transaction.
 const DEFAULT_TIMEOUT_MS = 8000;
 
 const text = (value) => (typeof value === "string" ? value.trim() : "");
 
 /**
  * A PER-BYTE price -> the fee for a transaction of `bytes`/weight. Monero's `get_fee_estimate` returns `fee` and
- * `fees` in atomic units per byte; dividing by 1024 made every estimate 1024 times too low.
+ * `fees` in atomic units per byte, so the size is multiplied directly without a per-kilobyte conversion.
  */
 export function feeForBytes(feePerByte, bytes) {
   let perByte;
@@ -89,9 +87,8 @@ export async function moneroFeeEstimate({ url, fetchImpl = globalThis.fetch, tim
   if (timer) clearTimeout(timer);
   if (!body || body.error) return { ok: false, why: "rpc", rpc: body && body.error ? (body.error.code ?? null) : null };
   const result = body.result || {};
-  // THE DAEMON'S OWN UNITS. `fee` and each entry of `fees` are atomic units PER BYTE; `quantization_mask` is the
-  // unit the final fee is rounded to. `fee_per_kb` was never sent, so the old read found nothing on a real node and
-  // the old fallback then divided per-byte values by 1024.
+  // THE DAEMON'S OWN UNITS: `fee` and each `fees` entry are atomic units per byte; `quantization_mask` rounds the
+  // final fee.
   const feePerByte = atomicField(result, "fee", "feePerByte");
   const quantizationMask = atomicField(result, "quantization_mask", "quantizationMask");
   const list = result.fees ?? result.feesPerByte ?? null;

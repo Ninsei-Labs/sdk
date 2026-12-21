@@ -9,13 +9,14 @@ block hash.
 
 - Route: `POST /get_blocks_by_height.bin` (the daemon also registers `/getblocks_by_height.bin`).
 - Request body: an epee portable-storage map with the single field `heights` (`uint64` array); the SDK encodes it
-  with `encodeBlocksByHeightRequest(heights)`.
+  with `encodeBlocksByHeightRequest(heights)` and sends it with `Content-Type: text/plain`, so a browser avoids a
+  CORS preflight.
 - Response body: an epee portable-storage map (`status`, `untrusted`, `blocks[]`); each block entry carries the
   cryptonote block blob (header, miner transaction and transaction hashes) and the matching transaction blobs.
-- Upstream registration and handler: Monero `v0.18.5.4`, `src/rpc/core_rpc_server.h` lines 105-106 and
+- Upstream registration and handler: Monero `v0.18.5.5`, `src/rpc/core_rpc_server.h` lines 105-106 and
   `src/rpc/core_rpc_server.cpp` lines 812-816:
-  <https://github.com/monero-project/monero/blob/v0.18.5.4/src/rpc/core_rpc_server.h#L105-L106>,
-  <https://github.com/monero-project/monero/blob/v0.18.5.4/src/rpc/core_rpc_server.cpp#L812-L816>.
+  <https://github.com/monero-project/monero/blob/v0.18.5.5/src/rpc/core_rpc_server.h#L105-L106>,
+  <https://github.com/monero-project/monero/blob/v0.18.5.5/src/rpc/core_rpc_server.cpp#L812-L816>.
   The route is not marked deprecated or for removal at that release.
 
 ## What the decoder does
@@ -133,7 +134,7 @@ machine with Node `v25.9.0` and headless Chrome at `BENCH_CPU_RATE=6`; median of
 | `mainnet-type4.bin` | 1 | 2 | 5,552 | 2.4 ms | 4.0 ms | 2.21 |
 | `mainnet-block-202612.bin` | 1 | 513 | 73,079 | 69.7 ms | 95.8 ms | 1.00 |
 
-In the #643 phone-profile spike (240 ms latency, 1.6 Mbit/s, CPU 6x, 151 stagenet blocks), the 20-block batch took
+In the phone-profile spike (240 ms latency, 1.6 Mbit/s, CPU 6x, 151 stagenet blocks), the 20-block batch took
 9.0-9.8 s and 8 batch POSTs against 64.6-66.3 s for the per-block JSON walk; binary decoding was 2.9-3.3 s of that
 browser CPU. The parser in the SDK worker removes the main-thread blocking: the same 151-block range measured
 7.0 s with `longTaskMs: 0` on the page. Compare trends between runs; hardware and throttling dominate absolute

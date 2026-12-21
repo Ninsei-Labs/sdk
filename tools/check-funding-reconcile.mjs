@@ -36,6 +36,7 @@ const bad = (name) => {
 
 function fixture({
   status = statusAnswer(false),
+  statusError = null,
   logs = [],
   receipt: _receipt = null,
   nonce = null,
@@ -61,7 +62,10 @@ function fixture({
   const api = createSwaps({
     store,
     mode: "live",
-    call: async () => status,
+    call: async () => {
+      if (statusError) throw statusError;
+      return status;
+    },
     logs: typeof logs === "function" ? logs : async () => logs,
   });
   return {
@@ -150,6 +154,43 @@ await check("a reverted receipt is not-funded when the escrow is empty", async (
   const wallet = { receipt: async () => ({ status: "0x0", logs: [] }) };
   const result = await api.reconcileFunding({ id: "funding-reconcile-1", wallet });
   return result.state === "not-funded" && result.evidence === "receipt" && result.reason === "reverted";
+});
+
+await check("a reverted receipt with an unreadable escrow is unknown, not not-funded", async () => {
+  const { api, store } = fixture({
+    statusError: new Error("rpc unavailable"),
+    escrowPatch: {
+      fundTx: txHash,
+      fundingPending: false,
+      fundingReason: "send-reverted",
+      sendAttempted: false,
+      funded: false,
+    },
+  });
+  const wallet = { receipt: async () => ({ status: "0x0", logs: [] }) };
+  const result = await api.reconcileFunding({ id: "funding-reconcile-1", wallet });
+  const saved = engine.swap.getSwap("funding-reconcile-1", store);
+  return (
+    result.state === "unknown" &&
+    result.reason === "escrow-unreadable" &&
+    result.evidence === null &&
+    saved &&
+    saved.escrow.funded !== true &&
+    saved.escrow.fundingPending !== true
+  );
+});
+
+await check("an unreadable escrow on a requested row is unknown, not not-found", async () => {
+  const { api } = fixture({
+    statusError: new Error("rpc unavailable"),
+    escrowPatch: {
+      fundingPending: false,
+      fundingReason: "send-rejected",
+      sendAttempted: false,
+    },
+  });
+  const result = await api.reconcileFunding({ id: "funding-reconcile-1" });
+  return result.state === "unknown" && result.reason === "escrow-unreadable";
 });
 
 await check("a reconcile will not promote a receipt that is only one confirmation deep", async () => {

@@ -97,9 +97,9 @@ The asynchronous DEX providers bind their answers to the order that was signed.
 
 `swaps.startSell` records the one-time address, the escrow, our half, the expectations and the relay origin that
 answered the quote. It sends no transaction. The same offer retried returns the same record with `resumed: true`; a
-changed commitment or relay origin is refused rather than silently resumed. The old scalar `claimSender` is
-retired: `startSell` accepts `claimSenders` (or the relay-published `claimSender` as a one-element list), and
-`claimViaRelay` accepts a list or uses the stored list. The claim result names the sender that landed it as
+changed commitment or relay origin is refused rather than silently resumed. A request field named `claimSender`
+is refused as retired; `startSell` accepts `claimSenders` (or the offer's published `claimSender` as a one-element
+list), and `claimViaRelay` accepts a list or uses the stored list. The claim result names the sender that landed it as
 `provider`.
 
 There are two claim paths, and the host picks by what the seller holds:
@@ -229,17 +229,17 @@ an open window returns `toHeight: null` with `beyondTip: true`, so the caller re
 next block as the window's end.
 
 In a browser, `swaps.readRecovery` runs its block walk in a worker when the request is data-only: the worker
-covers the node requests and JSON parsing, while progress and checkpoint callbacks stay on the page. Without a
-caller-supplied `fetch` the worker uses its own native fetch; with one, the page forwards the response body as a
-stream, so `timeoutMs` is the same idle bound on both paths and a slow but moving download is not a timeout. The
-callbacks are awaited on both paths: a thrown or rejected `onProgress`/`checkpoint.save` fails the read with
-`bad-input`.
+covers the block requests, binary block parsing and transaction scan, while progress and checkpoint callbacks stay
+on the page. Without a caller-supplied `fetch` the worker uses its own native fetch; with one, the page forwards the
+response body as a stream, so `timeoutMs` is the same idle bound on both paths and a slow but moving download is not
+a timeout. The callbacks are awaited on both paths: a thrown or rejected `onProgress`/`checkpoint.save` fails the
+read with `bad-input`.
 The built bundle carries the sibling `sdk-recovery-worker.js`; a strict CSP needs `worker-src 'self'`. Vite and Astro
 bundle the inline `new Worker(new URL("./sdk-recovery-worker.js", import.meta.url))` shape; keep that literal, because
 hoisting the URL into a variable makes them copy the unbundled source as an asset. The worker source check enforces the
-shape. A Vite build of the packed source emits the self-contained worker (`sdk-recovery-worker-*.js`, 83.48 kB in the
-checked build). esbuild, Bun, webpack and Rollup do not copy `new URL` assets: serve
-`@ninsei-labs/sdk/sdk-recovery-worker.js` from your own asset directory and pass its URL as `workerUrl`. Give that URL a
+shape. A Vite build of the packed source emits a self-contained worker (`sdk-recovery-worker-*.js`). esbuild,
+Bun, webpack and Rollup do not copy `new URL` assets: serve `@ninsei-labs/sdk/sdk-recovery-worker.js` from your own
+asset directory and pass its URL as `workerUrl`. Give that URL a
 content hash (or another value that changes with the file); do not use a fixed cache query. A caller-supplied `fetch`
 runs on the page and the worker asks for its responses over the bridge; a caller's abort signal is forwarded to the
 worker, so the page transport and its cancellation still apply.

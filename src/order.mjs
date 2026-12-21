@@ -1,19 +1,11 @@
 // THE COUNTERPARTY'S SIDE AND THE JOINT ADDRESS.
 //
-// THREE CHECKS, ALL MANDATORY BEFORE SIGNING - after it there is nothing to fix:
+// THREE CHECKS BEFORE SIGNING:
+//   1) the DLEQ proof is for this order's context, the same context the quote signature is bound to;
+//   2) the proven ed25519 point is the one that goes into the contract and the joint address;
+//   3) the proven secp256k1 point matches `commitHalfClaimer`, which the contract checks on claim and refund.
 //
-//   1) the DLEQ proof stands in the CONTEXT OF THIS order: the counterparty proved for our terms, not for others.
-//      The context is the same one the quote signature is bound to (see quotes.firmRelay);
-//   2) the proven ed25519 point is THE VERY ONE that will go into the contract and from which the address is
-//      assembled. Without this check the counterparty could prove one thing and substitute another: on our side
-//      everything would look sound, and the discrepancy would surface when claiming the XMR, with nothing left to
-//      fix;
-//   3) the proven secp256k1 point matches `commitHalfClaimer`, the commitment the contract compares on claim and
-//      refund. A proof without this comparison binds the wrong half and the escrow rejects it after the other side
-//      has paid.
-//
-// All three are done by the engine (order.js: the verifying code is the same for us and for the counterparty). The
-// core has no cryptography of its own and should not: a copy would silently drift from the original.
+// The engine owns the cryptography (order.js, shared by both sides); a local copy here would drift from it.
 import { SdkError } from "./errors.mjs";
 import { primitives } from "./primitives.mjs";
 import * as engine from "./engine.mjs";

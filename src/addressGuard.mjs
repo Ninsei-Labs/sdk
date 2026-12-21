@@ -1,7 +1,7 @@
 // ONE ADDRESS CHECK FOR EVERY PATH THAT CAN MOVE MONEY.
 //
-// `checkAddress` answers the shape, the checksum and the network. A caller that forgets it used to be able to send
-// XMR to a malformed address or to another Monero network; `sweep.sign` and `swaps.start` now share this boundary.
+// `checkAddress` answers the shape, checksum and network. `sweep.sign` and `swaps.start` share this boundary so
+// XMR is not sent to a malformed address or another Monero network.
 import { SdkError } from "./errors.mjs";
 import { checkAddress } from "../engine/monero/address.js";
 

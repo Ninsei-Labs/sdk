@@ -133,7 +133,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## @noble/curves 2.5.0
+## @noble/curves 2.5.1
 
 License: MIT
 Source: git+https://github.com/paulmillr/noble-curves.git
@@ -164,7 +164,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-## @noble/hashes 2.5.0
+## @noble/hashes 2.5.1
 
 License: MIT
 Source: git+https://github.com/paulmillr/noble-hashes.git

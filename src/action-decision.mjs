@@ -97,8 +97,8 @@ function arrivalKindOf(arrival, arrivalError, requiredOperators) {
   if (code) return "unknown";
   if (!arrival || typeof arrival !== "object") return "unknown";
   const state = String(arrival.state || "");
-  // AN UNKNOWN READ THAT ALSO CLAIMS ABSENCE IS STILL UNKNOWN (#388 A). The old order let the flag win, so a
-  // partial read was labelled complete and the buy could ask the wallet for a refund.
+  // AN UNKNOWN READ THAT ALSO CLAIMS ABSENCE IS STILL UNKNOWN: the flag cannot turn a partial read into a
+  // complete absence.
   if (state === "unknown") {
     if (arrival.absent === true) return "unknown";
     const payment = paymentEvidence(arrival);
@@ -153,9 +153,8 @@ function arrivalKindOf(arrival, arrivalError, requiredOperators) {
 }
 
 // THE UNMARKED CLAIM NEEDS THE SALE'S OWN AMOUNT PROOF. An `at-least` verdict can also sum to the signed amount,
-// and a legacy verdict may carry no comparison at all. The old exact rule takes only `exact`; a sale signed under the
-// 105% rule takes `exact` or an `over` that is still inside its own uppercase bound. A hand-built verdict cannot
-// widen the band by claiming an overpayment without the figures that prove it.
+// and a legacy verdict may carry no comparison. The exact rule takes `exact`; a sale signed under the 105% rule
+// takes `exact` or an `over` inside that bound. A hand-built verdict cannot widen the band without the figures.
 const saleArrivalProof = (arrival, kind) => {
   if (kind !== "arrived" || !arrival || typeof arrival !== "object") return false;
   if (arrival.amountRule === "exact") {
@@ -233,8 +232,7 @@ const splitSaleStillConfirming = (arrival, kind) => {
 };
 
 // A BUY PAID IN PARTS IS NOT AN EMPTY ADDRESS. The confirmed part is below the signed amount while the rest is
-// still confirming, so the arrival is `short` by the counted figure; the visible `seenAtomic` already covers the
-// signed amount. The old buy branch offered a refund here, which would reverse a payout the maker is completing.
+// still confirming; `seenAtomic` already covers the signed amount, so this is not a refund case.
 const splitBuyStillConfirming = (arrival, kind) => {
   if (kind !== "short" || !arrival || arrival.state !== "confirming") return false;
   if (arrival.seenAtomic === null || arrival.seenAtomic === undefined) return false;
