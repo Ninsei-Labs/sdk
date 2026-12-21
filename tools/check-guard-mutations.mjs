@@ -555,9 +555,17 @@ const cases = [
     check: "action-state",
     source: "src/actions.mjs",
     name: "the wallet gas failure classifier is removed",
-    from: '  if (isGasFailure(error)) {\n    throw new SdkError("unknown", { step, why: "out-of-gas" });',
+    from: '  if (OUT_OF_GAS_FAILURE.test(text)) {\n    throw new SdkError("unknown", { step, why: "out-of-gas" });',
     to: '  if (false) {\n    throw new SdkError("unknown", { step, why: "out-of-gas" });',
     wants: "an out-of-gas wallet error did not keep its reason",
+  },
+  {
+    check: "action-state",
+    source: "src/actions.mjs",
+    name: "a revert reason inside a failed estimate is ignored",
+    from: "    /execution reverted|revert/i.test(text)\n",
+    to: "    false\n",
+    wants: "a failed estimate with a revert reason was not a contract revert",
   },
   {
     check: "action-state",

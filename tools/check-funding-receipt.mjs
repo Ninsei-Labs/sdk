@@ -75,18 +75,24 @@ console.log("=== 4) ONLY STATUS 1 WITH THE EXPECTED EVENT IS FUNDED ===");
   else bad("escrowFromReceipt -> " + JSON.stringify(direct));
 }
 
-console.log("=== 4b) A REVERTED DEPOSIT NAMES OUT-OF-GAS WHEN THE CALL USED ITS LIMIT ===");
+console.log("=== 4b) A REVERTED DEPOSIT NAMES ONLY THE REASON THE GAS NUMBERS TELL ===");
 {
   const spent = { status: "0x0", gasUsed: "0x100", logs: [] };
   const usedAll = fundingRevertReason(spent, { gas: "0x100" });
   if (usedAll === "out-of-gas") ok("gasUsed equals the wallet-sized gas limit -> out-of-gas");
   else bad("used-all revert: " + usedAll);
+  const keptReserve = fundingRevertReason({ ...spent, gasUsed: "0xfc" }, { gas: "0x100" });
+  if (keptReserve === "out-of-gas") ok("a deposit that kept the EIP-150 1/64 reserve is still out-of-gas");
+  else bad("kept-reserve revert: " + keptReserve);
   const short = fundingRevertReason(spent, { gas: "0x200" });
-  if (short === "revert") ok("gasUsed below the transaction limit -> contract revert");
+  if (short === "revert") ok("gasUsed clearly below the transaction limit -> contract revert");
   else bad("short revert: " + short);
   const unknown = fundingRevertReason(spent, null);
-  if (unknown === "out-of-gas") ok("without the transaction the deposit names the gas reason");
+  if (unknown === "unknown") ok("without the transaction neither gas nor revert is named");
   else bad("unknown revert: " + unknown);
+  const noUsed = fundingRevertReason({ status: "0x0", logs: [] }, { gas: "0x100" });
+  if (noUsed === "unknown") ok("without gasUsed neither gas nor revert is named");
+  else bad("no gasUsed: " + noUsed);
 }
 
 console.log("=== 5) A REMOVED ORDER-CREATED LOG IS NOT A FUNDED ESCROW ===");

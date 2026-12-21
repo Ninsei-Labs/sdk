@@ -420,8 +420,8 @@ export const actionStateCheck = async () => {
     }
   }
 
-  // A WALLET THAT CANNOT SIZE THE CALL ALSO KEEPS THE GAS REASON. Provider libraries name this
-  // UNPREDICTABLE_GAS_LIMIT with a "cannot estimate gas" message; it is not a transport failure.
+  // A WALLET THAT CANNOT SIZE THE CALL WITHOUT A REASON NAMES NEITHER GAS NOR REVERT. Provider libraries name
+  // this UNPREDICTABLE_GAS_LIMIT with a "cannot estimate gas" message; it is not a contract refusal and not a gas fact.
   {
     const error = Object.assign(
       new Error("cannot estimate gas; transaction may fail or may require manual gas limit"),
@@ -430,8 +430,47 @@ export const actionStateCheck = async () => {
       },
     );
     const named = walletError(error, "lock");
-    if (named.code !== "unknown" || !named.params || named.params.why !== "out-of-gas") {
-      problems.push("an unreadable wallet estimate did not keep its reason: " + JSON.stringify(named && named.params));
+    if (
+      named.code !== "unknown" ||
+      !named.params ||
+      named.params.why !== "unclassified" ||
+      named.params.preSend !== true
+    ) {
+      problems.push(
+        "an unreadable wallet estimate did not stay unclassified: " + JSON.stringify(named && named.params),
+      );
+    }
+  }
+
+  // A FAILED ESTIMATE THAT CARRIES THE CONTRACT'S REVERT IS A CONTRACT REFUSAL, NOT OUT OF GAS. This is the
+  // shape ethers/MetaMask return for a call the contract rejected. It must not tell the person to add ETH.
+  {
+    const error = Object.assign(
+      new Error(
+        "cannot estimate gas; transaction may fail or may require manual gas limit: execution reverted: BadHalf",
+      ),
+      {
+        code: "UNPREDICTABLE_GAS_LIMIT",
+      },
+    );
+    const named = walletError(error, "claim");
+    if (named.code !== "contract-reverted" || !named.params || named.params.why !== "revert") {
+      problems.push(
+        "a failed estimate with a revert reason was not a contract revert: " +
+          JSON.stringify(named && { code: named.code, params: named.params }),
+      );
+    }
+  }
+
+  // A MINED REVERT RECEIPT WITHOUT GAS NUMBERS NAMES NEITHER GAS NOR REVERT.
+  {
+    const receipt = { status: 0 };
+    const named = walletError(Object.assign(new Error("transaction failed"), { receipt }), "lock");
+    if (named.code !== "contract-reverted" || !named.params || named.params.why !== "revert") {
+      problems.push(
+        "a status-0 receipt without gas numbers did not stay a contract revert: " +
+          JSON.stringify(named && named.params),
+      );
     }
   }
 
