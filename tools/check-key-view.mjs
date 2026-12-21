@@ -361,6 +361,7 @@ async function startPending({
   blockHash = null,
   statusThrows = false,
   orderQuote = null,
+  sendFailure = null,
 } = {}) {
   if (fresh) setStorage(memoryStorage());
   let sent = 0;
@@ -370,6 +371,7 @@ async function startPending({
     address: async () => order.locker,
     send: async () => {
       sent += 1;
+      if (sendFailure) throw sendFailure;
       return "0x" + "99".repeat(32);
     },
     receipt: async () => {
@@ -1687,6 +1689,71 @@ console.log("=== 1d4d) A PENDING ROW WITH AN UNREADABLE ESCROW STAYS PENDING AND
           unreadSent: unread.sent,
           readable: readable.result && (readable.result.code || readable.result.step),
           readableSent: readable.sent,
+        }),
+    );
+  }
+}
+
+console.log("=== 1d4e) THE LOST ANSWER, RETRY REFUSAL AND LANDED DEPOSIT SEQUENCE RESUMES THE PURCHASE ===");
+{
+  const lost = Object.assign(new Error("connection reset"), { code: "ECONNRESET" });
+  const first = await startPending({ sendFailure: lost });
+  const refusal = Object.assign(new Error("User rejected the request."), { code: 4001 });
+  const second = await startPending({ fresh: false, retryUnknownSend: true, sendFailure: refusal });
+  const third = await startPending({ fresh: false, funded: true });
+  const saved = third.result && third.result.id ? loadState().swaps[third.result.id] : null;
+  if (
+    first.result &&
+    first.sent === 1 &&
+    second.result &&
+    second.sent === 1 &&
+    third.result &&
+    third.result.step === "xmr-incoming" &&
+    third.sent === 0 &&
+    saved &&
+    saved.escrow &&
+    saved.escrow.funded === true
+  ) {
+    ok("a lost answer, a refused retry and a deposit that landed resume the same purchase");
+  } else {
+    bad(
+      "lost-answer sequence: " +
+        JSON.stringify({
+          first: first.result && (first.result.code || first.result.step),
+          second: second.result && (second.result.code || second.result.step),
+          third: third.result && (third.result.code || third.result.step),
+          sent: [first.sent, second.sent, third.sent],
+          saved: saved && saved.escrow,
+        }),
+    );
+  }
+}
+
+console.log("=== 1d4f) A CLAIMED OR REFUNDED ESCROW IS NOT RESUMED AS OPEN FUNDING ===");
+{
+  const failure = Object.assign(new Error("User rejected the request."), { code: 4001 });
+  await startWith(derived.makerViewHalf, order.salt, {}, false, { failure });
+  const word = (v) => BigInt(v).toString(16).padStart(64, "0");
+  const statusFor = (claimed, refunded) => "0x" + [1, claimed ? 1 : 0, refunded ? 1 : 0, 0].map(word).join("");
+  const claimed = await startPending({ fresh: false, statusData: statusFor(1, 0) });
+  const refunded = await startPending({ fresh: false, statusData: statusFor(0, 1) });
+  if (
+    claimed.result &&
+    claimed.result.step !== "xmr-incoming" &&
+    claimed.sent === 0 &&
+    refunded.result &&
+    refunded.result.step !== "xmr-incoming" &&
+    refunded.sent === 0
+  ) {
+    ok("a claimed or refunded escrow is refused, not resumed as xmr-incoming");
+  } else {
+    bad(
+      "closed escrow resume: " +
+        JSON.stringify({
+          claimed: claimed.result && (claimed.result.code || claimed.result.step),
+          claimedSent: claimed.sent,
+          refunded: refunded.result && (refunded.result.code || refunded.result.step),
+          refundedSent: refunded.sent,
         }),
     );
   }

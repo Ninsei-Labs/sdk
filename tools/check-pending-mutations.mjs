@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// THE PENDING IDENTITY CHECK IS LOAD-BEARING.
+// THE PENDING AND FUNDED-RESUME IDENTITY CHECKS ARE LOAD-BEARING.
 //
 // A record that carries a factory must not be resumed by a request naming another factory, even when the salt and
-// the predicted address are the same. This check removes that guard and shows the mismatch becomes a resume.
+// the predicted address are the same. A non-pending row cannot be matched by another escrow, and a claimed or
+// refunded escrow is not open funding. This check removes each guard and shows the invalid match becomes accepted.
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -60,6 +61,57 @@ try {
   if (noFactory.samePendingFunding(record, identity) === true) {
     ok("removing the factory check makes the mismatch resume (the guard is load-bearing)");
   } else bad("factory mutation", "it still refused");
+
+  const purchase = {
+    escrow: { address: escrow, salt, chainId: 421614, factory },
+    order: { chainId: 421614, factory },
+    quote: {},
+  };
+  if (real.samePurchaseFunding(purchase, { ...identity, factory }) === true) {
+    ok("the shipped purchase check accepts the same row after the pending mark is gone");
+  } else bad("shipped purchase check", "it refused the same row");
+  if (real.samePurchaseFunding(purchase, identity) === false) {
+    ok("the shipped purchase check refuses another factory");
+  } else bad("shipped purchase check", "it accepted another factory");
+  if (noFactory.samePurchaseFunding(purchase, identity) === true) {
+    ok("removing the factory check makes the non-pending mismatch resume (the guard is load-bearing)");
+  } else bad("purchase factory mutation", "it still refused");
+
+  const otherEscrow = "0x" + "66".repeat(20);
+  const wrongEscrow = { ...identity, factory, escrow: otherEscrow };
+  if (real.samePurchaseFunding(purchase, wrongEscrow) === false) {
+    ok("the shipped purchase check refuses another escrow");
+  } else bad("shipped purchase check", "it accepted another escrow");
+  const noEscrow = await mutated(
+    "if (recorded.salt !== wanted.salt || recorded.escrow !== wanted.escrow) return false;",
+    "if (recorded.salt !== wanted.salt) return false;",
+    "no-escrow-check",
+  );
+  if (noEscrow.samePurchaseFunding(purchase, wrongEscrow) === true) {
+    ok("removing the escrow check makes another escrow resume (the guard is load-bearing)");
+  } else bad("purchase escrow mutation", "it still refused");
+
+  const open = { isFunded: true, isClaimed: false, isRefunded: false };
+  if (real.escrowIsOpenFunded(open) === true) {
+    ok("the shipped open-funded check accepts a funded row");
+  } else bad("shipped open-funded check", "it refused a funded row");
+  if (
+    real.escrowIsOpenFunded({ ...open, isClaimed: true }) === false &&
+    real.escrowIsOpenFunded({ ...open, isRefunded: true }) === false
+  ) {
+    ok("the shipped open-funded check refuses claimed and refunded rows");
+  } else bad("shipped open-funded check", "it accepted a claimed or refunded row");
+  const noClosed = await mutated(
+    "return !!status && status.isFunded === true && status.isClaimed !== true && status.isRefunded !== true;",
+    "return !!status && status.isFunded === true;",
+    "no-closed-check",
+  );
+  if (
+    noClosed.escrowIsOpenFunded({ ...open, isClaimed: true }) === true &&
+    noClosed.escrowIsOpenFunded({ ...open, isRefunded: true }) === true
+  ) {
+    ok("removing the closed check lets claimed and refunded rows through (the guard is load-bearing)");
+  } else bad("open-funded mutation", "it still refused");
 } finally {
   rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }

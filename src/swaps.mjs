@@ -381,7 +381,7 @@ export function statusAnswerIsEmpty(error) {
   return /empty answer status\(\)/.test(String((error && error.message) || error));
 }
 
-function escrowIsOpenFunded(status) {
+export function escrowIsOpenFunded(status) {
   return !!status && status.isFunded === true && status.isClaimed !== true && status.isRefunded !== true;
 }
 
@@ -469,7 +469,7 @@ function samePurchaseBase(swap, identity = {}) {
   return true;
 }
 
-function samePurchaseFunding(swap, identity = {}) {
+export function samePurchaseFunding(swap, identity = {}) {
   if (!swap) return false;
   const recorded = pendingFundingIdentity(swap);
   const wanted = {
@@ -1821,10 +1821,17 @@ export function createSwaps({
               return (swap.escrow && swap.escrow.address) || swap.predictedEscrow || null;
             })
             .find(Boolean);
-          if (stored) resumeIdentity.escrow = stored;
-          else {
-            const predicted = await predictedEscrowForRetry(request);
-            if (predicted) resumeIdentity.escrow = predicted;
+          // A STORED ADDRESS IS CROSS-CHECKED AGAINST THE SAME QUOTE PREDICTION THE SEND USES. Trusting the row
+          // alone would let a corrupt address read as the purchase; the stored value is only a fallback when
+          // no signed quote can predict the address at all.
+          const predicted = await predictedEscrowForRetry(request);
+          if (predicted) {
+            if (stored && pendingAddress(stored) !== pendingAddress(predicted)) {
+              throw new SdkError("bad-input", { field: "escrow", why: "escrow-mismatch" });
+            }
+            resumeIdentity.escrow = predicted;
+          } else if (stored) {
+            resumeIdentity.escrow = stored;
           }
         } else if (!pendingAddress(resumeIdentity.escrow)) {
           throw new SdkError("bad-input", { field: "escrow", why: "unreadable" });
