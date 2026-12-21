@@ -2,6 +2,7 @@
 
 - The binary block parser refuses FCMP++ and Carrot transaction variants at the batch boundary (`bad-rct-type` / `bad-output-type`) instead of reading them as legacy outputs; a batch containing them stays an incomplete read.
 - Funding receipts now wait for a confirmed receipt and ignore `OrderCreated` logs removed by a reorganization; a receipt read is pinned to the current block, and resume/reconcile paths re-read it after reorgs.
+- A purchase whose escrow already holds the deposit resumes as `xmr-incoming` even after a later retry was refused or reverted and cleared the pending mark; an unreadable escrow keeps `start` pending and `reconcileFunding` unknown instead of reporting `not-funded` or asking the wallet for another deposit.
 - Direct dependencies are exact pins updated to `@noble/curves` 2.5.1, `@noble/hashes` 2.5.1 and TypeScript 7.1.2, with a targeted pnpm override for `@scure/bip39@2.5.0` to use `@noble/hashes` 2.5.1; pnpm moves to 12.30.1. Test Rust crates are pinned to exact versions with the lock refreshed, Go modules are current, GitHub Actions and toolchain pins are current, and the browser bundle and third-party notices are rebuilt.
 - README, integration, parser, worker, coverage and oracle documentation and the source comments now describe the current implementation; historical comments were shortened or rewritten without changing behavior.
 

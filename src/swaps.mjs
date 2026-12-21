@@ -381,6 +381,10 @@ export function statusAnswerIsEmpty(error) {
   return /empty answer status\(\)/.test(String((error && error.message) || error));
 }
 
+function escrowIsOpenFunded(status) {
+  return !!status && status.isFunded === true && status.isClaimed !== true && status.isRefunded !== true;
+}
+
 // A PENDING FUNDING IS RESUMED ONLY FOR THE SAME ORDER, NOT MERELY THE SAME NONCE. The quote nonce is the maker's
 // value and a second offer can reuse it. The identity is the client's salt together with the chain, the factory and
 // the predicted escrow: those four values are the order the record was built for. A record that names no predicted
@@ -440,6 +444,43 @@ export function samePendingFunding(swap, identity = {}) {
   if (recorded.salt !== wanted.salt || recorded.escrow !== wanted.escrow) return false;
   // A RECORD WRITTEN BEFORE THE IDENTITY FIELDS STILL HAS ONE OPINION: its salt and its escrow address. Missing
   // chain/factory fields are wildcards only for that old shape; a record that carries them must match them exactly.
+  if (Number.isSafeInteger(recorded.chainId) && recorded.chainId > 0 && recorded.chainId !== wanted.chainId)
+    return false;
+  if (recorded.factory && recorded.factory !== wanted.factory) return false;
+  return true;
+}
+
+// A PURCHASE CAN STILL BE THE SAME ONE AFTER ITS PENDING MARK WAS CLEARED. A refused or reverted later request
+// removes that mark, but the salt, chain, factory and predicted escrow still name the purchase whose deposit may
+// already be on chain. These matches do not authorise a send; they only select the row to read the escrow for.
+function samePurchaseBase(swap, identity = {}) {
+  if (!swap) return false;
+  const recorded = pendingFundingIdentity(swap);
+  const wanted = {
+    salt: pendingSalt(identity.salt),
+    chainId: Number(identity.chainId),
+    factory: pendingAddress(identity.factory),
+  };
+  if (!wanted.salt || !wanted.factory || !Number.isSafeInteger(wanted.chainId) || wanted.chainId <= 0) return false;
+  if (recorded.salt !== wanted.salt) return false;
+  if (recorded.factory && recorded.factory !== wanted.factory) return false;
+  if (Number.isSafeInteger(recorded.chainId) && recorded.chainId > 0 && recorded.chainId !== wanted.chainId)
+    return false;
+  return true;
+}
+
+function samePurchaseFunding(swap, identity = {}) {
+  if (!swap) return false;
+  const recorded = pendingFundingIdentity(swap);
+  const wanted = {
+    salt: pendingSalt(identity.salt),
+    chainId: Number(identity.chainId),
+    factory: pendingAddress(identity.factory),
+    escrow: pendingAddress(identity.escrow),
+  };
+  if (!wanted.salt || !wanted.factory || !wanted.escrow || !Number.isSafeInteger(wanted.chainId) || wanted.chainId <= 0)
+    return false;
+  if (recorded.salt !== wanted.salt || recorded.escrow !== wanted.escrow) return false;
   if (Number.isSafeInteger(recorded.chainId) && recorded.chainId > 0 && recorded.chainId !== wanted.chainId)
     return false;
   if (recorded.factory && recorded.factory !== wanted.factory) return false;
@@ -738,6 +779,7 @@ export function createSwaps({
         else onChain = null;
       }
     }
+    const escrowUnreadable = Boolean(escrowRecord.address) && onChain === null;
     // A PROCESS THAT DIED BETWEEN THE PRE-SEND RECORD AND THE WALLET CALL LEFT "not-sent" BEHIND. The chain was
     // read and the escrow is not funded, so no transaction can be in flight: clear the mark and let the caller
     // build the same salt/address again. If the wallet was already asked (`sendAttempted`), a hash may be on its way
@@ -800,7 +842,20 @@ export function createSwaps({
             factory: order.factory || (request.orderQuote && request.orderQuote.factory) || null,
             expectedEscrow: escrowRecord.address || null,
           });
-    if (verdict.status === "reverted" && !(onChain && onChain.isFunded)) {
+    if (verdict.status === "reverted" && !escrowIsOpenFunded(onChain)) {
+      // AN UNREADABLE ESCROW IS NOT AN EMPTY ONE. A reverted later request must not clear the pending intent
+      // while an earlier deposit could still be on chain.
+      if (escrowUnreadable) {
+        return {
+          id: swap.id || null,
+          escrow: escrowRecord.address || null,
+          address: (record.swapWallet && record.swapWallet.address) || null,
+          step: "funding-pending",
+          txHash,
+          reason: "escrow-unreadable",
+          next: "receipt",
+        };
+      }
       // A MINED REVERTED DEPOSIT LOCKED NOTHING. Clear the pending intent and name the reason once; the next
       // start sizes a new deposit instead of reading this receipt forever, while the person still sees why the
       // previous transaction failed. The hash stays as the record's history.
@@ -829,7 +884,11 @@ export function createSwaps({
       if (why === "out-of-gas") throw new SdkError("unknown", { step: "lock", why: "out-of-gas" });
       throw new SdkError("contract-reverted", { step: "lock", why: "revert" });
     }
-    if (verdict.status === "funded" || (onChain && onChain.isFunded && verdict.reason !== "receipt-unconfirmed")) {
+    const escrowClosed = !!(onChain && (onChain.isClaimed === true || onChain.isRefunded === true));
+    if (
+      !escrowClosed &&
+      (verdict.status === "funded" || (escrowIsOpenFunded(onChain) && verdict.reason !== "receipt-unconfirmed"))
+    ) {
       const escrow = verdict.status === "funded" ? verdict.escrow : escrowRecord.address;
       if (!escrow) throw new SdkError("funding-pending", { reason: "no-escrow-address" });
       // A REVERTED RECEIPT DOES NOT UNLOCK A FUNDED ESCROW. The escrow read is the stronger fact; the hash stays on
@@ -867,6 +926,53 @@ export function createSwaps({
       next: "receipt",
     };
   }
+  // A PURCHASE WHOSE ESCROW ALREADY HOLDS THE DEPOSIT CONTINUES EVEN IF A LATER REQUEST FAILED. The pending mark
+  // may be gone after a mined revert or a wallet refusal; the chain read is the stronger fact. An unreadable
+  // escrow is not permission to send again: it stays pending and asks the wallet for no transaction.
+  async function resumeFundedPurchase(record) {
+    const swap = record.swap || record;
+    const escrowRecord = swap.escrow && typeof swap.escrow === "object" ? swap.escrow : {};
+    const address = escrowRecord.address || swap.predictedEscrow || null;
+    if (!address) return null;
+    let onChain = null;
+    try {
+      onChain = await flow.orderStatus(address, { call: reader });
+    } catch (error) {
+      if (statusAnswerIsEmpty(error)) onChain = { isFunded: false, absent: true };
+      else {
+        return {
+          id: swap.id || null,
+          escrow: address,
+          address: (record.swapWallet && record.swapWallet.address) || null,
+          step: "funding-pending",
+          txHash: escrowRecord.fundTx || swap.fundTx || null,
+          reason: "escrow-unreadable",
+          next: "receipt",
+        };
+      }
+    }
+    if (!escrowIsOpenFunded(onChain)) return null;
+    swap.escrow = {
+      ...escrowRecord,
+      address,
+      fundingPending: false,
+      fundingReason: null,
+      funded: true,
+    };
+    delete swap.fundingPending;
+    try {
+      engine.swap.saveSwap(swap, store);
+    } catch {
+      throw new SdkError("storage-unavailable", { step: "save-escrow" });
+    }
+    return {
+      id: swap.id || null,
+      escrow: address,
+      address: (record.swapWallet && record.swapWallet.address) || null,
+      step: "xmr-incoming",
+      next: "watch",
+    };
+  }
 
   // READ THE FUNDING RECORD WITHOUT SIGNING. The caller decides what to do with `unknown`; this method only reports
   // what the record, the escrow, the optional receipt, the factory logs and the optional wallet nonce can prove.
@@ -892,6 +998,7 @@ export function createSwaps({
         else onChain = null;
       }
     }
+    const escrowUnreadable = Boolean(address) && onChain === null;
     let receipt = null;
     if (fundTx && request.wallet && typeof request.wallet.receipt === "function") {
       try {
@@ -963,6 +1070,9 @@ export function createSwaps({
       state = "funded";
       evidence = verdict.status === "funded" ? "receipt" : "escrow-status";
       blockNumber = Number.isSafeInteger(Number(verdict.birthBlock)) ? Number(verdict.birthBlock) : null;
+    } else if (verdict.status === "reverted" && escrowUnreadable) {
+      state = "unknown";
+      reason = "escrow-unreadable";
     } else if (verdict.status === "reverted") {
       state = "not-funded";
       evidence = "receipt";
@@ -978,6 +1088,9 @@ export function createSwaps({
     } else if (sendAttempted || escrowRecord.fundingPending === true) {
       state = "unknown";
       reason = sendAttempted ? "hash-unrecorded" : "no-transaction-hash";
+    } else if (escrowUnreadable) {
+      state = "unknown";
+      reason = "escrow-unreadable";
     } else {
       state = "not-found";
       reason = "no-transaction-hash";
@@ -1692,6 +1805,36 @@ export function createSwaps({
       }
       if (pendingRecord) {
         const resumed = await resumePendingFunding(pendingRecord, request);
+        if (resumed) return resumed;
+      }
+      // A LATER REQUEST CAN FAIL AFTER THE FIRST DEPOSIT LANDED. Its refusal or mined revert clears the pending
+      // mark, but the row still names the purchase. Read that escrow before building a new side or asking the
+      // wallet again: a funded escrow wins, and an unreadable one holds without a transaction.
+      let purchaseRecord = null;
+      const purchaseBase = records().filter((swap) => samePurchaseBase(swap, resumeIdentity));
+      if (purchaseBase.length) {
+        if (!resumeIdentity.escrow) {
+          const stored = purchaseBase
+            .map((swap) => {
+              const identity = pendingFundingIdentity(swap);
+              if (!identity.escrow) return null;
+              return (swap.escrow && swap.escrow.address) || swap.predictedEscrow || null;
+            })
+            .find(Boolean);
+          if (stored) resumeIdentity.escrow = stored;
+          else {
+            const predicted = await predictedEscrowForRetry(request);
+            if (predicted) resumeIdentity.escrow = predicted;
+          }
+        } else if (!pendingAddress(resumeIdentity.escrow)) {
+          throw new SdkError("bad-input", { field: "escrow", why: "unreadable" });
+        }
+        if (resumeIdentity.escrow) {
+          purchaseRecord = records().find((swap) => samePurchaseFunding(swap, resumeIdentity)) || null;
+        }
+      }
+      if (purchaseRecord) {
+        const resumed = await resumeFundedPurchase(purchaseRecord);
         if (resumed) return resumed;
       }
       // A NEW BUY TAKES ITS FACTORY FROM THE ORDER IT WILL FUND. Refuse a missing order before the factory gate, so

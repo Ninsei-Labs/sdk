@@ -359,6 +359,8 @@ async function startPending({
   transaction = null,
   head = null,
   blockHash = null,
+  statusThrows = false,
+  orderQuote = null,
 } = {}) {
   if (fresh) setStorage(memoryStorage());
   let sent = 0;
@@ -392,7 +394,7 @@ async function startPending({
     viewHalfClaimer: derived.makerViewHalf,
   };
   const baseQuote = withSignature ? quote : { ...quote, signature: undefined };
-  const activeQuote = { ...baseQuote, ...quotePatch };
+  const activeQuote = orderQuote || { ...baseQuote, ...quotePatch };
   const request = {
     quote: { ...(withId ? { id: "q" } : {}), chain: "arbitrum-sepolia", asset: "ETH", amount: 1, size: 1 },
     order: { ...order, salt: orderSalt, ...orderPatch },
@@ -416,7 +418,10 @@ async function startPending({
     logs: async () => [],
     call: async ({ data }) => {
       if (predictThrows && data.startsWith(FACTORY_METHODS.predict)) throw new Error("factory read failed");
-      if (data === encodeStatus()) return statusData !== null ? statusData : funded ? fundedStatus : "0x";
+      if (data === encodeStatus()) {
+        if (statusThrows) throw new Error("status read failed");
+        return statusData !== null ? statusData : funded ? fundedStatus : "0x";
+      }
       if (data.startsWith(FACTORY_METHODS.predict)) {
         if (predictFromData)
           return "0x" + "0".repeat(24) + createHash("sha256").update(String(data)).digest("hex").slice(-40);
@@ -1519,6 +1524,172 @@ console.log("=== 1d3) A FUNDED STATUS RESCUES A MISSING RECEIPT ===");
           code: second.result && second.result.code,
         }),
     );
+}
+
+console.log("=== 1d4) A FAILED REQUEST AFTER THE FIRST DEPOSIT LANDED RESUMES THE FUNDED PURCHASE ===");
+{
+  const failures = [
+    ["person rejected", Object.assign(new Error("User rejected the request."), { code: 4001 })],
+    ["gas required exceeds allowance", new Error("gas required exceeds allowance or always failing transaction")],
+    [
+      "cannot estimate gas ... execution reverted",
+      Object.assign(
+        new Error("cannot estimate gas; transaction may fail or may require manual gas limit: execution reverted"),
+        { code: "UNPREDICTABLE_GAS_LIMIT" },
+      ),
+    ],
+    [
+      "insufficient funds",
+      Object.assign(new Error("insufficient funds for gas * price + value"), { code: "INSUFFICIENT_FUNDS" }),
+    ],
+    ["wallet request pending", Object.assign(new Error("already pending"), { code: -32002 })],
+  ];
+  for (const [name, failure] of failures) {
+    const first = await startWith(derived.makerViewHalf, order.salt, {}, false, { failure });
+    const second = await startPending({ fresh: false, funded: true });
+    const saved = second.result && second.result.id ? loadState().swaps[second.result.id] : null;
+    if (
+      first.result &&
+      first.sent === 1 &&
+      !first.result.step &&
+      second.result &&
+      second.result.step === "xmr-incoming" &&
+      second.sent === 0 &&
+      saved &&
+      saved.escrow &&
+      saved.escrow.funded === true
+    ) {
+      ok(name + ": a funded escrow resumes with no second send");
+    } else {
+      bad(
+        name +
+          ": " +
+          JSON.stringify({
+            first: first.result && (first.result.code || first.result.step),
+            second: second.result && (second.result.code || second.result.step),
+            reason: second.result && second.result.reason,
+            sent: second.sent,
+            saved: saved && saved.escrow,
+          }),
+      );
+    }
+  }
+}
+
+console.log("=== 1d4a) A MINED REVERT AFTER THE FIRST DEPOSIT LANDED RESUMES THE FUNDED PURCHASE ===");
+{
+  const first = await startPending({ receipt: { status: "0x0", gasUsed: "0x100", logs: [], blockNumber: 11 } });
+  const second = await startPending({ fresh: false, funded: true });
+  const saved = second.result && second.result.id ? loadState().swaps[second.result.id] : null;
+  if (
+    first.result &&
+    first.result.code &&
+    first.result.step === undefined &&
+    second.result &&
+    second.result.step === "xmr-incoming" &&
+    second.sent === 0 &&
+    saved &&
+    saved.escrow &&
+    saved.escrow.funded === true
+  ) {
+    ok("a reverted second deposit does not hide the first funded deposit");
+  } else {
+    bad(
+      "reverted second deposit: " +
+        JSON.stringify({
+          first: first.result && (first.result.code || first.result.step),
+          second: second.result && (second.result.code || second.result.step),
+          reason: second.result && second.result.reason,
+          sent: second.sent,
+          saved: saved && saved.escrow,
+        }),
+    );
+  }
+}
+
+console.log("=== 1d4b) A FUNDED PURCHASE RESUMES AFTER THE QUOTE EXPIRED ON A NEW CLIENT ===");
+{
+  const failure = Object.assign(new Error("User rejected the request."), { code: 4001 });
+  await startWith(derived.makerViewHalf, order.salt, {}, false, { failure });
+  const second = await startPending({ fresh: false, funded: true, orderQuote: quoteForLock(now - 120) });
+  if (second.result && second.result.step === "xmr-incoming" && second.sent === 0) {
+    ok("an expired quote does not stop a funded purchase from resuming after a client restart");
+  } else {
+    bad(
+      "expired funded resume: " +
+        JSON.stringify({
+          second: second.result && (second.result.code || second.result.step),
+          reason: second.result && second.result.reason,
+          sent: second.sent,
+        }),
+    );
+  }
+}
+
+console.log("=== 1d4c) AN UNREADABLE ESCROW HOLDS THE FUNDED PURCHASE WITHOUT A TRANSACTION ===");
+{
+  const failure = Object.assign(new Error("User rejected the request."), { code: 4001 });
+  await startWith(derived.makerViewHalf, order.salt, {}, false, { failure });
+  const unread = await startPending({ fresh: false, statusThrows: true });
+  const readable = await startPending({ fresh: false, funded: true });
+  if (
+    unread.result &&
+    unread.result.step === "funding-pending" &&
+    unread.result.reason === "escrow-unreadable" &&
+    unread.sent === 0 &&
+    readable.result &&
+    readable.result.step === "xmr-incoming" &&
+    readable.sent === 0
+  ) {
+    ok("an unreadable escrow holds start and a later readable funded escrow resumes");
+  } else {
+    bad(
+      "unreadable funded resume: " +
+        JSON.stringify({
+          unread: unread.result && (unread.result.code || unread.result.step),
+          unreadReason: unread.result && unread.result.reason,
+          unreadSent: unread.sent,
+          readable: readable.result && (readable.result.code || readable.result.step),
+          readableSent: readable.sent,
+        }),
+    );
+  }
+}
+
+console.log("=== 1d4d) A PENDING ROW WITH AN UNREADABLE ESCROW STAYS PENDING AND RESUMES WHEN READABLE ===");
+{
+  const first = await startPending();
+  const unread = await startPending({
+    fresh: false,
+    statusThrows: true,
+    receipt: { status: "0x0", logs: [], blockNumber: 11 },
+  });
+  const readable = await startPending({ fresh: false, funded: true, receipt: null });
+  if (
+    first.result &&
+    first.result.step === "funding-pending" &&
+    unread.result &&
+    unread.result.step === "funding-pending" &&
+    unread.result.reason === "escrow-unreadable" &&
+    unread.sent === 0 &&
+    readable.result &&
+    readable.result.step === "xmr-incoming" &&
+    readable.sent === 0
+  ) {
+    ok("a reverted receipt with an unreadable escrow does not clear the pending row");
+  } else {
+    bad(
+      "pending unreadable resume: " +
+        JSON.stringify({
+          first: first.result && (first.result.code || first.result.step),
+          unread: unread.result && (unread.result.code || unread.result.step),
+          unreadReason: unread.result && unread.result.reason,
+          unreadSent: unread.sent,
+          readable: readable.result && (readable.result.code || readable.result.step),
+          readableSent: readable.sent,
+        }),
+    );
+  }
 }
 
 console.log("=== 1f) A HALF AND A DIFFERENT POINT ARE REFUSED ===");
