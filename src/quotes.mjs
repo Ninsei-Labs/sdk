@@ -1,9 +1,8 @@
 // FIRM QUOTES THROUGH A RELAY: the SDK's only quote path.
 //
-// The old direct node client is gone with its routes. A quote now starts from one recovery key, goes through a
-// relay, and comes back as a signed order quote plus the maker's view half. Every check that used to guard the
-// direct answer - the signature, the registry/provider binding, the cashier pin, the factory and implementation
-// code, the claim tip - still runs here, against the same signed fields.
+// A quote starts from one recovery key, goes through a relay, and returns a signed order quote plus the maker's
+// view half. The signature, registry/provider binding, cashier pin, factory and implementation code and claim
+// tip are checked against the signed fields before the quote is accepted.
 import { fail } from "./errors.mjs";
 import * as engine from "./engine.mjs";
 import { claimGasGiftWei } from "../engine/evm/claimGas.js";

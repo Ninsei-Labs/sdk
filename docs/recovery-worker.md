@@ -43,17 +43,17 @@ Chromium 159.0.8154.6, headless, 6x CPU throttle, same page fetch and fixture fo
 | worker, slow first answer | 11,292.7 ms | 443.8 ms | 86 | 292 | yes | 0 |
 | worker + prewarm, slow first answer | 11,510.0 ms | 322.3 ms | 85 | 292 | yes | 0 |
 
-Prewarm's queue number moves from run to run (297.1 ms here, 399.6 ms in an earlier pass against 431.8 and 370.3 ms
-for the plain worker). There is no consistent improvement, but it is kept as an explicit option for a recovery screen
-that wants to pay the worker start while the connection is slow. It is not part of #632 acceptance.
+Prewarm's queue number moves from run to run (297.1 ms here, 399.6 ms in an earlier pass against 431.8 and
+370.3 ms for the plain worker). It is kept as an explicit option for a recovery screen that wants to pay the
+worker start while the connection is slow, not as part of the acceptance target.
 
 Both paths returned `complete: true` and zero transfers, the same answer as the recording. The slow-answer pair shows
 that the worker's idle bound is per chunk: buffering the response on the page would have hit the 1 s bound.
 
-The queued-timer number is recorded for information. #632's acceptance is the main-thread bound: no task on the
-page's thread over 200 ms, which the trace above meets. The worker's queued task can be late here under the 6x
-headless throttle without a corresponding task; the owner decided on 12 December 2026 that this does not block.
-The direct path blocks the page for the whole read, so its queued task does not run until the read returns.
+The queued-timer number is recorded for information. The acceptance target is the main-thread bound: no task on
+the page's thread over 200 ms, which the trace above meets. The worker's queued task can be late under the 6x
+headless throttle without a long task. The direct path blocks the page for the whole read, so its queued task does
+not run until the read returns.
 
 ## Concurrent reads
 
@@ -79,8 +79,9 @@ rejects them. The worker scenarios therefore pass the page fetch bridge, so work
 network and binary request bodies cross the bridge; the worker's own CPU execution is not throttled by CDP. The suite
 covers bundle exports and worker readiness, size budgets, no `monero-ts` or WASM resource on recovery paths, batch
 direct/worker/prewarm and `blockRead: "single"` parity, the whole-window witness request, two-operator
-`verifyRecovery`, the `readWithdrawalCheck` block-walk fallback, worker progress/checkpoint callbacks, and a partial
-batch that stays an incomplete read without a legacy fallback. It prints elapsed time, request count and bytes for
+`verifyRecovery`, the `readWithdrawalCheck` block-walk fallback, worker progress/checkpoint callbacks, a stalled
+body and an abort after the first chunk, a slow body that keeps arriving, and a partial batch that stays an
+incomplete read without a legacy fallback. It prints elapsed time, request count and bytes for
 each scenario and profile.
 
 ## Main-thread trace
@@ -90,6 +91,6 @@ each scenario and profile.
 largest `CrRendererMain` tasks as 19.4 ms, 19.0 ms and 14.5 ms (`RunTask`), with `HandlePostMessage` at 6.4 ms and
 `worker.onmessage` at 5.4 ms; no main-thread task reached 200 ms. The queue lateness of 326.5 ms in that same pass is
 therefore timer scheduling under the 6x throttle and headless Chromium, not a blocked SDK task. This is why the
-queue number cannot be used alone as #632 acceptance without naming what is being measured.
+queue number cannot be used alone as acceptance evidence without naming what is being measured.
 
 

@@ -1,3 +1,10 @@
+## 0.68.1 — 2026-12-21
+
+- The binary block parser refuses FCMP++ and Carrot transaction variants at the batch boundary (`bad-rct-type` / `bad-output-type`) instead of reading them as legacy outputs; a batch containing them stays an incomplete read.
+- Funding receipts now wait for a confirmed receipt and ignore `OrderCreated` logs removed by a reorganization; a receipt read is pinned to the current block, and resume/reconcile paths re-read it after reorgs.
+- Direct dependencies are exact pins updated to `@noble/curves` 2.5.1, `@noble/hashes` 2.5.1 and TypeScript 7.1.2; pnpm moves to 12.30.1. Test Rust crates are pinned to exact versions with the lock refreshed, Go modules are current, GitHub Actions and toolchain pins are current, and the browser bundle and third-party notices are rebuilt.
+- README, integration, parser, worker, coverage and oracle documentation and the source comments now describe the current implementation; historical comments were shortened or rewritten without changing behavior.
+
 ## 0.68.0 — 2026-12-20
 
 - **Breaking:** the witness-v1 slice client is removed. `swaps.verifyArrivalShadow`, the node `protocol` and `operatorKey` fields, the shadow types, the signed checkpoint parser and the slice recovery path are gone; a node entry carrying `protocol` or `operatorKey` is refused as `bad-input`. Arrival and recovery continue over ordinary Monero nodes read in whole 20-block grid windows.

@@ -14,7 +14,7 @@ The security-invariant map and the V8 line-coverage command are described in [`d
 ## Action decision
 
 `actionDecision({ side, escrow, arrival, deviceTimeSec })` is the one pure rule for `refund`, `claim`, `markReady`,
-`sendXmr`, `later`, `none` and `unknown`. The escrow cut, the #388 arrival verdict and both clocks are inputs; the
+`sendXmr`, `later`, `none` and `unknown`. The escrow cut, the arrival verdict and both clocks are inputs; the
 function never calls `Date.now()`. It returns the action allowed now, `untilSec` and a stable `reason`. The protective
 margins are exported as `ACTION_DECISION_DEFAULTS`; a sale must pass the node's own send lead whenever it may still
 send XMR. A missing lead is `unknown`, never a request to send. The signing paths, the site and the recovery page use
@@ -33,7 +33,7 @@ Report suspected vulnerabilities through GitHub's private **Report a vulnerabili
 The supported versions, scope, response targets, safe-harbor rules and disclosure process are in
 [`SECURITY.md`](SECURITY.md).
 
-## State (0.68.0)
+## State (0.68.1)
 
 | Surface | State |
 |---|---|
@@ -74,13 +74,14 @@ claim. A future driver adds its own settlement methods; the profile alone never 
 
 ## The contract
 
-`index.d.ts` is the single source of truth about the API shape, and this is checked: `tools/check-sdk.mjs`
-compares the list of what the SDK returns with what is declared in the contract (both ways).
+`index.d.ts` is the single source of truth about the API shape. `tools/check.mjs --only=surface` compares the
+runtime exports and interface members with the declarations in both directions.
 
-EVERY PUBLISHED SUBPATH CARRIES ITS OWN DECLARATIONS: `.` (`index.d.ts`), `./xmr`, `./order`, `./evm`,
-`./core`, `./networks`, `./recovery`, `./provider`, `./relay` (`src/public/<entry>.d.ts`) and `./adapters`
-(`src/adapters/index.d.ts`). Each of them declares exactly the symbols its barrel re-exports, so a typed consumer sees
-the same surface the runtime has, and nothing else.
+EVERY PUBLISHED MODULE SUBPATH CARRIES ITS OWN DECLARATIONS: `.` (`index.d.ts`), `./xmr`, `./order`, `./evm`,
+`./cow`, `./core`, `./networks`, `./recovery`, `./provider`, `./relay` (`src/public/<entry>.d.ts`) and `./adapters`
+(`src/adapters/index.d.ts`). Each of them declares exactly the symbols its barrel re-exports, so a typed consumer
+sees the same surface the runtime has, and nothing else. `./sdk-recovery-worker.js` is a worker asset with no
+module surface.
 `tools/check.mjs --only=types` keeps the two sides equal (a subpath without a `types` target, a declarations
 file that does not read as declarations, or a symbol declared on one side only is red), and
 `tools/check-types-mutations.mjs` is its breaking run.
@@ -120,10 +121,11 @@ instruction; records already created at an older factory still resume and settle
 public network. `testnet` and `fakechain` have an empty node map by default; pass
 `nodes: { testnet: [...] }` or `addNodes: [...]` to name the nodes that witness the arrival.
 
-A Monero node used by a browser must answer the SDK's routes and CORS: `get_info` and `get_block` on `/json_rpc`,
+A Monero node used by a browser must answer the SDK's routes and CORS: `get_info` on `/json_rpc`,
 `/get_blocks_by_height.bin` (20-block batch), `/get_transactions` and `/get_transaction_pool_hashes`, with an
-`Access-Control-Allow-Origin` response header. `pnpm run check:public-nodes -- --live` checks the default nodes;
-use `nodes` or `addNodes` when a default is down or not browser-ready.
+`Access-Control-Allow-Origin` response header. The legacy `blockRead: "single"` path also uses `get_block`.
+`pnpm run check:public-nodes -- --live` checks the default nodes; use `nodes` or `addNodes` when a default is down
+or not browser-ready.
 
 ## Code tables
 
@@ -144,14 +146,12 @@ user-facing string.
 
 Terminal states (`state.terminal`): `success`, `refunded_eth`, `closed`, `declined`.
 
-`xmr_returned` WAS HERE AND IS GONE, AND SO IS THE STATE IT NAMED AS A TERMINAL. When the depositor does not place
-the ready mark in time the maker takes the XMR back — and the swap does NOT end there: the depositor's ETH is still
-in the escrow, so it is a PHASE of a live swap, not a terminal. `state.phase` is then `xmr_reclaimed` (the code an
-interface branches on, while `state.terminal` stays `null`), and the swap ends later as `refunded_eth` when the ETH
-goes back. The code exists because that phase used to be the shared `refund_available`, which the "maker never
-locked the XMR" situation sets too: the two could only be told apart by comparing a label.
+When the depositor does not place the ready mark in time, the maker takes the XMR back. The swap does not end
+there: the depositor's ETH remains in escrow, so `state.phase` becomes `xmr_reclaimed` while `state.terminal` stays
+`null`. The swap ends later as `refunded_eth` when the ETH returns. This phase is distinct from `refund_available`,
+which also covers the case where the maker never locked the XMR.
 
-`declined` — THE MAKER REFUSED A FUNDED ORDER (issue #40). The escrow sets `refunded` and emits
+`declined` — THE MAKER REFUSED A FUNDED ORDER. The escrow sets `refunded` and emits
 `Declined(claimer)`, so `status()` alone reads it exactly like any other refund; the SDK tells the two apart by
 that EVENT (the chain, read through `evmLogs`) or by the node's status `declined` with the code `compliance` (the
 wire). Either source stops the wait for XMR at once and ends the swap as `declined` with EVERY action off: the
@@ -196,9 +196,9 @@ Several refusals that are easy to merge into one are named DIFFERENTLY, because 
 reason and status are in `params`; investigate); `xmr-timeout` — the wait for the XMR to arrive expired (this is a
 state of the money, not a breakdown); `xmr-locked` — XMR is on the address but the transaction's `unlock_time`
 barred it until a height or a date (`params.until`), so the funds are not an arrival and the ready mark is not
-signed (issue #84). `caller-refused` — the caller's own `wallet.send` threw a string code the SDK does not own; the
+signed. `caller-refused` — the caller's own `wallet.send` threw a string code the SDK does not own; the
 original is in `params.callerCode`, and the person is not told to reconnect.
-`address-denied` (issue #16) - the address is on the interface's `denylist` (refused before any
+`address-denied` - the address is on the interface's `denylist` (refused before any
 request) or the node's own `denied-address` refusal, WITHOUT the node's `why` text and WITHOUT the address: the
 interface shows its own neutral message.
 
@@ -286,7 +286,7 @@ if (claimed.state === "claimed") {
 
 `tipWei` is the tip the chain actually paid, not the signed tip. `claimViaRelay` has no claimer fact: the escrow
 status alone does not name one, and a relay's answer is not proof that its transaction is the one that landed.
-Under the #409 rule only a confirmed direct claim with `{ to, from }` proves the sender, so this method reports
+Only a confirmed direct claim with `{ to, from }` proves the sender, so this method reports
 `tipWei: null` and names the signed value separately as `promisedTipWei`. A seller's own claim pays none.
 `provider`, `txid` and `from` describe the relay attempt; they are not proof of the contract's `msg.sender`.
 
@@ -648,6 +648,6 @@ can go wrong **by name** - a prerelease that would take `latest`, and a plain ve
 channel someone else owns. A manual run of the release workflow may override the tag with an input; when it does,
 the log says so. The derivation and its refusals are covered by `node tools/npm-tag.test.mjs`.
 
-Before the tag, the version constant moves with the version: `npm run sync:version` writes `src/version.mjs` from
-`package.json`. The number is BAKED into the code on purpose - a page cannot fetch `package.json`, and the file
-need not be served beside a bundle - so `npm run check` refuses both a mismatch and a runtime read of it.
+Before the tag, the version constant moves with the version: `pnpm run sync:version` writes `src/version.mjs` from
+`package.json`. The number is baked into the code on purpose: a page cannot fetch `package.json`, and the file need
+not be served beside a bundle. `pnpm run check` refuses both a mismatch and a runtime read of it.

@@ -10,9 +10,7 @@
 // looks successful.
 import { SdkError } from "./errors.mjs";
 import { ERROR_CODES } from "./codes.mjs";
-// THE DEAL FLOW IS NOW A PACKAGE MODULE, NOT AN ENGINE FILE (#32, wave 3): www/js/core/swap-flow.js moved to
-// sdk/src/swap-flow.mjs. The actions therefore call the module directly instead of reaching it through the
-// mirror - there is exactly one implementation, and it lives here.
+// The deal flow lives in this package (swap-flow.mjs); the actions call it directly.
 import * as flow from "./swap-flow.mjs";
 import { assertWalletChain } from "./chainGuard.mjs";
 
@@ -55,10 +53,9 @@ const marginsOf = (request) => {
   return margins;
 };
 
-// A WALLET ERROR IS NOT A CONTRACT REVERT. EIP-1193 providers report a refusal, a missing permission, another
-// chain or a busy request with numeric codes; the old wrapper turned all of them into `contract-reverted`. The
-// interface then told the person the escrow had refused a transaction it never saw. A real revert is recognised
-// by the receipt, a revert-shaped error, or the message - and only then leaves as `contract-reverted`.
+// A WALLET ERROR IS NOT A CONTRACT REVERT. EIP-1193 providers report refusals, missing permissions, another
+// chain or a busy request with numeric codes. Only a receipt, a revert-shaped error or the message proves a
+// revert; everything else stays a wallet or unknown refusal.
 const codeOfError = (error) =>
   error && (error.code || (error.data && error.data.originalError && error.data.originalError.code));
 const messageOfError = (error) => String((error && error.message) || error || "");
@@ -194,8 +191,7 @@ const actionFailure = (error, step) => {
   if (isProviderError(error)) {
     throw new SdkError("wallet-not-connected", { step, why: "transport", providerCode: code ?? null });
   }
-  // AN UNCLASSIFIED FAILURE IS NOT A REVERT. The old fallback claimed the escrow refused; that is a statement
-  // about the chain we cannot make from an error we did not classify.
+  // An unclassified error does not prove an on-chain revert.
   throw new SdkError("unknown", { step, why: "unclassified" });
 };
 

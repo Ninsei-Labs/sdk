@@ -1,16 +1,11 @@
 // THE SWAP RECORD: CREATION AND OUR SIDE OF THE ORDER.
 //
-// What is here and what is not - and why exactly so.
+// The record holds the engine's `createSwap` state and our side of the order. With order terms, the engine
+// builder produces two halves, their public points and the DLEQ proof bound to those terms; without terms the
+// record cannot prove the side and refuses with the missing field name.
 //
-// PRESENT: the swap record (the engine's `createSwap` - a pure state record) and OUR side of the order. When the
-// order terms are given, the side is built by the ENGINE'S BUILDER (www/js/atomic/order.js): two halves, their
-// public points, the DLEQ PROOF and the side's encryption key. The core does not invent its own halves: the
-// proof is bound to the order terms (how much, to whom, the deadlines, the salt, the factory, the chain), so
-// without them there is nothing to bind it to - and the record refuses with a code naming the field.
-//
-// ABSENT: the counterparty's side. Its half and point come from the order (or a sandbox stand-in is built), and
-// that is exactly why the record returns nextStep: "order" and missing: ["counterparty-half"]: a recovery file
-// cannot be assembled without the other half.
+// The counterparty's side is absent until the order supplies it, so the record returns nextStep: "order" and
+// missing: ["counterparty-half"].
 import { SdkError } from "./errors.mjs";
 import { primitives } from "./primitives.mjs";
 import * as engine from "./engine.mjs";

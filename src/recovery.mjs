@@ -1,12 +1,10 @@
-// RECOVERY FROM FILE: parsing and integrity checks are done by the engine, the response shape by the SDK
-// contract.
+// RECOVERY FROM FILE: the engine parses and checks the file; this module returns the SDK contract shape.
 //
-// The file arrives from the interface as a string or as `{ contents }`: the SDK knows neither about
-// <input type=file> nor about buffers - that is the interface's business.
+// The file arrives from the interface as a string or `{ contents }`; the SDK knows nothing about file inputs or
+// buffers.
 //
-// THE RESTORE HEIGHT COMES FROM THE FILE. The retired node route that used to answer by address is gone: the
-// height written into the file is the only source the SDK reads, and no height is a named state - not a refusal,
-// because the person can still type one.
+// THE RESTORE HEIGHT COMES FROM THE FILE, the only height source the SDK reads. A missing height is a named
+// state, not a refusal, because the person can still type one.
 import * as engine from "./engine.mjs";
 import { SdkError } from "./errors.mjs";
 
@@ -21,8 +19,7 @@ export function createRecovery() {
     async open(file, passphrase) {
       const contents = contentsOf(file);
       if (contents === null) throw new SdkError("bad-input", { field: "file" });
-      // THE ENVELOPE IS PARSED AT THE BOUNDARY: `restoreFromFile` takes the OBJECT, while the file arrives as text.
-      // A text passed through reached the parser as a string and every valid file failed as `stage: restore`.
+      // Parse the envelope at the boundary: `restoreFromFile` takes the object, while the file arrives as text.
       let envelope;
       try {
         envelope = JSON.parse(contents);
@@ -49,12 +46,11 @@ export function createRecovery() {
       };
     },
 
-    // WHICH HEIGHT TO SCAN FROM, AND WHERE IT CAME FROM. The page used to run this lookup itself: it read the
-    // file, then asked the service by address. Two readers of one rule is how a page and a package drift, so the
-    // lookup lives here and the answer names its source.
+    // WHICH HEIGHT TO SCAN FROM, AND WHERE IT CAME FROM. The lookup lives here so the page and the package use
+    // one rule; the answer names its source.
     //
-    // A SERVICE THAT DOES NOT ANSWER IS NOT A REFUSAL. The file's height is still a height; with neither, the
-    // answer is `source: "none"` and the interface asks the person. The problem is a token, never a message.
+    // A missing height is not a refusal: with neither a file height nor an app height the answer is
+    // `source: "none"` and the interface asks the person.
     async restoreHeight(request = {}) {
       const contents = contentsOf(request.file);
       if (contents === null) throw new SdkError("bad-input", { field: "file" });
@@ -93,9 +89,7 @@ export function createRecovery() {
         fileHeight,
         appHeight: 0,
         appAsked: false,
-        // Why there is no height, when there is none: a token the interface turns into words. Null when a height
-        // was found, so a reader cannot mistake "found" for "asked and failed". The service is not asked any more:
-        // the retired node routes are not part of the SDK.
+        // A token the interface turns into words when no height is found; null when a height was found.
         appProblem: source === "none" ? "no-height" : null,
       };
     },

@@ -43,9 +43,10 @@ Chunking one half is not enough. A flow that builds its own proof in chunks and 
 synchronously still freezes for the verification time. Browser-facing entry points must take the chunked order step
 as a whole, not call the synchronous acceptance after the chunked build.
 
-## Current mutations
+## Breaking-run checks
 
-`tools/check-guard-mutations.mjs` proves the action-window guards (unreadable clock, claim margin, simulation), the
-full-width sell commitment, the sell-watch claim-open report, the claim-sender policy, the reverted-receipt refusal,
-the proof-to-commitment binding, the sale order comparison, the forwarded relay frame, the network registry pin and
-the cashier pin. Each removal reddens its named check with its own reason. Further guards must follow the same shape.
+The repository keeps targeted `tools/check-*-mutations.mjs` checks for the guards that move money and define the
+wire contract, including `check-guard-mutations.mjs` (action windows, sell commitment, receipt and registry pins),
+`check-arrival-mutations.mjs`, `check-claim-mutations.mjs`, `check-recovery-read-mutations.mjs`,
+`check-recovery-witness-mutations.mjs`, `check-recovery-batch-mutations.mjs` and the type, pack and vendor-bundle
+mutation checks. Each removal reddens its named check with its own reason; new guards follow the same shape.

@@ -1,27 +1,23 @@
 // MONERO HEIGHT SEARCH WITH A BOUNDED NUMBER OF NODE ROUND TRIPS.
 //
-// The old search read one header per binary-search step from genesis. At a phone's round-trip time that is more
-// waiting than the block walk itself. This module first probes a narrow window around the height implied by the
-// average block interval; one `get_block_headers_range` answer is enough when the target is recent. A recorded
-// timestamp can go backwards when miners' clocks differ, so the range is not discarded for that reason: the
-// search takes the last header before the first upward crossing for a start, and the first header after the last
-// downward crossing for an end. The old single-header search remains the exact fallback only when the window
-// cannot establish the safe side (or no range reader is supplied).
+// The search probes a narrow window around the height implied by the average block interval; one
+// `get_block_headers_range` answer is enough when the target is recent. A recorded timestamp can go backwards
+// when miners' clocks differ, so the search takes the last header before the first upward crossing for a start
+// and the first header after the last downward crossing for an end. A single-header search remains the fallback
+// only when the window cannot establish the safe side or no range reader is supplied.
 //
-// The safe side is part of the result: a start may be lower than the exact answer (more blocks are read), and an
-// end may be higher (more blocks are read). It must never be the other way round. A lagging tip is the one apparent
-// exception: the exact closed end can sit below a tip whose timestamp is earlier, and the search returns that end
-// instead of the tip. That is the exact height, not a lower approximation.
+// The safe side is part of the result: a start may be lower than the exact answer and an end may be higher. A
+// lagging tip whose timestamp is earlier than the closed end is the one exception: the search returns that exact
+// end instead of the tip.
 const AVERAGE_BLOCK_SECONDS = 120;
-// A RESTRICTED MONEROD REFUSES A HEADER RANGE WIDER THAN 1,000 BLOCKS. The window is therefore bounded by the
-// restricted node's limit, not by two days of average blocks: a 2,881-header request was refused and sent every
-// recent search back to the old per-header walk.
+// A RESTRICTED MONEROD REFUSES A HEADER RANGE WIDER THAN 1,000 BLOCKS, so the window is bounded by that limit,
+// not by two days of average blocks.
 const RESTRICTED_RANGE_LIMIT = 1000;
 const RANGE_HALF_SPAN = RESTRICTED_RANGE_LIMIT / 2;
 
 export function secondsOf(value) {
-  // A MISSING BLOCK TIME IS NOT 1970. `Number(null)` is 0, so a reader that answered null used to place an order
-  // at the epoch and derive a Monero height from it. Null means "not read": the caller names no-block-time.
+  // A MISSING BLOCK TIME IS NOT 1970. `Number(null)` is 0; null means "not read" and the caller names
+  // no-block-time.
   if (value === null || value === undefined) return null;
   const n = Number(value);
   if (!Number.isFinite(n) || n < 0) return null;

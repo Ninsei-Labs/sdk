@@ -1,28 +1,14 @@
 // THE ATOMIC ORDER FLOW: ONE SEQUENCE, ASSEMBLED IN ONE PLACE.
 //
-// WHY A SEPARATE MODULE. The rule "create the order -> lock the funds" used to be smeared across the interface:
-// the UI called a simulation while the funding module waited for ready-made sealedCommitment and sealedHalf. Now
-// the order is fixed here, and there is no step that can be skipped by accident:
+// The order is fixed here so no step can be skipped by accident:
+//   1) build our side (half + proof) with the engine order builder;
+//   2) assemble the counterparty's side (a local stand-in in the demo, marked standIn);
+//   3) verify the counterparty against this order's context (DLEQ proof and point commitments) before locking;
+//   4) obtain both half commitments: ours is computed locally, the counterparty's arrives in the quote;
+//   5) create the escrow and fund it in one createOrderAndFund transaction.
 //
-//   1) build your own side (the half + the proof) with the engine's order builder;
-//   2) assemble the counterparty's side (in the demo - a local stand-in, marked standIn);
-//   3) CHECK the counterparty against the single mandatory condition - the DLEQ proof in the context of THIS
-//      order (there is no envelope in the scheme any more, doc 27) - before any locking: after it, that would no
-//      longer help. The item "the envelope that confirms the half" left together with the envelope itself;
-//   4) obtain commitments on BOTH halves: our own is computed from our half, the counterparty's commitment
-//      arrives in the quote. There is no longer any need to encrypt the half
-//      and hand it to the counterparty: it is revealed on-chain at settlement (claim/refund);
-//   5) and only now put the money in: with ONE createOrderAndFund transaction that creates the escrow together
-//      with the money (the "lock" step below). The former name lock(sealedHalf) lied twice here: the contract has
-//      no such function - the payable constructor moves the money - and there is no envelope in the order. Nor
-//      does the escrow have a separate funding function: an order is either born with money or not born at all.
-//
-// THE CRYPTOGRAPHY LIVES UNDER engine/atomic/* AND IS CALLED ONLY THROUGH THE IN-PROCESS ORDER BUILDER.
-// There is no crypto here - here is the order.
-//
-// WHY IT IS IN THE PACKAGE. The deal engine is business logic, so it belongs to the package (@ninsei-labs/sdk).
-// The page reaches it through ONE seam (its bridge) by module name. The engine modules it needs are read through
-//./engine.mjs; what lives here is the RULES, not the crypto.
+// The cryptography lives under engine/atomic/* and is reached through the in-process order builder; this module
+// holds the order rules, not the crypto.
 import { SdkError } from "./errors.mjs";
 import * as engine from "./engine.mjs";
 // THE HALF'S COMMITMENT, COMPUTED LOCALLY. The escrow checks the low 160 bits of `keccak256(x||y)` of `half*G`

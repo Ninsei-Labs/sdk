@@ -1,17 +1,15 @@
 // SWAPS: READING STATE AND STARTING.
 //
-// Here the SDK shows what already lies in storage (the engine's swap records) and starts a new swap. The SDK holds
-// the step order of a start, not the interface: guards -> record and recovery file -> the person's confirmation ->
-// order and halves -> server -> watching the Monero address. A lock without a recovery file is a lock with nothing
-// to open it with if the browser is lost, so the confirmation stands BEFORE anything that locks funds.
+// Here the SDK reads stored swap records and starts a new swap. The SDK owns the step order, not the interface:
+// guards -> record and recovery key -> the person's confirmation -> order and halves -> watching the Monero
+// address. The recovery key is the only way to recover funds if the browser is lost, so its confirmation stands
+// before anything that locks funds.
 import { SdkError } from "./errors.mjs";
 import { prepareRecoveryWorker, readRecoveryWithWorker } from "./recovery-worker.mjs";
 import { checkAddressOrThrow } from "./addressGuard.mjs";
 import { quoteLifeVerdict } from "./quotePolicy.mjs";
 import * as engine from "./engine.mjs";
-// The name is NOT `record`: inside start there is a variable with that name, and referencing the module before it
-// ran into "Cannot access 'record' before initialization" - a refusal without a code, that is, a breakdown. A check
-// showed exactly that.
+// Alias the module so it does not collide with the local `record` variable during initialization.
 import * as recordModule from "./record.mjs";
 // The order: our own side is built by the engine's builder, the counterparty's side is verified and accepted, and
 // the joint address is assembled from the halves. There are no formulas of our own in the core - see order.mjs.
@@ -363,9 +361,8 @@ export async function startHeightFromNodes({ nodes = [], network = null, fetchIm
   throw new SdkError("xmr-no-nodes", { step: "restore-height", network: network || null, why });
 }
 
-// THE SELL WAIT MUST OUTLIVE THE READY DEADLINE. The old fixed 20-minute wait equalled the mean time of ten
-// Monero blocks, so about half of honest sales expired before `ready`. A caller may set an explicit timeout;
-// otherwise the configured wait is extended to cover the remaining time to `readyBy` plus one confirmation margin.
+// THE SELL WAIT MUST OUTLIVE THE READY DEADLINE. A caller may set an explicit timeout; otherwise the configured
+// wait extends to cover the remaining time to `readyBy` plus one confirmation margin.
 const SELL_WATCH_MARGIN_SEC = 300;
 export function sellWatchTimeoutMs({
   configuredMs = 1_200_000,
@@ -632,8 +629,7 @@ export function createSwaps({
     // for hosts that did not configure `evmBlock` at all (simulation and tests).
     if (typeof evmBlock === "function") return null;
     if (typeof now === "function") {
-      // AN INJECTED CLOCK THAT IS NOT A NUMBER IS NOT A DEVICE CLOCK. The old `clockMs` fallback turned NaN into
-      // Date.now(), so a broken caller clock silently became a valid one.
+      // An injected clock that is not a positive number is unreadable, not a device clock.
       const value = Math.floor(Number(now()) / 1000);
       return Number.isSafeInteger(value) && value > 0 ? value : null;
     }
@@ -1419,9 +1415,8 @@ export function createSwaps({
               if (!window) throw new SdkError("bad-input", { field: "readyWindow", why: "not-in-record" });
               return readyLeadSec(readReadyWindow(window, { field: "readyWindow" }));
             })();
-      // THE WALK STARTS AT THE SWAP'S BIRTH, NEVER AT GENESIS. A missing height used to become block 0, so a refund
-      // check on a real chain would walk every block ever mined. The record carries the measured height; a caller
-      // that has neither an explicit height nor a record height is refused rather than given a scan of the whole chain.
+      // THE WALK STARTS AT THE SWAP'S BIRTH, NEVER AT GENESIS. The record or the caller supplies the height; a
+      // missing height is refused rather than becoming a full-chain scan.
       const fromHeight =
         request.fromHeight !== undefined && request.fromHeight !== null
           ? Number(request.fromHeight)
@@ -1473,9 +1468,8 @@ export function createSwaps({
       // ONE ESCROW CUT FOR THE DECISION, ONLY AFTER THE ARRIVAL GUARDS. An arrived payment must report `arrived`
       // even when the EVM read is down; an absent read is the case that needs the cut's margin and age.
       //
-      // THE WALLET IS A CHAIN READER TOO. A caller that passed only `wallet` has a provider behind `driver()`, and
-      // that is the same provider the signing path will use. Without this seam the helper used to return
-      // `escrow-unknown` after zero reads even though the wallet could answer the block and the escrow.
+      // THE WALLET IS A CHAIN READER TOO: its `driver()` provider is the same one the signing path uses, so a
+      // wallet-only caller can still read the block and the escrow.
       let walletReads = null;
       if (request.wallet && typeof request.wallet.driver === "function") {
         try {
@@ -2256,9 +2250,8 @@ export function createSwaps({
           fundingPending: false,
           fundingReason: null,
           funded: true,
-          // THE SETTLEMENT-CHAIN HEIGHT, NAMED AS SUCH. It is for the OrderCreated/Declined log search; the XMR
-          // watch and the recovery file take the Monero height measured above. The old name `birthHeight` stays
-          // readable on records written before this split.
+          // The settlement-chain height for the OrderCreated/Declined log search; the XMR watch and recovery key
+          // use the Monero height measured above. `birthHeight` remains readable on older records.
           evmBirthBlock:
             Number(funded.birthBlock) > 0
               ? Number(funded.birthBlock)
@@ -2273,10 +2266,10 @@ export function createSwaps({
         // THE SALT IS THE RECOVERY BINDING; there is no index reservation to commit here.
       }
 
-      // THE START ENDS AT THE JOINT ADDRESS. There is no backend step any more: the retired node routes are gone,
-      // and the caller watches the chain through `swaps.watch` with its own node list.
-      // THE STATE IS NAMED, NOT PASSED OFF AS COMPLETION: the swap reached exactly "waiting for XMR at the joint address",
-      // and there is no arrival yet - `receivedXmr` is never implied by zero.
+      // THE START ENDS AT THE JOINT ADDRESS. There is no backend step; the caller watches the chain through
+      // `swaps.watch` with its own node list.
+      // THE STATE IS NAMED, NOT PASSED OFF AS COMPLETION: the swap reached "waiting for XMR at the joint
+      // address", and zero XMR is never implied.
       return {
         id: record.swap.id || null,
         escrow: escrowAddress,
@@ -2356,9 +2349,8 @@ export function createSwaps({
         Number.isFinite(Number(request.minConfirmations)) && Number(request.minConfirmations) > 0
           ? Math.trunc(Number(request.minConfirmations))
           : limitOf("xmrConfirmations", 10);
-      // THE CLIENT-SIDE CHECK IS THE WATCH: it needs the joint address, the joint view secret and the joint spend
-      // public key - all of which the client has and the backend no longer needs. Without them the wait is refused
-      // by name (`bad-input`/`verify`); the retired service answer is not a fallback.
+      // THE CLIENT-SIDE CHECK IS THE WATCH: it needs the joint address, view secret and spend public key. Without
+      // them the wait is refused by name (`bad-input`/`verify`).
       const verifyRequest =
         request.verify && typeof request.verify === "object"
           ? {
@@ -3355,9 +3347,9 @@ export function createSwaps({
         "claim-half-invalid",
       ]);
       // NO TIP IS PAID WITHOUT PROOF. The escrow status alone does not name the claimer, and a relay answer is not
-      // proof that its transaction is the one that landed. Under the #409 rule the sender is known only from a
-      // confirmed direct claim's `{ to, from }`; this method has neither, so `tipWei` stays null. The signed tip is
-      // still named, for display, as `promisedTipWei`.
+      // proof that its transaction is the one that landed. The sender is known only from a confirmed direct
+      // claim's `{ to, from }`; this method has neither, so `tipWei` stays null and the signed value is exposed
+      // for display as `promisedTipWei`.
       const claimedByEscrow = (sender = null, answer = null, tried = []) => ({
         id,
         state: "claimed",

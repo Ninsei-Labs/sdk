@@ -2105,7 +2105,7 @@ function withdrawalRecordOfArrival(arrivalOuter, request) {
  * as nothing kept; that fallback needs `viewSecret` and `fromHeight` (and `spendPub` when supplied); an unanswered
  * node stays unknown.
  *
- * The live spent answer is authoritative per key image (#558): 1 is a confirmed spend, 2 is pending and 0 beside a
+ * The live spent answer is authoritative per key image: 1 is a confirmed spend, 2 is pending and 0 beside a
  * spend the record already carried is unknown, never unspent.
  */
 export async function readWithdrawalCheck(request = {}) {

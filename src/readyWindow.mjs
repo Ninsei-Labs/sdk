@@ -1,13 +1,11 @@
 // THE NODE'S READY WINDOW, READ ONCE.
 //
 // A maker advertises the range in which it will accept `readyBy` for one side: `readyMinSeconds` is the shortest
-// horizon it can finish in, `readyMaxSeconds` the longest it will sign. The SDK used to keep its own 1200 s and
-// 20-minute numbers, so a node configured differently and the client disagreed about when a sale still had time.
+// horizon it can finish in, `readyMaxSeconds` the longest it will sign.
 //
-// The lead a depositor leaves the maker is derived, not guessed: the window's spare room above the minimum is
-// `max - min`; the client waits until `min - (max - min)` remains. The default node window is 2400..3000 s, so
-// the lead is 1800 s: the node's settlement margin, not the old 1200 s. A narrower window gives a shorter lead,
-// never less than the time the required confirmations need.
+// The lead a depositor leaves the maker is derived from that window: the spare room is `max - min`, so the client
+// waits until `min - (max - min)` remains. The default window is 2400..3000 s, giving 1800 s. A narrower window
+// gives a shorter lead, never less than the time the required confirmations need.
 import { SdkError } from "./errors.mjs";
 
 const int = (value) => {
