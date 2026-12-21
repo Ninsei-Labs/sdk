@@ -164,7 +164,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-## @noble/hashes 2.5.0, 2.5.1
+## @noble/hashes 2.5.1
 
 License: MIT
 Source: git+https://github.com/paulmillr/noble-hashes.git

@@ -181,6 +181,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+overrides:
+  '@scure/bip39@2.5.0>@noble/hashes': 2.5.1
+
 importers:
 
   .:
@@ -480,10 +483,6 @@ packages:
 
   '@noble/curves@2.5.1':
     resolution: {integrity: sha512-1FShlPp+nntgIrpGmAShGLiF/hOJGFV7oP99Wckc1VQEXnt9NURZQqXwdAe9f/1lC3tbYs30ca3tiGI/Kg0wdQ==}
-    engines: {node: '>= 20.19.0'}
-
-  '@noble/hashes@2.5.0':
-    resolution: {integrity: sha512-SJV8dKyHXdSX3YveupF9LGoP5fzCZVsB0uC9m30zc0b3/K6yElQq4VKAaCnw06yr2/sznoE7FrBBFRVtiUi7nA==}
     engines: {node: '>= 20.19.0'}
 
   '@noble/hashes@2.5.1':
@@ -1227,13 +1226,11 @@ snapshots:
     dependencies:
       '@noble/hashes': 2.5.1
 
-  '@noble/hashes@2.5.0': {}
-
   '@noble/hashes@2.5.1': {}
 
   '@scure/bip39@2.5.0':
     dependencies:
-      '@noble/hashes': 2.5.0
+      '@noble/hashes': 2.5.1
 
   '@types/estree@1.0.11': {}
 
