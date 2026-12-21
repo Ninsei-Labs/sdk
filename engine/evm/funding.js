@@ -233,10 +233,11 @@ export function fundingReceiptVerdict(receipt, { factory = null, expectedEscrow 
   return { status: "funded", escrow, birthBlock: Number.isFinite(blockNumber) ? blockNumber : null };
 }
 
-// A REVERTED FUNDING RECEIPT MAY BE AN OUT-OF-GAS DEPOSIT OR A CONTRACT REFUSAL. A transaction that uses its
-// whole wallet-sized limit ran out of gas (the rising L1 cost is charged against the same allowance); one that
-// reverted earlier left gas unspent. When the provider can give the transaction, compare the two; without that
-// evidence a reverted deposit names the gas reason, because the wallet sized the call and the cost can move.
+// A REVERTED FUNDING RECEIPT MAY BE AN OUT-OF-GAS DEPOSIT OR A CONTRACT REFUSAL. A transaction that runs out
+// of gas reports `gasUsed` at or very near its limit: EIP-150 lets a caller keep up to 1/64 of the gas of a failed
+// inner call, so a deposit that ran out of gas inside the factory can report slightly less than the wallet limit.
+// A refusal that stopped earlier leaves more gas unspent. Without both numbers the answer does not tell us which
+// happened, and we return "unknown" rather than guess.
 export function fundingRevertReason(receipt, transaction = null) {
   const quantity = (value) => {
     if (value === undefined || value === null || value === "") return null;
@@ -248,8 +249,9 @@ export function fundingRevertReason(receipt, transaction = null) {
   };
   const used = quantity(receipt && receipt.gasUsed);
   const limit = quantity(transaction && transaction.gas);
-  if (used !== null && limit !== null && used < limit) return "revert";
-  return "out-of-gas";
+  if (used === null || limit === null || used <= 0n || limit <= 0n || used > limit) return "unknown";
+  if (used * 64n >= limit * 63n) return "out-of-gas";
+  return "revert";
 }
 
 // Wait for a receipt: right after signing there is none, which is normal. Waiting forever is not allowed - we say so honestly.
@@ -536,11 +538,16 @@ export async function fundOrder({
       }
       const why = fundingRevertReason(rc, tx);
       const error = new Error(
-        why === "out-of-gas" ? "the funding transaction ran out of gas" : "the funding transaction reverted",
+        why === "out-of-gas"
+          ? "the funding transaction ran out of gas"
+          : why === "revert"
+            ? "the funding transaction reverted"
+            : "the funding transaction failed without a decidable gas reason",
       );
-      error.code = why === "out-of-gas" ? "unknown" : "contract-reverted";
+      error.code = why === "revert" ? "contract-reverted" : "unknown";
       error.receiptStatus = 0;
-      error.params = { step: "lock", why };
+      error.params =
+        why === "revert" || why === "out-of-gas" ? { step: "lock", why } : { step: "lock", why: "unclassified" };
       throw error;
     }
     if (verdict.status === "funded") {

@@ -831,7 +831,8 @@ export function createSwaps({
         throw new SdkError("storage-unavailable", { step: "save-pending" });
       }
       if (why === "out-of-gas") throw new SdkError("unknown", { step: "lock", why: "out-of-gas" });
-      throw new SdkError("contract-reverted", { step: "lock", why: "revert" });
+      if (why === "revert") throw new SdkError("contract-reverted", { step: "lock", why: "revert" });
+      throw new SdkError("unknown", { step: "lock", why: "unclassified" });
     }
     if (verdict.status === "funded" || (onChain && onChain.isFunded && verdict.reason !== "receipt-unconfirmed")) {
       const escrow = verdict.status === "funded" ? verdict.escrow : escrowRecord.address;
@@ -2153,8 +2154,11 @@ export function createSwaps({
           (classified.code === "wallet-not-connected" &&
             ["unauthorized", "request-pending"].includes(classified.params && classified.params.why)) ||
           // A GAS REFUSAL FROM THE WALLET'S SIZING HAPPENS BEFORE SIGNING. It proves no transaction was sent,
-          // so the purchase can be tried again and a new wallet request sizes the deposit from scratch.
-          (classified.code === "unknown" && classified.params && classified.params.why === "out-of-gas");
+          // so the purchase can be tried again and a new wallet request sizes the deposit from scratch. An
+          // estimate refusal without a gas fact is unknown/unclassified and carries the same preSend proof.
+          (classified.code === "unknown" &&
+            classified.params &&
+            (classified.params.why === "out-of-gas" || classified.params.preSend === true));
         if (record.swap.escrow && record.swap.escrow.fundingReason === "not-sent") {
           if (refusedBeforeSend) {
             delete record.swap.fundingPending;

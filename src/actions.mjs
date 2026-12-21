@@ -111,9 +111,9 @@ const PROVIDER_STRING_CODES = new Set([
 ]);
 const isCallerRefusal = (code) =>
   typeof code === "string" && !ERROR_CODES.includes(code) && !PROVIDER_STRING_CODES.has(code);
-const isGasFailure = (error) => {
+const failureText = (error) => {
   const nested = error && error.data && error.data.originalError;
-  const gasText = [
+  return [
     messageOfError(error),
     codeOfError(error),
     error && error.reason,
@@ -124,11 +124,17 @@ const isGasFailure = (error) => {
     .filter((part) => part !== undefined && part !== null && part !== "")
     .map(String)
     .join(" ");
-  return /out of gas|gas required exceeds allowance|exceeds block gas limit|intrinsic gas too low|gas limit reached|cannot estimate gas|failed to estimate gas|could not estimate gas|unable to estimate gas|gas estimation (?:failed|error)|unpredictable[ _]gas[ _]limit/i.test(
-    gasText,
-  );
 };
-export { isGasFailure };
+// A GAS FAILURE IS NOT THE SAME AS A FAILED ESTIMATE. An estimate refusal that carries a revert reason says the
+// contract refused the call; text that carries no reason at all says only that the wallet could not size it.
+const OUT_OF_GAS_FAILURE =
+  /out of gas|gas required exceeds allowance|exceeds block gas limit|intrinsic gas too low|gas limit reached/i;
+const GAS_ESTIMATE_FAILURE =
+  /cannot estimate gas|failed to estimate gas|could not estimate gas|unable to estimate gas|gas estimation (?:failed|error)|unpredictable[ _]gas[ _]limit/i;
+const isEstimateFailure = (error) =>
+  codeOfError(error) === "UNPREDICTABLE_GAS_LIMIT" || GAS_ESTIMATE_FAILURE.test(failureText(error));
+const isGasFailure = (error) => OUT_OF_GAS_FAILURE.test(failureText(error)) || isEstimateFailure(error);
+export { isGasFailure, isEstimateFailure };
 const actionFailure = (error, step) => {
   // ERRORS ALREADY NAMED BY THE SDK KEEP THEIR CODE. The flow and the chain guards speak the same vocabulary;
   // wrapping them a second time would erase `why` and turn a named refusal into a generic one.
@@ -138,17 +144,12 @@ const actionFailure = (error, step) => {
   }
   const code = codeOfError(error);
   const message = messageOfError(error);
+  const text = failureText(error);
   const receiptStatus = error && error.receipt && error.receipt.status;
   const explicitReject =
     code === 4001 ||
     code === "ACTION_REJECTED" ||
     /user rejected|user denied|rejected by user|denied by user|action_rejected/i.test(message);
-  // OUT OF GAS OR AN UNREADABLE WALLET ESTIMATE IS A NAMED OUTCOME, NOT A TRANSPORT FAILURE. The wallet now sizes
-  // each request itself; if it cannot size the call or its allowance is too small at inclusion, the person must
-  // see the gas reason instead of "wallet not connected", and a pre-send refusal can clear the purchase.
-  if (isGasFailure(error)) {
-    throw new SdkError("unknown", { step, why: "out-of-gas" });
-  }
   // A NAMED REVERT WINS OVER A MESSAGE THAT MENTIONS "revert"; a wallet's own 4001 wins over generic
   // revert-shaped text, so a localized "cannot be reverted" refusal is not blamed on the escrow.
   const namedRevert =
@@ -162,12 +163,21 @@ const actionFailure = (error, step) => {
   // because some injected providers send no numeric code.
   if (explicitReject) throw new SdkError("wallet-rejected", { step });
   // REVERT DATA ONLY COUNTS AFTER A REFUSAL. A 4001/ACTION_REJECTED error may carry arbitrary provider data;
-  // it is still the person's decision, not an escrow answer.
+  // it is still the person's decision, not an escrow answer. A revert reason inside a failed estimate is the
+  // contract's answer, not an out-of-gas verdict.
   if (
     (error && typeof error.data === "string" && error.data.startsWith("0x")) ||
-    /execution reverted|revert/i.test(message)
+    /execution reverted|revert/i.test(text)
   ) {
     throw new SdkError("contract-reverted", { step, why: "revert" });
+  }
+  // AN OUT-OF-GAS ANSWER IS A NAME FOR THE GAS. A wallet's estimate failure without a revert reason or a gas
+  // fact names neither the gas nor the contract: it is unknown/unclassified, while still proven pre-send.
+  if (OUT_OF_GAS_FAILURE.test(text)) {
+    throw new SdkError("unknown", { step, why: "out-of-gas" });
+  }
+  if (isEstimateFailure(error)) {
+    throw new SdkError("unknown", { step, why: "unclassified", preSend: true });
   }
   // A DETERMINISTIC WALLET REFUSAL HAS ITS OWN CODE. No gas is a wallet-side state, not a transport failure:
   // retrying the same transaction will fail the same way until the account is funded.
