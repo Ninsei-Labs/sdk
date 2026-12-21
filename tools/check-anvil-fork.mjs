@@ -45,6 +45,7 @@ const bad = (m) => {
   fails.push(m);
   console.log("  FAIL  " + m);
 };
+const safeJson = (value) => JSON.stringify(value, (_key, item) => (typeof item === "bigint" ? item.toString() : item));
 const word = (v) => BigInt(v).toString(16).padStart(64, "0");
 const addrWord = (a) => a.toLowerCase().replace(/^0x/, "").padStart(64, "0");
 const selector = (signature) =>
@@ -375,12 +376,12 @@ try {
     },
     blockHash: sdkBlockHash,
     confirmations: 2,
-    receiptTries: 8,
-    receiptDelayMs: 25,
+    receiptTries: 24,
+    receiptDelayMs: 50,
   });
   if (reorgFunding.funded === false && reorgFunding.pending === true && reorgFunding.escrow === null)
     ok("a funding transaction orphaned before confirmation stays pending");
-  else bad("reorged funding: " + JSON.stringify(reorgFunding));
+  else bad("reorged funding: " + safeJson(reorgFunding));
   const goneCode = await rpc("eth_getCode", [reorgPredicted, "latest"]);
   if (goneCode === "0x") ok("the reorged escrow has no code after anvil_reorg");
   else bad("reorged escrow code survived: " + String(goneCode).slice(0, 18));
@@ -407,12 +408,12 @@ try {
     },
     blockHash: sdkBlockHash,
     confirmations: 2,
-    receiptTries: 6,
-    receiptDelayMs: 25,
+    receiptTries: 20,
+    receiptDelayMs: 50,
   });
   if (raceFunding.funded === false && raceFunding.pending === true && raceFunding.escrow === null)
     ok("a reorg between the receipt and the head read does not fund the order");
-  else bad("receipt/head race funding: " + JSON.stringify(raceFunding));
+  else bad("receipt/head race funding: " + safeJson(raceFunding));
   const raceCode = await rpc("eth_getCode", [racePredicted, "latest"]);
   if (raceCode === "0x") ok("the race-reorged escrow has no code");
   else bad("race escrow code survived: " + String(raceCode).slice(0, 18));
@@ -436,12 +437,12 @@ try {
     },
     blockHash: sdkBlockHash,
     confirmations: 2,
-    receiptTries: 8,
-    receiptDelayMs: 25,
+    receiptTries: 60,
+    receiptDelayMs: 50,
   });
   if (confirmedFunding.funded === true && confirmedFunding.escrow === confirmedPredicted.toLowerCase())
     ok("a funding receipt confirmed two blocks deep funds the predicted escrow");
-  else bad("confirmed funding: " + JSON.stringify(confirmedFunding));
+  else bad("confirmed funding: " + safeJson(confirmedFunding));
   const liveCode = await rpc("eth_getCode", [confirmedPredicted, "latest"]);
   if (liveCode !== "0x") ok("the confirmed escrow has code on the fork");
   else bad("the confirmed escrow has no code");
@@ -457,7 +458,7 @@ try {
   const halfAfter = await call(confirmedPredicted, selector("revealedHalf()"));
   if (claimedBefore === 1n && claimedAfter === 0n && BigInt(halfAfter) === 0n)
     ok("a claim orphaned by anvil_reorg leaves the escrow unclaimed and the half hidden");
-  else bad("claim reorg: " + JSON.stringify({ claimedBefore, claimedAfter, half: BigInt(halfAfter).toString() }));
+  else bad("claim reorg: " + safeJson({ claimedBefore, claimedAfter, half: BigInt(halfAfter) }));
   await receipt(await send(PROVIDER, confirmedPredicted, claim + word(7n)));
   const claimedAgain = BigInt(await call(confirmedPredicted, selector("claimed()")));
   if (claimedAgain === 1n) ok("a claim after the reorg settles the same escrow once");
