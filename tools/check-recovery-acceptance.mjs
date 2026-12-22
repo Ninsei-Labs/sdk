@@ -160,11 +160,19 @@ try {
 } catch (error) {
   unreachable(error);
 }
-const tipHeight = Math.min(Number(primaryInfo.height), Number(witnessInfo.height)) - 1;
-const boundary = Math.floor(tipHeight / GRID) * GRID;
-if (!Number.isSafeInteger(tipHeight) || tipHeight <= boundary) {
+const observedTip = Math.min(Number(primaryInfo.height), Number(witnessInfo.height)) - 1;
+if (!Number.isSafeInteger(observedTip) || observedTip < 0) {
   unreachable("the stand has no non-aligned block inside a grid window");
 }
+// A tip exactly on a grid boundary belongs to a window with only its first block. Bound the witness
+// range to the previous whole grid window, so its window contains the non-aligned order start and the
+// cold and resumed reads still cover one window. The primary keeps reading to the observed tip.
+let boundary = Math.floor(observedTip / GRID) * GRID;
+if (observedTip === boundary) boundary -= GRID;
+if (boundary < 0) {
+  unreachable("the stand has no non-aligned block inside a grid window");
+}
+const tipHeight = Math.min(observedTip, boundary + GRID - 1);
 const orderStart = Math.min(boundary + 3, tipHeight);
 const primary = recordingFetch();
 const primaryStarted = Date.now();
