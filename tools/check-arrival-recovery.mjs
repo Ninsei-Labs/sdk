@@ -3282,6 +3282,7 @@ export const arrivalRecoveryCheck = async () => {
       statuses = [0, 0],
       txMode = "ok",
       spentMode = "ok",
+      infoMode = "ok",
       confirmations = {},
       heights = {},
       pool = new Set(),
@@ -3293,7 +3294,16 @@ export const arrivalRecoveryCheck = async () => {
         const body = JSON.parse(init.body);
         requests.push({ path: new URL(url).pathname, method: body.method || null, keyImages: body.key_images || null });
         if (url.endsWith("/json_rpc"))
-          return { ok: true, json: async () => ({ result: { height: 1003, synchronized: true } }) };
+          return {
+            ok: true,
+            json: async () => ({
+              result: {
+                height: 1003,
+                synchronized: true,
+                ...(infoMode === "untrusted" ? { untrusted: true } : {}),
+              },
+            }),
+          };
         if (url.endsWith("/get_transactions")) {
           if (txMode === "fail") return { ok: false, status: 503 };
           if (txMode === "status") return { ok: true, json: async () => ({ status: "Failed" }) };
@@ -3587,6 +3597,7 @@ export const arrivalRecoveryCheck = async () => {
     );
 
     for (const [name, options] of [
+      ["info failure", { infoMode: "untrusted" }],
       ["transaction failure", { txMode: "fail" }],
       ["transaction status", { txMode: "status" }],
       ["untrusted transaction", { txMode: "untrusted" }],

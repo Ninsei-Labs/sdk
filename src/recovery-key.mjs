@@ -1112,6 +1112,9 @@ async function moneroReadersFromNodes({ nodes = [], network = null, fetchImpl = 
       throw new Error("monero-json");
     }
     if (!body || body.error || !body.result) throw new Error("monero-rpc");
+    if (body.untrusted === true || (body.result && body.result.untrusted === true)) {
+      throw new Error("monero-untrusted");
+    }
     return body.result;
   };
   return {

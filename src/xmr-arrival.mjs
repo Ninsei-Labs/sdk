@@ -173,6 +173,21 @@ const cancelReaderOnAbort = (reader, signal) => {
   return () => signal.removeEventListener("abort", cancel);
 };
 
+// AN UNTRUSTED ANSWER VOIDS THE READ. A node that marks its own answer untrusted has not proved the chain fact,
+// so every JSON-RPC and direct read through here refuses it before a caller can turn it into a verdict. The field
+// is at the top of a direct answer and inside `result` of a JSON-RPC answer.
+const isUntrustedAnswer = (answer) =>
+  Boolean(
+    answer &&
+      typeof answer === "object" &&
+      (answer.untrusted === true ||
+        (answer.result && typeof answer.result === "object" && answer.result.untrusted === true)),
+  );
+const refuseUntrusted = (node, answer) => {
+  if (isUntrustedAnswer(answer)) throw new SdkError("xmr-no-nodes", { node: node.url, why: "untrusted" });
+  return answer;
+};
+
 // ONE REQUEST. `text/plain` on purpose: the public nodes answer it without a preflight (verified on the whole
 // default list). The response body is JSON even though the content type is not.
 async function call(node, path, body, fetchImpl, timeoutMs, options = {}) {
@@ -254,7 +269,7 @@ async function call(node, path, body, fetchImpl, timeoutMs, options = {}) {
         }
         if (timedOut || (external && external.aborted)) throw failure(new Error("aborted"));
         text += decoder.decode();
-        return JSON.parse(text);
+        return refuseUntrusted(node, JSON.parse(text));
       } finally {
         releaseReader();
       }
@@ -267,8 +282,10 @@ async function call(node, path, body, fetchImpl, timeoutMs, options = {}) {
       }
     }
     try {
-      return await res.json();
+      const parsed = await res.json();
+      return refuseUntrusted(node, parsed);
     } catch (error) {
+      if (error instanceof SdkError) throw error;
       if (timedOut || (external && external.aborted)) throw failure(error);
       throw new SdkError("xmr-no-nodes", {
         node: node.url,
@@ -1916,7 +1933,10 @@ async function readWithdrawalHash({ node, targetTxid, fetchImpl, timeoutMs, sign
       if (!pool) {
         try {
           target.blockHash = await getBlockHashAt(node, height, fetchImpl, timeoutMs, { signal });
-        } catch {
+        } catch (error) {
+          // AN UNTRUSTED HEADER IS NOT A MISSING BONUS FIELD. Other header failures may leave the hash unknown for
+          // a transaction that is present; an answer the node itself marks untrusted makes the whole read unknown.
+          if (error && error.params && error.params.why === "untrusted") throw error;
           target.blockHash = null;
         }
       }

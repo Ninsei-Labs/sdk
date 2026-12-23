@@ -465,6 +465,56 @@ export const recoveryKeyCheck = async () => {
       `a failed primary still produced a start height: ${withoutPrimary.swaps[0].startHeightReason}`,
     );
   }
+  // AN UNTRUSTED HEADER SEARCH IS AN UNKNOWN START HEIGHT. The search must not turn an unproved header answer
+  // into a height for the scan.
+  {
+    const recordedHeader = (height) => ({
+      height,
+      timestamp: 500 + height * 1000,
+      hash: height.toString(16).padStart(64, "0"),
+    });
+    const fetchImpl = async (url, init) => {
+      const method = JSON.parse(String(init.body)).method;
+      if (method === "get_info") {
+        return {
+          ok: true,
+          json: async () => ({ result: { status: "OK", height: 2001, nettype: "stagenet", synchronized: true } }),
+        };
+      }
+      if (method === "get_block_header_by_height") {
+        const height = Number(JSON.parse(String(init.body)).params.height);
+        return {
+          ok: true,
+          json: async () => ({ result: { status: "OK", untrusted: true, block_header: recordedHeader(height) } }),
+        };
+      }
+      if (method === "get_block_headers_range") {
+        const params = JSON.parse(String(init.body)).params;
+        const headers = [];
+        for (let height = Number(params.start_height); height <= Number(params.end_height); height += 1) {
+          headers.push(recordedHeader(height));
+        }
+        return { ok: true, json: async () => ({ result: { status: "OK", untrusted: true, headers } }) };
+      }
+      throw new Error("unexpected method " + method);
+    };
+    const untrustedHeader = await recovery.findSwaps({
+      mnemonic: WORDS,
+      chainId: CHAIN,
+      factory,
+      address: address("bb"),
+      evmLogs: async (request) => (request.topics.includes(pad(address("bb"))) ? [v2Log] : []),
+      evmBlockTime: async () => 1_000_000,
+      xmrNodes: [{ url: "https://ours.example", operator: "ours" }],
+      moneroNetwork: "stagenet",
+      fetchImpl,
+    });
+    check(
+      untrustedHeader.swaps[0].startHeight === null &&
+        untrustedHeader.swaps[0].startHeightReason === "monero-header",
+      `an untrusted header still produced a start height: ${untrustedHeader.swaps[0].startHeightReason}`,
+    );
+  }
   // THE START HEIGHT SURVIVES A RELOAD WHEN THE CALLER GIVES THE SDK A STORE. A cache hit costs one header read and
   // does not run the search; a changed hash, another network or an empty store falls back to the search.
   {
