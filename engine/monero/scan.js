@@ -27,6 +27,7 @@ import { keccak_256 } from "@noble/hashes/sha3.js";
 import { decodeEd25519Point } from "../atomic/ed25519-point.js";
 import { UNLOCK_TIME_BLOCK_MAX, unlockStateOf, laterBoundary } from "./unlock.js";
 import { decodeAddressKeys } from "./arrivalRead.js";
+import { statusRefusal } from "./answerStatus.js";
 export { UNLOCK_TIME_BLOCK_MAX, unlockStateOf, laterBoundary };
 
 export function keccak(bytes) {
@@ -539,11 +540,18 @@ export async function fetchBlock(daemonUrl, height, fetchImpl = globalThis.fetch
   });
   const j = await res.json();
   if (isUntrustedAnswer(j)) throw new Error("block untrusted: " + height);
-  // A BUSY ANSWER IS NOT AN EMPTY BLOCK. The daemon answers BUSY while it is still indexing; a reader that treats
-  // the missing `json` as "no transactions" reports a complete range with a smaller balance.
-  if (j && String(j.status || "").toUpperCase() === "BUSY") throw new Error(`block ${height}: daemon is BUSY`);
-  if (!j.result) throw new Error(`block ${height} not received: ${j.error ? j.error.message : "empty answer"}`);
-  if (String(j.result.status || "").toUpperCase() === "BUSY") throw new Error(`block ${height}: daemon is BUSY`);
+  // A BUSY OR UNSTATED DAEMON IS NOT AN EMPTY BLOCK. The daemon answers BUSY while it is still indexing; a reader
+  // that treats the missing `json` as "no transactions" reports a complete range with a smaller balance.
+  if (!j || !j.result)
+    throw new Error(`block ${height} not received: ${j && j.error ? j.error.message : "empty answer"}`);
+  const refusal = statusRefusal(j, "result");
+  if (refusal) {
+    throw new Error(
+      refusal.why === "busy"
+        ? `block ${height}: daemon is BUSY`
+        : `block ${height}: daemon status ${refusal.status || "missing"}`,
+    );
+  }
   // THE BLOCK MUST CARRY ITS DECODED BODY. `json` is what scanRange walks; without it the block is unreadable, not
   // empty. A result with only a blob or a header is refused by the same rule.
   if (j.result.json === undefined || j.result.json === null || j.result.json === "") {
@@ -578,9 +586,14 @@ export async function fetchTransactions(daemonUrl, hashes, fetchImpl = globalThi
   });
   const j = await res.json();
   if (isUntrustedAnswer(j)) throw new Error("transactions-untrusted");
-  // A BUSY ANSWER IS NOT AN EMPTY BLOCK. The daemon says BUSY while it is still indexing; returning [] would turn
-  // money that is there into a complete scan with a zero balance.
-  if (j && String(j.status || "").toUpperCase() === "BUSY") throw new Error("transactions-busy");
+  // A BUSY OR UNSTATED DAEMON IS NOT AN EMPTY BLOCK. The daemon says BUSY while it is still indexing; returning []
+  // would turn money that is there into a complete scan with a zero balance.
+  const refusal = statusRefusal(j, "direct");
+  if (refusal) {
+    throw new Error(
+      refusal.why === "busy" ? "transactions-busy" : "transactions-status: " + (refusal.status || "missing"),
+    );
+  }
   const wrappers = Array.isArray(j && j.txs) ? j.txs : [];
   const encoded = Array.isArray(j && j.txs_as_json) ? j.txs_as_json : [];
   // EVERY HASH WE ASKED FOR MUST COME BACK. A partial answer is a missing block, not a quiet "no transactions".

@@ -440,7 +440,7 @@ export const recoveryKeyCheck = async () => {
     const fetchImpl = async (url, init) => {
       probes.push({ host: new URL(url).host, method: JSON.parse(String(init.body)).method });
       if (new URL(url).host === downHost) throw new Error("down");
-      return { ok: true, json: async () => ({ result: { height: 2001, nettype: "stagenet" } }) };
+      return { ok: true, json: async () => ({ result: { status: "OK", height: 2001, nettype: "stagenet" } }) };
     };
     const withoutPrimary = await recovery.findSwaps({
       mnemonic: WORDS,
@@ -514,7 +514,62 @@ export const recoveryKeyCheck = async () => {
       `an untrusted header still produced a start height: ${untrustedHeader.swaps[0].startHeightReason}`,
     );
   }
-  // THE START HEIGHT SURVIVES A RELOAD WHEN THE CALLER GIVES THE SDK A STORE. A cache hit costs one header read and
+  // A MISSING OR BUSY STATUS ON A HEADER ANSWER IS ALSO AN UNKNOWN START HEIGHT. The local recovery reader must
+  // refuse it like the shared arrival reader does, not only when the node marks the answer untrusted.
+  for (const [label, mode] of [
+    ["a missing status", "missing"],
+    ["a BUSY status", "BUSY"],
+  ]) {
+    const recordedHeader = (height) => ({
+      height,
+      timestamp: 500 + height * 1000,
+      hash: height.toString(16).padStart(64, "0"),
+    });
+    const fetchImpl = async (url, init) => {
+      const method = JSON.parse(String(init.body)).method;
+      if (method === "get_info") {
+        return {
+          ok: true,
+          json: async () => ({ result: { status: "OK", height: 2001, nettype: "stagenet", synchronized: true } }),
+        };
+      }
+      if (method === "get_block_header_by_height") {
+        const height = Number(JSON.parse(String(init.body)).params.height);
+        const result = { status: "OK", block_header: recordedHeader(height) };
+        if (mode === "missing") delete result.status;
+        else result.status = mode;
+        return { ok: true, json: async () => ({ result }) };
+      }
+      if (method === "get_block_headers_range") {
+        const params = JSON.parse(String(init.body)).params;
+        const headers = [];
+        for (let height = Number(params.start_height); height <= Number(params.end_height); height += 1) {
+          headers.push(recordedHeader(height));
+        }
+        const result = { status: "OK", headers };
+        if (mode === "missing") delete result.status;
+        else result.status = mode;
+        return { ok: true, json: async () => ({ result }) };
+      }
+      throw new Error("unexpected method " + method);
+    };
+    const badStatus = await recovery.findSwaps({
+      mnemonic: WORDS,
+      chainId: CHAIN,
+      factory,
+      address: address("bb"),
+      evmLogs: async (request) => (request.topics.includes(pad(address("bb"))) ? [v2Log] : []),
+      evmBlockTime: async () => 1_000_000,
+      xmrNodes: [{ url: "https://ours.example", operator: "ours" }],
+      moneroNetwork: "stagenet",
+      fetchImpl,
+    });
+    check(
+      badStatus.swaps[0].startHeight === null && badStatus.swaps[0].startHeightReason === "monero-header",
+      `${label} header still produced a start height: ${badStatus.swaps[0].startHeightReason}`,
+    );
+  }
+  // THE START HEIGHT SURVIVES A RELOAD WHEN THE CALLER GIVES THE SDK A STORE.
   // does not run the search; a changed hash, another network or an empty store falls back to the search.
   {
     const backing = new Map();
@@ -891,7 +946,7 @@ export const recoveryKeyCheck = async () => {
     );
   }
 
-  const answer = (result) => async () => ({ ok: true, json: async () => ({ result }) });
+  const answer = (result) => async () => ({ ok: true, json: async () => ({ result: { status: "OK", ...result } }) });
   check(
     (await startHeightFromNodes({
       nodes: ["https://node.example"],
@@ -903,7 +958,12 @@ export const recoveryKeyCheck = async () => {
   const twoNodes = (first, secondHeight) => async (url) => ({
     ok: true,
     json: async () => ({
-      result: { height: url.includes("one") ? first : secondHeight, nettype: "stagenet", synchronized: true },
+      result: {
+        status: "OK",
+        height: url.includes("one") ? first : secondHeight,
+        nettype: "stagenet",
+        synchronized: true,
+      },
     }),
   });
   check(

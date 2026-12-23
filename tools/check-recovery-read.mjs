@@ -132,7 +132,7 @@ function daemon({
     if (body.method === "get_info")
       return {
         ok: true,
-        json: async () => ({ result: { height: topHeight, synchronized: true, nettype: "stagenet" } }),
+        json: async () => ({ result: { status: "OK", height: topHeight, synchronized: true, nettype: "stagenet" } }),
       };
     if (body.method === "get_block") {
       const height = Number(body.params.height);
@@ -142,6 +142,7 @@ function daemon({
         ok: true,
         json: async () => ({
           result: {
+            status: "OK",
             block_header: {
               height,
               hash: H(height + hashShift),
@@ -159,7 +160,7 @@ function daemon({
         : {
             ok: true,
             json: async () => ({
-              ...(poolStatus === null ? {} : { status: poolStatus }),
+              status: poolStatus === null ? "OK" : poolStatus,
               ...(poolUntrusted ? { untrusted: true } : {}),
               tx_hashes: poolList,
             }),
@@ -184,13 +185,14 @@ function daemon({
       const inPool = height === undefined;
       const source = inPool ? poolTxs : inBatch ? {} : TXS[height];
       if (inBatch && shortBatchStart !== null && batchIndex === shortBatchStart) {
-        return { ok: true, json: async () => ({ txs: [], txs_as_json: [] }) };
+        return { ok: true, json: async () => ({ status: "OK", txs: [], txs_as_json: [] }) };
       }
       if (!inPool && !inBatch && shortAt === Number(height))
-        return { ok: true, json: async () => ({ txs: [], txs_as_json: [] }) };
+        return { ok: true, json: async () => ({ status: "OK", txs: [], txs_as_json: [] }) };
       return {
         ok: true,
         json: async () => ({
+          status: "OK",
           txs: hashes.map((hash) => ({
             tx_hash: hash,
             block_height: inPool ? null : Number(height),
@@ -1179,7 +1181,10 @@ check(
   const headerFetch = async (url, init) => {
     const body = JSON.parse(init.body);
     if (body.method === "get_info")
-      return { ok: true, json: async () => ({ result: { height: 200, synchronized: true, nettype: "stagenet" } }) };
+      return {
+        ok: true,
+        json: async () => ({ result: { status: "OK", height: 200, synchronized: true, nettype: "stagenet" } }),
+      };
     if (body.method === "get_block_header_by_height") {
       const height = Number(body.params.height);
       headerHeights.push(height);
@@ -1187,6 +1192,7 @@ check(
         ok: true,
         json: async () => ({
           result: {
+            status: "OK",
             block_header: {
               height,
               timestamp: base + height * 120,
@@ -1212,13 +1218,17 @@ check(
   const stampFetchAt = (tip) => async (url, init) => {
     const body = JSON.parse(init.body);
     if (body.method === "get_info")
-      return { ok: true, json: async () => ({ result: { height: tip + 1, synchronized: true, nettype: "stagenet" } }) };
+      return {
+        ok: true,
+        json: async () => ({ result: { status: "OK", height: tip + 1, synchronized: true, nettype: "stagenet" } }),
+      };
     if (body.method === "get_block_header_by_height") {
       const height = Number(body.params.height);
       return {
         ok: true,
         json: async () => ({
           result: {
+            status: "OK",
             block_header: {
               height,
               timestamp: height === tip ? base + 2_990 * 120 : base + height * 120,
@@ -1413,7 +1423,7 @@ check(
   const withdrawalFetch = async (url, init) => {
     const body = JSON.parse(init.body);
     if (url.endsWith("/json_rpc"))
-      return { ok: true, json: async () => ({ result: { height: 11, synchronized: true } }) };
+      return { ok: true, json: async () => ({ result: { status: "OK", height: 11, synchronized: true } }) };
     if (url.endsWith("/get_transactions")) {
       const hashes = body.txs_hashes || [];
       return {
@@ -1593,6 +1603,7 @@ check(
         ok: true,
         json: async () => ({
           result: {
+            status: "OK",
             block_header: {
               height,
               timestamp: endBase + height * 120,

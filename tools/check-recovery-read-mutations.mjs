@@ -38,6 +38,10 @@ const mutantSource = source
   .replace('from "./monero-grid.mjs"', `from "${pathToFileURL(join(ROOT, "src/monero-grid.mjs")).href}"`)
   .replace('from "./saleAmount.mjs"', `from "${pathToFileURL(join(ROOT, "src/saleAmount.mjs")).href}"`)
   .replace('from "./monero-height.mjs"', `from "${pathToFileURL(join(ROOT, "src/monero-height.mjs")).href}"`)
+  .replace(
+    'from "../engine/monero/answerStatus.js"',
+    `from "${pathToFileURL(join(ROOT, "engine/monero/answerStatus.js")).href}"`,
+  )
   .replace(guard, "for (let height = through ? through.height + 0 : fromHeight; height <= top; height += 1) {")
   .replace(parentGuard, 'if (false) throw new Error("reorg");');
 writeFileSync(mutantPath, mutantSource, "utf8");
@@ -49,6 +53,10 @@ const strictSource = source
   .replace('from "./monero-grid.mjs"', `from "${pathToFileURL(join(ROOT, "src/monero-grid.mjs")).href}"`)
   .replace('from "./saleAmount.mjs"', `from "${pathToFileURL(join(ROOT, "src/saleAmount.mjs")).href}"`)
   .replace('from "./monero-height.mjs"', `from "${pathToFileURL(join(ROOT, "src/monero-height.mjs")).href}"`)
+  .replace(
+    'from "../engine/monero/answerStatus.js"',
+    `from "${pathToFileURL(join(ROOT, "engine/monero/answerStatus.js")).href}"`,
+  )
   .replace(
     /if \(request\.spendPub !== undefined && request\.spendPub !== null && !isStr\(request\.spendPub\)\) \{\r?\n\s*throw new SdkError\("bad-input", \{ field: "spendPub" \}\);\r?\n\s*\}/,
     'if (!isStr(request.spendPub)) throw new SdkError("bad-input", { field: "spendPub" });',
@@ -114,7 +122,10 @@ const daemon = ({ failAt: initialFailAt = null } = {}) => {
   const fetch = async (url, init) => {
     const body = JSON.parse(init.body);
     if (body.method === "get_info")
-      return { ok: true, json: async () => ({ result: { height: 11, synchronized: true, nettype: "stagenet" } }) };
+      return {
+        ok: true,
+        json: async () => ({ result: { status: "OK", height: 11, synchronized: true, nettype: "stagenet" } }),
+      };
     if (body.method === "get_block") {
       stats.getBlock += 1;
       const height = Number(body.params.height);
@@ -123,6 +134,7 @@ const daemon = ({ failAt: initialFailAt = null } = {}) => {
         ok: true,
         json: async () => ({
           result: {
+            status: "OK",
             block_header: { height, hash: H(height), prev_hash: H(height - 1), num_txes: TXS[height] ? 1 : 0 },
             tx_hashes: TXS[height] ? Object.keys(TXS[height]) : [],
           },
@@ -130,13 +142,14 @@ const daemon = ({ failAt: initialFailAt = null } = {}) => {
       };
     }
     if (new URL(url).pathname.endsWith("/get_transaction_pool_hashes"))
-      return { ok: true, json: async () => ({ tx_hashes: [] }) };
+      return { ok: true, json: async () => ({ status: "OK", tx_hashes: [] }) };
     if (new URL(url).pathname.endsWith("/get_transactions")) {
       const hashes = body.txs_hashes || [];
       const height = Object.keys(TXS).find((h) => TXS[h][hashes[0]]);
       return {
         ok: true,
         json: async () => ({
+          status: "OK",
           txs: hashes.map((hash) => ({
             tx_hash: hash,
             block_height: Number(height),

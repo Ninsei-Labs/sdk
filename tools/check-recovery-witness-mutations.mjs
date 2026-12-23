@@ -34,6 +34,10 @@ const mutantSource = source
   .replace('from "./monero-grid.mjs"', `from "${pathToFileURL(join(ROOT, "src/monero-grid.mjs")).href}"`)
   .replace('from "./saleAmount.mjs"', `from "${pathToFileURL(join(ROOT, "src/saleAmount.mjs")).href}"`)
   .replace('from "./monero-height.mjs"', `from "${pathToFileURL(join(ROOT, "src/monero-height.mjs")).href}"`)
+  .replace(
+    'from "../engine/monero/answerStatus.js"',
+    `from "${pathToFileURL(join(ROOT, "engine/monero/answerStatus.js")).href}"`,
+  )
   .replace(guard, "const start = fromHeight;");
 writeFileSync(mutantPath, mutantSource, "utf8");
 const slicePath = join(ROOT, "src/monero-grid.mjs");
@@ -52,7 +56,11 @@ const boundaryMutantSource = source
   .replace('from "./engine.mjs"', `from "${pathToFileURL(join(ROOT, "src/engine.mjs")).href}"`)
   .replace('from "./monero-grid.mjs"', `from "${pathToFileURL(sliceMutantPath).href}"`)
   .replace('from "./saleAmount.mjs"', `from "${pathToFileURL(join(ROOT, "src/saleAmount.mjs")).href}"`)
-  .replace('from "./monero-height.mjs"', `from "${pathToFileURL(join(ROOT, "src/monero-height.mjs")).href}"`);
+  .replace('from "./monero-height.mjs"', `from "${pathToFileURL(join(ROOT, "src/monero-height.mjs")).href}"`)
+  .replace(
+    'from "../engine/monero/answerStatus.js"',
+    `from "${pathToFileURL(join(ROOT, "engine/monero/answerStatus.js")).href}"`,
+  );
 writeFileSync(boundaryMutantPath, boundaryMutantSource, "utf8");
 
 const G = ed25519.Point.BASE;
@@ -113,7 +121,10 @@ const daemon = ({ height = 11 } = {}) => {
     const body = JSON.parse(init.body);
     calls.push({ method: body.method || null, height: body.params && body.params.height });
     if (body.method === "get_info")
-      return { ok: true, json: async () => ({ result: { height, synchronized: true, nettype: "stagenet" } }) };
+      return {
+        ok: true,
+        json: async () => ({ result: { status: "OK", height, synchronized: true, nettype: "stagenet" } }),
+      };
     if (body.method === "get_block") {
       const blockHeight = Number(body.params.height);
       const hashes = TX[blockHeight] ? Object.keys(TX[blockHeight]) : [];
@@ -121,6 +132,7 @@ const daemon = ({ height = 11 } = {}) => {
         ok: true,
         json: async () => ({
           result: {
+            status: "OK",
             block_header: {
               height: blockHeight,
               hash: H(blockHeight),
@@ -137,6 +149,7 @@ const daemon = ({ height = 11 } = {}) => {
       return {
         ok: true,
         json: async () => ({
+          status: "OK",
           txs: hashes.map((hash) => ({ tx_hash: hash, block_height: 6, confirmations: 3, in_pool: false })),
           txs_as_json: hashes.map((hash) => JSON.stringify(TX[6][hash])),
         }),

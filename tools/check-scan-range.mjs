@@ -70,7 +70,7 @@ function rpc({
         body.miner_tx = minerAt100.tx;
         body.miner_tx_hash = minerAt100.hash;
       }
-      return reply({ result: { json: JSON.stringify(body) } });
+      return reply({ result: { status: "OK", json: JSON.stringify(body) } });
     }
     if (url.endsWith("/get_transactions")) {
       if (busy) return reply({ status: "BUSY", txs: [], txs_as_json: [] });
@@ -86,6 +86,7 @@ function rpc({
         bodies.push("cc");
       }
       return reply({
+        status: "OK",
         txs: kept.map((hash) => ({ tx_hash: hash, block_height: wrongTxHeight === null ? 100 : wrongTxHeight })),
         txs_as_json: bodies.map((hash) => JSON.stringify(bodyFor ? bodyFor(hash) : { extra: [], vout: [] })),
       });
@@ -457,9 +458,10 @@ console.log("=== 15) BREAKING RUN: REMOVING THE REUSED-KEY FILTER COUNTS TWICE =
       'from "' + pathToFileURL(join(ROOT, "engine/atomic/ed25519-point.js")).href + '"',
     )
     .replace('from "./unlock.js"', 'from "' + pathToFileURL(join(ROOT, "engine/monero/unlock.js")).href + '"')
+    .replace('from "./arrivalRead.js"', 'from "' + pathToFileURL(join(ROOT, "engine/monero/arrivalRead.js")).href + '"')
     .replace(
-      'from "./arrivalRead.js"',
-      'from "' + pathToFileURL(join(ROOT, "engine/monero/arrivalRead.js")).href + '"',
+      'from "./answerStatus.js"',
+      'from "' + pathToFileURL(join(ROOT, "engine/monero/answerStatus.js")).href + '"',
     );
   const dir = mkdtempSync(join(tmpdir(), "arrival-reused-key-"));
   try {

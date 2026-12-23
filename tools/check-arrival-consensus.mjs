@@ -98,14 +98,18 @@ function rpcFor(txByHost, { synchronized = true, confirmations = {} } = {}) {
     if (body.method === "get_info") {
       return {
         ok: true,
-        json: async () => ({ result: { height: 100 + (confirmations[new URL(url).hostname] ?? 21), synchronized } }),
+        json: async () => ({
+          result: { status: "OK", height: 100 + (confirmations[new URL(url).hostname] ?? 21), synchronized },
+        }),
       };
     }
     if (body.method === "get_block") {
       const at = Number(body.params && body.params.height);
       return {
         ok: true,
-        json: async () => ({ result: { block_header: { hash: BLOCK_HASH }, tx_hashes: at === 100 ? [TXID] : [] } }),
+        json: async () => ({
+          result: { status: "OK", block_header: { hash: BLOCK_HASH }, tx_hashes: at === 100 ? [TXID] : [] },
+        }),
       };
     }
     const tx =
@@ -113,6 +117,7 @@ function rpcFor(txByHost, { synchronized = true, confirmations = {} } = {}) {
     return {
       ok: true,
       json: async () => ({
+        status: "OK",
         txs: [{ tx_hash: TXID, block_height: 100, confirmations: confirmations[new URL(url).hostname] ?? 21 }],
         txs_as_json: [JSON.stringify(tx)],
       }),
@@ -154,13 +159,15 @@ console.log("=== 1b) A RESTRICTED NODE ACCEPTS THE WALK IN BATCHES OF AT MOST 10
   const restrictedFetch = async (url, init) => {
     const body = JSON.parse(init.body);
     if (body.method === "get_info") {
-      return { ok: true, json: async () => ({ result: { height: 121, synchronized: true } }) };
+      return { ok: true, json: async () => ({ result: { status: "OK", height: 121, synchronized: true } }) };
     }
     if (body.method === "get_block") {
       const at = Number(body.params && body.params.height);
       return {
         ok: true,
-        json: async () => ({ result: { block_header: { hash: BLOCK_HASH }, tx_hashes: at === 100 ? many : [] } }),
+        json: async () => ({
+          result: { status: "OK", block_header: { hash: BLOCK_HASH }, tx_hashes: at === 100 ? many : [] },
+        }),
       };
     }
     const hashes = (body.txs_hashes || []).map((hash) => String(hash).toLowerCase());
@@ -172,6 +179,7 @@ console.log("=== 1b) A RESTRICTED NODE ACCEPTS THE WALK IN BATCHES OF AT MOST 10
     return {
       ok: true,
       json: async () => ({
+        status: "OK",
         txs: hashes.map((hash) => ({ tx_hash: hash, block_height: 100, confirmations: 21 })),
         txs_as_json: hashes.map((hash) => JSON.stringify(hash === TXID ? tx : { extra: [], vout: [] })),
       }),
@@ -213,12 +221,14 @@ console.log("=== 1b) A RESTRICTED NODE ACCEPTS THE WALK IN BATCHES OF AT MOST 10
   const partialFetch = async (url, init) => {
     const body = JSON.parse(init.body);
     if (body.method === "get_info")
-      return { ok: true, json: async () => ({ result: { height: 121, synchronized: true } }) };
+      return { ok: true, json: async () => ({ result: { status: "OK", height: 121, synchronized: true } }) };
     if (body.method === "get_block") {
       const at = Number(body.params && body.params.height);
       return {
         ok: true,
-        json: async () => ({ result: { block_header: { hash: BLOCK_HASH }, tx_hashes: at === 100 ? many : [] } }),
+        json: async () => ({
+          result: { status: "OK", block_header: { hash: BLOCK_HASH }, tx_hashes: at === 100 ? many : [] },
+        }),
       };
     }
     const hashes = (body.txs_hashes || []).map((hash) => String(hash).toLowerCase());
@@ -228,6 +238,7 @@ console.log("=== 1b) A RESTRICTED NODE ACCEPTS THE WALK IN BATCHES OF AT MOST 10
     return {
       ok: true,
       json: async () => ({
+        status: "OK",
         txs: kept.map((hash) => ({ tx_hash: hash, block_height: 100, confirmations: 21 })),
         txs_as_json: kept.map((hash) => JSON.stringify(hash === TXID ? tx : { extra: [], vout: [] })),
       }),
@@ -284,18 +295,22 @@ console.log("=== 1c) A POOL TRANSFER IS REPORTED WITH A TXID, BUT IS NOT AN ARRI
   const poolFetch = async (url, init) => {
     const body = JSON.parse(init.body);
     if (body.method === "get_info")
-      return { ok: true, json: async () => ({ result: { height: 121, synchronized: true } }) };
+      return { ok: true, json: async () => ({ result: { status: "OK", height: 121, synchronized: true } }) };
     if (body.method === "get_block")
-      return { ok: true, json: async () => ({ result: { block_header: { hash: BLOCK_HASH }, tx_hashes: [] } }) };
+      return {
+        ok: true,
+        json: async () => ({ result: { status: "OK", block_header: { hash: BLOCK_HASH }, tx_hashes: [] } }),
+      };
     if (url.endsWith("/get_transaction_pool_hashes")) {
       poolHashesSeen = ["not-a-txid", TXID, other];
-      return { ok: true, json: async () => ({ tx_hashes: poolHashesSeen }) };
+      return { ok: true, json: async () => ({ status: "OK", tx_hashes: poolHashesSeen }) };
     }
     const hashes = (body.txs_hashes || []).map((hash) => String(hash).toLowerCase());
     poolTxRequestHashes = hashes;
     return {
       ok: true,
       json: async () => ({
+        status: "OK",
         txs: hashes.map((hash) => ({ tx_hash: hash, block_height: null, confirmations: 0 })),
         txs_as_json: hashes.map((hash) => JSON.stringify(hash === TXID ? tx : { extra: [], vout: [] })),
       }),
@@ -348,12 +363,15 @@ console.log("=== 1d) A FAILED POOL READ DOES NOT COUNT AS AN ABSENT WITNESS ==="
   const quorumFetch = async (url, init) => {
     const body = JSON.parse(init.body);
     if (body.method === "get_info")
-      return { ok: true, json: async () => ({ result: { height: 121, synchronized: true } }) };
+      return { ok: true, json: async () => ({ result: { status: "OK", height: 121, synchronized: true } }) };
     if (body.method === "get_block")
-      return { ok: true, json: async () => ({ result: { block_header: { hash: BLOCK_HASH }, tx_hashes: [] } }) };
+      return {
+        ok: true,
+        json: async () => ({ result: { status: "OK", block_header: { hash: BLOCK_HASH }, tx_hashes: [] } }),
+      };
     if (url.endsWith("/get_transaction_pool_hashes")) {
       if (new URL(url).hostname === "a.example") return { ok: false, status: 503 };
-      return { ok: true, json: async () => ({ tx_hashes: [] }) };
+      return { ok: true, json: async () => ({ status: "OK", tx_hashes: [] }) };
     }
     throw new Error("unexpected request " + url);
   };
@@ -453,19 +471,20 @@ console.log("=== 1a0) A DUST TRANSFER BEFORE THE FULL PAYOUT IS NOT THE ARRIVAL 
   const rpc = async (url, init) => {
     const body = JSON.parse(init.body);
     if (body.method === "get_info")
-      return { ok: true, json: async () => ({ result: { height: 121, synchronized: true } }) };
+      return { ok: true, json: async () => ({ result: { status: "OK", height: 121, synchronized: true } }) };
     if (body.method === "get_block") {
       const at = Number(body.params && body.params.height);
       return {
         ok: true,
         json: async () => ({
-          result: { block_header: { hash: BLOCK_HASH }, tx_hashes: at === 100 ? [DUST_ID, TXID] : [] },
+          result: { status: "OK", block_header: { hash: BLOCK_HASH }, tx_hashes: at === 100 ? [DUST_ID, TXID] : [] },
         }),
       };
     }
     return {
       ok: true,
       json: async () => ({
+        status: "OK",
         txs: [
           { tx_hash: DUST_ID, block_height: 100, confirmations: 21 },
           { tx_hash: TXID, block_height: 100, confirmations: 21 },
@@ -506,19 +525,22 @@ console.log("=== 1a0b) A DUST TRANSFER IN ANOTHER BLOCK DOES NOT HIDE THE FULL P
   const rpc = async (url, init) => {
     const body = JSON.parse(init.body);
     if (body.method === "get_info")
-      return { ok: true, json: async () => ({ result: { height: 121, synchronized: true } }) };
+      return { ok: true, json: async () => ({ result: { status: "OK", height: 121, synchronized: true } }) };
     if (body.method === "get_block") {
       const height = Number(body.params.height);
       const hashes = height === 100 ? [DUST_ID] : height === 105 ? [TXID] : [];
       return {
         ok: true,
-        json: async () => ({ result: { block_header: { hash: String(height).padStart(64, "0") }, tx_hashes: hashes } }),
+        json: async () => ({
+          result: { status: "OK", block_header: { hash: String(height).padStart(64, "0") }, tx_hashes: hashes },
+        }),
       };
     }
     const hash = String(body.txs_hashes[0]);
     return {
       ok: true,
       json: async () => ({
+        status: "OK",
         txs: [{ tx_hash: hash, block_height: hash === DUST_ID ? 100 : 105, confirmations: hash === DUST_ID ? 21 : 16 }],
         txs_as_json: [JSON.stringify(hash === DUST_ID ? dust : full)],
       }),
@@ -551,19 +573,20 @@ console.log("=== 1a0c) AN UNLOCKED FULL PAYOUT WINS OVER A LOCKED FULL PAYOUT ==
   const rpc = async (url, init) => {
     const body = JSON.parse(init.body);
     if (body.method === "get_info")
-      return { ok: true, json: async () => ({ result: { height: 121, synchronized: true } }) };
+      return { ok: true, json: async () => ({ result: { status: "OK", height: 121, synchronized: true } }) };
     if (body.method === "get_block") {
       const at = Number(body.params && body.params.height);
       return {
         ok: true,
         json: async () => ({
-          result: { block_header: { hash: BLOCK_HASH }, tx_hashes: at === 100 ? [LOCKED_ID, TXID] : [] },
+          result: { status: "OK", block_header: { hash: BLOCK_HASH }, tx_hashes: at === 100 ? [LOCKED_ID, TXID] : [] },
         }),
       };
     }
     return {
       ok: true,
       json: async () => ({
+        status: "OK",
         txs: [
           { tx_hash: LOCKED_ID, block_height: 100, confirmations: 21 },
           { tx_hash: TXID, block_height: 100, confirmations: 21 },
@@ -596,10 +619,13 @@ console.log("=== 1a) A FAILED NODE IS NAMED, AND ONE COMPLETE WALK IS STILL PEND
   const emptyBlock = async (url, init) => {
     const body = JSON.parse(init.body);
     if (body.method === "get_info")
-      return { ok: true, json: async () => ({ result: { height: 121, synchronized: true } }) };
+      return { ok: true, json: async () => ({ result: { status: "OK", height: 121, synchronized: true } }) };
     if (body.method === "get_block")
-      return { ok: true, json: async () => ({ result: { block_header: { hash: "c".repeat(64) }, tx_hashes: [] } }) };
-    return { ok: true, json: async () => ({ txs: [], txs_as_json: [] }) };
+      return {
+        ok: true,
+        json: async () => ({ result: { status: "OK", block_header: { hash: "c".repeat(64) }, tx_hashes: [] } }),
+      };
+    return { ok: true, json: async () => ({ status: "OK", txs: [], txs_as_json: [] }) };
   };
   const fetchOneDown = async (url, init) => {
     if (url.startsWith("https://down.example")) throw new TypeError("fetch failed");
@@ -709,10 +735,13 @@ console.log("=== 1a2) A BROWSER TIMEOUT IS NAMED A TIMEOUT ===");
   const emptyBlock = async (url, init) => {
     const body = JSON.parse(init.body);
     if (body.method === "get_info")
-      return { ok: true, json: async () => ({ result: { height: 121, synchronized: true } }) };
+      return { ok: true, json: async () => ({ result: { status: "OK", height: 121, synchronized: true } }) };
     if (body.method === "get_block")
-      return { ok: true, json: async () => ({ result: { block_header: { hash: "c".repeat(64) }, tx_hashes: [] } }) };
-    return { ok: true, json: async () => ({ txs: [], txs_as_json: [] }) };
+      return {
+        ok: true,
+        json: async () => ({ result: { status: "OK", block_header: { hash: "c".repeat(64) }, tx_hashes: [] } }),
+      };
+    return { ok: true, json: async () => ({ status: "OK", txs: [], txs_as_json: [] }) };
   };
   const timeoutFetch = async (url, init) => {
     if (url.startsWith("https://timeout.example")) {

@@ -284,9 +284,10 @@ console.log("=== 8) BREAKING RUN: REMOVING THE VIEW-TAG FILTER COUNTS A WRONG TA
       'from "' + pathToFileURL(join(ROOT, "engine/atomic/ed25519-point.js")).href + '"',
     )
     .replace('from "./unlock.js"', 'from "' + pathToFileURL(join(ROOT, "engine/monero/unlock.js")).href + '"')
+    .replace('from "./arrivalRead.js"', 'from "' + pathToFileURL(join(ROOT, "engine/monero/arrivalRead.js")).href + '"')
     .replace(
-      'from "./arrivalRead.js"',
-      'from "' + pathToFileURL(join(ROOT, "engine/monero/arrivalRead.js")).href + '"',
+      'from "./answerStatus.js"',
+      'from "' + pathToFileURL(join(ROOT, "engine/monero/answerStatus.js")).href + '"',
     );
   const dir = mkdtempSync(join(tmpdir(), "arrival-view-tag-"));
   try {

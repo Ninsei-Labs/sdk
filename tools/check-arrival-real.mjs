@@ -45,12 +45,21 @@ console.log("=== 3) verifyArrival ACCEPTS THE REAL TRANSACTION FROM TWO NODES ==
 const rpcFor = (body) => async (url, init) => {
   const request = JSON.parse(init.body);
   if (request.method === "get_info")
-    return { ok: true, json: async () => ({ result: { height: height + 1, synchronized: true } }) };
+    return {
+      ok: true,
+      json: async () => ({ result: { status: "OK", height: height + 1, synchronized: true } }),
+    };
   if (request.method === "get_block")
-    return { ok: true, json: async () => ({ result: { block_header: { hash: blockHash }, tx_hashes: [txid] } }) };
+    return {
+      ok: true,
+      json: async () => ({
+        result: { status: "OK", block_header: { hash: blockHash }, tx_hashes: [txid] },
+      }),
+    };
   return {
     ok: true,
     json: async () => ({
+      status: "OK",
       txs: [{ tx_hash: txid, block_height: height, confirmations: 1 }],
       txs_as_json: [JSON.stringify(body)],
     }),

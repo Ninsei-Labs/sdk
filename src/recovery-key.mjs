@@ -19,6 +19,7 @@ import { ORDER_TERMS_TOPIC } from "../engine/evm/escrow.js";
 import { SdkError } from "./errors.mjs";
 import { probeMoneroNode } from "./probes.mjs";
 import { heightAtOrBefore, secondsOf } from "./monero-height.mjs";
+import { statusRefusal } from "../engine/monero/answerStatus.js";
 import { ed25519, keccak256, randomBytes, secp256k1 } from "./primitives.mjs";
 
 const halves = createHalves({ ed25519, secp256k1, keccak256, randomBytes });
@@ -1115,6 +1116,7 @@ async function moneroReadersFromNodes({ nodes = [], network = null, fetchImpl = 
     if (body.untrusted === true || (body.result && body.result.untrusted === true)) {
       throw new Error("monero-untrusted");
     }
+    if (statusRefusal(body, "result")) throw new Error("monero-rpc");
     return body.result;
   };
   return {

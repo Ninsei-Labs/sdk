@@ -230,22 +230,34 @@ export const refundIfMissingCheck = async () => {
         const isBusy = busy && String(url).includes("busy.example");
         return {
           ok: true,
-          json: async () => ({ result: isBusy ? { height: 3, status: "BUSY" } : { height: 3, synchronized: true } }),
+          json: async () => ({
+            result: isBusy ? { height: 3, status: "BUSY" } : { status: "OK", height: 3, synchronized: true },
+          }),
         };
       }
       if (body.method === "get_block") {
         const hashes = partial ? ["aa", "bb"] : mismatch || badJson ? ["aa"] : [];
         return {
           ok: true,
-          json: async () => ({ result: { block_header: { hash: "ab".repeat(32) }, tx_hashes: hashes } }),
+          json: async () => ({
+            result: { status: "OK", block_header: { hash: "ab".repeat(32) }, tx_hashes: hashes },
+          }),
         };
       }
       if (String(url).endsWith("/get_transaction_pool_hashes")) {
-        return { ok: true, json: async () => ({ tx_hashes: [] }) };
+        return { ok: true, json: async () => ({ status: "OK", tx_hashes: [] }) };
       }
       if (String(url).endsWith("/get_transactions") && (partial || mismatch || badJson)) {
-        if (badJson) return { ok: true, json: async () => ({ txs: [{ tx_hash: "aa" }], txs_as_json: ["{"] }) };
-        return { ok: true, json: async () => ({ txs: [{ tx_hash: mismatch ? "cc" : "aa" }], txs_as_json: ["{}"] }) };
+        if (badJson)
+          return { ok: true, json: async () => ({ status: "OK", txs: [{ tx_hash: "aa" }], txs_as_json: ["{"] }) };
+        return {
+          ok: true,
+          json: async () => ({
+            status: "OK",
+            txs: [{ tx_hash: mismatch ? "cc" : "aa" }],
+            txs_as_json: ["{}"],
+          }),
+        };
       }
       throw new Error("unexpected monero call: " + body.method);
     };
@@ -412,7 +424,9 @@ export const refundIfMissingCheck = async () => {
         if (body.method === "get_info") {
           return {
             ok: true,
-            json: async () => ({ result: { height: tops.get(host), synchronized: true, nettype: "stagenet" } }),
+            json: async () => ({
+              result: { status: "OK", height: tops.get(host), synchronized: true, nettype: "stagenet" },
+            }),
           };
         }
         if (body.method === "get_block") {
@@ -421,6 +435,7 @@ export const refundIfMissingCheck = async () => {
             ok: true,
             json: async () => ({
               result: {
+                status: "OK",
                 block_header: { height, hash: H(height), prev_hash: H(height - 1), num_txes: 0 },
                 tx_hashes: [],
               },
@@ -432,9 +447,13 @@ export const refundIfMissingCheck = async () => {
           // asked, so the initial tops stay equal and the case can only be closed by the post-pool re-read.
           if (moved) for (const name of tops.keys()) tops.set(name, 7);
           if (witnessMoved) tops.set("two.example", 7);
-          return { ok: true, json: async () => (busy ? { status: "BUSY" } : { tx_hashes: [] }) };
+          return {
+            ok: true,
+            json: async () => (busy ? { status: "BUSY" } : { status: "OK", tx_hashes: [] }),
+          };
         }
-        if (path.endsWith("/get_transactions")) return { ok: true, json: async () => ({ txs: [], txs_as_json: [] }) };
+        if (path.endsWith("/get_transactions"))
+          return { ok: true, json: async () => ({ status: "OK", txs: [], txs_as_json: [] }) };
         return { ok: false, status: 404 };
       };
     };

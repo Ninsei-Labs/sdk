@@ -183,7 +183,7 @@ const server = createServer(async (req, res) => {
         return send(
           res,
           200,
-          { result: { height: record.topHeight, synchronized: true, nettype: "stagenet" } },
+          { result: { status: "OK", height: record.topHeight, synchronized: true, nettype: "stagenet" } },
           url.pathname,
         );
       }
@@ -197,6 +197,7 @@ const server = createServer(async (req, res) => {
           200,
           {
             result: {
+              status: "OK",
               block_header: {
                 height,
                 hash: record.hashes[index],
@@ -231,9 +232,9 @@ const server = createServer(async (req, res) => {
           txs.push({ tx_hash: hash, block_height: found.height, confirmations: 3 });
           txsAsJson.push(JSON.stringify(found.tx));
         }
-        return send(res, 200, { txs, txs_as_json: txsAsJson }, url.pathname);
+        return send(res, 200, { status: "OK", txs, txs_as_json: txsAsJson }, url.pathname);
       }
-      if (path === "/get_transaction_pool_hashes") return send(res, 200, { tx_hashes: [] }, url.pathname);
+      if (path === "/get_transaction_pool_hashes") return send(res, 200, { status: "OK", tx_hashes: [] }, url.pathname);
       if (path === "/is_key_image_spent") {
         const images = Array.isArray(call.key_images) ? call.key_images : [];
         return send(res, 200, { status: "OK", spent_status: images.map(() => 0) }, url.pathname);
