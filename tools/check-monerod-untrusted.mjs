@@ -30,7 +30,10 @@ const infoHeight = lastHeight + 1;
 const node = { url: "https://stagenet.example", operator: "stagenet" };
 
 const blocksByHeight = new Map(
-  decoded.blocks.map((block, i) => [heights[i], { block, hash: decoded.block_hashes[i], minerHash: decoded.miner_hashes[i] }]),
+  decoded.blocks.map((block, i) => [
+    heights[i],
+    { block, hash: decoded.block_hashes[i], minerHash: decoded.miner_hashes[i] },
+  ]),
 );
 const txsByHash = new Map();
 decoded.blocks.forEach((block, i) =>
@@ -153,7 +156,10 @@ function withdrawalDaemon({ untrusted = null } = {}) {
 
 const rangeFixture = readJson("tools/fixtures/height-ranges.json").ranges.stagenet;
 const rangeHeaders = new Map(
-  rangeFixture.headers.map(([height, timestamp]) => [height, { height, timestamp, hash: height.toString(16).padStart(64, "0") }]),
+  rangeFixture.headers.map(([height, timestamp]) => [
+    height,
+    { height, timestamp, hash: height.toString(16).padStart(64, "0") },
+  ]),
 );
 const rangeTop = rangeFixture.to;
 const rangeNode = { url: "https://height.example", operator: "height" };
@@ -271,9 +277,7 @@ console.log("=== 4) scanRange REFUSES EVERY UNTRUSTED ANSWER ===");
   );
   const txs = await scanRange(scanRequest(recordedDaemon({ untrusted: "transactions" })));
   check(
-    txs.complete === false &&
-      txs.missingHeights.length > 0 &&
-      txs.incompleteReason === "blocks-unreadable",
+    txs.complete === false && txs.missingHeights.length > 0 && txs.incompleteReason === "blocks-unreadable",
     "scanRange marks the transaction blocks missing for an untrusted transactions answer",
   );
 }
@@ -324,6 +328,8 @@ console.log("=== 7) THE NODE PROBE REFUSES AN UNTRUSTED get_info ANSWER ===");
 
 console.log("");
 console.log(
-  problems.length ? "FAILED: " + problems.length + " (passed " + checks + ")" : "monerod untrusted: " + checks + " checks passed.",
+  problems.length
+    ? "FAILED: " + problems.length + " (passed " + checks + ")"
+    : "monerod untrusted: " + checks + " checks passed.",
 );
 if (problems.length) process.exit(1);

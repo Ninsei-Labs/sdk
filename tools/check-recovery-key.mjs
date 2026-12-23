@@ -510,8 +510,7 @@ export const recoveryKeyCheck = async () => {
       fetchImpl,
     });
     check(
-      untrustedHeader.swaps[0].startHeight === null &&
-        untrustedHeader.swaps[0].startHeightReason === "monero-header",
+      untrustedHeader.swaps[0].startHeight === null && untrustedHeader.swaps[0].startHeightReason === "monero-header",
       `an untrusted header still produced a start height: ${untrustedHeader.swaps[0].startHeightReason}`,
     );
   }

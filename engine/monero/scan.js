@@ -519,9 +519,9 @@ const baseUrl = (value) => {
 const isUntrustedAnswer = (answer) =>
   Boolean(
     answer &&
-      typeof answer === "object" &&
-      (answer.untrusted === true ||
-        (answer.result && typeof answer.result === "object" && answer.result.untrusted === true)),
+    typeof answer === "object" &&
+    (answer.untrusted === true ||
+      (answer.result && typeof answer.result === "object" && answer.result.untrusted === true)),
   );
 
 export async function fetchBlock(daemonUrl, height, fetchImpl = globalThis.fetch, timeoutMs = 8000) {

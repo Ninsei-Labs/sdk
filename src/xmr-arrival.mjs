@@ -179,9 +179,9 @@ const cancelReaderOnAbort = (reader, signal) => {
 const isUntrustedAnswer = (answer) =>
   Boolean(
     answer &&
-      typeof answer === "object" &&
-      (answer.untrusted === true ||
-        (answer.result && typeof answer.result === "object" && answer.result.untrusted === true)),
+    typeof answer === "object" &&
+    (answer.untrusted === true ||
+      (answer.result && typeof answer.result === "object" && answer.result.untrusted === true)),
   );
 const refuseUntrusted = (node, answer) => {
   if (isUntrustedAnswer(answer)) throw new SdkError("xmr-no-nodes", { node: node.url, why: "untrusted" });
