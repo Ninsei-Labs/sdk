@@ -195,7 +195,8 @@ const statusEnvelope = (path) => (path === "/json_rpc" ? "result" : "direct");
 const refuseBadStatus = (node, answer, path, options = {}) => {
   const refusal = statusRefusal(answer, statusEnvelope(path));
   if (!refusal) return answer;
-  const why = refusal.why === "busy" && options.busyStatus === true ? "busy" : "rpc-status";
+  const explicitStatus = refusal.status !== null && refusal.status !== undefined && refusal.status !== "";
+  const why = options.busyStatus === true && (refusal.why === "busy" || explicitStatus) ? "busy" : "rpc-status";
   throw new SdkError("xmr-no-nodes", { node: node.url, why, status: refusal.status });
 };
 

@@ -341,6 +341,38 @@ for (const mode of ["missing", "BUSY"]) {
   }
 }
 
+console.log("=== 8) A FOREIGN NON-BUSY get_info STATUS KEEPS ITS BUSY REFUSAL ===");
+{
+  const primary = await readRecovery(primaryRequest(recordedDaemon({ infoStatus: "PAYMENT REQUIRED" })));
+  check(
+    primary.complete === false &&
+      failedNode(primary, node.url) &&
+      primary.failed.some((failure) => failure && failure.why === "busy"),
+    "the primary read refuses a foreign non-BUSY get_info status as busy",
+  );
+  let error = null;
+  try {
+    await recoveryEndHeight({
+      node: rangeNode,
+      t1: rangeHeaders.get(rangeTop - 200).timestamp,
+      marginSeconds: 0,
+      fetch: rangeDaemon({ infoStatus: "PAYMENT REQUIRED" }).fetch,
+    });
+  } catch (caught) {
+    error = caught;
+  }
+  check(
+    Boolean(
+      error &&
+      error.code === "xmr-no-nodes" &&
+      error.params &&
+      error.params.node === rangeNode.url &&
+      error.params.why === "busy",
+    ),
+    "the height search refuses a foreign non-BUSY get_info status as busy",
+  );
+}
+
 console.log("");
 console.log(
   problems.length

@@ -14,6 +14,7 @@
 // low-level exception never escapes with `code: null`, because the interface has no phrase for it and a check
 // cannot assert it.
 import { SdkError } from "./errors.mjs";
+import { statusRefusal } from "../engine/monero/answerStatus.js";
 
 // THE SECOND PASS IS BOUNDED: a wallet that reports a balance but no spendable coins twice is not helped by a
 // third pass, and repeating it would only make an empty answer slower to arrive.
@@ -161,6 +162,16 @@ export async function windowTxHashes({
     if (!body || body.error || !body.result)
       throw new SdkError("wallet-rejected", { surface: "window-blocks", height, why: "rpc" });
     const result = body.result;
+    if (body.untrusted === true || result.untrusted === true)
+      throw new SdkError("wallet-rejected", { surface: "window-blocks", height, why: "untrusted" });
+    const refusal = statusRefusal(body, "result");
+    if (refusal)
+      throw new SdkError("wallet-rejected", {
+        surface: "window-blocks",
+        height,
+        why: refusal.why,
+        status: refusal.status,
+      });
     let list = Array.isArray(result.tx_hashes) ? result.tx_hashes : null;
     if (!list && typeof result.json === "string") {
       try {

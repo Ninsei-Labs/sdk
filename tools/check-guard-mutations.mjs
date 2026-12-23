@@ -564,6 +564,30 @@ const cases = [
     wants: "scanRange marks the transaction blocks missing for a missing status on a transactions answer",
   },
   {
+    check: "monerod-status",
+    source: "src/xmr-arrival.mjs",
+    name: "a foreign non-BUSY get_info status loses its busy classification",
+    from: 'options.busyStatus === true && (refusal.why === "busy" || explicitStatus) ? "busy" : "rpc-status"',
+    to: 'options.busyStatus === true && refusal.why === "busy" ? "busy" : "rpc-status"',
+    wants: "the primary read refuses a foreign non-BUSY get_info status as busy",
+  },
+  {
+    check: "sweep-window",
+    source: "src/sweep-restore.mjs",
+    name: "the window block status gate is removed",
+    from: '    const refusal = statusRefusal(body, "result");\n    if (refusal)\n',
+    to: "    const refusal = null;\n    if (refusal)\n",
+    wants: "windowTxHashes accepts a missing status",
+  },
+  {
+    check: "sweep-window",
+    source: "src/sweep-restore.mjs",
+    name: "the window block accepts an untrusted answer",
+    from: '    if (body.untrusted === true || result.untrusted === true)\n      throw new SdkError("wallet-rejected", { surface: "window-blocks", height, why: "untrusted" });\n',
+    to: "",
+    wants: "windowTxHashes accepts an untrusted answer",
+  },
+  {
     check: "recovery-key",
     source: "src/recovery-key.mjs",
     name: "the header search accepts a non-OK status",
@@ -732,6 +756,7 @@ const groups = {
     "monerod-status",
     "recovery-read",
     "sweep-adapter",
+    "sweep-window",
   ]),
 };
 const groupArg = process.argv.find((arg) => arg.startsWith("--group="));
