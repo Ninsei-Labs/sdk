@@ -3556,13 +3556,17 @@ export const declineCheck = async () => {
     const emptyFetch = async (url, init) => {
       const body = JSON.parse(init.body);
       if (body.method === "get_info")
-        return { ok: true, json: async () => ({ result: { height: 3, synchronized: true, nettype: "stagenet" } }) };
+        return {
+          ok: true,
+          json: async () => ({ result: { status: "OK", height: 3, synchronized: true, nettype: "stagenet" } }),
+        };
       if (body.method === "get_block") {
         const height = Number(body.params.height);
         return {
           ok: true,
           json: async () => ({
             result: {
+              status: "OK",
               block_header: {
                 height,
                 hash: emptyHash(height),
@@ -3575,7 +3579,7 @@ export const declineCheck = async () => {
         };
       }
       if (String(url).endsWith("/get_transaction_pool_hashes"))
-        return { ok: true, json: async () => ({ tx_hashes: [] }) };
+        return { ok: true, json: async () => ({ status: "OK", tx_hashes: [] }) };
       return { ok: false, status: 404 };
     };
     const emptyVerify = {

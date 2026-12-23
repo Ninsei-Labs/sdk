@@ -485,8 +485,8 @@ const cases = [
     check: "monerod-untrusted",
     source: "src/xmr-arrival.mjs",
     name: "an untrusted header in the withdrawal read is swallowed",
-    from: 'if (error && error.params && error.params.why === "untrusted") throw error;\n          ',
-    to: "",
+    from: 'if (why === "untrusted" || why === "rpc-status" || why === "busy") throw error;',
+    to: 'if (why === "rpc-status" || why === "busy") throw error;',
     wants: "the withdrawal read keeps an untrusted header answer unknown",
   },
   {
