@@ -81,6 +81,7 @@
     "check:arrival-consensus": "node tools/check-arrival-consensus.mjs",
     "check:arrival-points": "node tools/check-arrival-points.mjs",
     "check:arrival-recovery": "node tools/check-arrival-recovery.mjs",
+    "check:monerod-untrusted": "node tools/check.mjs --only=monerod-untrusted",
     "check:recovery-read": "node tools/check.mjs --only=recovery-read",
     "check:recovery-batch": "node tools/check.mjs --only=recovery-batch",
     "check:recovery-batch-mutations": "node tools/check-recovery-batch-mutations.mjs",

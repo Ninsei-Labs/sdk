@@ -68,6 +68,9 @@ export async function probeMoneroNode({ url, fetchImpl = globalThis.fetch, timeo
       ms: Date.now() - started,
     };
   }
+  if (body.untrusted === true || (body.result && body.result.untrusted === true)) {
+    return { ok: false, why: "untrusted", ms: Date.now() - started };
+  }
   const info = body.result || {};
   const height = Number(info.height);
   if (!Number.isInteger(height) || height < 0) return { ok: false, why: "no-height", ms: Date.now() - started };

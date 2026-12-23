@@ -516,6 +516,14 @@ const baseUrl = (value) => {
   return out;
 };
 
+const isUntrustedAnswer = (answer) =>
+  Boolean(
+    answer &&
+    typeof answer === "object" &&
+    (answer.untrusted === true ||
+      (answer.result && typeof answer.result === "object" && answer.result.untrusted === true)),
+  );
+
 export async function fetchBlock(daemonUrl, height, fetchImpl = globalThis.fetch, timeoutMs = 8000) {
   // THE DEADLINE COVERS THE BODY, NOT ONLY THE HEADERS. Without a signal a daemon that sends `{` and stops holds
   // the whole scan forever.
@@ -530,6 +538,7 @@ export async function fetchBlock(daemonUrl, height, fetchImpl = globalThis.fetch
     signal,
   });
   const j = await res.json();
+  if (isUntrustedAnswer(j)) throw new Error("block untrusted: " + height);
   // A BUSY ANSWER IS NOT AN EMPTY BLOCK. The daemon answers BUSY while it is still indexing; a reader that treats
   // the missing `json` as "no transactions" reports a complete range with a smaller balance.
   if (j && String(j.status || "").toUpperCase() === "BUSY") throw new Error(`block ${height}: daemon is BUSY`);
@@ -568,6 +577,7 @@ export async function fetchTransactions(daemonUrl, hashes, fetchImpl = globalThi
     signal,
   });
   const j = await res.json();
+  if (isUntrustedAnswer(j)) throw new Error("transactions-untrusted");
   // A BUSY ANSWER IS NOT AN EMPTY BLOCK. The daemon says BUSY while it is still indexing; returning [] would turn
   // money that is there into a complete scan with a zero balance.
   if (j && String(j.status || "").toUpperCase() === "BUSY") throw new Error("transactions-busy");
