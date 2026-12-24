@@ -22,7 +22,6 @@ const LIVE_RETRY_DELAY_MS = 1500;
 // any of them is promoted into DEFAULT_XMR_NODES; an unreachable candidate is reported, not a compatibility failure.
 export const EXTRA_PUBLIC_NODE_CHECKS = Object.freeze({
   mainnet: [
-    { url: "https://xmr.unshakled.net", operator: "unshakled.net" },
     { url: "https://monero.econanon.com", operator: "econanon.com" },
     { url: "https://xmr.support:18089", operator: "xmr.support" },
     { url: "https://xmr.thinhhv.com", operator: "thinhhv.com" },
