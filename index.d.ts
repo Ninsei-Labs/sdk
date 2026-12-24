@@ -1933,7 +1933,7 @@ export interface SwapDeclinedWatch {
   readonly seen: false;
   readonly declined: true;
   readonly terminal: "declined";
-  readonly code: "compliance" | "no_liquidity" | "no_gas";
+  readonly code: "compliance";
   /** `event` - the escrow's `Declined` log; `status` - the service's status; `record` - already written down. */
   readonly source: "event" | "status" | "record";
   readonly at: number;
@@ -2790,6 +2790,15 @@ export interface OrderDeclineDeps {
   readonly logs?: EvmLogReader;
   /** The first block to scan (the escrow's birth height when it is known). Default: the whole chain. */
   readonly fromBlock?: string | number;
+  /**
+   * The node's status body (`{ status, code }` or `{ userStatus: ... }`) to read when the escrow's log has no
+   * `Declined` event. Its code travels unchanged (`compliance`, `no_liquidity` or `no_gas`); the chain answer wins.
+   */
+  readonly status?: {
+    readonly status?: string;
+    readonly code?: string;
+    readonly userStatus?: { readonly status?: string; readonly code?: string };
+  };
 }
 
 /** The block a read was made at: number, hash and timestamp, all from the same tag. */

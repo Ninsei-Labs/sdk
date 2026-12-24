@@ -19,7 +19,7 @@ import { keccak256, secp256k1 } from "./primitives.mjs";
 // THE MAKER'S DECLINE - the escrow's `Declined` event and the neutral vocabulary the state is
 // reported in. It is its own module because TWO surfaces ask the same question (this flow and the swaps watch)
 // and a second implementation of the same event would be a second truth about it.
-import { declinedFromLogs, logReaderOf, blockBoundaryOf, DECLINED_TOPIC0 } from "./decline.mjs";
+import { declineOf, logReaderOf, blockBoundaryOf, DECLINED_TOPIC0 } from "./decline.mjs";
 // THE ORDER SIDE IS BUILT IN-PROCESS, by the same engine builder the record and the facade use. The old
 // browser worker shipped its own copy of the crypto bundle. Its verifySide checked the DLEQ equation but not
 // that the proven point matched the quote's commitment; the package no longer needs a second build of the same
@@ -402,13 +402,23 @@ export async function orderStatus(escrow, deps = {}) {
  *
  * An answer that is not a list of logs is a REFUSAL (`bad-input`), never "no decline": an unread chain must not
  * be reported as an escrow that declined nothing.
+ *
+ * `deps.status` may carry the node's status body. It is read only when the escrow's log has no `Declined` event,
+ * and its code (`compliance`, `no_liquidity` or `no_gas`) is returned unchanged; the chain answer always wins.
  */
 export async function orderDecline(escrow, deps = {}) {
   if (typeof escrow !== "string" || !escrow) throw new SdkError("bad-input", { field: "escrow" });
   const logs = logReaderOf(deps.logs);
   const fromBlock = deps.fromBlock === undefined ? "earliest" : blockBoundaryOf(deps.fromBlock);
   const answer = await logs({ address: escrow, topics: [DECLINED_TOPIC0], fromBlock, toBlock: "latest" });
-  return declinedFromLogs(answer, { escrow, at: Number.isFinite(Number(deps.at)) ? Number(deps.at) : null });
+  if (!Array.isArray(answer)) throw new SdkError("bad-input", { field: "logs", why: "not-array" });
+  const status = deps.status && typeof deps.status === "object" ? deps.status : undefined;
+  return declineOf({
+    logs: answer,
+    status,
+    escrow,
+    at: Number.isFinite(Number(deps.at)) ? Number(deps.at) : null,
+  });
 }
 
 // THE ORDER DEADLINE IS ONE - t1. Before it the claimer takes the ETH by its half and only with the ready mark

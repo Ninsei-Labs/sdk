@@ -3488,9 +3488,14 @@ export const declineCheck = async () => {
     problems.push(`the escrow's event was read with the wrong filter: ${JSON.stringify(calls)}`);
   }
 
-  // (b2) THE NODE'S STATUS CARRIES ITS DECLINE CODE UNCHANGED: compliance, no_liquidity or no_gas.
+  // (b2) THE NODE'S STATUS CARRIES ITS DECLINE CODE UNCHANGED: compliance, no_liquidity or no_gas. It is read
+  // through the public order decline read when the escrow log has no Declined event.
   for (const code of ["compliance", "no_liquidity", "no_gas"]) {
-    const fromStatus = decline.declinedFromStatus({ userStatus: { status: "declined", code } }, { at: 123 });
+    const fromStatus = await flow.orderDecline(DECLINE_ESCROW, {
+      logs: () => Promise.resolve([]),
+      status: { userStatus: { status: "declined", code } },
+      at: 123,
+    });
     if (!(
       fromStatus.declined === true &&
       fromStatus.source === "status" &&
@@ -3500,7 +3505,11 @@ export const declineCheck = async () => {
       problems.push(`the node status with code ${code} was not read as that decline: ${JSON.stringify(fromStatus)}`);
     }
   }
-  const unknownStatus = decline.declinedFromStatus({ status: "declined", code: "not-a-code" }, { at: 123 });
+  const unknownStatus = await flow.orderDecline(DECLINE_ESCROW, {
+    logs: () => Promise.resolve([]),
+    status: { status: "declined", code: "not-a-code" },
+    at: 123,
+  });
   if (unknownStatus.declined !== false || unknownStatus.checked !== true) {
     problems.push(`an unknown decline code was accepted: ${JSON.stringify(unknownStatus)}`);
   }
