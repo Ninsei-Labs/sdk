@@ -209,6 +209,59 @@ await refuseOffer(
   },
   (error) => error && error.code === "quote-refused" && error.params && error.params.why === "maker-proof",
 );
+// A PROOF WITH ONE CHANGED BYTE IS THE SAME REFUSAL AS NO PROOF. The chunked verifier must reach the same verdict
+// and expose no address or record.
+{
+  const tamperedProof = JSON.parse(JSON.stringify(nodeHalf.proof));
+  const eA = String(tamperedProof.proofs[0].sig.eA);
+  const last = eA.slice(-1);
+  tamperedProof.proofs[0].sig.eA = eA.slice(0, -1) + (last.toLowerCase() === "0" ? "1" : "0");
+  await refuseOffer(
+    "a sale offer whose maker proof has one changed byte",
+    {
+      ...offer,
+      escrow: "0x" + "fb".repeat(20),
+      jointAddress: jointText,
+      nodeHalf: { ...nodeHalf, proof: tamperedProof },
+    },
+    (error) => error && error.code === "quote-refused" && error.params && error.params.why === "maker-proof",
+  );
+}
+// THE MAKER'S PROOF IS VERIFIED IN CHUNKS, so a sale does not freeze the page. The yield seam must be called.
+{
+  let turns = 0;
+  const yielding = createSwaps({
+    config: {},
+    call: read,
+    chunkOptions: {
+      yieldTo: async () => {
+        turns += 1;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      },
+    },
+  });
+  const chunkedOffer = {
+    ...offer,
+    escrow: "0x" + "f2".repeat(20),
+    jointAddress: jointText,
+    nodeHalf,
+  };
+  try {
+    const result = await yielding.startSell({ offer: chunkedOffer, recoveryKey: mnemonic, onRecoveryKey: accept });
+    check(
+      result.side === "sell" && turns >= 20,
+      "the sell proof check yields through the chunked verifier before the record is returned",
+    );
+  } catch (error) {
+    check(
+      false,
+      "the chunked sell start failed: " +
+        JSON.stringify(error && (error.code || error.message)) +
+        " " +
+        JSON.stringify(error && error.params),
+    );
+  }
+}
 await refuseOffer(
   "a sale offer without the exact XMR",
   { ...offer, order: { ...order, xmrAmount: undefined }, quote: { ...quote, id: "oq_no_xmr" } },
