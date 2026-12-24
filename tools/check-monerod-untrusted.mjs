@@ -12,13 +12,14 @@ import { readRecovery, readRecoveryWitness, readWithdrawalState, recoveryEndHeig
 import { scanRange } from "../engine/monero/scan.js";
 import { decodeBlocksResponse } from "../engine/monero/blocks-parser/index.mjs";
 import { probeMoneroNode } from "../src/public/xmr.mjs";
+import { assertDecodeAsJson, RECORDED, recorded, recordedWireDaemon } from "./monerod-recorded.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const readJson = (path) => JSON.parse(readFileSync(join(ROOT, path), "utf8"));
 
 const arrival = readJson("tools/fixtures/stagenet-arrival.json");
-const presentBlock = readJson("tools/fixtures/monerod-reconcile/present-block.json");
-const recordedHeader = readJson("tools/fixtures/monerod-reconcile/header-2227758.json");
+const presentBlock = recorded("present-block");
+const recordedHeader = recorded("header-2227758");
 const decoded = decodeBlocksResponse(
   new Uint8Array(readFileSync(join(ROOT, "tools/fixtures/monero-blocks-parser/stagenet-20.bin"))),
   { includeMinerHashes: true },
@@ -74,6 +75,7 @@ function recordedDaemon({ untrusted = null } = {}) {
       return { ok: false, status: 404, json: async () => ({}) };
     }
     if (path.endsWith("/get_transactions")) {
+      assertDecodeAsJson(request);
       const hashes = request.txs_hashes || [];
       const txs = [];
       const txsAsJson = [];
@@ -140,6 +142,7 @@ function withdrawalDaemon({ untrusted = null } = {}) {
     const path = new URL(url).pathname;
     const request = JSON.parse(init.body);
     if (path.endsWith("/get_transactions")) {
+      assertDecodeAsJson(request);
       const body = structuredClone(presentBlock);
       if (untrusted === "transactions") body.untrusted = true;
       return reply(body);
@@ -234,6 +237,93 @@ console.log("=== 1) THE RECORDED STAGENET READ IS COMPLETE WITHOUT THE MARKER ==
   check(
     withdrawal.complete === true && withdrawal.target && withdrawal.target.txid === arrival.txid,
     "the recorded withdrawal read finds the transaction",
+  );
+}
+
+const singleBlockRequest = (fetch) => ({
+  node,
+  address: arrival.address,
+  viewSecret: arrival.viewSecret,
+  spendPub: arrival.spendPub,
+  fromHeight: RECORDED.blockHeight,
+  toHeight: RECORDED.blockHeight,
+  blockRead: "single",
+  fetch,
+});
+const markRecordedUntrusted = ({ name, body }) => {
+  if (name === "get-info" || name === "get-block-2227758" || name === "header-2227758") body.result.untrusted = true;
+  else body.untrusted = true;
+};
+
+console.log("=== 1b) THE RECORDED SINGLE-BLOCK ANSWERS ARE ACCEPTED AND MARKED WHEN UNTRUSTED ===");
+{
+  const d = recordedWireDaemon();
+  const primary = await readRecovery(singleBlockRequest(d.fetch));
+  check(
+    primary.complete === true && primary.through && primary.through.height === RECORDED.blockHeight,
+    "the recorded single-block read completes through the captured block",
+  );
+  check(
+    ["get-info", "get-block-2227758", "present-block"].every((name) => d.served.includes(name)),
+    "the primary read served the recorded info, block and transaction answers",
+  );
+  const txRequests = d.requests.filter((entry) => entry.path.endsWith("/get_transactions"));
+  check(
+    txRequests.length > 0 &&
+      txRequests.every(
+        (entry) =>
+          entry.request.decode_as_json === true &&
+          Array.isArray(entry.request.txs_hashes) &&
+          entry.request.txs_hashes.length > 0,
+      ),
+    "every /get_transactions request asks decode_as_json and names hashes",
+  );
+  const probe = await probeMoneroNode({ url: "https://stagenet.example", fetchImpl: d.fetch });
+  check(probe.ok === true && probe.nettype === "stagenet", "the node probe accepts the recorded get_info answer");
+}
+for (const name of ["get-info", "get-block-2227758", "present-block"]) {
+  const d = recordedWireDaemon({ mutate: markRecordedUntrusted });
+  const read = await readRecovery(singleBlockRequest(d.fetch));
+  check(
+    read.complete === false && failedNode(read, node.url),
+    `the recorded primary read keeps an untrusted ${name} answer unknown`,
+  );
+}
+{
+  const d = recordedWireDaemon({ mutate: markRecordedUntrusted });
+  const probe = await probeMoneroNode({ url: "https://stagenet.example", fetchImpl: d.fetch });
+  check(
+    probe.ok === false && probe.why === "untrusted",
+    "the node probe refuses an untrusted recorded get_info answer",
+  );
+}
+for (const [label, image] of [
+  ["the unknown transaction", RECORDED.unspentKeyImage],
+  ["the spent-block answer", RECORDED.blockKeyImage],
+]) {
+  const d = recordedWireDaemon({ mutate: markRecordedUntrusted });
+  const state = await readWithdrawalState({
+    node,
+    txid: RECORDED.unknownTxid,
+    keyImages: [image],
+    fetch: d.fetch,
+  });
+  check(
+    state.complete === false && failedNode(state, node.url),
+    `the recorded withdrawal read keeps untrusted ${label} unknown`,
+  );
+}
+{
+  const d = recordedWireDaemon();
+  const state = await readWithdrawalState({
+    node,
+    txid: RECORDED.unknownTxid,
+    keyImages: [RECORDED.unspentKeyImage],
+    fetch: d.fetch,
+  });
+  check(
+    state.complete === true && state.target === null && state.spends.length === 0,
+    "the recorded unknown and unspent answers are accepted without the marker",
   );
 }
 

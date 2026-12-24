@@ -12,13 +12,14 @@ import { readRecovery, readRecoveryWitness, readWithdrawalState, recoveryEndHeig
 import { scanRange } from "../engine/monero/scan.js";
 import { decodeBlocksResponse } from "../engine/monero/blocks-parser/index.mjs";
 import { probeMoneroNode } from "../src/public/xmr.mjs";
+import { assertDecodeAsJson, RECORDED, recorded, recordedWireDaemon } from "./monerod-recorded.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const readJson = (path) => JSON.parse(readFileSync(join(ROOT, path), "utf8"));
 
 const arrival = readJson("tools/fixtures/stagenet-arrival.json");
-const presentBlock = readJson("tools/fixtures/monerod-reconcile/present-block.json");
-const recordedHeader = readJson("tools/fixtures/monerod-reconcile/header-2227758.json");
+const presentBlock = recorded("present-block");
+const recordedHeader = recorded("header-2227758");
 const decoded = decodeBlocksResponse(
   new Uint8Array(readFileSync(join(ROOT, "tools/fixtures/monero-blocks-parser/stagenet-20.bin"))),
   { includeMinerHashes: true },
@@ -80,6 +81,7 @@ function recordedDaemon({ infoStatus = null, blockStatus = null, transactionsSta
       return { ok: false, status: 404, json: async () => ({}) };
     }
     if (path.endsWith("/get_transactions")) {
+      assertDecodeAsJson(request);
       const hashes = request.txs_hashes || [];
       const txs = [];
       const txsAsJson = [];
@@ -146,6 +148,7 @@ function withdrawalDaemon({ transactionsStatus = null, headerStatus = null } = {
     const path = new URL(url).pathname;
     const request = JSON.parse(init.body);
     if (path.endsWith("/get_transactions")) {
+      assertDecodeAsJson(request);
       const body = structuredClone(presentBlock);
       applyStatus(body, transactionsStatus);
       return reply(body);
@@ -246,6 +249,112 @@ console.log("=== 1) THE RECORDED STAGENET READS ARE COMPLETE WITH status: OK ===
     fetchImpl: recordedDaemon().fetch,
   });
   check(probe.ok === true, "the recorded node probe succeeds");
+}
+
+const singleBlockRequest = (fetch) => ({
+  node,
+  address: arrival.address,
+  viewSecret: arrival.viewSecret,
+  spendPub: arrival.spendPub,
+  fromHeight: RECORDED.blockHeight,
+  toHeight: RECORDED.blockHeight,
+  blockRead: "single",
+  fetch,
+});
+const applyRecordedStatus =
+  (mode) =>
+  ({ name, body }) => {
+    const holder =
+      name === "get-info" || name === "get-block-2227758" || name === "header-2227758" ? body.result : body;
+    if (mode === "missing") delete holder.status;
+    else holder.status = mode;
+  };
+
+console.log("=== 1b) THE RECORDED SINGLE-BLOCK ANSWERS ARE ACCEPTED AND SEALED BY THE SAME STATUS GATE ===");
+{
+  const d = recordedWireDaemon();
+  const primary = await readRecovery(singleBlockRequest(d.fetch));
+  check(
+    primary.complete === true && primary.through && primary.through.height === RECORDED.blockHeight,
+    "the recorded single-block read completes through the captured block",
+  );
+  check(
+    primary.transfers.length === 1 && primary.transfers[0].txid === RECORDED.blockTxid,
+    "the recorded single-block read finds the captured transaction",
+  );
+  check(
+    ["get-info", "get-block-2227758", "present-block"].every((name) => d.served.includes(name)),
+    "the primary read served the recorded info, block and transaction answers",
+  );
+  const txRequests = d.requests.filter((entry) => entry.path.endsWith("/get_transactions"));
+  check(
+    txRequests.length > 0 &&
+      txRequests.every(
+        (entry) =>
+          entry.request.decode_as_json === true &&
+          Array.isArray(entry.request.txs_hashes) &&
+          entry.request.txs_hashes.length > 0,
+      ),
+    "every /get_transactions request asks decode_as_json and names hashes",
+  );
+  const probe = await probeMoneroNode({ url: "https://stagenet.example", fetchImpl: d.fetch });
+  check(probe.ok === true && probe.nettype === "stagenet", "the node probe accepts the recorded get_info answer");
+}
+for (const [label, image, spent, pool] of [
+  ["a block spend", RECORDED.blockKeyImage, 1, false],
+  ["a pool spend", RECORDED.poolKeyImage, 1, true],
+  ["an unspent input", RECORDED.unspentKeyImage, 0, false],
+]) {
+  const d = recordedWireDaemon();
+  const state = await readWithdrawalState({
+    node,
+    txid: RECORDED.unknownTxid,
+    keyImages: [image],
+    fetch: d.fetch,
+  });
+  const expectedName = spent === 1 ? (pool ? "spent-pool" : "spent-block") : "unspent";
+  check(
+    state.complete === true &&
+      state.target === null &&
+      state.spends.length === spent &&
+      (spent === 0 || state.spends[0].pool === pool),
+    `the recorded withdrawal read handles ${label}`,
+  );
+  check(
+    d.served.includes("unknown") && d.served.includes(expectedName),
+    `the recorded withdrawal read served the captured unknown and ${expectedName} answers`,
+  );
+  const txRequests = d.requests.filter((entry) => entry.path.endsWith("/get_transactions"));
+  check(
+    txRequests.length > 0 && txRequests.every((entry) => entry.request.decode_as_json === true),
+    `every /get_transactions request for ${label} asks decode_as_json`,
+  );
+}
+for (const mode of ["missing", "BUSY"]) {
+  for (const name of ["get-info", "get-block-2227758", "present-block"]) {
+    const d = recordedWireDaemon({ mutate: applyRecordedStatus(mode) });
+    const read = await readRecovery(singleBlockRequest(d.fetch));
+    check(
+      read.complete === false && failedNode(read, node.url),
+      `the recorded primary read refuses ${mode} on ${name}`,
+    );
+  }
+  for (const [label, image] of [
+    ["the unknown transaction", RECORDED.unspentKeyImage],
+    ["the spent-block answer", RECORDED.blockKeyImage],
+  ]) {
+    const d = recordedWireDaemon({ mutate: applyRecordedStatus(mode) });
+    const state = await readWithdrawalState({
+      node,
+      txid: RECORDED.unknownTxid,
+      keyImages: [image],
+      fetch: d.fetch,
+    });
+    check(
+      state.complete === false && failedNode(state, node.url),
+      `the recorded withdrawal read refuses ${mode} on ${label}`,
+    );
+  }
 }
 
 for (const mode of ["missing", "BUSY"]) {

@@ -4,6 +4,7 @@
 // unknown and never authorises a resend.
 import { readFileSync } from "node:fs";
 import { createSweep } from "../src/sweep.mjs";
+import { assertDecodeAsJson } from "./monerod-recorded.mjs";
 
 const TARGET = "a1".repeat(32);
 const INPUT = "cd".repeat(32);
@@ -52,6 +53,7 @@ function daemon(mode = "absent") {
       return { ok: true, json: async () => ({ result: { block_header: { height, hash: H(height) }, status: "OK" } }) };
     }
     if (path.endsWith("/get_transactions")) {
+      assertDecodeAsJson(body);
       if (isRecorded) {
         hashCalls += 1;
         const requested = String(body.txs_hashes[0]).toLowerCase();
