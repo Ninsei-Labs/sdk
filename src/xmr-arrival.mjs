@@ -342,6 +342,18 @@ async function getBlock(node, height, fetchImpl, timeoutMs, options = {}) {
   );
   const r = j && j.result;
   if (!r) throw new SdkError("xmr-no-nodes", { node: node.url, why: "no-block" });
+  // A BLOCK ANSWER BELONGS TO THE HEIGHT ASKED FOR. A header for another height or an orphaned header is not this
+  // block; treating its hash and transactions as the asked block would answer about another part of the chain.
+  const header = r.block_header;
+  const headerHeight = Number(header && header.height);
+  if (
+    !header ||
+    !Number.isSafeInteger(headerHeight) ||
+    headerHeight !== Number(height) ||
+    header.orphan_status === true
+  ) {
+    throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-ambiguous", height });
+  }
   const hash = (r.block_header && r.block_header.hash) || null;
   const parent = (r.block_header && r.block_header.prev_hash) || null;
   const numTxes =
@@ -519,8 +531,22 @@ async function getBlockTxs(node, hashes, fetchImpl, timeoutMs, options = {}) {
           .toLowerCase();
         body.block_height = w.block_height ?? null;
         body.confirmations = w.confirmations ?? null;
-        if (expectedHeight !== null && body.block_height !== null && Number(body.block_height) !== expectedHeight) {
-          throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-ambiguous", height: expectedHeight });
+        // A BLOCK READ MUST RETURN MINED TRANSACTIONS OF THE ASKED HEIGHT. `in_pool: true` or a missing
+        // `block_height` is normal on a pool read but not for a transaction fetched for a block; a different
+        // height is another block's body. Pool reads pass no expectedHeight and keep accepting those shapes.
+        if (expectedHeight !== null) {
+          const txHeight =
+            w.block_height === null || w.block_height === undefined || w.block_height === ""
+              ? null
+              : Number(w.block_height);
+          if (
+            w.in_pool === true ||
+            txHeight === null ||
+            !Number.isSafeInteger(txHeight) ||
+            txHeight !== expectedHeight
+          ) {
+            throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-ambiguous", height: expectedHeight });
+          }
         }
         if (seen.has(body.tx_hash)) {
           throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-ambiguous", height: expectedHeight });
@@ -1883,7 +1909,12 @@ async function getBlockHashAt(node, height, fetchImpl, timeoutMs, options = {}) 
     options,
   );
   const result = body && body.result;
-  const hash = result && result.block_header && result.block_header.hash;
+  const header = result && result.block_header;
+  const rawHeight = Number(header && header.height);
+  if (header && (!Number.isSafeInteger(rawHeight) || rawHeight !== Number(height) || header.orphan_status === true)) {
+    throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-ambiguous", height });
+  }
+  const hash = header && header.hash;
   return hash64(hash) ? normalizedHash(hash) : null;
 }
 
@@ -1942,7 +1973,7 @@ async function readWithdrawalHash({ node, targetTxid, fetchImpl, timeoutMs, sign
           // unknown for a transaction that is present; an answer the node marks untrusted or refuses with its
           // status makes the whole read unknown.
           const why = error && error.params && error.params.why;
-          if (why === "untrusted" || why === "rpc-status" || why === "busy") throw error;
+          if (why === "untrusted" || why === "rpc-status" || why === "busy" || why === "block-ambiguous") throw error;
           target.blockHash = null;
         }
       }
@@ -2487,6 +2518,7 @@ export async function recoveryEndHeight(request = {}) {
       !raw ||
       !Number.isSafeInteger(Number(raw.height)) ||
       Number(raw.height) !== height ||
+      raw.orphan_status === true ||
       !Number.isSafeInteger(stamp) ||
       stamp <= 0
     ) {
@@ -2511,6 +2543,19 @@ export async function recoveryEndHeight(request = {}) {
     const result = body && body.result;
     const headers = result && Array.isArray(result.headers) ? result.headers : null;
     if (!headers) throw new SdkError("xmr-no-nodes", { node: node.url, why: "header-range" });
+    for (let i = 0; i < headers.length; i += 1) {
+      const raw = headers[i];
+      if (
+        !raw ||
+        !Number.isSafeInteger(Number(raw.height)) ||
+        Number(raw.height) !== from + i ||
+        raw.orphan_status === true
+      ) {
+        const error = new SdkError("xmr-no-nodes", { node: node.url, why: "block-ambiguous", height: from + i });
+        error.answerInvalid = true;
+        throw error;
+      }
+    }
     return headers.map((raw) => ({
       height: Number(raw && raw.height),
       timestamp: Number(raw && raw.timestamp),

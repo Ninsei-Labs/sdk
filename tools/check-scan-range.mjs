@@ -70,7 +70,9 @@ function rpc({
         body.miner_tx = minerAt100.tx;
         body.miner_tx_hash = minerAt100.hash;
       }
-      return reply({ result: { status: "OK", json: JSON.stringify(body) } });
+      return reply({
+        result: { status: "OK", block_header: { height, orphan_status: false }, json: JSON.stringify(body) },
+      });
     }
     if (url.endsWith("/get_transactions")) {
       if (busy) return reply({ status: "BUSY", txs: [], txs_as_json: [] });

@@ -236,11 +236,12 @@ export const refundIfMissingCheck = async () => {
         };
       }
       if (body.method === "get_block") {
+        const height = Number(body.params && body.params.height);
         const hashes = partial ? ["aa", "bb"] : mismatch || badJson ? ["aa"] : [];
         return {
           ok: true,
           json: async () => ({
-            result: { status: "OK", block_header: { hash: "ab".repeat(32) }, tx_hashes: hashes },
+            result: { status: "OK", block_header: { height, orphan_status: false }, tx_hashes: hashes },
           }),
         };
       }
@@ -249,12 +250,19 @@ export const refundIfMissingCheck = async () => {
       }
       if (String(url).endsWith("/get_transactions") && (partial || mismatch || badJson)) {
         if (badJson)
-          return { ok: true, json: async () => ({ status: "OK", txs: [{ tx_hash: "aa" }], txs_as_json: ["{"] }) };
+          return {
+            ok: true,
+            json: async () => ({
+              status: "OK",
+              txs: [{ tx_hash: "aa", block_height: 1, confirmations: 1 }],
+              txs_as_json: ["{"],
+            }),
+          };
         return {
           ok: true,
           json: async () => ({
             status: "OK",
-            txs: [{ tx_hash: mismatch ? "cc" : "aa" }],
+            txs: [{ tx_hash: mismatch ? "cc" : "aa", block_height: 1, confirmations: 1 }],
             txs_as_json: ["{}"],
           }),
         };

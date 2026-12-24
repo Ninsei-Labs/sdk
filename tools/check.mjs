@@ -4465,6 +4465,7 @@ const keyImageMutationsCheck = () => runScriptCheck("check-key-image-mutations.m
 const recoveryReadCheck = () => runScriptCheck("check-recovery-read.mjs", "recovery read");
 const monerodUntrustedCheck = () => runScriptCheck("check-monerod-untrusted.mjs", "monerod untrusted");
 const monerodStatusCheck = () => runScriptCheck("check-monerod-status.mjs", "monerod status");
+const monerodAnswerMarksCheck = () => runScriptCheck("check-monerod-answer-marks.mjs", "monerod answer marks");
 const recoveryBatchCheck = () => runScriptCheck("check-recovery-batch.mjs", "recovery batch");
 const moneroBlocksParserCheck = () => runScriptCheck("check-monero-blocks-parser.mjs", "monero blocks parser");
 const recoveryWorkerCheck = () => runScriptCheck("check-recovery-worker.mjs", "recovery worker");
@@ -4627,6 +4628,7 @@ const CHECKS = {
   "arrival-recovery": arrivalRecoveryCheck,
   "monerod-untrusted": monerodUntrustedCheck,
   "monerod-status": monerodStatusCheck,
+  "monerod-answer-marks": monerodAnswerMarksCheck,
   "recovery-read": recoveryReadCheck,
   "recovery-batch": recoveryBatchCheck,
   "monero-blocks-parser": moneroBlocksParserCheck,

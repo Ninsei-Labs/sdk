@@ -569,6 +569,61 @@ export const recoveryKeyCheck = async () => {
       `${label} header still produced a start height: ${badStatus.swaps[0].startHeightReason}`,
     );
   }
+  // A RANGE HEADER FOR ANOTHER HEIGHT OR ORPHANED IS ALSO AN UNKNOWN START HEIGHT. The exact header reader stays
+  // clean here; if the range refusal were swallowed and the search fell back, it would produce a height from the
+  // later exact answer. The read that received the bad range answer must keep the height unknown.
+  for (const [label, mode] of [
+    ["another height", "height"],
+    ["orphan_status", "orphan"],
+  ]) {
+    const recordedHeader = (height) => ({
+      height,
+      timestamp: 500 + height * 1000,
+      hash: height.toString(16).padStart(64, "0"),
+    });
+    const fetchImpl = async (url, init) => {
+      const method = JSON.parse(String(init.body)).method;
+      if (method === "get_info") {
+        return {
+          ok: true,
+          json: async () => ({ result: { status: "OK", height: 2001, nettype: "stagenet", synchronized: true } }),
+        };
+      }
+      if (method === "get_block_header_by_height") {
+        const height = Number(JSON.parse(String(init.body)).params.height);
+        return {
+          ok: true,
+          json: async () => ({ result: { status: "OK", block_header: recordedHeader(height) } }),
+        };
+      }
+      if (method === "get_block_headers_range") {
+        const params = JSON.parse(String(init.body)).params;
+        const headers = [];
+        for (let height = Number(params.start_height); height <= Number(params.end_height); height += 1) {
+          headers.push(recordedHeader(height));
+        }
+        if (mode === "height") headers[0].height += 1;
+        else headers[0].orphan_status = true;
+        return { ok: true, json: async () => ({ result: { status: "OK", headers } }) };
+      }
+      throw new Error("unexpected method " + method);
+    };
+    const badRange = await recovery.findSwaps({
+      mnemonic: WORDS,
+      chainId: CHAIN,
+      factory,
+      address: address("bb"),
+      evmLogs: async (request) => (request.topics.includes(pad(address("bb"))) ? [v2Log] : []),
+      evmBlockTime: async () => 1_000_000,
+      xmrNodes: [{ url: "https://ours.example", operator: "ours" }],
+      moneroNetwork: "stagenet",
+      fetchImpl,
+    });
+    check(
+      badRange.swaps[0].startHeight === null && badRange.swaps[0].startHeightReason === "monero-header",
+      `a range header ${label} still produced a start height: ${badRange.swaps[0].startHeightReason}`,
+    );
+  }
   // THE START HEIGHT SURVIVES A RELOAD WHEN THE CALLER GIVES THE SDK A STORE.
   // does not run the search; a changed hash, another network or an empty store falls back to the search.
   {

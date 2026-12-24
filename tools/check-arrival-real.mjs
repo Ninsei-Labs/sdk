@@ -49,13 +49,15 @@ const rpcFor = (body) => async (url, init) => {
       ok: true,
       json: async () => ({ result: { status: "OK", height: height + 1, synchronized: true } }),
     };
-  if (request.method === "get_block")
+  if (request.method === "get_block") {
+    const at = Number(request.params && request.params.height);
     return {
       ok: true,
       json: async () => ({
-        result: { status: "OK", block_header: { hash: blockHash }, tx_hashes: [txid] },
+        result: { status: "OK", block_header: { height: at, hash: blockHash }, tx_hashes: [txid] },
       }),
     };
+  }
   return {
     ok: true,
     json: async () => ({

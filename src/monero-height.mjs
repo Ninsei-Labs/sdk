@@ -30,6 +30,7 @@ function normalizedHeader(value, expectedHeight = null) {
   const timestamp = Number(value.timestamp);
   if (!Number.isSafeInteger(height) || height < 0) return null;
   if (expectedHeight !== null && height !== expectedHeight) return null;
+  if (value.orphan_status === true) return null;
   if (!Number.isSafeInteger(timestamp) || timestamp < 0) return null;
   const hash =
     typeof value.hash === "string" && /^[0-9a-f]{64}$/i.test(value.hash.replace(/^0x/i, ""))
@@ -86,7 +87,10 @@ async function rangeSearch(target, { mode, top, topHeader, header, range }) {
   let headers;
   try {
     headers = await readRange(range, from, to);
-  } catch {
+  } catch (error) {
+    // AN UNTRUSTWORTHY HEADER ANSWER IS NOT "NO RANGE". Falling back would trust a later header answer after the
+    // node already sent an invalid one; the search must fail so the caller reports an unknown height.
+    if (error && error.answerInvalid === true) throw error;
     return null;
   }
   if (!headers) return null;
