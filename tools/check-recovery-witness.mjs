@@ -74,7 +74,13 @@ const PAYOUT = "a".repeat(64),
 const TXS = {
   6: {
     [PAYOUT]: fixture(100_000_000_000n),
-    [FILLER]: { version: 2, unlock_time: 0, extra: [], vout: [], rct_signatures: { type: 6, ecdhInfo: [], outPk: [] } },
+    [FILLER]: {
+      version: 2,
+      unlock_time: 0,
+      extra: [],
+      vout: [{ target: { key: "00".repeat(32) } }],
+      rct_signatures: { type: 0 },
+    },
   },
 };
 

@@ -34,6 +34,7 @@ const bad = (m) => {
   console.log("  FAIL  " + m);
 };
 const reply = (body) => ({ ok: true, json: async () => body });
+const FILLER_TX = { extra: [], vout: [{ target: { key: "00".repeat(32) } }] };
 
 function rpc({
   failAt = null,
@@ -90,7 +91,7 @@ function rpc({
       return reply({
         status: "OK",
         txs: kept.map((hash) => ({ tx_hash: hash, block_height: wrongTxHeight === null ? 100 : wrongTxHeight })),
-        txs_as_json: bodies.map((hash) => JSON.stringify(bodyFor ? bodyFor(hash) : { extra: [], vout: [] })),
+        txs_as_json: bodies.map((hash) => JSON.stringify(bodyFor ? bodyFor(hash) : FILLER_TX)),
       });
     }
     throw new Error("unexpected route " + url);
@@ -274,7 +275,7 @@ console.log("=== 8) A RESTRICTED NODE READS A BLOCK IN 100-HASH BATCHES ===");
     fetchImpl: rpc({
       hashesAt100: many(250),
       restricted: true,
-      bodyFor: (hash) => (hash === "00" ? payment.tx : { extra: [], vout: [] }),
+      bodyFor: (hash) => (hash === "00" ? payment.tx : FILLER_TX),
     }),
   });
   const paidRow = paid.results[0];

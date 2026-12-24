@@ -231,7 +231,9 @@ function rpc({
           block_height: inPool ? null : (blockHeights.get(hash) ?? blockHeight),
           confirmations: inPool ? 0 : txConfirmations,
         })),
-        txs_as_json: hashes.map((hash) => JSON.stringify(source[hash] || { extra: [], vout: [] })),
+        txs_as_json: hashes.map((hash) =>
+          JSON.stringify(source[hash] || { extra: [], vout: [{ target: { key: "00".repeat(32) } }] }),
+        ),
       }),
     };
   };
@@ -3082,7 +3084,13 @@ export const arrivalRecoveryCheck = async () => {
     });
     const image = images[0].keyImage;
     const spendHash = "cd".repeat(32);
-    const spendTx = { version: 2, unlock_time: 0, extra: [], vin: [{ key: { k_image: image } }], vout: [] };
+    const spendTx = {
+      version: 2,
+      unlock_time: 0,
+      extra: [],
+      vin: [{ key: { k_image: image } }],
+      vout: [{ target: { key: "00".repeat(32) } }],
+    };
     const store = () => {
       let record = null;
       return {
@@ -3238,7 +3246,13 @@ export const arrivalRecoveryCheck = async () => {
       arrival: { outputs: twoDiscovery.transfers.flatMap((transfer) => transfer.outputs) },
     });
     const twoSpendImage = twoImages[0].keyImage;
-    const twoSpendTx = { version: 2, unlock_time: 0, extra: [], vin: [{ key: { k_image: twoSpendImage } }], vout: [] };
+    const twoSpendTx = {
+      version: 2,
+      unlock_time: 0,
+      extra: [],
+      vin: [{ key: { k_image: twoSpendImage } }],
+      vout: [{ target: { key: "00".repeat(32) } }],
+    };
     const two = await readRecovery({
       node,
       address: ADDRESS,
@@ -3866,7 +3880,13 @@ export const arrivalRecoveryCheck = async () => {
     const unspentImage = "78".repeat(32);
     const spendImage = "79".repeat(32);
     const spendHash = "7a".repeat(32);
-    const spendTx = { version: 2, unlock_time: 0, extra: [], vin: [{ key: { k_image: spendImage } }], vout: [] };
+    const spendTx = {
+      version: 2,
+      unlock_time: 0,
+      extra: [],
+      vin: [{ key: { k_image: spendImage } }],
+      vout: [{ target: { key: "00".repeat(32) } }],
+    };
     const grown = (base) => {
       let calls = 0;
       return async (url, init) => {

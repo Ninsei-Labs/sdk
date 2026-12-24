@@ -263,7 +263,9 @@ export const refundIfMissingCheck = async () => {
           json: async () => ({
             status: "OK",
             txs: [{ tx_hash: mismatch ? "cc" : "aa", block_height: 1, confirmations: 1 }],
-            txs_as_json: ["{}"],
+            txs_as_json: [
+              JSON.stringify({ version: 2, unlock_time: 0, extra: [], vout: [{ target: { key: "00".repeat(32) } }] }),
+            ],
           }),
         };
       }

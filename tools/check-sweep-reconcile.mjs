@@ -84,7 +84,9 @@ function daemon(mode = "absent") {
           json: async () => ({
             status: "OK",
             txs: [{ tx_hash: "ff".repeat(32), block_height: 7, in_pool: false }],
-            txs_as_json: ["{}"],
+            txs_as_json: [
+              JSON.stringify({ version: 2, unlock_time: 0, extra: [], vout: [{ target: { key: "00".repeat(32) } }] }),
+            ],
           }),
         };
       }
@@ -94,7 +96,9 @@ function daemon(mode = "absent") {
           json: async () => ({
             status: "OK",
             txs: [{ tx_hash: TARGET, block_height: 7 }],
-            txs_as_json: ["{}"],
+            txs_as_json: [
+              JSON.stringify({ version: 2, unlock_time: 0, extra: [], vout: [{ target: { key: "00".repeat(32) } }] }),
+            ],
             untrusted: true,
           }),
         };
@@ -113,7 +117,9 @@ function daemon(mode = "absent") {
                 in_pool: pool,
               },
             ],
-            txs_as_json: ["{}"],
+            txs_as_json: [
+              JSON.stringify({ version: 2, unlock_time: 0, extra: [], vout: [{ target: { key: "00".repeat(32) } }] }),
+            ],
           }),
         };
       }
@@ -130,7 +136,9 @@ function daemon(mode = "absent") {
           json: async () => ({
             status: "OK",
             txs: [{ tx_hash: body.txs_hashes[0], block_height: 7 }],
-            txs_as_json: ["{}"],
+            txs_as_json: [
+              JSON.stringify({ version: 2, unlock_time: 0, extra: [], vout: [{ target: { key: "00".repeat(32) } }] }),
+            ],
             missed_tx: [body.txs_hashes[0]],
           }),
         };
