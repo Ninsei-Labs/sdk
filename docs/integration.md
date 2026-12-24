@@ -44,6 +44,7 @@ until the caller names nodes through `nodes` or `addNodes`.
 | `evmLogs` | Decline and order event reads | `({ address, topics, fromBlock, toBlock }) => Promise<logs>`. |
 | `fetch` | HTTP and Monero-node probes | `fetch`-compatible function. The client uses it as the default transport for relay quotes/claims, Monero height probes and witness checks; a per-call `fetchImpl` wins for relay quote/claim and `fetch` wins for arrival/witness checks. |
 | `createRecord` | A host-owned swap record | Optional capability. The default record builder is part of the SDK. |
+| `chunkOptions` | Frame budget for chunked proof work | Optional. `{ chunkBits?, prepareChunkBits?, verifyChunkBits?, yieldTo?, onPrepare?, onBit?, onProgress? }`. Used by quote proof build/verify, the order start, `startSell` and `sweep.fromOrder`; defaults yield between chunks (`scheduler.yield()`, otherwise `setTimeout(0)`). Invalid shapes are `bad-input`. |
 
 Arrival and witness requests also accept a per-call `fetch`; it wins over the instance `fetch` and `fetchImpl`.
 

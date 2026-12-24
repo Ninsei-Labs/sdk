@@ -131,6 +131,22 @@ const normalizeOptions = (options) => {
         fail("bad-input", { field: "watch." + name });
     }
   }
+  // THE CHUNKED PROOF WORK: the frame budget and progress callbacks for the DLEQ proof generation and verification.
+  // The engine has safe defaults; a caller only tunes them when the device needs more turns.
+  if (o.chunkOptions !== undefined && o.chunkOptions !== null) {
+    const c = o.chunkOptions;
+    if (!c || typeof c !== "object" || Array.isArray(c)) fail("bad-input", { field: "chunkOptions" });
+    for (const name of ["yieldTo", "onPrepare", "onBit", "onProgress"]) {
+      if (c[name] !== undefined && typeof c[name] !== "function") {
+        fail("bad-input", { field: "chunkOptions." + name });
+      }
+    }
+    for (const name of ["chunkBits", "prepareChunkBits", "verifyChunkBits"]) {
+      if (c[name] !== undefined && !(Number.isSafeInteger(Number(c[name])) && Number(c[name]) > 0)) {
+        fail("bad-input", { field: "chunkOptions." + name });
+      }
+    }
+  }
   return {
     settlement: { chain: settlement.chain, vm: settlement.vm, escrow: escrowOverride },
     xmrNetwork: o.xmrNetwork,
@@ -152,6 +168,7 @@ const normalizeOptions = (options) => {
     knownImplementationCodes: o.knownImplementationCodes === undefined ? null : o.knownImplementationCodes,
     denylist: o.denylist === undefined ? null : o.denylist,
     watch: o.watch || null,
+    chunkOptions: o.chunkOptions || null,
     createRecord: o.createRecord || null,
   };
 };
@@ -215,6 +232,7 @@ export function createNinsei(options) {
     knownImplementationCodes,
     denylist,
     fetchImpl: o.fetch || null,
+    chunkOptions: o.chunkOptions || null,
   });
   // THE SAME CHAIN-READ SEAM AS THE LOCK AND THE CORE: checking the slots and signing must go one way, otherwise
   // part of the check goes past the wallet and part does not.
@@ -312,12 +330,13 @@ export function createNinsei(options) {
       config,
       denylist,
       watch: o.watch,
+      chunkOptions: o.chunkOptions || null,
       // THE RECORD IS BUILT HERE ITSELF, and one brought from outside is only the caller's preference.
       createRecord: o.createRecord,
     }),
     // XMR WITHDRAWAL: parsing the file and requesting data work; the withdrawal itself is named (the Monero
     // wallet as an adapter).
-    sweep: createSweep({ call: o.evmCall, fetchImpl: o.fetch || null }),
+    sweep: createSweep({ call: o.evmCall, fetchImpl: o.fetch || null, chunkOptions: o.chunkOptions || null }),
   });
 }
 
