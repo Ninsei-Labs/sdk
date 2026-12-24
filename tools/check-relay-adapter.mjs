@@ -287,6 +287,9 @@ function makeQuotes({
   chunkOptions = null,
   blockTimestamp = null,
   recipientRefuses = false,
+  makerUnfunded = false,
+  probeError = null,
+  probeLog = null,
   providerAllowed = null,
   xmrNetworks = null,
 } = {}) {
@@ -308,7 +311,7 @@ function makeQuotes({
       },
     },
     now: clock,
-    evmCall: chainReads({ providerWord, factoryWord, recipientRefuses }),
+    evmCall: chainReads({ providerWord, factoryWord, recipientRefuses, makerUnfunded, probeError, probeLog }),
     // THE DECLARED BLOCK SHAPE CARRIES THE CHAIN CLOCK. The adapter's injected `now` and the block timestamp are
     // the same instant here, so a case that changes the clock changes both clocks.
     evmBlock: async () => ({ number: 1, timestamp: blockTimestamp ?? Math.floor(clock() / 1000), baseFeePerGas: "0" }),
@@ -316,14 +319,23 @@ function makeQuotes({
 }
 
 // The registry and the factory entry point a real chain would answer, reduced to the three reads this path makes.
-// The bid side adds the value-only sale-recipient probe: empty calldata, one wei, and the maker as the funded
-// sender. An EOA answers it with 0x; a non-payable fallback must throw.
-function chainReads({ providerWord = provider, factoryWord = factory, recipientRefuses = false } = {}) {
-  return async ({ data, value, from }) => {
+// Both sides add the value-only recipient probe: empty calldata, one wei, and the locker as the funded sender. An
+// EOA or a contract with a payable receive answers it with 0x; a non-payable fallback must throw.
+function chainReads({
+  providerWord = provider,
+  factoryWord = factory,
+  recipientRefuses = false,
+  makerUnfunded = false,
+  probeError = null,
+  probeLog = null,
+} = {}) {
+  return async ({ to, data, value, from }) => {
     if (data === "0x") {
-      if (value !== "0x1") throw new Error("unexpected sale-recipient probe value");
-      if (from !== provider) throw new Error("unexpected sale-recipient probe sender");
-      if (recipientRefuses) throw new Error("execution reverted: sale recipient refused the transfer");
+      if (value !== "0x1") throw new Error("unexpected recipient probe value");
+      if (from === provider && makerUnfunded) throw new Error("insufficient funds for gas * price + value");
+      if (probeLog) probeLog.push({ to, from, value });
+      if (probeError) throw new Error(probeError);
+      if (recipientRefuses) throw new Error("execution reverted: recipient refused the transfer");
       return "0x";
     }
     if (data.startsWith(providerSelector)) return word(providerWord);
@@ -712,12 +724,17 @@ try {
   );
 }
 
-console.log("=== 2c) A SALE RECIPIENT THAT REFUSES ETH IS REFUSED BEFORE THE RELAY ===");
+console.log("=== 2c) A CLIENT RECIPIENT THAT REFUSES ETH IS REFUSED BEFORE THE RELAY ===");
 {
+  const bidProbe = [];
   const refused = relayFetch();
   let error = null;
   try {
-    await call(makeQuotes({ recipientRefuses: true }), { order: bidOrder, side: "bid", fetchImpl: refused.fetchImpl });
+    await call(makeQuotes({ recipientRefuses: true, probeLog: bidProbe }), {
+      order: bidOrder,
+      side: "bid",
+      fetchImpl: refused.fetchImpl,
+    });
   } catch (caught) {
     error = caught;
   }
@@ -727,32 +744,109 @@ console.log("=== 2c) A SALE RECIPIENT THAT REFUSES ETH IS REFUSED BEFORE THE REL
     error.params &&
     error.params.recipient === user &&
     error.params.why === "transfer-reverted" &&
-    refused.bodies.length === 0
+    refused.bodies.length === 0 &&
+    bidProbe.length === 1 &&
+    bidProbe[0].from === provider
   ) {
     ok("a bid recipient that refuses value is refused with no relay request and no half");
   } else {
     bad(
-      "recipient refusal: " +
+      "bid recipient refusal: " +
         JSON.stringify({
           code: error && error.code,
           params: error && error.params,
           relayRequests: refused.bodies.length,
+          probes: bidProbe,
         }),
     );
   }
-  // The ask pays the maker, so the client's own address is not the recipient under test: the same refusing chain
-  // answer must not block a buy.
+}
+{
+  const purchaseProbe = [];
+  const refused = relayFetch();
+  let error = null;
+  try {
+    await call(makeQuotes({ recipientRefuses: true, probeLog: purchaseProbe }), { fetchImpl: refused.fetchImpl });
+  } catch (caught) {
+    error = caught;
+  }
+  if (
+    error &&
+    error.code === "quote-recipient-unreceivable" &&
+    error.params &&
+    error.params.recipient === user &&
+    error.params.why === "transfer-reverted" &&
+    refused.bodies.length === 0 &&
+    purchaseProbe.length === 1 &&
+    purchaseProbe[0].to === user &&
+    purchaseProbe[0].from === user
+  ) {
+    ok("a purchase from an address that refuses value is refused with no relay request");
+  } else {
+    bad(
+      "purchase recipient refusal: " +
+        JSON.stringify({
+          code: error && error.code,
+          params: error && error.params,
+          relayRequests: refused.bodies.length,
+          probes: purchaseProbe,
+        }),
+    );
+  }
+}
+{
+  const probeLog = [];
   const asked = relayFetch();
   try {
-    const result = await call(makeQuotes({ recipientRefuses: true }), { fetchImpl: asked.fetchImpl });
-    if (result.quote && asked.bodies.length === 1) ok("an ask does not probe the client as the sale recipient");
-    else
+    const result = await call(makeQuotes({ makerUnfunded: true, probeLog }), { fetchImpl: asked.fetchImpl });
+    if (
+      result.quote &&
+      asked.bodies.length === 1 &&
+      probeLog.length === 1 &&
+      probeLog[0].to === user &&
+      probeLog[0].from === user &&
+      probeLog[0].from !== provider
+    ) {
+      ok("a purchase from an accepting account passes even when the maker holds no ETH");
+    } else {
       bad(
-        "ask recipient probe changed the request: " +
-          JSON.stringify({ quote: !!result.quote, requests: asked.bodies.length }),
+        "purchase recipient probe changed the request: " +
+          JSON.stringify({ quote: !!result.quote, requests: asked.bodies.length, probes: probeLog }),
       );
+    }
   } catch (caught) {
-    bad("an ask was refused by the sale-recipient probe: " + JSON.stringify(caught && (caught.code || caught.message)));
+    bad(
+      "a purchase from an accepting account was refused by the recipient probe: " +
+        JSON.stringify(caught && (caught.code || caught.message)),
+    );
+  }
+}
+{
+  const failed = relayFetch();
+  let error = null;
+  try {
+    await call(makeQuotes({ probeError: "fetch failed" }), { fetchImpl: failed.fetchImpl });
+  } catch (caught) {
+    error = caught;
+  }
+  if (
+    error &&
+    error.code === "quote-recipient-unreceivable" &&
+    error.params &&
+    error.params.recipient === user &&
+    error.params.why === "read-failed" &&
+    failed.bodies.length === 0
+  ) {
+    ok("a failed recipient probe is read-failed with no relay request");
+  } else {
+    bad(
+      "failed recipient probe: " +
+        JSON.stringify({
+          code: error && error.code,
+          params: error && error.params,
+          relayRequests: failed.bodies.length,
+        }),
+    );
   }
 }
 
