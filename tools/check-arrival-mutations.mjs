@@ -37,20 +37,26 @@ const fetchFor =
   ({ synchronized, tx = false, empty = false } = {}) =>
   async (url, init) => {
     const body = JSON.parse(init.body);
-    if (body.method === "get_info") return { ok: true, json: async () => ({ result: { height: 121, synchronized } }) };
+    if (body.method === "get_info")
+      return { ok: true, json: async () => ({ result: { status: "OK", height: 121, synchronized } }) };
     if (body.method === "get_block")
       return {
         ok: true,
         json: async () => ({
-          result: { block_header: { hash: "a".repeat(64) }, tx_hashes: tx ? ["b".repeat(64)] : [] },
+          result: {
+            status: "OK",
+            block_header: { hash: "a".repeat(64) },
+            tx_hashes: tx ? ["b".repeat(64)] : [],
+          },
         }),
       };
     if (String(url).endsWith("/get_transaction_pool_hashes")) {
-      return { ok: true, json: async () => ({ tx_hashes: [] }) };
+      return { ok: true, json: async () => ({ status: "OK", tx_hashes: [] }) };
     }
-    if (body.method === "get_transactions") return { ok: true, json: async () => ({ txs: [], txs_as_json: [] }) };
+    if (body.method === "get_transactions")
+      return { ok: true, json: async () => ({ status: "OK", txs: [], txs_as_json: [] }) };
     if (empty) throw new Error("unexpected call");
-    return { ok: true, json: async () => ({ txs: [], txs_as_json: [] }) };
+    return { ok: true, json: async () => ({ status: "OK", txs: [], txs_as_json: [] }) };
   };
 
 const request = (overrides = {}) => ({
@@ -83,7 +89,7 @@ async function mutatedLadder(from, to, name, all = false) {
   }
   if (changed === source) throw new Error("the mutation changed nothing: " + needles[0].slice(0, 70));
   const rewritten = changed.replace(
-    /from\s+"(\.\/[^"]+)"/g,
+    /from\s+"(\.{1,2}\/[^"]+)"/g,
     (whole, rel) => `from "${pathToFileURL(join(ROOT, "src", rel)).href}"`,
   );
   const file = join(dir, name + ".mjs");

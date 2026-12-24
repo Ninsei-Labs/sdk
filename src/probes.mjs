@@ -10,6 +10,7 @@
 //
 // A TIMEOUT IS A REFUSAL, NOT A HANG: the request is abandoned after `timeoutMs` (8 seconds by default).
 import { networkFromNode } from "../engine/monero/nodeNetwork.js";
+import { statusRefusal } from "../engine/monero/answerStatus.js";
 
 const DEFAULT_TIMEOUT_MS = 8000;
 
@@ -71,6 +72,8 @@ export async function probeMoneroNode({ url, fetchImpl = globalThis.fetch, timeo
   if (body.untrusted === true || (body.result && body.result.untrusted === true)) {
     return { ok: false, why: "untrusted", ms: Date.now() - started };
   }
+  const refusal = statusRefusal(body, "result");
+  if (refusal) return { ok: false, why: refusal.why, status: refusal.status, ms: Date.now() - started };
   const info = body.result || {};
   const height = Number(info.height);
   if (!Number.isInteger(height) || height < 0) return { ok: false, why: "no-height", ms: Date.now() - started };

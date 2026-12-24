@@ -3556,13 +3556,17 @@ export const declineCheck = async () => {
     const emptyFetch = async (url, init) => {
       const body = JSON.parse(init.body);
       if (body.method === "get_info")
-        return { ok: true, json: async () => ({ result: { height: 3, synchronized: true, nettype: "stagenet" } }) };
+        return {
+          ok: true,
+          json: async () => ({ result: { status: "OK", height: 3, synchronized: true, nettype: "stagenet" } }),
+        };
       if (body.method === "get_block") {
         const height = Number(body.params.height);
         return {
           ok: true,
           json: async () => ({
             result: {
+              status: "OK",
               block_header: {
                 height,
                 hash: emptyHash(height),
@@ -3575,7 +3579,7 @@ export const declineCheck = async () => {
         };
       }
       if (String(url).endsWith("/get_transaction_pool_hashes"))
-        return { ok: true, json: async () => ({ tx_hashes: [] }) };
+        return { ok: true, json: async () => ({ status: "OK", tx_hashes: [] }) };
       return { ok: false, status: 404 };
     };
     const emptyVerify = {
@@ -4405,6 +4409,7 @@ const keyImageCheck = () => runScriptCheck("check-key-image.mjs", "key image");
 const keyImageMutationsCheck = () => runScriptCheck("check-key-image-mutations.mjs", "key image mutations");
 const recoveryReadCheck = () => runScriptCheck("check-recovery-read.mjs", "recovery read");
 const monerodUntrustedCheck = () => runScriptCheck("check-monerod-untrusted.mjs", "monerod untrusted");
+const monerodStatusCheck = () => runScriptCheck("check-monerod-status.mjs", "monerod status");
 const recoveryBatchCheck = () => runScriptCheck("check-recovery-batch.mjs", "recovery batch");
 const moneroBlocksParserCheck = () => runScriptCheck("check-monero-blocks-parser.mjs", "monero blocks parser");
 const recoveryWorkerCheck = () => runScriptCheck("check-recovery-worker.mjs", "recovery worker");
@@ -4566,6 +4571,7 @@ const CHECKS = {
   "arrival-points": arrivalPointsCheck,
   "arrival-recovery": arrivalRecoveryCheck,
   "monerod-untrusted": monerodUntrustedCheck,
+  "monerod-status": monerodStatusCheck,
   "recovery-read": recoveryReadCheck,
   "recovery-batch": recoveryBatchCheck,
   "monero-blocks-parser": moneroBlocksParserCheck,

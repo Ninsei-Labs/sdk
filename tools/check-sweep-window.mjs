@@ -380,7 +380,7 @@ export const sweepWindowCheck = async () => {
     toHeight: 12,
     fetchImpl: async (_url, options) => {
       const body = JSON.parse(options.body);
-      return { ok: true, json: async () => ({ result: { tx_hashes: ["h" + body.params.height] } }) };
+      return { ok: true, json: async () => ({ result: { status: "OK", tx_hashes: ["h" + body.params.height] } }) };
     },
   });
   check(
@@ -388,6 +388,68 @@ export const sweepWindowCheck = async () => {
     `windowTxHashes returned ${JSON.stringify(fetched)}`,
   );
   notes.push("the SDK can collect the window's tx hashes from a node");
+
+  // A WINDOW BLOCK ANSWER WITHOUT status: "OK" OR MARKED UNTRUSTED IS NOT EVIDENCE. The window read must name the
+  // node refusal instead of taking hashes from a missing-status, BUSY or untrusted answer.
+  for (const [label, bodyFor, expectedWhy] of [
+    ["a missing status", { result: { tx_hashes: ["h10"] } }, "rpc-status"],
+    ["a BUSY status", { result: { status: "BUSY", tx_hashes: [] } }, "busy"],
+    ["an untrusted answer", { result: { status: "OK", untrusted: true, tx_hashes: ["h10"] } }, "untrusted"],
+  ]) {
+    let refused = null;
+    try {
+      await windowTxHashes({
+        nodeUrl: "https://node.example",
+        fromHeight: 10,
+        toHeight: 10,
+        fetchImpl: async () => ({ ok: true, json: async () => bodyFor }),
+      });
+    } catch (error) {
+      refused = error;
+    }
+    check(
+      Boolean(
+        refused &&
+        refused.code === "wallet-rejected" &&
+        refused.params &&
+        refused.params.surface === "window-blocks" &&
+        refused.params.why === expectedWhy,
+      ),
+      `windowTxHashes accepts ${label}: ${JSON.stringify(refused && refused.params)}`,
+    );
+  }
+  let badWindow = null;
+  try {
+    await windowTxHashes({
+      nodeUrl: "https://node.example",
+      fromHeight: 10,
+      toHeight: 10,
+      fetchImpl: async () => ({ ok: true, json: async () => ({ result: { status: "BUSY", tx_hashes: [] } }) }),
+    });
+  } catch (error) {
+    badWindow = error;
+  }
+  const statusFallback = fake({ balance: 11n });
+  const fallbackOnStatus = await restoreWallet({
+    wallet: statusFallback.wallet,
+    fromHeight: 100,
+    window: { nodeUrl: "https://node.example", toHeight: 110, tipHeight: 900 },
+    fetchImpl: async () => ({ ok: true, json: async () => ({ result: { status: "BUSY", tx_hashes: [] } }) }),
+  });
+  check(
+    statusFallback.calls.some((call) => call[0] === "rescan") &&
+      fallbackOnStatus.window &&
+      fallbackOnStatus.window.fallback === true &&
+      fallbackOnStatus.window.error &&
+      fallbackOnStatus.window.error.why === "busy" &&
+      fallbackOnStatus.total === "11",
+    `a non-OK window answer did not fall back with its reason: ${JSON.stringify(fallbackOnStatus.window)}`,
+  );
+  check(
+    Boolean(badWindow && badWindow.code === "wallet-rejected" && badWindow.params && badWindow.params.why === "busy"),
+    "the window status refusal keeps the busy reason",
+  );
+  notes.push("a window answer without status OK or untrusted is refused with its node reason");
 
   // A 429 IS RETRIED BEFORE THE WINDOW IS ABANDONED. The node's own burst limit answers 429 while the page is
   // still healthy; one refusal used to end a withdrawal.
@@ -403,7 +465,7 @@ export const sweepWindowCheck = async () => {
     fetchImpl: async () => {
       rateCalls += 1;
       if (rateCalls === 1) return { ok: false, status: 429, headers: { get: () => "0" } };
-      return { ok: true, json: async () => ({ result: { tx_hashes: ["after-429"] } }) };
+      return { ok: true, json: async () => ({ result: { status: "OK", tx_hashes: ["after-429"] } }) };
     },
   });
   check(JSON.stringify(afterRetry) === JSON.stringify(["after-429"]), "a 429 was not retried into a success");
@@ -489,7 +551,7 @@ export const sweepWindowCheck = async () => {
     const instance = createSweep({
       fetchImpl: async (url) => {
         instanceCalls.push(String(url));
-        return { ok: true, status: 200, json: async () => ({ result: { tx_hashes: [] } }) };
+        return { ok: true, status: 200, json: async () => ({ result: { status: "OK", tx_hashes: [] } }) };
       },
     });
     const instanceWallet = fake({ balance: 0n });
@@ -528,7 +590,7 @@ export const sweepWindowCheck = async () => {
       xmrNetwork: "stagenet",
       fetch: async (url) => {
         facadeCalls.push(String(url));
-        return { ok: true, status: 200, json: async () => ({ result: { tx_hashes: [] } }) };
+        return { ok: true, status: 200, json: async () => ({ result: { status: "OK", tx_hashes: [] } }) };
       },
     });
     const facadeWallet = fake({ balance: 0n });
@@ -545,7 +607,7 @@ export const sweepWindowCheck = async () => {
       window: { nodeUrl: "http://127.0.0.1:9", toHeight: 110, tipHeight: 900 },
       fetchImpl: async (url) => {
         perCallCalls.push(String(url));
-        return { ok: true, status: 200, json: async () => ({ result: { tx_hashes: [] } }) };
+        return { ok: true, status: 200, json: async () => ({ result: { status: "OK", tx_hashes: [] } }) };
       },
     });
     check(

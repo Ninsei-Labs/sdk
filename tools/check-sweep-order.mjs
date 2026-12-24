@@ -96,7 +96,10 @@ const arrivalTx = (viewSecret, spendPub) => {
 const arrivalNode = (tx) => async (url, init) => {
   const body = JSON.parse(init.body);
   if (body.method === "get_info") {
-    return { ok: true, json: async () => ({ result: { height: 121, synchronized: true, nettype: "stagenet" } }) };
+    return {
+      ok: true,
+      json: async () => ({ result: { status: "OK", height: 121, synchronized: true, nettype: "stagenet" } }),
+    };
   }
   if (body.method === "get_block") {
     const height = Number(body.params.height);
@@ -105,6 +108,7 @@ const arrivalNode = (tx) => async (url, init) => {
       ok: true,
       json: async () => ({
         result: {
+          status: "OK",
           block_header: {
             height,
             hash: (height < 0 ? "00" : height.toString(16).padStart(2, "0")).repeat(32),
@@ -117,12 +121,13 @@ const arrivalNode = (tx) => async (url, init) => {
     };
   }
   if (url.endsWith("/get_transaction_pool_hashes")) {
-    return { ok: true, json: async () => ({ tx_hashes: [] }) };
+    return { ok: true, json: async () => ({ status: "OK", tx_hashes: [] }) };
   }
   const hashes = body.txs_hashes || [];
   return {
     ok: true,
     json: async () => ({
+      status: "OK",
       txs: hashes.map((hash) => ({ tx_hash: hash, block_height: 105, confirmations: 16 })),
       txs_as_json: hashes.map(() => JSON.stringify(tx)),
     }),

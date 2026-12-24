@@ -58,7 +58,7 @@ function fakeDaemon() {
     const path = new URL(url).pathname;
     calls.push({ path, method: body.method || null, height: body.params && body.params.height });
     if (body.method === "get_info") {
-      return response({ result: { height: toHeight + 1, synchronized: true, nettype: fixture.network } });
+      return response({ result: { status: "OK", height: toHeight + 1, synchronized: true, nettype: fixture.network } });
     }
     if (body.method === "get_block") {
       const height = Number(body.params && body.params.height);
@@ -66,6 +66,7 @@ function fakeDaemon() {
       if (!block) return { ok: false, status: 404, json: async () => ({}) };
       return response({
         result: {
+          status: "OK",
           block_header: {
             height,
             hash: block.hash,
@@ -86,9 +87,9 @@ function fakeDaemon() {
         txs.push({ tx_hash: hash, block_height: entry.block.height, confirmations: 1 });
         txJson.push(JSON.stringify(entry.tx));
       }
-      return response({ txs, txs_as_json: txJson });
+      return response({ status: "OK", txs, txs_as_json: txJson });
     }
-    if (path.endsWith("/get_transaction_pool_hashes")) return response({ tx_hashes: [] });
+    if (path.endsWith("/get_transaction_pool_hashes")) return response({ status: "OK", tx_hashes: [] });
     if (path.endsWith("/is_key_image_spent")) return response({ status: "OK", spent_status: [] });
     return { ok: false, status: 404, json: async () => ({}) };
   };

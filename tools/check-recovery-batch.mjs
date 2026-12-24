@@ -92,7 +92,7 @@ function daemon({ binary = twenty, topHeight = 2271620, decodedBlocks = decoded,
     if (path.endsWith("/json_rpc") && method === "get_info") {
       return {
         ok: true,
-        json: async () => ({ result: { height: topHeight, synchronized: true, nettype: "stagenet" } }),
+        json: async () => ({ result: { status: "OK", height: topHeight, synchronized: true, nettype: "stagenet" } }),
       };
     }
     if (path.endsWith("/json_rpc") && method === "get_block") {
@@ -103,6 +103,7 @@ function daemon({ binary = twenty, topHeight = 2271620, decodedBlocks = decoded,
         ok: true,
         json: async () => ({
           result: {
+            status: "OK",
             block_header: {
               height,
               hash: entry.hash,
@@ -126,9 +127,10 @@ function daemon({ binary = twenty, topHeight = 2271620, decodedBlocks = decoded,
         txs.push({ tx_hash: hash, block_height: entry.height, confirmations: 3 });
         txsAsJson.push(JSON.stringify(entry.tx));
       }
-      return { ok: true, json: async () => ({ txs, txs_as_json: txsAsJson }) };
+      return { ok: true, json: async () => ({ status: "OK", txs, txs_as_json: txsAsJson }) };
     }
-    if (path.endsWith("/get_transaction_pool_hashes")) return { ok: true, json: async () => ({ tx_hashes: [] }) };
+    if (path.endsWith("/get_transaction_pool_hashes"))
+      return { ok: true, json: async () => ({ status: "OK", tx_hashes: [] }) };
     if (path.endsWith("/is_key_image_spent"))
       return { ok: true, json: async () => ({ status: "OK", spent_status: [] }) };
     return { ok: false, status: 404 };

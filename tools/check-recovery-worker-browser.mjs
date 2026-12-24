@@ -295,7 +295,9 @@ const server = createServer(async (req, res) => {
     for await (const chunk of req) body += chunk;
     const call = body ? JSON.parse(body) : {};
     if (path === "/json_rpc" && call.method === "get_info") {
-      const value = { result: { height: Number(fixture.toHeight) + 1, synchronized: true, nettype: fixture.network } };
+      const value = {
+        result: { status: "OK", height: Number(fixture.toHeight) + 1, synchronized: true, nettype: fixture.network },
+      };
       if (slow && !slowUsed) {
         slowUsed = true;
         await sendSlow(res, value);
@@ -313,6 +315,7 @@ const server = createServer(async (req, res) => {
       }
       send(res, 200, {
         result: {
+          status: "OK",
           block_header: { height, hash: block.hash, prev_hash: block.prev_hash, num_txes: block.num_txes },
           tx_hashes: block.tx_hashes,
         },
@@ -329,11 +332,11 @@ const server = createServer(async (req, res) => {
         txs.push({ tx_hash: hash, block_height: entry.block.height, confirmations: 1 });
         txsAsJson.push(JSON.stringify(entry.tx));
       }
-      send(res, 200, { txs, txs_as_json: txsAsJson });
+      send(res, 200, { status: "OK", txs, txs_as_json: txsAsJson });
       return;
     }
     if (path === "/get_transaction_pool_hashes") {
-      send(res, 200, { tx_hashes: [] });
+      send(res, 200, { status: "OK", tx_hashes: [] });
       return;
     }
     if (path === "/is_key_image_spent") {

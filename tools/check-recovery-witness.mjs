@@ -92,7 +92,10 @@ function daemon({ failAt: initialFailAt = null, shortAt = null, hashShift: initi
       hashes: body.txs_hashes || null,
     });
     if (body.method === "get_info")
-      return { ok: true, json: async () => ({ result: { height, synchronized: true, nettype: "stagenet" } }) };
+      return {
+        ok: true,
+        json: async () => ({ result: { status: "OK", height, synchronized: true, nettype: "stagenet" } }),
+      };
     if (body.method === "get_block") {
       const blockHeight = Number(body.params.height);
       if (blockHeight === failAt) return { ok: false, status: 503 };
@@ -101,6 +104,7 @@ function daemon({ failAt: initialFailAt = null, shortAt = null, hashShift: initi
         ok: true,
         json: async () => ({
           result: {
+            status: "OK",
             block_header: {
               height: blockHeight,
               hash: H(blockHeight + hashShift),
@@ -112,14 +116,16 @@ function daemon({ failAt: initialFailAt = null, shortAt = null, hashShift: initi
         }),
       };
     }
-    if (path.endsWith("/get_transaction_pool_hashes")) return { ok: true, json: async () => ({ tx_hashes: [] }) };
+    if (path.endsWith("/get_transaction_pool_hashes"))
+      return { ok: true, json: async () => ({ status: "OK", tx_hashes: [] }) };
     if (path.endsWith("/get_transactions")) {
       const hashes = body.txs_hashes || [];
       const txHeight = Number(Object.keys(TXS).find((h) => TXS[h][hashes[0]]));
-      if (txHeight === shortAt) return { ok: true, json: async () => ({ txs: [], txs_as_json: [] }) };
+      if (txHeight === shortAt) return { ok: true, json: async () => ({ status: "OK", txs: [], txs_as_json: [] }) };
       return {
         ok: true,
         json: async () => ({
+          status: "OK",
           txs: hashes.map((hash) => ({ tx_hash: hash, block_height: txHeight, confirmations: 3, in_pool: false })),
           txs_as_json: hashes.map((hash) => JSON.stringify(TXS[txHeight][hash])),
         }),

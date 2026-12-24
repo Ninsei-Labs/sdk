@@ -136,7 +136,7 @@ export const recoveryHeightCheck = async () => {
       const respond = (result) => ({
         ok: true,
         status: 200,
-        json: async () => ({ result }),
+        json: async () => ({ result: { status: "OK", ...result } }),
         clone: () => ({ arrayBuffer: async () => Buffer.from("{}") }),
       });
       if (body.method === "get_info") return respond({ height: TOP + 1, synchronized: true, nettype: "stagenet" });
@@ -224,7 +224,7 @@ export const recoveryHeightCheck = async () => {
       const respond = (result) => ({
         ok: true,
         status: 200,
-        json: async () => ({ result }),
+        json: async () => ({ result: { status: "OK", ...result } }),
         clone: () => ({ arrayBuffer: async () => Buffer.from("{}") }),
       });
       if (body.method === "get_info") return respond({ height: TOP + 1, synchronized: true, nettype: "stagenet" });

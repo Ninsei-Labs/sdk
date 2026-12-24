@@ -42,7 +42,14 @@ const server = createServer(async (req, res) => {
     for await (const chunk of req) body += chunk;
     const call = JSON.parse(body || "{}");
     if (call.method === "get_info") {
-      const answer = { result: { height: Number(fixture.toHeight) + 1, synchronized: true, nettype: fixture.network } };
+      const answer = {
+        result: {
+          status: "OK",
+          height: Number(fixture.toHeight) + 1,
+          synchronized: true,
+          nettype: fixture.network,
+        },
+      };
       if (slowInfo) {
         slowInfo = false;
         return sendSlow(answer);
@@ -55,6 +62,7 @@ const server = createServer(async (req, res) => {
       if (!block) return send(404, {});
       return send(200, {
         result: {
+          status: "OK",
           block_header: { height, hash: block.hash, prev_hash: block.prev_hash, num_txes: block.num_txes },
           tx_hashes: block.tx_hashes,
         },
@@ -73,9 +81,9 @@ const server = createServer(async (req, res) => {
       txs.push({ tx_hash: hash, block_height: entry.block.height, confirmations: 1 });
       txsAsJson.push(JSON.stringify(entry.tx));
     }
-    return send(200, { txs, txs_as_json: txsAsJson });
+    return send(200, { status: "OK", txs, txs_as_json: txsAsJson });
   }
-  if (url.pathname.endsWith("/get_transaction_pool_hashes")) return send(200, { tx_hashes: [] });
+  if (url.pathname.endsWith("/get_transaction_pool_hashes")) return send(200, { status: "OK", tx_hashes: [] });
   if (url.pathname.endsWith("/is_key_image_spent")) return send(200, { status: "OK", spent_status: [] });
   return send(404, {});
 });

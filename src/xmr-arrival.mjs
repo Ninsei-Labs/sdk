@@ -29,6 +29,7 @@
 import { SdkError } from "./errors.mjs";
 import * as engine from "./engine.mjs";
 import { heightAtOrAfter } from "./monero-height.mjs";
+import { statusRefusal } from "../engine/monero/answerStatus.js";
 import { SALE_AMOUNT_RULE, saleAcceptanceLimit } from "./saleAmount.mjs";
 import { GRID_BLOCKS, gridEnd, gridIndex, gridStart } from "./monero-grid.mjs";
 
@@ -188,6 +189,17 @@ const refuseUntrusted = (node, answer) => {
   return answer;
 };
 
+// THE DAEMON MUST SAY OK ON THE ENVELOPE ITS TRANSPORT USES. JSON-RPC puts the status in `result`; the direct
+// routes put it at the top level. A missing, BUSY or foreign status makes the answer unusable, never empty.
+const statusEnvelope = (path) => (path === "/json_rpc" ? "result" : "direct");
+const refuseBadStatus = (node, answer, path, options = {}) => {
+  const refusal = statusRefusal(answer, statusEnvelope(path));
+  if (!refusal) return answer;
+  const explicitStatus = refusal.status !== null && refusal.status !== undefined && refusal.status !== "";
+  const why = options.busyStatus === true && (refusal.why === "busy" || explicitStatus) ? "busy" : "rpc-status";
+  throw new SdkError("xmr-no-nodes", { node: node.url, why, status: refusal.status });
+};
+
 // ONE REQUEST. `text/plain` on purpose: the public nodes answer it without a preflight (verified on the whole
 // default list). The response body is JSON even though the content type is not.
 async function call(node, path, body, fetchImpl, timeoutMs, options = {}) {
@@ -269,7 +281,8 @@ async function call(node, path, body, fetchImpl, timeoutMs, options = {}) {
         }
         if (timedOut || (external && external.aborted)) throw failure(new Error("aborted"));
         text += decoder.decode();
-        return refuseUntrusted(node, JSON.parse(text));
+        const parsed = JSON.parse(text);
+        return refuseBadStatus(node, refuseUntrusted(node, parsed), path, options);
       } finally {
         releaseReader();
       }
@@ -283,7 +296,7 @@ async function call(node, path, body, fetchImpl, timeoutMs, options = {}) {
     }
     try {
       const parsed = await res.json();
-      return refuseUntrusted(node, parsed);
+      return refuseBadStatus(node, refuseUntrusted(node, parsed), path, options);
     } catch (error) {
       if (error instanceof SdkError) throw error;
       if (timedOut || (external && external.aborted)) throw failure(error);
@@ -301,19 +314,15 @@ async function call(node, path, body, fetchImpl, timeoutMs, options = {}) {
 }
 
 async function getInfo(node, fetchImpl, timeoutMs, options = {}) {
-  const j = await call(
-    node,
-    "/json_rpc",
-    { jsonrpc: "2.0", id: "info", method: "get_info" },
-    fetchImpl,
-    timeoutMs,
-    options,
-  );
+  const j = await call(node, "/json_rpc", { jsonrpc: "2.0", id: "info", method: "get_info" }, fetchImpl, timeoutMs, {
+    ...options,
+    busyStatus: true,
+  });
   const r = j && j.result;
   if (!r || !Number.isFinite(Number(r.height)))
     throw new SdkError("xmr-no-nodes", { node: node.url, why: "no-height" });
   // A BUSY NODE HAS NOT FINISHED ITS OWN VIEW. Its height is not evidence that the walk was complete.
-  if (r.busy === true || r.busy_syncing === true || (typeof r.status === "string" && r.status && r.status !== "OK")) {
+  if (r.busy === true || r.busy_syncing === true) {
     throw new SdkError("xmr-no-nodes", { node: node.url, why: "busy" });
   }
   // A MISSING `synchronized` FIELD IS NOT A SYNCHRONIZED NODE. Only an explicit true lets an empty walk count as
@@ -1372,7 +1381,6 @@ async function readSpentStatus(node, tracked, fetchImpl, timeoutMs, options = {}
       ...options,
       contentType: "application/json",
     });
-    if (!body || body.status !== "OK") throw new SdkError("xmr-no-nodes", { node: node.url, why: "rpc-status" });
     // THE UNTRUSTED MARKER VOIDS THE WHOLE ANSWER. A status list from an untrusted source is not evidence that
     // an output is unspent or spent; the check must report unknown, never `withdrawn` or `unspent`.
     if (body.untrusted === true) throw new SdkError("xmr-no-nodes", { node: node.url, why: "untrusted" });
@@ -1709,9 +1717,6 @@ async function scanRecoveryPoolState(node, { watched, tracked, tip, nowSec, fetc
   const body = await call(node, "/get_transaction_pool_hashes", {}, fetchImpl, timeoutMs);
   // A BUSY NODE HAS NOT FINISHED ITS OWN VIEW. Its empty list is not evidence that the pool is empty; the same
   // holds for an answer the node marks untrusted. Both make the pool read incomplete, never absent.
-  if (body && body.status !== undefined && body.status !== "OK") {
-    throw new SdkError("xmr-no-nodes", { node: node.url, why: "rpc-status" });
-  }
   if (body && body.untrusted === true) throw new SdkError("xmr-no-nodes", { node: node.url, why: "untrusted" });
   const hashes = Array.isArray(body.tx_hashes)
     ? body.tx_hashes
@@ -1895,7 +1900,6 @@ async function readWithdrawalHash({ node, targetTxid, fetchImpl, timeoutMs, sign
     timeoutMs,
     { signal },
   );
-  if (!body || body.status !== "OK") throw new SdkError("xmr-no-nodes", { node: node.url, why: "rpc-status" });
   if (body.untrusted === true) throw new SdkError("xmr-no-nodes", { node: node.url, why: "untrusted" });
   const wrappers = Array.isArray(body.txs) ? body.txs : null;
   const bodies = Array.isArray(body.txs_as_json) ? body.txs_as_json : null;
@@ -1934,9 +1938,11 @@ async function readWithdrawalHash({ node, targetTxid, fetchImpl, timeoutMs, sign
         try {
           target.blockHash = await getBlockHashAt(node, height, fetchImpl, timeoutMs, { signal });
         } catch (error) {
-          // AN UNTRUSTED HEADER IS NOT A MISSING BONUS FIELD. Other header failures may leave the hash unknown for
-          // a transaction that is present; an answer the node itself marks untrusted makes the whole read unknown.
-          if (error && error.params && error.params.why === "untrusted") throw error;
+          // AN UNTRUSTED OR NON-OK HEADER IS NOT A MISSING BONUS FIELD. Other header failures may leave the hash
+          // unknown for a transaction that is present; an answer the node marks untrusted or refuses with its
+          // status makes the whole read unknown.
+          const why = error && error.params && error.params.why;
+          if (why === "untrusted" || why === "rpc-status" || why === "busy") throw error;
           target.blockHash = null;
         }
       }
@@ -1992,7 +1998,6 @@ export async function readWithdrawalState(request = {}) {
       signal,
       contentType: "application/json",
     });
-    if (!body || body.status !== "OK") throw new SdkError("xmr-no-nodes", { node: node.url, why: "rpc-status" });
     if (body.untrusted === true) throw new SdkError("xmr-no-nodes", { node: node.url, why: "untrusted" });
     const statuses = body && Array.isArray(body.spent_status) ? body.spent_status : null;
     if (
@@ -2380,7 +2385,6 @@ async function readArrivalTransactions(node, txids, fetchImpl, timeoutMs, option
     timeoutMs,
     options,
   );
-  if (!body || body.status !== "OK") throw new SdkError("xmr-no-nodes", { node: node.url, why: "rpc-status" });
   if (body.untrusted === true) throw new SdkError("xmr-no-nodes", { node: node.url, why: "untrusted" });
   const rawMissed = body.missed_tx === undefined || body.missed_tx === null ? [] : body.missed_tx;
   if (!Array.isArray(rawMissed)) throw new SdkError("xmr-no-nodes", { node: node.url, why: "partial-answer" });

@@ -178,7 +178,10 @@ function rpc({
   return async (url, init) => {
     const body = JSON.parse(init.body);
     if (body.method === "get_info")
-      return { ok: true, json: async () => ({ result: { height: infoHeight, synchronized: true, nettype: network } }) };
+      return {
+        ok: true,
+        json: async () => ({ result: { status: "OK", height: infoHeight, synchronized: true, nettype: network } }),
+      };
     if (body.method === "get_block") {
       const height = Number(body.params.height);
       if (height === failAt) return { ok: false, status: 503 };
@@ -193,6 +196,7 @@ function rpc({
         ok: true,
         json: async () => ({
           result: {
+            status: "OK",
             block_header: {
               height,
               hash: blockHash(height),
@@ -209,7 +213,7 @@ function rpc({
     }
     if (url.endsWith("/get_transaction_pool_hashes")) {
       if (poolFails) return { ok: false, status: 503 };
-      return { ok: true, json: async () => ({ tx_hashes: poolHashes }) };
+      return { ok: true, json: async () => ({ status: "OK", tx_hashes: poolHashes }) };
     }
     if (url.endsWith("/is_key_image_spent")) {
       const images = body.key_images || [];
@@ -221,6 +225,7 @@ function rpc({
     return {
       ok: true,
       json: async () => ({
+        status: "OK",
         txs: hashes.map((hash) => ({
           tx_hash: hash,
           block_height: inPool ? null : (blockHeights.get(hash) ?? blockHeight),
@@ -404,7 +409,7 @@ export const arrivalRecoveryCheck = async () => {
     });
     const primaryPoolOnly = async (url, init) => {
       if (new URL(url).hostname === "a.example" && url.endsWith("/get_transaction_pool_hashes")) {
-        return { ok: true, json: async () => ({ tx_hashes: [T6] }) };
+        return { ok: true, json: async () => ({ status: "OK", tx_hashes: [T6] }) };
       }
       return basePool(url, init);
     };
@@ -555,6 +560,7 @@ export const arrivalRecoveryCheck = async () => {
         return {
           ok: true,
           json: async () => ({
+            status: "OK",
             txs: (body.txs_hashes || []).map((hash) => ({ tx_hash: hash, block_height: 105, confirmations: 16 })),
             txs_as_json: (body.txs_hashes || []).map(() => JSON.stringify(forged)),
           }),
@@ -592,6 +598,7 @@ export const arrivalRecoveryCheck = async () => {
           ok: true,
           json: async () => ({
             result: {
+              status: "OK",
               block_header: {
                 height,
                 hash: (height < 0 ? "00" : height.toString(16).padStart(2, "0")).repeat(32),
@@ -607,6 +614,7 @@ export const arrivalRecoveryCheck = async () => {
         return {
           ok: true,
           json: async () => ({
+            status: "OK",
             txs: body.txs_hashes.map((hash) => ({ tx_hash: hash, block_height: 105, confirmations: 16 })),
             txs_as_json: body.txs_hashes.map((hash) => JSON.stringify(hash === T3 ? forged : valid)),
           }),
@@ -635,7 +643,10 @@ export const arrivalRecoveryCheck = async () => {
     const mixedFetch = async (url, init) => {
       const body = JSON.parse(init.body);
       if (body.method === "get_info" && new URL(url).hostname === "b.example") {
-        return { ok: true, json: async () => ({ result: { height: 104, synchronized: true, nettype: "stagenet" } }) };
+        return {
+          ok: true,
+          json: async () => ({ result: { status: "OK", height: 104, synchronized: true, nettype: "stagenet" } }),
+        };
       }
       return baseFetch(url, init);
     };
@@ -677,7 +688,10 @@ export const arrivalRecoveryCheck = async () => {
       if (body.method === "get_info") {
         const host = new URL(url).hostname;
         const height = host === "b.example" ? 106 : 102;
-        return { ok: true, json: async () => ({ result: { height, synchronized: true, nettype: "stagenet" } }) };
+        return {
+          ok: true,
+          json: async () => ({ result: { status: "OK", height, synchronized: true, nettype: "stagenet" } }),
+        };
       }
       return base(url, init);
     };
@@ -1516,7 +1530,7 @@ export const arrivalRecoveryCheck = async () => {
           return {
             ok: true,
             json: async () => ({
-              result: { height: primaryPoolAsked ? 121 : 120, synchronized: true, nettype: "stagenet" },
+              result: { status: "OK", height: primaryPoolAsked ? 121 : 120, synchronized: true, nettype: "stagenet" },
             }),
           };
         }
@@ -1581,7 +1595,9 @@ export const arrivalRecoveryCheck = async () => {
         if (body.method === "get_info" && host === "a.example") {
           return {
             ok: true,
-            json: async () => ({ result: { height: poolAsked ? 121 : 120, synchronized: true, nettype: "stagenet" } }),
+            json: async () => ({
+              result: { status: "OK", height: poolAsked ? 121 : 120, synchronized: true, nettype: "stagenet" },
+            }),
           };
         }
         if (String(url).endsWith("/get_transaction_pool_hashes") && host === "a.example") poolAsked = true;
@@ -1974,7 +1990,10 @@ export const arrivalRecoveryCheck = async () => {
         if (body.method === "get_info") {
           const height = heights[new URL(url).hostname];
           if (height !== undefined) {
-            return { ok: true, json: async () => ({ result: { height, synchronized: true, nettype: network } }) };
+            return {
+              ok: true,
+              json: async () => ({ result: { status: "OK", height, synchronized: true, nettype: network } }),
+            };
           }
         }
         return base(url, init);
@@ -2214,7 +2233,10 @@ export const arrivalRecoveryCheck = async () => {
       if (body.method === "get_info" && new URL(url).hostname === "b.example") {
         witnessInfoCalls += 1;
         const height = witnessInfoCalls === 1 ? 121 : 122;
-        return { ok: true, json: async () => ({ result: { height, synchronized: true, nettype: "stagenet" } }) };
+        return {
+          ok: true,
+          json: async () => ({ result: { status: "OK", height, synchronized: true, nettype: "stagenet" } }),
+        };
       }
       return payment(url, init);
     };
@@ -2233,7 +2255,10 @@ export const arrivalRecoveryCheck = async () => {
         if (body.method === "get_info" && new URL(url).hostname === "a.example") {
           calls += 1;
           const height = calls >= 3 ? afterHeight : 121;
-          return { ok: true, json: async () => ({ result: { height, synchronized: true, nettype: "stagenet" } }) };
+          return {
+            ok: true,
+            json: async () => ({ result: { status: "OK", height, synchronized: true, nettype: "stagenet" } }),
+          };
         }
         return base(url, init);
       };
@@ -2278,7 +2303,10 @@ export const arrivalRecoveryCheck = async () => {
       if (body.method === "get_info" && new URL(url).hostname === "b.example") {
         witnessPoolInfo += 1;
         const height = witnessPoolInfo === 1 ? 121 : 122;
-        return { ok: true, json: async () => ({ result: { height, synchronized: true, nettype: "stagenet" } }) };
+        return {
+          ok: true,
+          json: async () => ({ result: { status: "OK", height, synchronized: true, nettype: "stagenet" } }),
+        };
       }
       return noPayment(url, init);
     };
@@ -2316,7 +2344,10 @@ export const arrivalRecoveryCheck = async () => {
       if (body.method === "get_info" && new URL(url).hostname === "b.example") {
         witnessCalls += 1;
         const height = witnessCalls >= 2 ? 122 : 121;
-        return { ok: true, json: async () => ({ result: { height, synchronized: true, nettype: "stagenet" } }) };
+        return {
+          ok: true,
+          json: async () => ({ result: { status: "OK", height, synchronized: true, nettype: "stagenet" } }),
+        };
       }
       return payment(url, init);
     };
@@ -2345,7 +2376,10 @@ export const arrivalRecoveryCheck = async () => {
         const host = new URL(url).hostname;
         const height =
           host === "a.example" ? ((primaryBoth += 1) >= 3 ? 122 : 121) : (witnessBoth += 1) >= 2 ? 122 : 121;
-        return { ok: true, json: async () => ({ result: { height, synchronized: true, nettype: "stagenet" } }) };
+        return {
+          ok: true,
+          json: async () => ({ result: { status: "OK", height, synchronized: true, nettype: "stagenet" } }),
+        };
       }
       return payment(url, init);
     };
@@ -2496,7 +2530,7 @@ export const arrivalRecoveryCheck = async () => {
         if (url.endsWith("/json_rpc"))
           return {
             ok: true,
-            json: async () => ({ result: { height: 106, synchronized: options.synchronized !== false } }),
+            json: async () => ({ result: { status: "OK", height: 106, synchronized: options.synchronized !== false } }),
           };
         if (url.endsWith("/get_transactions")) {
           const hashes = body.txs_hashes || [];
@@ -2633,7 +2667,7 @@ export const arrivalRecoveryCheck = async () => {
       const duplicateFetch = async (url, init) => {
         const body = JSON.parse(init.body);
         if (url.endsWith("/json_rpc"))
-          return { ok: true, json: async () => ({ result: { height: 107, synchronized: true } }) };
+          return { ok: true, json: async () => ({ result: { status: "OK", height: 107, synchronized: true } }) };
         if (url.endsWith("/get_transactions")) {
           const hashes = body.txs_hashes || [];
           return {
@@ -2710,7 +2744,7 @@ export const arrivalRecoveryCheck = async () => {
     const ambiguous = async (url, init) => {
       const body = JSON.parse(init.body);
       if (url.endsWith("/json_rpc"))
-        return { ok: true, json: async () => ({ result: { height: 106, synchronized: true } }) };
+        return { ok: true, json: async () => ({ result: { status: "OK", height: 106, synchronized: true } }) };
       if (url.endsWith("/get_transactions")) {
         const hashes = body.txs_hashes || [];
         return {
@@ -2741,7 +2775,7 @@ export const arrivalRecoveryCheck = async () => {
     const missing = async (url, init) => {
       JSON.parse(init.body);
       if (url.endsWith("/json_rpc"))
-        return { ok: true, json: async () => ({ result: { height: 106, synchronized: true } }) };
+        return { ok: true, json: async () => ({ result: { status: "OK", height: 106, synchronized: true } }) };
       if (url.endsWith("/get_transactions")) return { ok: true, json: async () => ({ status: "OK", txs: [] }) };
       if (url.endsWith("/is_key_image_spent"))
         return { ok: true, json: async () => ({ status: "OK", spent_status: [0] }) };
@@ -2779,7 +2813,7 @@ export const arrivalRecoveryCheck = async () => {
         infoCalls += 1;
         return {
           ok: true,
-          json: async () => ({ result: { height: infoCalls === 1 ? 106 : 107, synchronized: true } }),
+          json: async () => ({ result: { status: "OK", height: infoCalls === 1 ? 106 : 107, synchronized: true } }),
         };
       }
       if (url.endsWith("/get_transactions")) {
@@ -2959,7 +2993,7 @@ export const arrivalRecoveryCheck = async () => {
         requests += 1;
         const body = JSON.parse(init.body);
         if (url.endsWith("/json_rpc"))
-          return { ok: true, json: async () => ({ result: { height: 107, synchronized: true } }) };
+          return { ok: true, json: async () => ({ result: { status: "OK", height: 107, synchronized: true } }) };
         if (url.endsWith("/get_transactions")) {
           if (mode === "untrusted") return { ok: true, json: async () => ({ status: "OK", untrusted: true }) };
           if (mode === "busy") return { ok: true, json: async () => ({ status: "BUSY" }) };
@@ -3075,7 +3109,7 @@ export const arrivalRecoveryCheck = async () => {
           return {
             ok: true,
             json: async () => ({
-              result: { height: 8, synchronized: true, nettype: "stagenet" },
+              result: { status: "OK", height: 8, synchronized: true, nettype: "stagenet" },
             }),
           };
         if (url.endsWith("/get_transaction_pool_hashes") && replaceAt === "pool") blocks[7] = [];
@@ -3298,6 +3332,7 @@ export const arrivalRecoveryCheck = async () => {
             ok: true,
             json: async () => ({
               result: {
+                status: "OK",
                 height: 1003,
                 synchronized: true,
                 ...(infoMode === "untrusted" ? { untrusted: true } : {}),
@@ -3673,7 +3708,7 @@ export const arrivalRecoveryCheck = async () => {
       const body = JSON.parse(init.body);
       requests.push({ path: new URL(url).pathname, method: body.method || null });
       if (url.endsWith("/json_rpc")) {
-        return { ok: true, json: async () => ({ result: { height: 1003, synchronized: true } }) };
+        return { ok: true, json: async () => ({ result: { status: "OK", height: 1003, synchronized: true } }) };
       }
       if (url.endsWith("/get_transactions")) {
         const hashes = body.txs_hashes || [];
@@ -3842,6 +3877,7 @@ export const arrivalRecoveryCheck = async () => {
             ok: true,
             json: async () => ({
               result: {
+                status: "OK",
                 height: calls === 1 ? 1156 : 1159,
                 synchronized: true,
                 nettype: "stagenet",
@@ -3925,6 +3961,7 @@ export const arrivalRecoveryCheck = async () => {
           ok: true,
           json: async () => ({
             result: {
+              status: "OK",
               height: replacedCalls === 1 ? 1156 : 1159,
               synchronized: true,
               nettype: "stagenet",
@@ -3964,6 +4001,7 @@ export const arrivalRecoveryCheck = async () => {
           ok: true,
           json: async () => ({
             result: {
+              status: "OK",
               height: poolCalls === 1 ? 1156 : 1159,
               synchronized: true,
               nettype: "stagenet",
@@ -4098,7 +4136,7 @@ export const arrivalRecoveryCheck = async () => {
         const body = JSON.parse(init.body);
         calls.push({ path: new URL(url).pathname, method: body.method || null });
         if (url.endsWith("/json_rpc")) {
-          return { ok: true, json: async () => ({ result: { height: 2000, synchronized: true } }) };
+          return { ok: true, json: async () => ({ result: { status: "OK", height: 2000, synchronized: true } }) };
         }
         if (url.endsWith("/get_transactions")) {
           if (missedT2 && (body.txs_hashes || []).includes(T2)) {
