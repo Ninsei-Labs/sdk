@@ -59,6 +59,7 @@ function windowDaemon({
   blockHeader = null,
   txWrapper = null,
   swapBody = false,
+  missed = false,
   txBody = null,
   blockJson = null,
   noBlob = false,
@@ -137,6 +138,7 @@ function windowDaemon({
         txs,
         txs_as_json: txsAsJson,
         ...(noBlob ? {} : { txs_as_hex: txs.map((wrapper) => wrapper.as_hex) }),
+        ...(missed ? { missed_tx: hashes } : {}),
       });
     }
     if (path.endsWith("/get_transaction_pool_hashes")) {
@@ -680,6 +682,35 @@ console.log("=== 7) A TRANSACTION WITHOUT OUTPUTS OR WITH A MISMATCHED OUTPK COU
       }
     }
   }
+}
+
+console.log("=== 8) A HASH NAMED IN MISSED_TX AND RETURNED WITH A BODY IS UNKNOWN ===");
+{
+  const missedBlock = ({ name, body }) => {
+    if (name === "present-block") body.missed_tx = [RECORDED.blockTxid];
+  };
+  const missedPool = ({ name, body }) => {
+    if (name === "present-pool") body.missed_tx = [RECORDED.poolTxid];
+  };
+  const recorded = recordedWireDaemon({ mutate: missedBlock }).fetch;
+  const primary = await readRecovery(singleBlockRequest(recorded));
+  check(failedNode(primary, node.url), "the primary block read keeps a missed-and-present transaction unknown");
+  const witness = await readRecoveryWitness(witnessRequest(windowDaemon({ missed: true }).fetch));
+  check(
+    failedNode(witness, "https://witness.example"),
+    "the witness block read keeps a missed-and-present transaction unknown",
+  );
+  const scanned = await scanRange(scanRequest(recorded));
+  check(
+    scanned.complete === false && scanned.missingHeights.includes(RECORDED.blockHeight),
+    "scanRange marks the block missing for a missed-and-present transaction",
+  );
+  const blockState = await readWithdrawalState(withdrawalRequest(recorded));
+  check(failedNode(blockState, node.url), "the withdrawal read keeps a missed-and-present block transaction unknown");
+  const poolState = await readWithdrawalState(
+    withdrawalRequest(recordedWireDaemon({ mutate: missedPool }).fetch, RECORDED.poolTxid, [RECORDED.poolKeyImage]),
+  );
+  check(failedNode(poolState, node.url), "the withdrawal read keeps a missed-and-present pool transaction unknown");
 }
 
 console.log("");

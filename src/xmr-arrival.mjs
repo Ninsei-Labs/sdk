@@ -521,6 +521,26 @@ async function getBlockTxs(node, hashes, fetchImpl, timeoutMs, options = {}) {
     );
     const wrappers = Array.isArray(j.txs) ? j.txs : [];
     const bodies = Array.isArray(j.txs_as_json) ? j.txs_as_json : [];
+    const wanted = new Set(batch.map((hash) => String(hash).replace(/^0x/, "").toLowerCase()));
+    const rawMissed = j.missed_tx === undefined || j.missed_tx === null ? [] : j.missed_tx;
+    if (!Array.isArray(rawMissed)) {
+      throw new SdkError("xmr-no-nodes", { node: node.url, why: "ambiguous-answer" });
+    }
+    const missed = new Set(rawMissed.map((hash) => String(hash).replace(/^0x/, "").toLowerCase()));
+    const wrapperHashes = new Set(
+      wrappers
+        .map((wrapper) =>
+          String((wrapper && wrapper.tx_hash) || "")
+            .replace(/^0x/, "")
+            .toLowerCase(),
+        )
+        .filter(Boolean),
+    );
+    // A HASH NAMED AS MISSING AND RETURNED WITH A BODY IS NOT PRESENT OR ABSENT. Monerod never sends both for one
+    // hash; taking the body would conclude an arrival or a spend the node itself contradicted.
+    if ([...missed].some((hash) => wanted.has(hash) || wrapperHashes.has(hash))) {
+      throw new SdkError("xmr-no-nodes", { node: node.url, why: "ambiguous-answer" });
+    }
     // A PARTIAL ANSWER IS NOT AN EMPTY BLOCK. If the node returns fewer transactions than the batch named, the walk
     // cannot conclude "no payment": that answer is unknown and must stop the refund path. The batch offset names the
     // exact request, not only the tail's size.
@@ -533,7 +553,6 @@ async function getBlockTxs(node, hashes, fetchImpl, timeoutMs, options = {}) {
         ...batchOffset,
       });
     }
-    const wanted = new Set(batch.map((hash) => String(hash).toLowerCase()));
     const seen = new Set();
     const parsed = bodies
       .map((s, i) => {
@@ -572,6 +591,9 @@ async function getBlockTxs(node, hashes, fetchImpl, timeoutMs, options = {}) {
         body.tx_hash = String(w.tx_hash || body.tx_hash || "")
           .replace(/^0x/, "")
           .toLowerCase();
+        if (missed.has(body.tx_hash)) {
+          throw new SdkError("xmr-no-nodes", { node: node.url, why: "ambiguous-answer" });
+        }
         body.block_height = w.block_height ?? null;
         body.confirmations = w.confirmations ?? null;
         // A BLOCK READ MUST RETURN MINED TRANSACTIONS OF THE ASKED HEIGHT. `in_pool: true` or a missing
