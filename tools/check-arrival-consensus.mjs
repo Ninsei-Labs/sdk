@@ -181,7 +181,9 @@ console.log("=== 1b) A RESTRICTED NODE ACCEPTS THE WALK IN BATCHES OF AT MOST 10
       json: async () => ({
         status: "OK",
         txs: hashes.map((hash) => ({ tx_hash: hash, block_height: 100, confirmations: 21 })),
-        txs_as_json: hashes.map((hash) => JSON.stringify(hash === TXID ? tx : { extra: [], vout: [] })),
+        txs_as_json: hashes.map((hash) =>
+          JSON.stringify(hash === TXID ? tx : { extra: [], vout: [{ target: { key: "00".repeat(32) } }] }),
+        ),
       }),
     };
   };
@@ -240,7 +242,9 @@ console.log("=== 1b) A RESTRICTED NODE ACCEPTS THE WALK IN BATCHES OF AT MOST 10
       json: async () => ({
         status: "OK",
         txs: kept.map((hash) => ({ tx_hash: hash, block_height: 100, confirmations: 21 })),
-        txs_as_json: kept.map((hash) => JSON.stringify(hash === TXID ? tx : { extra: [], vout: [] })),
+        txs_as_json: kept.map((hash) =>
+          JSON.stringify(hash === TXID ? tx : { extra: [], vout: [{ target: { key: "00".repeat(32) } }] }),
+        ),
       }),
     };
   };
@@ -318,7 +322,9 @@ console.log("=== 1c) A POOL TRANSFER IS REPORTED WITH A TXID, BUT IS NOT AN ARRI
       json: async () => ({
         status: "OK",
         txs: hashes.map((hash) => ({ tx_hash: hash, block_height: null, confirmations: 0 })),
-        txs_as_json: hashes.map((hash) => JSON.stringify(hash === TXID ? tx : { extra: [], vout: [] })),
+        txs_as_json: hashes.map((hash) =>
+          JSON.stringify(hash === TXID ? tx : { extra: [], vout: [{ target: { key: "00".repeat(32) } }] }),
+        ),
       }),
     };
   };

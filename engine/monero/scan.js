@@ -86,6 +86,29 @@ const sameJsonValue = (left, right) => {
   return false;
 };
 
+// A TRANSACTION MUST CARRY ITS OUTPUTS, AND A RINGCT BODY MUST CARRY ONE COMMITMENT PER OUTPUT. Monerod returns
+// `vout` as the output list and, for a RingCT transaction (rct type above 0), one `rct_signatures.outPk` commitment
+// per output. A missing/empty output list or a mismatched commitment count is a truncated or foreign body, not a
+// zero-value payment; the miner transaction has type 0 and no outPk, which is the normal shape.
+export function transactionShapeRefusal(tx) {
+  if (!tx || typeof tx !== "object" || Array.isArray(tx)) {
+    return { field: "transaction", reason: "not-object" };
+  }
+  if (!Array.isArray(tx.vout) || tx.vout.length === 0) {
+    return { field: "vout", reason: "no-outputs" };
+  }
+  const rct = tx.rct_signatures;
+  if (rct && typeof rct === "object" && !Array.isArray(rct)) {
+    const type = Number(rct.type);
+    if (Number.isFinite(type) && type > 0) {
+      if (!Array.isArray(rct.outPk) || rct.outPk.length !== tx.vout.length) {
+        return { field: "outPk", reason: "output-count" };
+      }
+    }
+  }
+  return null;
+}
+
 // ONE TRANSACTION ANSWER IS NOT ITS LABEL. `/get_transactions` returns a wrapper `tx_hash` beside a decoded JSON
 // body and (on monerod) the transaction blob as `as_hex`. When the blob is present, its hash must be the hash named
 // and every field the parser reads must agree with that blob; otherwise the body is another transaction's. Returns
@@ -690,6 +713,8 @@ export async function fetchTransactions(daemonUrl, hashes, fetchImpl = globalThi
     } catch {
       throw new Error("transactions-undecoded");
     }
+    const shape = transactionShapeRefusal(body);
+    if (shape) throw new Error("transactions-shape: " + hash + " " + shape.field + ":" + shape.reason);
     const asHex = w.as_hex ?? (Array.isArray(j && j.txs_as_hex) ? j.txs_as_hex[index] : null);
     if (transactionMatchesBlob(hash, asHex, body) === false) throw new Error("transactions-body-mismatch: " + hash);
     if (w.as_json !== undefined && w.as_json !== null) {
@@ -698,6 +723,10 @@ export async function fetchTransactions(daemonUrl, hashes, fetchImpl = globalThi
         wrapperBody = typeof w.as_json === "string" ? JSON.parse(w.as_json) : w.as_json;
       } catch {
         throw new Error("transactions-undecoded");
+      }
+      const wrapperShape = transactionShapeRefusal(wrapperBody);
+      if (wrapperShape) {
+        throw new Error("transactions-shape: " + hash + " " + wrapperShape.field + ":" + wrapperShape.reason);
       }
       if (transactionMatchesBlob(hash, asHex, wrapperBody) === false) {
         throw new Error("transactions-body-mismatch: " + hash);
@@ -868,6 +897,10 @@ export async function scanRange({
         // THE MINER TRANSACTION IS NOT IN `tx_hashes`. A coinbase can pay the watched address too, so read it from
         // the decoded block when the node supplies the body; otherwise fetch it by the header's hash.
         const minerBody = body.miner_tx && typeof body.miner_tx === "object" ? body.miner_tx : null;
+        if (minerBody) {
+          const minerShape = transactionShapeRefusal(minerBody);
+          if (minerShape) throw new Error("miner-shape: " + minerShape.field + ":" + minerShape.reason);
+        }
         const minerHash = hashOf(
           body.miner_tx_hash ||
             (block.block_header && block.block_header.miner_tx_hash) ||

@@ -90,8 +90,8 @@ const TXS = {
       unlock_time: 0,
       extra: [],
       vin: [{ key: { k_image: SPENT_IMAGE } }],
-      vout: [],
-      rct_signatures: { type: 6, ecdhInfo: [], outPk: [] },
+      vout: [{ target: { key: "00".repeat(32) } }],
+      rct_signatures: { type: 0 },
     },
   },
   9: { [TX[9]]: FUNDING_9 },
@@ -100,8 +100,8 @@ const EMPTY_TX = {
   version: 2,
   unlock_time: 0,
   extra: [],
-  vout: [],
-  rct_signatures: { type: 6, ecdhInfo: [], outPk: [] },
+  vout: [{ target: { key: "00".repeat(32) } }],
+  rct_signatures: { type: 0 },
 };
 
 function daemon({
@@ -199,7 +199,7 @@ function daemon({
             confirmations: inPool ? 0 : nullConfirmations ? null : 3,
             in_pool: inPool,
           })),
-          txs_as_json: hashes.map((hash) => JSON.stringify(source[hash] || (inBatch ? EMPTY_TX : {}))),
+          txs_as_json: hashes.map((hash) => JSON.stringify(source[hash] || EMPTY_TX)),
         }),
       };
     }
@@ -517,8 +517,8 @@ console.log("=== 1c2) A LIVE STATUS 0 LEAVES NO STALE SPEND IN THE CHECKPOINT ==
             unlock_time: 0,
             extra: [],
             vin: [{ key: { k_image: UNSPENT_IMAGE } }],
-            vout: [],
-            rct_signatures: { type: 6, ecdhInfo: [], outPk: [] },
+            vout: [{ target: { key: "00".repeat(32) } }],
+            rct_signatures: { type: 0 },
           },
         },
       }).fetch,

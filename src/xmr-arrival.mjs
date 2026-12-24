@@ -330,6 +330,20 @@ async function getInfo(node, fetchImpl, timeoutMs, options = {}) {
   return { height: Number(r.height), synced: r.synchronized === true, nettype: r.nettype || null };
 }
 
+// A TRANSACTION BODY MUST CARRY ITS OUTPUTS. A body with no `vout` or a RingCT body whose `outPk` count differs
+// from its `vout` is truncated or foreign, so the read that received it is unknown with this node named.
+const transactionShapeError = (node, tx, height = null) => {
+  const refusal = engine.xmrScan.transactionShapeRefusal(tx);
+  if (!refusal) return null;
+  return new SdkError("xmr-no-nodes", {
+    node: node.url,
+    why: "tx-shape",
+    field: refusal.field,
+    reason: refusal.reason,
+    ...(height === null || height === undefined ? {} : { height }),
+  });
+};
+
 // THE WHOLE BLOCK: its hash and ALL of its transaction hashes. This is the only form a public node is asked in.
 async function getBlock(node, height, fetchImpl, timeoutMs, options = {}) {
   const j = await call(
@@ -365,6 +379,10 @@ async function getBlock(node, height, fetchImpl, timeoutMs, options = {}) {
   // THE MINER TRANSACTION IS NOT IN `tx_hashes`. It can pay the watched address, so carry its decoded body (or its
   // hash, when the node supplied only the header) with the block.
   const minerBody = json && json.miner_tx && typeof json.miner_tx === "object" ? json.miner_tx : null;
+  if (minerBody) {
+    const minerShape = transactionShapeError(node, minerBody, height);
+    if (minerShape) throw minerShape;
+  }
   const minerHash = normalizedHash(
     (json && json.miner_tx_hash) ||
       (r.block_header && r.block_header.miner_tx_hash) ||
@@ -525,6 +543,7 @@ async function getBlockTxs(node, hashes, fetchImpl, timeoutMs, options = {}) {
         } catch {
           throw new SdkError("xmr-no-nodes", { node: node.url, why: "bad-json" });
         }
+        const bodyShape = transactionShapeError(node, body, expectedHeight);
         const w = wrappers[i] || {};
         // A TRANSACTION BODY IS NOT ITS WRAPPER LABEL. When the node sends the transaction blob, the body must be
         // that blob's transaction and its hash must be the requested hash; another transaction's body is unknown.
@@ -532,6 +551,8 @@ async function getBlockTxs(node, hashes, fetchImpl, timeoutMs, options = {}) {
         const wantedHash = String(w.tx_hash || body.tx_hash || "")
           .replace(/^0x/, "")
           .toLowerCase();
+        const knownWrapper = !wrappers.length || wanted.has(wantedHash);
+        if (knownWrapper && bodyShape) throw bodyShape;
         if (engine.xmrScan.transactionMatchesBlob(wantedHash, asHex, body) === false) {
           throw new SdkError("xmr-no-nodes", { node: node.url, why: "body-mismatch" });
         }
@@ -542,6 +563,8 @@ async function getBlockTxs(node, hashes, fetchImpl, timeoutMs, options = {}) {
           } catch {
             throw new SdkError("xmr-no-nodes", { node: node.url, why: "bad-json" });
           }
+          const wrapperShape = transactionShapeError(node, wrapperBody, expectedHeight);
+          if (knownWrapper && wrapperShape) throw wrapperShape;
           if (engine.xmrScan.transactionMatchesBlob(wantedHash, asHex, wrapperBody) === false) {
             throw new SdkError("xmr-no-nodes", { node: node.url, why: "body-mismatch" });
           }
@@ -689,6 +712,10 @@ async function readBatchBlocks(node, heights, fetchImpl, timeoutMs, options = {}
       block_height: height,
       confirmations: null,
     }));
+    for (const tx of [minerTx, ...txs]) {
+      const shape = transactionShapeError(node, tx, height);
+      if (shape) throw shape;
+    }
     const block = { hash, parent, numTxes: txHashes.length, txHashes, minerHash, minerTx };
     out.set(height, { height, block, txs: [minerTx, ...txs] });
   }
@@ -1985,6 +2012,8 @@ async function readWithdrawalHash({ node, targetTxid, fetchImpl, timeoutMs, sign
       } catch {
         throw new SdkError("xmr-no-nodes", { node: node.url, why: "bad-json" });
       }
+      const txShape = transactionShapeError(node, txBody);
+      if (txShape) throw txShape;
       const blobHex = wrapper.as_hex ?? (Array.isArray(body.txs_as_hex) ? body.txs_as_hex[0] : null);
       if (engine.xmrScan.transactionMatchesBlob(targetTxid, blobHex, txBody) === false) {
         throw new SdkError("xmr-no-nodes", { node: node.url, why: "body-mismatch" });
@@ -1996,6 +2025,8 @@ async function readWithdrawalHash({ node, targetTxid, fetchImpl, timeoutMs, sign
         } catch {
           throw new SdkError("xmr-no-nodes", { node: node.url, why: "bad-json" });
         }
+        const wrapperShape = transactionShapeError(node, wrapperBody);
+        if (wrapperShape) throw wrapperShape;
         if (engine.xmrScan.transactionMatchesBlob(targetTxid, blobHex, wrapperBody) === false) {
           throw new SdkError("xmr-no-nodes", { node: node.url, why: "body-mismatch" });
         }
@@ -2488,29 +2519,40 @@ async function readArrivalTransactions(node, txids, fetchImpl, timeoutMs, option
       throw new SdkError("xmr-no-nodes", { node: node.url, why: "partial-answer" });
     }
     // THE BODY MUST BE THE TRANSACTION NAMED BY THE REQUESTED HASH. A blob beside a different decoded body is
-    // another transaction's answer, not this kept transfer; the read is unknown rather than unspent.
-    const blobHex = wrapper.as_hex ?? (Array.isArray(body.txs_as_hex) ? body.txs_as_hex[index] : null);
-    if (typeof blobHex === "string" && blobHex.trim() !== "") {
-      let txBody;
+    // another transaction's answer, not this kept transfer; the read is unknown rather than unspent. The body
+    // shape is checked even when the node omitted the blob: a transaction without its outputs is still unreadable.
+    let txBody = null;
+    const rawBody = rawBodies && rawBodies[index];
+    if (rawBody !== undefined && rawBody !== null) {
       try {
-        const raw = rawBodies && rawBodies[index];
-        txBody = typeof raw === "string" ? JSON.parse(raw) : raw;
+        txBody = typeof rawBody === "string" ? JSON.parse(rawBody) : rawBody;
       } catch {
         throw new SdkError("xmr-no-nodes", { node: node.url, why: "bad-json" });
       }
-      if (engine.xmrScan.transactionMatchesBlob(txid, blobHex, txBody) === false) {
+      const txShape = transactionShapeError(node, txBody);
+      if (txShape) throw txShape;
+    }
+    const blobHex = wrapper.as_hex ?? (Array.isArray(body.txs_as_hex) ? body.txs_as_hex[index] : null);
+    if (typeof blobHex === "string" && blobHex.trim() !== "") {
+      if (txBody === null || engine.xmrScan.transactionMatchesBlob(txid, blobHex, txBody) === false) {
         throw new SdkError("xmr-no-nodes", { node: node.url, why: "body-mismatch" });
       }
-      if (wrapper.as_json !== undefined && wrapper.as_json !== null) {
-        let wrapperBody;
-        try {
-          wrapperBody = typeof wrapper.as_json === "string" ? JSON.parse(wrapper.as_json) : wrapper.as_json;
-        } catch {
-          throw new SdkError("xmr-no-nodes", { node: node.url, why: "bad-json" });
-        }
-        if (engine.xmrScan.transactionMatchesBlob(txid, blobHex, wrapperBody) === false) {
-          throw new SdkError("xmr-no-nodes", { node: node.url, why: "body-mismatch" });
-        }
+    }
+    if (wrapper.as_json !== undefined && wrapper.as_json !== null) {
+      let wrapperBody;
+      try {
+        wrapperBody = typeof wrapper.as_json === "string" ? JSON.parse(wrapper.as_json) : wrapper.as_json;
+      } catch {
+        throw new SdkError("xmr-no-nodes", { node: node.url, why: "bad-json" });
+      }
+      const wrapperShape = transactionShapeError(node, wrapperBody);
+      if (wrapperShape) throw wrapperShape;
+      if (
+        typeof blobHex === "string" &&
+        blobHex.trim() !== "" &&
+        engine.xmrScan.transactionMatchesBlob(txid, blobHex, wrapperBody) === false
+      ) {
+        throw new SdkError("xmr-no-nodes", { node: node.url, why: "body-mismatch" });
       }
     }
     const rawHeight = wrapper.block_height;
