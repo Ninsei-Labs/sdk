@@ -676,6 +676,9 @@ export async function fetchTransactions(daemonUrl, hashes, fetchImpl = globalThi
   }
   const wrappers = Array.isArray(j && j.txs) ? j.txs : [];
   const encoded = Array.isArray(j && j.txs_as_json) ? j.txs_as_json : [];
+  const rawMissed = j && j.missed_tx !== undefined && j.missed_tx !== null ? j.missed_tx : [];
+  if (!Array.isArray(rawMissed)) throw new Error("transactions-missed-malformed");
+  const missed = new Set(rawMissed.map((hash) => String(hash).replace(/^0x/, "").toLowerCase()));
   // EVERY HASH WE ASKED FOR MUST COME BACK. A partial answer is a missing block, not a quiet "no transactions".
   const requested = [...new Set(hashes.map((h) => String(h).replace(/^0x/, "").toLowerCase()))];
   const byHash = new Map();
@@ -686,6 +689,11 @@ export async function fetchTransactions(daemonUrl, hashes, fetchImpl = globalThi
     if (!hash) continue;
     if (byHash.has(hash)) throw new Error("transactions-duplicate: " + hash);
     byHash.set(hash, wrapper);
+  }
+  // A HASH NAMED IN missed_tx AND RETURNED AS A BODY IS CONTRADICTORY. Taking the body would finish the range
+  // as if the node had answered; the node itself named the hash missing.
+  if ([...missed].some((hash) => requested.includes(hash) || byHash.has(hash))) {
+    throw new Error("transactions-missed-present");
   }
   const missing = requested.filter((h) => !byHash.has(h));
   if (missing.length) throw new Error("transactions-missing: " + missing.length);
@@ -733,6 +741,15 @@ export async function fetchTransactions(daemonUrl, hashes, fetchImpl = globalThi
       }
     }
     body.tx_hash = w.tx_hash || body.tx_hash || null;
+    if (
+      missed.has(
+        String(body.tx_hash || "")
+          .replace(/^0x/, "")
+          .toLowerCase(),
+      )
+    ) {
+      throw new Error("transactions-missed-present");
+    }
     body.block_height = w.block_height ?? null;
     body.confirmations = w.confirmations ?? null;
     body.in_pool = w.in_pool ?? null;
