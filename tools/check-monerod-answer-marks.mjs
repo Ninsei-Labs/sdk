@@ -1,22 +1,24 @@
 #!/usr/bin/env node
-// A BLOCK OR HEADER ANSWER FOR ANOTHER HEIGHT, AN ORPHAN HEADER, OR A POOL TRANSACTION IN A BLOCK READ IS NOT A
-// VERDICT. The reads that walk blocks, prepare a withdrawal, scan a range or search a recovery height must keep
-// such answers unknown with the node named; pool reads keep accepting the pool's normal `in_pool` shape.
+// A BLOCK OR HEADER ANSWER FOR ANOTHER HEIGHT, AN ORPHAN HEADER, A POOL TRANSACTION IN A BLOCK READ OR A
+// TRANSACTION BODY FOR ANOTHER HASH IS NOT A VERDICT. The reads that walk blocks, prepare a withdrawal, scan a range
+// or search a recovery height must keep such answers unknown with the node named; pool reads keep accepting the
+// pool's normal `in_pool` shape.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readRecovery, readRecoveryWitness, readWithdrawalState, recoveryEndHeight } from "../src/xmr-arrival.mjs";
-import { scanRange } from "../engine/monero/scan.js";
-import { decodeBlocksResponse } from "../engine/monero/blocks-parser/index.mjs";
+import { bytesToHex, scanRange } from "../engine/monero/scan.js";
+import { decodeBlocksResponse, decodePortableStorage } from "../engine/monero/blocks-parser/index.mjs";
 import { RECORDED, recordedWireDaemon } from "./monerod-recorded.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const readJson = (path) => JSON.parse(readFileSync(join(ROOT, path), "utf8"));
 const arrival = readJson("tools/fixtures/stagenet-arrival.json");
-const decoded = decodeBlocksResponse(
-  new Uint8Array(readFileSync(join(ROOT, "tools/fixtures/monero-blocks-parser/stagenet-20.bin"))),
-  { includeMinerHashes: true },
-);
+const presentPool = readJson("tools/fixtures/monerod-reconcile/present-pool.json");
+const poolBody = presentPool.txs_as_json[0];
+const windowBytes = new Uint8Array(readFileSync(join(ROOT, "tools/fixtures/monero-blocks-parser/stagenet-20.bin")));
+const decoded = decodeBlocksResponse(windowBytes, { includeMinerHashes: true });
+const windowStorage = decodePortableStorage(windowBytes);
 const heights = decoded.blocks.map((block) => Number(block.miner_tx.vin[0].gen.height));
 const firstHeight = heights[0];
 const lastHeight = heights[heights.length - 1];
@@ -28,14 +30,20 @@ const blocksByHeight = new Map(
 );
 const txsByHash = new Map();
 decoded.blocks.forEach((block, i) =>
-  block.tx_hashes.forEach((hash, j) => txsByHash.set(hash, { height: heights[i], tx: decoded.txs[i][j] })),
+  block.tx_hashes.forEach((hash, j) =>
+    txsByHash.set(hash, {
+      height: heights[i],
+      tx: decoded.txs[i][j],
+      asHex: bytesToHex(windowStorage.blocks[i].txs[j]),
+    }),
+  ),
 );
 const reply = (body) => ({ ok: true, status: 200, json: async () => structuredClone(body) });
 const node = { url: "https://stagenet.example", operator: "stagenet" };
 
 // The witness walks a fixed grid window over the same recorded stagenet block set; the mutation touches only the
 // answer kind under test so the positive path stays the real recording.
-function windowDaemon({ blockHeader = null, txWrapper = null } = {}) {
+function windowDaemon({ blockHeader = null, txWrapper = null, swapBody = false } = {}) {
   const fetch = async (url, init = {}) => {
     const path = new URL(url).pathname;
     const request = typeof init.body === "string" ? JSON.parse(init.body) : null;
@@ -80,12 +88,25 @@ function windowDaemon({ blockHeader = null, txWrapper = null } = {}) {
       for (const hash of hashes) {
         const found = txsByHash.get(String(hash).toLowerCase());
         if (!found) continue;
-        const wrapper = { tx_hash: hash, block_height: found.height, confirmations: 3, in_pool: false };
+        const wrapper = {
+          tx_hash: hash,
+          block_height: found.height,
+          confirmations: 3,
+          in_pool: false,
+          as_hex: found.asHex,
+          as_json: JSON.stringify(found.tx),
+        };
         if (txWrapper) txWrapper(wrapper, found);
         txs.push(wrapper);
-        txsAsJson.push(JSON.stringify(found.tx));
+        txsAsJson.push(swapBody ? poolBody : JSON.stringify(found.tx));
       }
-      return reply({ status: "OK", credits: 0, txs, txs_as_json: txsAsJson });
+      return reply({
+        status: "OK",
+        credits: 0,
+        txs,
+        txs_as_json: txsAsJson,
+        txs_as_hex: txs.map((wrapper) => wrapper.as_hex),
+      });
     }
     if (path.endsWith("/get_transaction_pool_hashes")) {
       return reply({ status: "OK", credits: 0, tx_hashes: [] });
@@ -344,6 +365,32 @@ const heightRequest = (daemon) => ({
     }
     check(Boolean(error), `the height search rejects a ${label} answer`);
   }
+}
+
+console.log("=== 6) A TRANSACTION BODY FOR ANOTHER HASH IS UNKNOWN ===");
+{
+  const swapBody = ({ name, body }) => {
+    if (name === "present-block") body.txs_as_json[0] = presentPool.txs_as_json[0];
+  };
+  const swapWrapperBody = ({ name, body }) => {
+    if (name === "present-block") body.txs[0].as_json = presentPool.txs_as_json[0];
+  };
+  const primary = await readRecovery(singleBlockRequest(recordedWireDaemon({ mutate: swapBody }).fetch));
+  check(failedNode(primary, node.url), "the primary block read keeps another transaction's body unknown");
+  const wrapperPrimary = await readRecovery(singleBlockRequest(recordedWireDaemon({ mutate: swapWrapperBody }).fetch));
+  check(failedNode(wrapperPrimary, node.url), "the primary block read keeps another body in the wrapper unknown");
+  const witness = await readRecoveryWitness(witnessRequest(windowDaemon({ swapBody: true }).fetch));
+  check(
+    failedNode(witness, "https://witness.example"),
+    "the witness block read keeps another transaction's body unknown",
+  );
+  const scanned = await scanRange(scanRequest(recordedWireDaemon({ mutate: swapBody }).fetch));
+  check(
+    scanned.complete === false && scanned.missingHeights.includes(RECORDED.blockHeight),
+    "scanRange marks the block missing for another transaction's body",
+  );
+  const state = await readWithdrawalState(withdrawalRequest(recordedWireDaemon({ mutate: swapBody }).fetch));
+  check(failedNode(state, node.url), "the withdrawal read keeps another transaction's body unknown");
 }
 
 console.log("");

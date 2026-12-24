@@ -288,6 +288,10 @@ console.log("=== 8) BREAKING RUN: REMOVING THE VIEW-TAG FILTER COUNTS A WRONG TA
     .replace(
       'from "./answerStatus.js"',
       'from "' + pathToFileURL(join(ROOT, "engine/monero/answerStatus.js")).href + '"',
+    )
+    .replace(
+      'from "./blocks-parser/index.mjs"',
+      'from "' + pathToFileURL(join(ROOT, "engine/monero/blocks-parser/index.mjs")).href + '"',
     );
   const dir = mkdtempSync(join(tmpdir(), "arrival-view-tag-"));
   try {

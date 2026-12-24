@@ -464,6 +464,10 @@ console.log("=== 15) BREAKING RUN: REMOVING THE REUSED-KEY FILTER COUNTS TWICE =
     .replace(
       'from "./answerStatus.js"',
       'from "' + pathToFileURL(join(ROOT, "engine/monero/answerStatus.js")).href + '"',
+    )
+    .replace(
+      'from "./blocks-parser/index.mjs"',
+      'from "' + pathToFileURL(join(ROOT, "engine/monero/blocks-parser/index.mjs")).href + '"',
     );
   const dir = mkdtempSync(join(tmpdir(), "arrival-reused-key-"));
   try {

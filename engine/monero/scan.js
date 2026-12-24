@@ -28,6 +28,7 @@ import { decodeEd25519Point } from "../atomic/ed25519-point.js";
 import { UNLOCK_TIME_BLOCK_MAX, unlockStateOf, laterBoundary } from "./unlock.js";
 import { decodeAddressKeys } from "./arrivalRead.js";
 import { statusRefusal } from "./answerStatus.js";
+import { decodeTransactionBlob } from "./blocks-parser/index.mjs";
 export { UNLOCK_TIME_BLOCK_MAX, unlockStateOf, laterBoundary };
 
 export function keccak(bytes) {
@@ -66,6 +67,48 @@ export function hexToBytes(hex) {
 }
 export function bytesToHex(b) {
   return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+const sameJsonValue = (left, right) => {
+  if (left === right) return true;
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
+    return left.every((value, index) => sameJsonValue(value, right[index]));
+  }
+  if (left && right && typeof left === "object" && typeof right === "object") {
+    const leftKeys = Object.keys(left);
+    const rightKeys = Object.keys(right);
+    if (leftKeys.length !== rightKeys.length) return false;
+    return leftKeys.every(
+      (key) => Object.prototype.hasOwnProperty.call(right, key) && sameJsonValue(left[key], right[key]),
+    );
+  }
+  return false;
+};
+
+// ONE TRANSACTION ANSWER IS NOT ITS LABEL. `/get_transactions` returns a wrapper `tx_hash` beside a decoded JSON
+// body and (on monerod) the transaction blob as `as_hex`. When the blob is present, its hash must be the hash named
+// and every field the parser reads must agree with that blob; otherwise the body is another transaction's. Returns
+// null when the answer carries no blob (older synthetic readers), true on agreement, false on a substituted body.
+export function transactionMatchesBlob(txHash, asHex, body) {
+  if (typeof asHex !== "string" || asHex.trim() === "") return null;
+  let decoded;
+  try {
+    decoded = decodeTransactionBlob(hexToBytes(asHex.trim()));
+  } catch {
+    return false;
+  }
+  const expected = String(txHash || "")
+    .replace(/^0x/, "")
+    .toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(expected) || decoded.hash !== expected) return false;
+  if (!body || typeof body !== "object" || Array.isArray(body)) return false;
+  for (const key of Object.keys(decoded.json)) {
+    if (!Object.prototype.hasOwnProperty.call(body, key) || !sameJsonValue(body[key], decoded.json[key])) {
+      return false;
+    }
+  }
+  return true;
 }
 
 // BYTE ORDER IS LITTLE-ENDIAN. Monero stores scalars least-significant first, and sc_reduce32 reads the 32 hash
@@ -639,8 +682,27 @@ export async function fetchTransactions(daemonUrl, hashes, fetchImpl = globalThi
   );
   return requested.map((hash) => {
     const w = byHash.get(hash) || {};
-    const s = encoded[indexOf.get(hash)];
-    const body = typeof s === "string" ? JSON.parse(s) : s;
+    const index = indexOf.get(hash);
+    const s = encoded[index];
+    let body;
+    try {
+      body = typeof s === "string" ? JSON.parse(s) : s;
+    } catch {
+      throw new Error("transactions-undecoded");
+    }
+    const asHex = w.as_hex ?? (Array.isArray(j && j.txs_as_hex) ? j.txs_as_hex[index] : null);
+    if (transactionMatchesBlob(hash, asHex, body) === false) throw new Error("transactions-body-mismatch: " + hash);
+    if (w.as_json !== undefined && w.as_json !== null) {
+      let wrapperBody;
+      try {
+        wrapperBody = typeof w.as_json === "string" ? JSON.parse(w.as_json) : w.as_json;
+      } catch {
+        throw new Error("transactions-undecoded");
+      }
+      if (transactionMatchesBlob(hash, asHex, wrapperBody) === false) {
+        throw new Error("transactions-body-mismatch: " + hash);
+      }
+    }
     body.tx_hash = w.tx_hash || body.tx_hash || null;
     body.block_height = w.block_height ?? null;
     body.confirmations = w.confirmations ?? null;
