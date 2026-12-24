@@ -552,6 +552,20 @@ export async function fetchBlock(daemonUrl, height, fetchImpl = globalThis.fetch
         : `block ${height}: daemon status ${refusal.status || "missing"}`,
     );
   }
+  // A BLOCK ANSWER BELONGS TO THE HEIGHT ASKED FOR. A header for another height or an orphaned header is not that
+  // block; the scan must mark the height unreadable instead of counting another block's transactions.
+  const header = j.result.block_header;
+  const headerHeight = Number(header && header.height);
+  if (
+    !header ||
+    !Number.isSafeInteger(headerHeight) ||
+    headerHeight !== Number(height) ||
+    header.orphan_status === true
+  ) {
+    const error = new Error(`block ${height}: answer is for another height or orphaned`);
+    error.code = "block-ambiguous";
+    throw error;
+  }
   // THE BLOCK MUST CARRY ITS DECODED BODY. `json` is what scanRange walks; without it the block is unreadable, not
   // empty. A result with only a blob or a header is refused by the same rule.
   if (j.result.json === undefined || j.result.json === null || j.result.json === "") {
@@ -812,8 +826,13 @@ export async function scanRange({
           for (const tx of fetched) {
             const hash = hashOf(tx.tx_hash);
             if (!hash) throw ambiguousError("transaction without a hash");
-            if (tx.block_height !== null && tx.block_height !== undefined && Number(tx.block_height) !== h) {
-              throw ambiguousError("transaction under another block");
+            // A BLOCK TRANSACTION MUST BE MINED AT THIS HEIGHT. `in_pool: true`, a missing `block_height` or another
+            // height is a pool or another block's answer, not a transaction of this block.
+            const rawTxHeight = tx.block_height;
+            const txHeight =
+              rawTxHeight === null || rawTxHeight === undefined || rawTxHeight === "" ? null : Number(rawTxHeight);
+            if (tx.in_pool === true || txHeight === null || !Number.isSafeInteger(txHeight) || txHeight !== h) {
+              throw ambiguousError("transaction not mined in this block");
             }
             if (seenTransactions.has(hash)) throw ambiguousError("transaction in two blocks");
             seenTransactions.set(hash, h);

@@ -1051,12 +1051,15 @@ function headerFromRpc(result, height) {
   // old order lost its height.
   if (
     !raw ||
+    raw.orphan_status === true ||
     !Number.isSafeInteger(actualHeight) ||
     actualHeight !== Number(height) ||
     !Number.isSafeInteger(timestamp) ||
     timestamp < 0
   ) {
-    throw new Error("monero-header");
+    const error = new Error("monero-header");
+    error.answerInvalid = true;
+    throw error;
   }
   const hash =
     typeof raw.hash === "string" && /^[0-9a-f]{64}$/i.test(raw.hash.replace(/^0x/i, ""))
@@ -1134,7 +1137,7 @@ async function moneroReadersFromNodes({ nodes = [], network = null, fetchImpl = 
         const result = await call("get_block_headers_range", { start_height: from, end_height: to });
         const headers = result && Array.isArray(result.headers) ? result.headers : null;
         if (!headers) throw new Error("monero-header");
-        return headers.map((entry) => headerFromRpc({ block_header: entry }, Number(entry && entry.height)));
+        return headers.map((entry, index) => headerFromRpc({ block_header: entry }, from + index));
       },
     },
   };

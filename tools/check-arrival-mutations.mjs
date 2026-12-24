@@ -39,17 +39,19 @@ const fetchFor =
     const body = JSON.parse(init.body);
     if (body.method === "get_info")
       return { ok: true, json: async () => ({ result: { status: "OK", height: 121, synchronized } }) };
-    if (body.method === "get_block")
+    if (body.method === "get_block") {
+      const at = Number(body.params && body.params.height);
       return {
         ok: true,
         json: async () => ({
           result: {
             status: "OK",
-            block_header: { hash: "a".repeat(64) },
+            block_header: { height: at, hash: "a".repeat(64) },
             tx_hashes: tx ? ["b".repeat(64)] : [],
           },
         }),
       };
+    }
     if (String(url).endsWith("/get_transaction_pool_hashes")) {
       return { ok: true, json: async () => ({ status: "OK", tx_hashes: [] }) };
     }

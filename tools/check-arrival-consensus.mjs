@@ -108,7 +108,7 @@ function rpcFor(txByHost, { synchronized = true, confirmations = {} } = {}) {
       return {
         ok: true,
         json: async () => ({
-          result: { status: "OK", block_header: { hash: BLOCK_HASH }, tx_hashes: at === 100 ? [TXID] : [] },
+          result: { status: "OK", block_header: { height: at, hash: BLOCK_HASH }, tx_hashes: at === 100 ? [TXID] : [] },
         }),
       };
     }
@@ -166,7 +166,7 @@ console.log("=== 1b) A RESTRICTED NODE ACCEPTS THE WALK IN BATCHES OF AT MOST 10
       return {
         ok: true,
         json: async () => ({
-          result: { status: "OK", block_header: { hash: BLOCK_HASH }, tx_hashes: at === 100 ? many : [] },
+          result: { status: "OK", block_header: { height: at, hash: BLOCK_HASH }, tx_hashes: at === 100 ? many : [] },
         }),
       };
     }
@@ -227,7 +227,7 @@ console.log("=== 1b) A RESTRICTED NODE ACCEPTS THE WALK IN BATCHES OF AT MOST 10
       return {
         ok: true,
         json: async () => ({
-          result: { status: "OK", block_header: { hash: BLOCK_HASH }, tx_hashes: at === 100 ? many : [] },
+          result: { status: "OK", block_header: { height: at, hash: BLOCK_HASH }, tx_hashes: at === 100 ? many : [] },
         }),
       };
     }
@@ -299,7 +299,13 @@ console.log("=== 1c) A POOL TRANSFER IS REPORTED WITH A TXID, BUT IS NOT AN ARRI
     if (body.method === "get_block")
       return {
         ok: true,
-        json: async () => ({ result: { status: "OK", block_header: { hash: BLOCK_HASH }, tx_hashes: [] } }),
+        json: async () => ({
+          result: {
+            status: "OK",
+            block_header: { height: Number(body.params.height), hash: BLOCK_HASH },
+            tx_hashes: [],
+          },
+        }),
       };
     if (url.endsWith("/get_transaction_pool_hashes")) {
       poolHashesSeen = ["not-a-txid", TXID, other];
@@ -367,7 +373,13 @@ console.log("=== 1d) A FAILED POOL READ DOES NOT COUNT AS AN ABSENT WITNESS ==="
     if (body.method === "get_block")
       return {
         ok: true,
-        json: async () => ({ result: { status: "OK", block_header: { hash: BLOCK_HASH }, tx_hashes: [] } }),
+        json: async () => ({
+          result: {
+            status: "OK",
+            block_header: { height: Number(body.params.height), hash: BLOCK_HASH },
+            tx_hashes: [],
+          },
+        }),
       };
     if (url.endsWith("/get_transaction_pool_hashes")) {
       if (new URL(url).hostname === "a.example") return { ok: false, status: 503 };
@@ -477,7 +489,11 @@ console.log("=== 1a0) A DUST TRANSFER BEFORE THE FULL PAYOUT IS NOT THE ARRIVAL 
       return {
         ok: true,
         json: async () => ({
-          result: { status: "OK", block_header: { hash: BLOCK_HASH }, tx_hashes: at === 100 ? [DUST_ID, TXID] : [] },
+          result: {
+            status: "OK",
+            block_header: { height: at, hash: BLOCK_HASH },
+            tx_hashes: at === 100 ? [DUST_ID, TXID] : [],
+          },
         }),
       };
     }
@@ -532,7 +548,7 @@ console.log("=== 1a0b) A DUST TRANSFER IN ANOTHER BLOCK DOES NOT HIDE THE FULL P
       return {
         ok: true,
         json: async () => ({
-          result: { status: "OK", block_header: { hash: String(height).padStart(64, "0") }, tx_hashes: hashes },
+          result: { status: "OK", block_header: { height, hash: String(height).padStart(64, "0") }, tx_hashes: hashes },
         }),
       };
     }
@@ -579,7 +595,11 @@ console.log("=== 1a0c) AN UNLOCKED FULL PAYOUT WINS OVER A LOCKED FULL PAYOUT ==
       return {
         ok: true,
         json: async () => ({
-          result: { status: "OK", block_header: { hash: BLOCK_HASH }, tx_hashes: at === 100 ? [LOCKED_ID, TXID] : [] },
+          result: {
+            status: "OK",
+            block_header: { height: at, hash: BLOCK_HASH },
+            tx_hashes: at === 100 ? [LOCKED_ID, TXID] : [],
+          },
         }),
       };
     }
@@ -623,7 +643,13 @@ console.log("=== 1a) A FAILED NODE IS NAMED, AND ONE COMPLETE WALK IS STILL PEND
     if (body.method === "get_block")
       return {
         ok: true,
-        json: async () => ({ result: { status: "OK", block_header: { hash: "c".repeat(64) }, tx_hashes: [] } }),
+        json: async () => ({
+          result: {
+            status: "OK",
+            block_header: { height: Number(body.params.height), hash: "c".repeat(64) },
+            tx_hashes: [],
+          },
+        }),
       };
     return { ok: true, json: async () => ({ status: "OK", txs: [], txs_as_json: [] }) };
   };
@@ -739,7 +765,13 @@ console.log("=== 1a2) A BROWSER TIMEOUT IS NAMED A TIMEOUT ===");
     if (body.method === "get_block")
       return {
         ok: true,
-        json: async () => ({ result: { status: "OK", block_header: { hash: "c".repeat(64) }, tx_hashes: [] } }),
+        json: async () => ({
+          result: {
+            status: "OK",
+            block_header: { height: Number(body.params.height), hash: "c".repeat(64) },
+            tx_hashes: [],
+          },
+        }),
       };
     return { ok: true, json: async () => ({ status: "OK", txs: [], txs_as_json: [] }) };
   };
