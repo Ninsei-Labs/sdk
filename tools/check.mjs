@@ -192,6 +192,35 @@ export const importCheck = async () => {
       else problems.push(`${label}: not a refusal by a declared code (${error && error.name + ": " + error.message})`);
     }
   }
+  let badChunkOptions = null;
+  try {
+    mod.createNinsei({
+      settlement: { chain: "arbitrum-sepolia" },
+      xmrNetwork: "stagenet",
+      mode: "sim",
+      chunkOptions: { yieldTo: "not-a-function" },
+    });
+  } catch (error) {
+    badChunkOptions = error;
+  }
+  if (!(
+    badChunkOptions &&
+    badChunkOptions.code === "bad-input" &&
+    badChunkOptions.params &&
+    badChunkOptions.params.field === "chunkOptions.yieldTo"
+  )) {
+    problems.push("createNinsei accepted an invalid chunkOptions.yieldTo");
+  }
+  try {
+    mod.createNinsei({
+      settlement: { chain: "arbitrum-sepolia" },
+      xmrNetwork: "stagenet",
+      mode: "sim",
+      chunkOptions: { verifyChunkBits: 1, yieldTo: () => {} },
+    });
+  } catch (error) {
+    problems.push("createNinsei refused valid chunkOptions: " + JSON.stringify(error && (error.code || error.message)));
+  }
 
   // WHAT THIS PROCESS IS NOT: named, so nobody reads a green import as "the swap works in Node".
   notes.push(

@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createSweep } from "../src/sweep.mjs";
+import { createNinsei } from "../src/index.mjs";
 import { buildOwnSideFromHalves } from "../src/order.mjs";
 import { halfCommitmentHex } from "../engine/atomic/orderHalfCommit.js";
 import { createSwaps } from "../src/swaps.mjs";
@@ -140,7 +141,15 @@ export const sweepFromOrderCheck = async () => {
   const check = (condition, message) => {
     if (!condition) problems.push(message);
   };
-  const sweep = createSweep({});
+  let proofTurns = 0;
+  const sweep = createSweep({
+    chunkOptions: {
+      yieldTo: async () => {
+        proofTurns += 1;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      },
+    },
+  });
   const halves = takerHalvesV2({ mnemonic: WORDS, chainId: CHAIN, factory: factoryV2main, salt: saltV2main });
   const halfMath = createHalves(primitives);
   const moneroScalar = (hex) => BigInt("0x" + String(hex).match(/../g).reverse().join(""));
@@ -259,6 +268,31 @@ export const sweepFromOrderCheck = async () => {
     "a sell did not return the claimer's claim action and recovered half",
   );
   check(sell.paymentAddress === sell.address, "a proved sale did not expose the same address as its payment address");
+  check(proofTurns >= 20, "the sell proof check did not yield through the chunked verifier");
+  // THE FACADE EXPOSES THE SAME FRAME BUDGET. `chunkOptions` passed to createNinsei must reach sweep.fromOrder.
+  let facadeTurns = 0;
+  const facade = createNinsei({
+    settlement: { chain: "arbitrum-sepolia" },
+    xmrNetwork: "stagenet",
+    mode: "sim",
+    chunkOptions: {
+      yieldTo: async () => {
+        facadeTurns += 1;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      },
+    },
+  });
+  const facadeSell = await facade.sweep.fromOrder({
+    mnemonic: WORDS,
+    chainId: CHAIN,
+    network: "arbitrum-sepolia",
+    moneroNetwork: "stagenet",
+    order: saleOrder,
+  });
+  check(
+    facadeSell.paymentAddress === facadeSell.address && facadeTurns >= 20,
+    "the facade did not forward chunkOptions to sweep.fromOrder",
+  );
   // A KEY-FOUND SALE HAS NO PROOF. It may still claim ETH and withdraw XMR, but its joint address is not a payment
   // instruction: only a verified maker point may be shown to the next seller.
   const unproved = { ...saleOrder, identified: true };

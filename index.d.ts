@@ -32,6 +32,36 @@ export type EvmLogReader = (request: {
   readonly toBlock?: string | number;
 }) => Promise<readonly EvmLog[]>;
 
+/** Progress reported by the chunked proof builder or verifier. */
+export interface ChunkProgress {
+  readonly phase?: string;
+  readonly done?: number;
+  readonly total?: number;
+}
+
+/**
+ * THE FRAME BUDGET FOR CHUNKED DLEQ WORK. Proof generation and verification yield between chunks so a page can
+ * paint. These options tune that work for the device: `chunkBits` / `prepareChunkBits` control proof generation,
+ * `verifyChunkBits` controls verification, and `yieldTo` replaces the default turn (`scheduler.yield()`, falling
+ * back to `setTimeout(0)`). Invalid shapes are refused with `bad-input`.
+ */
+export interface ChunkOptions {
+  /** Proof bits computed between yields. Positive integer; the engine default is 4. */
+  readonly chunkBits?: number;
+  /** Preparation steps between yields. Positive integer; the engine default is 8. */
+  readonly prepareChunkBits?: number;
+  /** Verification steps between yields. Positive integer; the engine default is 2. */
+  readonly verifyChunkBits?: number;
+  /** The turn handed to the event loop. Default: `scheduler.yield()`, otherwise `setTimeout(0)`. */
+  readonly yieldTo?: () => Promise<void> | void;
+  /** Progress from proof preparation. */
+  readonly onPrepare?: (progress: ChunkProgress) => void;
+  /** Progress from proof generation, in bits. */
+  readonly onBit?: (bit: number, total: number) => void;
+  /** Progress from proof verification. */
+  readonly onProgress?: (progress: ChunkProgress) => void;
+}
+
 export interface NinseiOptions {
   /**
    * The settlement network. `chain` is an identifier from `sdk.config.chains` (e.g. "arbitrum-sepolia", "solana").
@@ -197,6 +227,12 @@ export interface NinseiOptions {
    * setting.
    */
   watch?: { readonly pollMs?: number; readonly timeoutMs?: number };
+  /**
+   * RESPONSIVENESS OF THE PROOF WORK. Shared by the quote proof build/verify, the order start, `startSell` and
+   * `sweep.fromOrder`, so a slow device can lower the chunk sizes or supply its own `yieldTo` without bypassing
+   * the facade. Omitted fields keep the engine defaults.
+   */
+  chunkOptions?: ChunkOptions;
   /**
    * YOUR OWN SWAP RECORD AND YOUR OWN ORDER SIDE - A CAPABILITY, NOT A REQUIREMENT. By default the core builds the
    * record and the order side (halves, points, the DLEQ proof) ITSELF and ONCE: this same side goes both into the

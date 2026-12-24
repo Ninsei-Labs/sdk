@@ -14,7 +14,7 @@ import * as recordModule from "./record.mjs";
 // The order: our own side is built by the engine's builder, the counterparty's side is verified and accepted, and
 // the joint address is assembled from the halves. There are no formulas of our own in the core - see order.mjs.
 import {
-  acceptCounterparty,
+  acceptCounterpartyChunked,
   buildOwnSideFromHalvesKnown,
   claimerHalfMismatch,
   contextOf,
@@ -2819,6 +2819,7 @@ export function createSwaps({
       // THE MAKER'S SPEND POINT MUST BE PROVED FOR THIS ORDER. The quote signature binds the point it names, but
       // not that the maker knows the half behind it; the DLEQ proof is the link. Without it the seller would pay
       // XMR to an address the maker cannot open, and the maker could still take the ETH.
+      // The proof is verified in chunks so the page keeps painting while the same verifier reaches the verdict.
       // THE BID PROOF BINDS THE EXACT XMR, NOT THE FUNDED ETH. An offer whose order carries no XMR cannot be a v4
       // bid; it is refused by name before the maker proof is read or a record is written.
       let bidContext = null;
@@ -2833,7 +2834,7 @@ export function createSwaps({
         (offer.nodeHalf && (offer.nodeHalf.edPoint || offer.nodeHalf.edPointLocker)) || order.edPointLocker;
       const makerViewPoint = offer.edViewPointLocker || order.edViewPointLocker;
       try {
-        acceptCounterparty({
+        await acceptCounterpartyChunked({
           context: bidContext,
           side: "bid",
           counterparty: {
@@ -2842,6 +2843,7 @@ export function createSwaps({
             viewPoint: makerViewPoint,
             commitHalfClaimer: quote.commitHalfLocker,
           },
+          options: chunkOptions || {},
         });
       } catch {
         throw new SdkError("quote-refused", { step: "sell-record", why: "maker-proof" });

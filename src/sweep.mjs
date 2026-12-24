@@ -8,7 +8,7 @@ import { SdkError } from "./errors.mjs";
 import { checkAddressOrThrow } from "./addressGuard.mjs";
 import { assertSameKeyImages, normalizeKeyImages, signedKeyImages } from "./sweep-inputs.mjs";
 import { actionMaterialOf } from "./sweep-action.mjs";
-import { acceptCounterparty, contextOf, jointAddress } from "./order.mjs";
+import { acceptCounterpartyChunked, contextOf, jointAddress } from "./order.mjs";
 import { primitives } from "./primitives.mjs";
 import * as engine from "./engine.mjs";
 import { restoreWallet } from "./sweep-restore.mjs";
@@ -123,7 +123,7 @@ const moneroScalarHex = (value) => BigInt(value).toString(16).padStart(64, "0").
 // (buildPayload) in memory; that rule belongs here, next to the withdrawal it feeds. The page keeps the order and
 // the key; this function decides which side is the person, checks the chain's points against the key, builds the
 // joint address and returns the same payload a recovery file would carry.
-const payloadFromOrder = async (request) => {
+const payloadFromOrder = async (request, chunkOptions = null) => {
   const order = request && request.order;
   if (!order || typeof order !== "object") throw new SdkError("bad-input", { field: "order" });
   if (typeof request.mnemonic !== "string" || !request.mnemonic.trim())
@@ -153,8 +153,9 @@ const payloadFromOrder = async (request) => {
       throw new SdkError("recovery-failed", { step: "order-identified" });
     }
     if (proof) {
+      // The proof is verified in chunks so preparing a withdrawal does not freeze the page.
       try {
-        acceptCounterparty({
+        await acceptCounterpartyChunked({
           context: contextOf({ ...order, chainId }, { side: "bid", xmrAmount: order.xmrAmount }),
           side: "bid",
           counterparty: {
@@ -163,6 +164,7 @@ const payloadFromOrder = async (request) => {
             viewPoint: order.edViewPointLocker,
             commitHalfClaimer: order.commitHalfLocker,
           },
+          options: chunkOptions || {},
         });
         makerProofVerified = true;
       } catch {
@@ -295,7 +297,7 @@ const feeOf = async (wallet, signed) => {
   return /^\d+$/.test(text) ? text : null;
 };
 
-export function createSweep({ call = null, fetchImpl = null } = {}) {
+export function createSweep({ call = null, fetchImpl = null, chunkOptions = null } = {}) {
   // THE NAME IS NEEDED BY THE OBJECT ITSELF: `run` calls `api.plan(...)` - the step order is held by the plan and
   // the withdrawal living in one object, not in two copies. During a manual merge of branches the object was left
   // unnamed, and the withdrawal failed with "api is not defined": not a refusal, but a breakdown. `node --check`
@@ -319,7 +321,7 @@ export function createSweep({ call = null, fetchImpl = null } = {}) {
     // page: the returned `contents` is the same file `plan`/`keys` already accept, and `payload` is for callers
     // that want the fields directly.
     async fromOrder(request = {}) {
-      return await payloadFromOrder(request);
+      return await payloadFromOrder(request, chunkOptions);
     },
 
     // BUILD THE WITHDRAWAL WALLET from the library namespace the caller has. The page used to pass a `createWallet`
