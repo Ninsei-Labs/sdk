@@ -60,9 +60,9 @@ import {
 // THE XMR ARRIVAL CHECK ON TWO NODES - IN THE CORE, from the same mirrored rule and block parser.
 import * as xmrArrival from "./xmr-arrival.mjs";
 import { actionDecision, ACTION_DECISION_DEFAULTS } from "./action-decision.mjs";
-// THE MAKER'S DECLINE: the escrow's `Declined` event is the decision. The node's `declined` +
-// `compliance` status is an observation on the wire, not a second source this file trusts; the detectors and the
-// neutral vocabulary live in one module, so this file names the state instead of re-reading either.
+// THE MAKER'S DECLINE: the escrow's `Declined` event is the decision. The node's `declined` + code status is an
+// observation on the wire, not a second source this file trusts; the detectors and the neutral vocabulary live in
+// one module, so this file names the state instead of re-reading either.
 import {
   declineOf,
   logReaderOf,
@@ -2611,14 +2611,14 @@ export function createSwaps({
       // THE STATE THE WATCH REPORTS FOR A DECLINE: no arrival, the state's own code, the node's own token and
       // WHERE it was seen ("event" or "record" when it was already written down). NO reason, category
       // or provider travels here - the node names none, and the sentence a person reads is the interface's.
-      const declineResult = ({ source, at, waitedMs, address, chainChecked, chainError }) => ({
+      const declineResult = ({ source, at, waitedMs, address, chainChecked, chainError, code = DECLINED_CODE }) => ({
         id,
         escrow: escrowAddress,
         address: address || null,
         seen: false,
         declined: true,
         terminal: DECLINED_TERMINAL,
-        code: DECLINED_CODE,
+        code,
         source,
         at,
         waitedMs,
@@ -2651,6 +2651,7 @@ export function createSwaps({
             address: last && last.address,
             chainChecked: chainDecline.checked,
             chainError: chainDecline.error,
+            code: declineNow.code || DECLINED_CODE,
           });
         }
         // THE CLIENT'S OWN ANSWER COMES FIRST AND DECIDES. The backend's `seen` may still be false (it no longer

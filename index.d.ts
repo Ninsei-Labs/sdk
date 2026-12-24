@@ -2775,8 +2775,8 @@ export interface OrderDecline {
   readonly declined: boolean;
   /** The state the interface draws from (`declined`), or null when this is not a decline. */
   readonly terminal: "declined" | null;
-  /** The node's own single token, UNCHANGED (`compliance`), or null. It is a token, not a reason. */
-  readonly code: "compliance" | null;
+  /** The node's own single token, UNCHANGED (`compliance`, `no_liquidity` or `no_gas`), or null. It is a token, not a reason. */
+  readonly code: "compliance" | "no_liquidity" | "no_gas" | null;
   /** `event` - the escrow's log was read; `status` - the node's status was read; null - neither. */
   readonly source: "event" | "status" | null;
   /** When it was seen (epoch ms), or null. */
@@ -2790,6 +2790,15 @@ export interface OrderDeclineDeps {
   readonly logs?: EvmLogReader;
   /** The first block to scan (the escrow's birth height when it is known). Default: the whole chain. */
   readonly fromBlock?: string | number;
+  /**
+   * The node's status body (`{ status, code }` or `{ userStatus: ... }`) to read when the escrow's log has no
+   * `Declined` event. Its code travels unchanged (`compliance`, `no_liquidity` or `no_gas`); the chain answer wins.
+   */
+  readonly status?: {
+    readonly status?: string;
+    readonly code?: string;
+    readonly userStatus?: { readonly status?: string; readonly code?: string };
+  };
 }
 
 /** The block a read was made at: number, hash and timestamp, all from the same tag. */
