@@ -3491,7 +3491,12 @@ export const declineCheck = async () => {
   // (b2) THE NODE'S STATUS CARRIES ITS DECLINE CODE UNCHANGED: compliance, no_liquidity or no_gas.
   for (const code of ["compliance", "no_liquidity", "no_gas"]) {
     const fromStatus = decline.declinedFromStatus({ userStatus: { status: "declined", code } }, { at: 123 });
-    if (!(fromStatus.declined === true && fromStatus.source === "status" && fromStatus.code === code && fromStatus.at === 123)) {
+    if (!(
+      fromStatus.declined === true &&
+      fromStatus.source === "status" &&
+      fromStatus.code === code &&
+      fromStatus.at === 123
+    )) {
       problems.push(`the node status with code ${code} was not read as that decline: ${JSON.stringify(fromStatus)}`);
     }
   }
