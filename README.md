@@ -153,11 +153,12 @@ which also covers the case where the maker never locked the XMR.
 
 `declined` — THE MAKER REFUSED A FUNDED ORDER. The escrow sets `refunded` and emits
 `Declined(claimer)`, so `status()` alone reads it exactly like any other refund; the SDK tells the two apart by
-that EVENT (the chain, read through `evmLogs`) or by the node's status `declined` with the code `compliance` (the
-wire). Either source stops the wait for XMR at once and ends the swap as `declined` with EVERY action off: the
+that EVENT (the chain, read through `evmLogs`) or by the node's status `declined` with one of its codes:
+`compliance`, `no_liquidity` or `no_gas` (the wire). Either source stops the wait for XMR at once and ends the
+swap as `declined` with EVERY action off: the
 whole balance, the fee included, is already back in the wallet and no half was revealed, so there is nothing to
 recover — no recovery file is needed and no manual refund is offered. NO reason, category or provider travels
-with it (the node returns only `compliance`, on purpose), and the neutral sentence a person reads is the
+with it (the node returns only its decline code, on purpose), and the neutral sentence a person reads is the
 interface's: this package holds no user-facing string.
 
 ### Checks (`preflight().checks[].code`)

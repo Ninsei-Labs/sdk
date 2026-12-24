@@ -1933,7 +1933,7 @@ export interface SwapDeclinedWatch {
   readonly seen: false;
   readonly declined: true;
   readonly terminal: "declined";
-  readonly code: "compliance";
+  readonly code: "compliance" | "no_liquidity" | "no_gas";
   /** `event` - the escrow's `Declined` log; `status` - the service's status; `record` - already written down. */
   readonly source: "event" | "status" | "record";
   readonly at: number;
@@ -2775,8 +2775,8 @@ export interface OrderDecline {
   readonly declined: boolean;
   /** The state the interface draws from (`declined`), or null when this is not a decline. */
   readonly terminal: "declined" | null;
-  /** The node's own single token, UNCHANGED (`compliance`), or null. It is a token, not a reason. */
-  readonly code: "compliance" | null;
+  /** The node's own single token, UNCHANGED (`compliance`, `no_liquidity` or `no_gas`), or null. It is a token, not a reason. */
+  readonly code: "compliance" | "no_liquidity" | "no_gas" | null;
   /** `event` - the escrow's log was read; `status` - the node's status was read; null - neither. */
   readonly source: "event" | "status" | null;
   /** When it was seen (epoch ms), or null. */

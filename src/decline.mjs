@@ -4,7 +4,7 @@
 // balance to the locker. No half is revealed.
 //
 // `status()` shows the same `refunded` state as an ordinary refund. The SDK reads the `Declined` event or the node's
-// `declined` status with code `compliance` to tell them apart.
+// `declined` status with its decline code to tell them apart.
 //
 // The SDK reports the state, the node's token and the reader. It does not invent a reason, a category or a provider.
 import { SdkError } from "./errors.mjs";
@@ -27,9 +27,11 @@ const hexOf = (bytes) => {
  */
 export const DECLINED_TOPIC0 = hexOf(keccak256(DECLINE_EVENT_SIGNATURE()));
 
-// The node's two fields for a declined swap: `{ status: "declined", code: "compliance" }`. The code is opaque.
+// The node's two fields for a declined swap: `{ status: "declined", code: "..." }`. The code is opaque; these are
+// the decline reasons the node can send in userStatus.
 export const DECLINED_STATUS = "declined";
 export const DECLINED_CODE = "compliance";
+export const DECLINED_CODES = ["compliance", "no_liquidity", "no_gas"];
 
 // The terminal state the interface draws from. The package supplies the state and the code, not the words.
 export const DECLINED_TERMINAL = "declined";
@@ -48,8 +50,8 @@ const verdictOf = (fields) => {
 };
 
 /** A DECLINE, AS THE SDK REPORTS IT: the state, the node's token and where it was seen - and nothing more. */
-export const declineSeen = ({ source = null, at = null } = {}) =>
-  verdictOf({ declined: true, terminal: DECLINED_TERMINAL, code: DECLINED_CODE, source, at, checked: true });
+export const declineSeen = ({ source = null, at = null, code = DECLINED_CODE } = {}) =>
+  verdictOf({ declined: true, terminal: DECLINED_TERMINAL, code, source, at, checked: true });
 
 /**
  * NO DECLINE. `checked: false` says the reading did not happen (no chain reader, no status body): the two are
@@ -76,15 +78,17 @@ export function declinedFromLogs(logs, { escrow = null, at = null } = {}) {
 }
 
 /**
- * The node's status. It accepts `{ status: "declined", code: "compliance" }` at the top level or under `userStatus`.
- * Both fields must match. A body that is not an object answers `checked: false`.
+ * The node's status. It accepts `{ status: "declined", code }` at the top level or under `userStatus`, where
+ * `code` is one of the node's decline codes (`compliance`, `no_liquidity`, `no_gas`). The code travels unchanged.
+ * A body that is not an object answers `checked: false`.
  */
 export function declinedFromStatus(body, { at = null } = {}) {
   if (!body || typeof body !== "object") return declineNone({ source: "status", at, checked: false });
   for (const candidate of [body, body.userStatus]) {
     if (!candidate || typeof candidate !== "object") continue;
-    if (String(candidate.status || "") === DECLINED_STATUS && String(candidate.code || "") === DECLINED_CODE) {
-      return declineSeen({ source: "status", at });
+    const code = String(candidate.code || "");
+    if (String(candidate.status || "") === DECLINED_STATUS && DECLINED_CODES.includes(code)) {
+      return declineSeen({ source: "status", at, code });
     }
   }
   return declineNone({ source: "status", at });
