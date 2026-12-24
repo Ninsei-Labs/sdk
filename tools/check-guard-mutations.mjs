@@ -485,8 +485,8 @@ const cases = [
     check: "monerod-untrusted",
     source: "src/xmr-arrival.mjs",
     name: "an untrusted header in the withdrawal read is swallowed",
-    from: 'if (why === "untrusted" || why === "rpc-status" || why === "busy") throw error;',
-    to: 'if (why === "rpc-status" || why === "busy") throw error;',
+    from: 'if (why === "untrusted" || why === "rpc-status" || why === "busy" || why === "block-ambiguous") throw error;',
+    to: 'if (why === "rpc-status" || why === "busy" || why === "block-ambiguous") throw error;',
     wants: "the withdrawal read keeps an untrusted header answer unknown",
   },
   {
@@ -535,8 +535,8 @@ const cases = [
     check: "monerod-status",
     source: "src/xmr-arrival.mjs",
     name: "a non-OK header status in the withdrawal read is swallowed",
-    from: 'if (why === "untrusted" || why === "rpc-status" || why === "busy") throw error;',
-    to: 'if (why === "untrusted") throw error;',
+    from: 'if (why === "untrusted" || why === "rpc-status" || why === "busy" || why === "block-ambiguous") throw error;',
+    to: 'if (why === "untrusted" || why === "block-ambiguous") throw error;',
     wants: "the withdrawal read keeps a missing status on a header answer unknown",
   },
   {
