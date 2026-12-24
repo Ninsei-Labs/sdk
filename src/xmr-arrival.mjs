@@ -2519,33 +2519,40 @@ async function readArrivalTransactions(node, txids, fetchImpl, timeoutMs, option
       throw new SdkError("xmr-no-nodes", { node: node.url, why: "partial-answer" });
     }
     // THE BODY MUST BE THE TRANSACTION NAMED BY THE REQUESTED HASH. A blob beside a different decoded body is
-    // another transaction's answer, not this kept transfer; the read is unknown rather than unspent.
-    const blobHex = wrapper.as_hex ?? (Array.isArray(body.txs_as_hex) ? body.txs_as_hex[index] : null);
-    if (typeof blobHex === "string" && blobHex.trim() !== "") {
-      let txBody;
+    // another transaction's answer, not this kept transfer; the read is unknown rather than unspent. The body
+    // shape is checked even when the node omitted the blob: a transaction without its outputs is still unreadable.
+    let txBody = null;
+    const rawBody = rawBodies && rawBodies[index];
+    if (rawBody !== undefined && rawBody !== null) {
       try {
-        const raw = rawBodies && rawBodies[index];
-        txBody = typeof raw === "string" ? JSON.parse(raw) : raw;
+        txBody = typeof rawBody === "string" ? JSON.parse(rawBody) : rawBody;
       } catch {
         throw new SdkError("xmr-no-nodes", { node: node.url, why: "bad-json" });
       }
       const txShape = transactionShapeError(node, txBody);
       if (txShape) throw txShape;
-      if (engine.xmrScan.transactionMatchesBlob(txid, blobHex, txBody) === false) {
+    }
+    const blobHex = wrapper.as_hex ?? (Array.isArray(body.txs_as_hex) ? body.txs_as_hex[index] : null);
+    if (typeof blobHex === "string" && blobHex.trim() !== "") {
+      if (txBody === null || engine.xmrScan.transactionMatchesBlob(txid, blobHex, txBody) === false) {
         throw new SdkError("xmr-no-nodes", { node: node.url, why: "body-mismatch" });
       }
-      if (wrapper.as_json !== undefined && wrapper.as_json !== null) {
-        let wrapperBody;
-        try {
-          wrapperBody = typeof wrapper.as_json === "string" ? JSON.parse(wrapper.as_json) : wrapper.as_json;
-        } catch {
-          throw new SdkError("xmr-no-nodes", { node: node.url, why: "bad-json" });
-        }
-        const wrapperShape = transactionShapeError(node, wrapperBody);
-        if (wrapperShape) throw wrapperShape;
-        if (engine.xmrScan.transactionMatchesBlob(txid, blobHex, wrapperBody) === false) {
-          throw new SdkError("xmr-no-nodes", { node: node.url, why: "body-mismatch" });
-        }
+    }
+    if (wrapper.as_json !== undefined && wrapper.as_json !== null) {
+      let wrapperBody;
+      try {
+        wrapperBody = typeof wrapper.as_json === "string" ? JSON.parse(wrapper.as_json) : wrapper.as_json;
+      } catch {
+        throw new SdkError("xmr-no-nodes", { node: node.url, why: "bad-json" });
+      }
+      const wrapperShape = transactionShapeError(node, wrapperBody);
+      if (wrapperShape) throw wrapperShape;
+      if (
+        typeof blobHex === "string" &&
+        blobHex.trim() !== "" &&
+        engine.xmrScan.transactionMatchesBlob(txid, blobHex, wrapperBody) === false
+      ) {
+        throw new SdkError("xmr-no-nodes", { node: node.url, why: "body-mismatch" });
       }
     }
     const rawHeight = wrapper.block_height;

@@ -7,9 +7,19 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readRecovery, readRecoveryWitness, readWithdrawalState, recoveryEndHeight } from "../src/xmr-arrival.mjs";
-import { bytesToHex, scanRange, transactionShapeRefusal } from "../engine/monero/scan.js";
-import { decodeBlocksResponse, decodePortableStorage } from "../engine/monero/blocks-parser/index.mjs";
+import {
+  readRecovery,
+  readRecoveryWitness,
+  readWithdrawalCheck,
+  readWithdrawalState,
+  recoveryEndHeight,
+} from "../src/xmr-arrival.mjs";
+import { bytesToHex, hexToBytes, scanRange, transactionShapeRefusal } from "../engine/monero/scan.js";
+import {
+  decodeBlocksResponse,
+  decodePortableStorage,
+  decodeTransactionBlob,
+} from "../engine/monero/blocks-parser/index.mjs";
 import { RECORDED, recordedWireDaemon } from "./monerod-recorded.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -51,9 +61,19 @@ function windowDaemon({
   swapBody = false,
   txBody = null,
   blockJson = null,
+  noBlob = false,
+  binary = null,
 } = {}) {
   const fetch = async (url, init = {}) => {
     const path = new URL(url).pathname;
+    if (path.endsWith("/get_blocks_by_height.bin")) {
+      if (!binary) return { ok: false, status: 404 };
+      return {
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => binary.buffer.slice(binary.byteOffset, binary.byteOffset + binary.byteLength),
+      };
+    }
     const request = typeof init.body === "string" ? JSON.parse(init.body) : null;
     if (path.endsWith("/json_rpc")) {
       if (request.method === "get_info") {
@@ -105,8 +125,7 @@ function windowDaemon({
           block_height: found.height,
           confirmations: 3,
           in_pool: false,
-          as_hex: found.asHex,
-          as_json: JSON.stringify(tx),
+          ...(noBlob ? {} : { as_hex: found.asHex, as_json: JSON.stringify(tx) }),
         };
         if (txWrapper) txWrapper(wrapper, found);
         txs.push(wrapper);
@@ -117,7 +136,7 @@ function windowDaemon({
         credits: 0,
         txs,
         txs_as_json: txsAsJson,
-        txs_as_hex: txs.map((wrapper) => wrapper.as_hex),
+        ...(noBlob ? {} : { txs_as_hex: txs.map((wrapper) => wrapper.as_hex) }),
       });
     }
     if (path.endsWith("/get_transaction_pool_hashes")) {
@@ -504,6 +523,163 @@ console.log("=== 7) A TRANSACTION WITHOUT OUTPUTS OR WITH A MISMATCHED OUTPK COU
     minerScanned.complete === false && minerScanned.missingHeights.includes(RECORDED.blockHeight),
     "scanRange marks the block missing for a miner transaction without outputs",
   );
+  const positive = await readRecovery(singleBlockRequest(recordedWireDaemon().fetch));
+  const transfer = positive.transfers && positive.transfers[0];
+  const arrivalImages = (transfer ? transfer.outputs : []).map((output, i) => ({
+    keyImage: String(i + 1)
+      .padStart(2, "0")
+      .repeat(32),
+    outputKey: output.key,
+  }));
+  const arrivalRecord = {
+    state: "arrived",
+    keep: true,
+    signedAtomic: arrival.expectedAtomic,
+    address: arrival.address,
+    network: arrival.network,
+    fromHeight: RECORDED.blockHeight,
+    toHeight: RECORDED.blockHeight,
+    transfers: [{ ...transfer, agreed: true }],
+  };
+  const arrivalCheck = (fetch) =>
+    readWithdrawalCheck({
+      node,
+      arrival: arrivalRecord,
+      address: arrival.address,
+      network: arrival.network,
+      fromHeight: RECORDED.blockHeight,
+      toHeight: RECORDED.blockHeight,
+      keyImages: arrivalImages,
+      fetch,
+    });
+  const mutateRecordedBodyWithoutBlob = (mutateTx) => (event) => {
+    mutateRecordedBody(mutateTx)(event);
+    if (event.name !== "present-block") return;
+    if (Array.isArray(event.body.txs)) {
+      for (const wrapper of event.body.txs) {
+        delete wrapper.as_hex;
+        delete wrapper.as_json;
+      }
+    }
+    delete event.body.txs_as_hex;
+  };
+  for (const [label, mutateTx] of [
+    ["no outputs", dropOutputs],
+    ["missing vout", removeVout],
+    ["one outPk fewer than outputs", dropOneOutPk],
+    ["missing outPk", removeOutPk],
+  ]) {
+    const noBlob = recordedWireDaemon({ mutate: mutateRecordedBodyWithoutBlob(mutateTx) }).fetch;
+    const primary = await readRecovery(singleBlockRequest(noBlob));
+    check(
+      failedNode(primary, node.url),
+      `the primary block read keeps a transaction with ${label} unknown without a blob`,
+    );
+    const witness = await readRecoveryWitness(witnessRequest(windowDaemon({ txBody: mutateTx, noBlob: true }).fetch));
+    check(
+      failedNode(witness, "https://witness.example"),
+      `the witness block read keeps a transaction with ${label} unknown without a blob`,
+    );
+    const scanned = await scanRange(scanRequest(noBlob));
+    check(
+      scanned.complete === false && scanned.missingHeights.includes(RECORDED.blockHeight),
+      `scanRange marks the block missing for a transaction with ${label} without a blob`,
+    );
+    const state = await readWithdrawalState(withdrawalRequest(noBlob));
+    check(failedNode(state, node.url), `the withdrawal read keeps a transaction with ${label} unknown without a blob`);
+  }
+  for (const [label, mutateTx] of [
+    ["no outputs", dropOutputs],
+    ["one outPk fewer than outputs", dropOneOutPk],
+  ]) {
+    for (const [blobLabel, mutate] of [
+      ["with blob", mutateRecordedBody],
+      ["without blob", mutateRecordedBodyWithoutBlob],
+    ]) {
+      const checkResult = await arrivalCheck(recordedWireDaemon({ mutate: mutate(mutateTx) }).fetch);
+      check(
+        failedNode(checkResult, node.url) &&
+          checkResult.fromArrival === true &&
+          checkResult.failed.some((failure) => failure.why === "tx-shape"),
+        `the kept arrival check keeps a transaction with ${label} unknown ${blobLabel}`,
+      );
+    }
+  }
+  // THE BINARY BATCH READER CARRIES THE SAME RULE. Replace one recorded transaction blob with a same-length
+  // transaction that has no outputs, update its hash in the block's tx list, and require the batch walk to fail
+  // with tx-shape instead of counting the block.
+  {
+    const encodeVarint = (n) => {
+      const out = [];
+      let value = n;
+      do {
+        let b = value & 0x7f;
+        value = Math.floor(value / 128);
+        if (value) b |= 0x80;
+        out.push(b);
+      } while (value);
+      return out;
+    };
+    let blockIndex = -1;
+    let txIndex = -1;
+    for (let i = 0; i < decoded.blocks.length && blockIndex < 0; i += 1) {
+      if (decoded.blocks[i].tx_hashes.length) {
+        blockIndex = i;
+        txIndex = 0;
+      }
+    }
+    if (blockIndex >= 0) {
+      const blockView = windowStorage.blocks[blockIndex].block;
+      const txView = windowStorage.blocks[blockIndex].txs[txIndex];
+      const blockOffset = blockView.byteOffset - windowBytes.byteOffset;
+      const txOffset = txView.byteOffset - windowBytes.byteOffset;
+      let extraLength = txView.length - 7;
+      while (6 + encodeVarint(extraLength).length + extraLength + 1 !== txView.length) {
+        extraLength -= 1;
+      }
+      const malformedTx = Uint8Array.from([
+        2,
+        0,
+        1,
+        0xff,
+        1,
+        0,
+        ...encodeVarint(extraLength),
+        ...new Array(extraLength).fill(0),
+        0,
+      ]);
+      const newHash = hexToBytes(decodeTransactionBlob(malformedTx).hash);
+      const oldHash = hexToBytes(decoded.blocks[blockIndex].tx_hashes[txIndex]);
+      let hashOffset = -1;
+      for (let i = 0; i + 32 <= blockView.length; i += 1) {
+        let same = true;
+        for (let j = 0; j < 32; j += 1) {
+          if (blockView[i + j] !== oldHash[j]) {
+            same = false;
+            break;
+          }
+        }
+        if (same) {
+          hashOffset = i;
+          break;
+        }
+      }
+      check(hashOffset >= 0, "the recorded batch block carries the transaction hash to replace");
+      if (hashOffset >= 0) {
+        const malformed = windowBytes.slice();
+        malformed.set(malformedTx, txOffset);
+        malformed.set(newHash, blockOffset + hashOffset);
+        const read = await readRecovery({
+          ...witnessRequest(windowDaemon({ binary: malformed }).fetch),
+          blockRead: "batch",
+        });
+        check(
+          failedNode(read, "https://witness.example") && read.failed.some((failure) => failure.why === "tx-shape"),
+          "the batch block walk keeps a transaction without outputs unknown",
+        );
+      }
+    }
+  }
 }
 
 console.log("");
