@@ -55,22 +55,23 @@ const addressFromWord = (raw) => {
   return h.length >= 40 ? "0x" + h.slice(-40).toLowerCase() : null;
 };
 
-// A SALE PAYS THE CLAIMER, SO THE CLAIMER MUST BE ABLE TO RECEIVE ETH. The check is a value-only call: empty
-// calldata reaches receive()/fallback, and one wei with a funded `from` executes the payable path. Zero value was
-// not enough: a non-payable fallback accepts 0 and rejects the real payout. The maker is the funded sender here
-// because a bid cannot be funded without ETH; no half, proof or signed material is built for this probe.
-const SALE_RECIPIENT_PROBE_WEI = "0x1";
-async function requireReceivableSaleRecipient(recipient, sender, call) {
+// A SALE PAYS THE CLAIMER, AND A PURCHASE'S REFUND OR DECLINE PAYS THE LOCKER. The receiver must be able to
+// accept ETH. The check is a value-only call: empty calldata reaches receive()/fallback, and one wei with a
+// funded `from` executes the payable path. Zero value was not enough: a non-payable fallback accepts 0 and
+// rejects the real payout. On a bid the maker is the funded sender because the maker locks ETH; on an ask the
+// buyer is both the refund recipient and the funded sender, so an unfunded maker cannot refuse a valid buyer.
+const RECIPIENT_PROBE_WEI = "0x1";
+async function requireReceivableRecipient(recipient, sender, call, recipientField) {
   const address = String(recipient || "").toLowerCase();
   const from = String(sender || "").toLowerCase();
   if (!/^0x[0-9a-f]{40}$/.test(address) || address === ZERO_ADDRESS) {
-    fail("bad-input", { field: "order.claimer" });
+    fail("bad-input", { field: recipientField });
   }
   if (!/^0x[0-9a-f]{40}$/.test(from) || from === ZERO_ADDRESS) {
     fail("bad-input", { field: "order.locker" });
   }
   try {
-    await call({ to: address, data: "0x", value: SALE_RECIPIENT_PROBE_WEI, from });
+    await call({ to: address, data: "0x", value: RECIPIENT_PROBE_WEI, from });
   } catch (error) {
     const why = /revert|rejected|CALL_EXCEPTION|returned no data/i.test(String((error && error.message) || error))
       ? "transfer-reverted"
@@ -378,10 +379,13 @@ export function createQuotes({
         }
         if (salt !== orderSalt) fail("bad-input", { field: "recoverySalt", why: "order-salt" });
       }
-      // THE SALE'S PAYOUT ADDRESS IS CHECKED BEFORE THE FIRM REQUEST. On a bid the client is the claimer, and a
-      // recipient contract without a payable receive/fallback would make the claim revert after the XMR moved.
-      // On an ask the client is the locker: the maker receives, and the client cannot check another wallet for it.
-      if (side === "bid") await requireReceivableSaleRecipient(order.claimer, order.locker, evmCall);
+      // THE CLIENT'S RECEIVING ADDRESS IS CHECKED BEFORE THE FIRM REQUEST. A sale pays the claimer, and a
+      // purchase's refund or decline pays the locker. A contract without a payable receive/fallback would make
+      // the claim or refund revert after the XMR moved. On an ask the buyer is the locker and the funded probe
+      // sender; the maker's balance must not decide whether the buyer's address can receive ETH.
+      const clientRecipient = side === "bid" ? order.claimer : order.locker;
+      const recipientField = side === "bid" ? "order.claimer" : "order.locker";
+      await requireReceivableRecipient(clientRecipient, order.locker, evmCall, recipientField);
       const derived = takerHalvesV2({ mnemonic, chainId, factory: order.factory, salt });
       const derivation = { kind: "salt-v2", salt };
       const own = await buildOwnSideFromHalvesChunked(
