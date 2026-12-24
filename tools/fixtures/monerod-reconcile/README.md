@@ -1,7 +1,7 @@
 # Reconcile answers recorded from monerod
 
 The answers in this directory are raw responses captured from running monerod nodes. `tools/check-sweep-reconcile.mjs`
-serves them unchanged; no field is rewritten by hand.
+and the node-answer guards serve them unchanged; no field is rewritten by hand.
 
 ## Restricted stagenet answers
 
@@ -17,6 +17,15 @@ Recorded on 2026-12-08 from `https://stagenet.xmr.kernal.eu:38089` (monerod v0.1
 
 The first key image belongs to `fe8e3c3a10d65933fb50bb7fd3e1e67dbaba67b8e44ccf1244f9f320e0b6a933`. This transaction and
 its block are also used by `stagenet-arrival.json`.
+
+## Single-block status captures
+
+Recorded on 2026-12-20 from `https://stagenet.xmr.kernal.eu:38089` (stagenet, restricted RPC).
+
+| File | Request | Meaning |
+| --- | --- | --- |
+| `get-info.json` | JSON-RPC `get_info` | the node's reachable tip and its answer fields |
+| `get-block-2227758.json` | JSON-RPC `get_block {height: 2227758}` | block 2227758 with the recorded transaction |
 
 ## Pool answers
 

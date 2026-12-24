@@ -1,7 +1,8 @@
 name: Public nodes
 
-# DEFAULT PUBLIC NODES ARE THIRD-PARTY INFRASTRUCTURE. Their availability is checked in its own workflow so a
-# short outage at one operator is visible as this status instead of reddening the SDK's Monero live checks.
+# PUBLIC MONERO NODES ARE THIRD-PARTY INFRASTRUCTURE. Their availability is checked in its own workflow so a
+# short outage at one operator is visible as this status instead of reddening the SDK's Monero live checks. Only a
+# response shape incompatible with the SDK fails this job; an unreachable node is reported and stays non-fatal.
 on:
   schedule:
     - cron: "47 3 * * *"
@@ -12,7 +13,7 @@ permissions:
 
 jobs:
   public-nodes:
-    name: Default public node compatibility
+    name: Public node compatibility
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -31,5 +32,5 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Check the default public node compatibility
+      - name: Check the public node compatibility
         run: pnpm run check:public-nodes-live
