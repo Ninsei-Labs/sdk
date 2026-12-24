@@ -18,6 +18,17 @@ const TIMEOUT_MS = 15000;
 const LIVE_ATTEMPTS = 2;
 const LIVE_RETRY_DELAY_MS = 1500;
 
+// ADDITIONAL PUBLIC MAINNET NODES. They are checked beside the SDK defaults to spot compatible candidates before
+// any of them is promoted into DEFAULT_XMR_NODES; an unreachable candidate is reported, not a compatibility failure.
+export const EXTRA_PUBLIC_NODE_CHECKS = Object.freeze({
+  mainnet: [
+    { url: "https://xmr.unshakled.net", operator: "unshakled.net" },
+    { url: "https://monero.econanon.com", operator: "econanon.com" },
+    { url: "https://xmr.support:18089", operator: "xmr.support" },
+    { url: "https://xmr.thinhhv.com", operator: "thinhhv.com" },
+  ],
+});
+
 const corsHeader = (res) => {
   try {
     return res && res.headers && typeof res.headers.get === "function"
@@ -28,12 +39,34 @@ const corsHeader = (res) => {
   }
 };
 
+const INCOMPATIBLE_HTTP = new Set([400, 404, 405, 406, 410, 422]);
+
+const errorDetail = (error) => {
+  const name = error && error.name ? String(error.name) : "Error";
+  const message = error && error.message ? String(error.message) : "";
+  if (name === "TimeoutError" || /timeout|aborted/i.test(message)) return "timeout";
+  return (message ? name + ": " + message : name).slice(0, 160);
+};
+
 /** Probe one node once for browser compatibility: CORS, get_info, the 20-block batch, pool and get_transactions. */
 async function probePublicNode(node, { network, fetchImpl = globalThis.fetch, timeoutMs = TIMEOUT_MS } = {}) {
   const url = String((node && node.url) || "").replace(/\/+$/, "");
   const failures = [];
-  const add = (code) => {
+  const unreachable = [];
+  const diagnostics = [];
+  const addIncompatible = (code, path, status, detail) => {
     if (!failures.includes(code)) failures.push(code);
+    diagnostics.push({
+      kind: "incompatible",
+      code,
+      path: path || null,
+      status: status ?? null,
+      detail: detail || null,
+    });
+  };
+  const addUnreachable = (code, path, status, detail) => {
+    unreachable.push({ kind: "unreachable", code, path: path || null, status: status ?? null, detail: detail || null });
+    diagnostics.push(unreachable[unreachable.length - 1]);
   };
   const post = async (path, body, code) => {
     let res;
@@ -44,35 +77,60 @@ async function probePublicNode(node, { network, fetchImpl = globalThis.fetch, ti
         body,
         signal: AbortSignal.timeout(timeoutMs),
       });
-    } catch {
-      add("network");
+    } catch (error) {
+      addUnreachable(code, path, null, errorDetail(error));
       return null;
     }
     if (!res || res.ok !== true) {
-      add(code);
+      const status = res && Number.isFinite(Number(res.status)) ? Number(res.status) : null;
+      const detail = status === null ? "no response" : null;
+      if (status !== null && INCOMPATIBLE_HTTP.has(status)) addIncompatible(code, path, status, detail);
+      else addUnreachable(code, path, status, detail);
       return null;
     }
-    if (!corsHeader(res)) add("cors");
+    if (!corsHeader(res)) addIncompatible("cors", path, res.status, "missing access-control-allow-origin");
     return res;
   };
-  if (!url) return { url, operator: (node && node.operator) || null, ok: false, failures: ["url"] };
+  if (!url) {
+    addIncompatible("url", null, null, "empty url");
+    return {
+      url,
+      operator: (node && node.operator) || null,
+      ok: false,
+      status: "incompatible",
+      compatible: false,
+      failures,
+      unreachable,
+      diagnostics,
+    };
+  }
 
   let info = null;
   const infoRes = await post("/json_rpc", JSON.stringify({ jsonrpc: "2.0", id: "info", method: "get_info" }), "info");
   if (infoRes) {
+    let parsed = null;
     try {
-      const r = (await infoRes.json()).result || {};
-      const height = Number(r.height);
-      if (
-        !Number.isSafeInteger(height) ||
-        height <= 20 ||
-        r.synchronized !== true ||
-        (network && r.nettype !== network)
-      )
-        add("info");
-      else info = { height, nettype: r.nettype || null };
-    } catch {
-      add("info");
+      parsed = await infoRes.json();
+    } catch (error) {
+      addIncompatible("info", "/json_rpc", infoRes.status, "invalid JSON: " + errorDetail(error));
+    }
+    const r = parsed && parsed.result;
+    if (parsed) {
+      if (!r || typeof r !== "object") addIncompatible("info", "/json_rpc", infoRes.status, "missing result");
+      else if (r.status === "BUSY" || r.busy === true || r.busy_syncing === true) {
+        addUnreachable("info", "/json_rpc", infoRes.status, "node busy");
+      } else if (r.status !== "OK") {
+        addIncompatible("info", "/json_rpc", infoRes.status, "status=" + JSON.stringify(r.status ?? "missing"));
+      } else {
+        const height = Number(r.height);
+        if (!Number.isSafeInteger(height) || height <= 20) {
+          addIncompatible("info", "/json_rpc", infoRes.status, "height=" + String(r.height));
+        } else if (r.synchronized !== true) {
+          addUnreachable("info", "/json_rpc", infoRes.status, "not synchronized");
+        } else if (network && r.nettype !== network) {
+          addIncompatible("info", "/json_rpc", infoRes.status, "nettype=" + JSON.stringify(r.nettype ?? null));
+        } else info = { height, nettype: r.nettype || null };
+      }
     }
   }
 
@@ -83,20 +141,43 @@ async function probePublicNode(node, { network, fetchImpl = globalThis.fetch, ti
       try {
         const bytes = new Uint8Array(await batchRes.arrayBuffer());
         const decoded = decodeBlocksResponse(bytes, { includeMinerHashes: true });
-        if (!Array.isArray(decoded.blocks) || decoded.blocks.length !== 20) add("batch");
-      } catch {
-        add("batch");
+        if (!Array.isArray(decoded.blocks) || decoded.blocks.length !== 20) {
+          addIncompatible(
+            "batch",
+            "/get_blocks_by_height.bin",
+            batchRes.status,
+            "blocks=" + String(decoded.blocks && decoded.blocks.length),
+          );
+        }
+      } catch (error) {
+        addIncompatible("batch", "/get_blocks_by_height.bin", batchRes.status, "decode: " + errorDetail(error));
       }
     }
   }
 
   const poolRes = await post("/get_transaction_pool_hashes", "{}", "pool");
   if (poolRes) {
+    let body = null;
     try {
-      const body = await poolRes.json();
-      if (!body || typeof body !== "object") add("pool");
-    } catch {
-      add("pool");
+      body = await poolRes.json();
+    } catch (error) {
+      addIncompatible("pool", "/get_transaction_pool_hashes", poolRes.status, "invalid JSON: " + errorDetail(error));
+    }
+    if (body !== null) {
+      if (!body || typeof body !== "object")
+        addIncompatible("pool", "/get_transaction_pool_hashes", poolRes.status, "not an object");
+      else if (body.status === "BUSY")
+        addUnreachable("pool", "/get_transaction_pool_hashes", poolRes.status, "node busy");
+      else if (body.status !== "OK") {
+        addIncompatible(
+          "pool",
+          "/get_transaction_pool_hashes",
+          poolRes.status,
+          "status=" + JSON.stringify(body.status ?? "missing"),
+        );
+      } else if (!Array.isArray(body.tx_hashes)) {
+        addIncompatible("pool", "/get_transaction_pool_hashes", poolRes.status, "tx_hashes is not an array");
+      }
     }
   }
   const txRes = await post(
@@ -105,14 +186,40 @@ async function probePublicNode(node, { network, fetchImpl = globalThis.fetch, ti
     "transactions",
   );
   if (txRes) {
+    let body = null;
     try {
-      await txRes.json();
-    } catch {
-      add("transactions");
+      body = await txRes.json();
+    } catch (error) {
+      addIncompatible("transactions", "/get_transactions", txRes.status, "invalid JSON: " + errorDetail(error));
+    }
+    if (body !== null) {
+      if (!body || typeof body !== "object") {
+        addIncompatible("transactions", "/get_transactions", txRes.status, "not an object");
+      } else if (body.status === "BUSY") {
+        addUnreachable("transactions", "/get_transactions", txRes.status, "node busy");
+      } else if (body.status !== "OK") {
+        addIncompatible(
+          "transactions",
+          "/get_transactions",
+          txRes.status,
+          "status=" + JSON.stringify(body.status ?? "missing"),
+        );
+      }
     }
   }
 
-  return { url, operator: node.operator || null, ok: failures.length === 0, failures, ...(info || {}) };
+  const status = failures.length ? "incompatible" : unreachable.length ? "unreachable" : "ok";
+  return {
+    url,
+    operator: node.operator || null,
+    ok: status === "ok",
+    status,
+    compatible: failures.length === 0,
+    failures,
+    unreachable,
+    diagnostics,
+    ...(info || {}),
+  };
 }
 
 /** Check one node, retrying a failed probe up to `attempts` times after `retryDelayMs`. */
@@ -136,12 +243,15 @@ const fakeNode =
   ({
     cors = true,
     networkError = false,
-    batch = true,
+    batchStatus = 200,
     info = true,
     infoStatus = 200,
     nettype = "stagenet",
-    pool = true,
-    transactions = true,
+    poolStatus = 200,
+    poolInvalid = false,
+    transactionsStatus = 200,
+    transactionsInvalid = false,
+    status = "OK",
     height = 2271620,
   } = {}) =>
   async (url, init) => {
@@ -149,7 +259,7 @@ const fakeNode =
     const path = new URL(url).pathname;
     const headers = new Headers(cors ? { "access-control-allow-origin": "*" } : {});
     if (path === "/get_blocks_by_height.bin") {
-      if (!batch) return { ok: false, status: 500, headers };
+      if (batchStatus !== 200) return { ok: false, status: batchStatus, headers };
       return {
         ok: true,
         status: 200,
@@ -165,39 +275,123 @@ const fakeNode =
           ok: true,
           status: 200,
           headers,
-          json: async () => ({ result: { height, synchronized: info, nettype } }),
+          json: async () => ({ result: { status, height, synchronized: info, nettype } }),
         };
       }
       return { ok: false, status: 404, headers };
     }
     if (path === "/get_transaction_pool_hashes") {
-      if (!pool) return { ok: false, status: 500, headers };
-      return { ok: true, status: 200, headers, json: async () => ({ tx_hashes: [] }) };
+      if (poolStatus !== 200) return { ok: false, status: poolStatus, headers };
+      if (poolInvalid) {
+        return {
+          ok: true,
+          status: 200,
+          headers,
+          json: async () => {
+            throw new SyntaxError("invalid json");
+          },
+        };
+      }
+      return { ok: true, status: 200, headers, json: async () => ({ status, tx_hashes: [] }) };
     }
     if (path === "/get_transactions") {
-      if (!transactions) return { ok: false, status: 500, headers };
-      return { ok: true, status: 200, headers, json: async () => ({ txs: [], txs_as_json: [] }) };
+      if (transactionsStatus !== 200) return { ok: false, status: transactionsStatus, headers };
+      if (transactionsInvalid) {
+        return {
+          ok: true,
+          status: 200,
+          headers,
+          json: async () => {
+            throw new SyntaxError("invalid json");
+          },
+        };
+      }
+      return { ok: true, status: 200, headers, json: async () => ({ status, txs: [], txs_as_json: [] }) };
     }
     return { ok: false, status: 404, headers };
   };
 
 async function selfTest({ mutate = true } = {}) {
   const cases = [
-    ["a good node passes", {}, (r) => r.ok === true && r.height === 2271620],
-    ["a missing CORS header fails", { cors: false }, (r) => r.ok === false && r.failures.includes("cors")],
-    ["a network failure fails", { networkError: true }, (r) => r.ok === false && r.failures.includes("network")],
-    ["an unsynchronized node fails", { info: false }, (r) => r.ok === false && r.failures.includes("info")],
-    ["a missing get_info route fails", { infoStatus: 404 }, (r) => r.ok === false && r.failures.includes("info")],
-    ["a wrong nettype fails", { nettype: "mainnet" }, (r) => r.ok === false && r.failures.includes("info")],
-    ["a missing batch route fails", { batch: false }, (r) => r.ok === false && r.failures.includes("batch")],
-    ["a failing pool route fails", { pool: false }, (r) => r.ok === false && r.failures.includes("pool")],
+    ["a good node passes", {}, (r) => r.status === "ok" && r.height === 2271620],
     [
-      "a failing transactions route fails",
-      { transactions: false },
-      (r) => r.ok === false && r.failures.includes("transactions"),
+      "a missing CORS header is incompatible",
+      { cors: false },
+      (r) => r.status === "incompatible" && r.failures.includes("cors"),
+    ],
+    [
+      "a network failure is unreachable, not incompatible",
+      { networkError: true },
+      (r) =>
+        r.status === "unreachable" &&
+        r.compatible === true &&
+        r.unreachable.some((item) => item.code === "info" && String(item.detail).includes("fetch failed")),
+    ],
+    [
+      "an unsynchronized node is unreachable, not incompatible",
+      { info: false },
+      (r) => r.status === "unreachable" && r.compatible === true && r.unreachable.some((item) => item.code === "info"),
+    ],
+    [
+      "a busy node is unreachable, not incompatible",
+      { status: "BUSY" },
+      (r) => r.status === "unreachable" && r.compatible === true && r.unreachable.some((item) => item.code === "info"),
+    ],
+    [
+      "a missing get_info route is incompatible",
+      { infoStatus: 404 },
+      (r) =>
+        r.status === "incompatible" &&
+        r.failures.includes("info") &&
+        r.diagnostics.some((item) => item.status === 404 && item.kind === "incompatible"),
+    ],
+    [
+      "a wrong nettype is incompatible",
+      { nettype: "mainnet" },
+      (r) => r.status === "incompatible" && r.failures.includes("info"),
+    ],
+    [
+      "a failing batch route is unreachable",
+      { batchStatus: 500 },
+      (r) =>
+        r.status === "unreachable" &&
+        r.compatible === true &&
+        r.unreachable.some((item) => item.code === "batch" && item.status === 500),
+    ],
+    [
+      "a missing batch route is incompatible",
+      { batchStatus: 404 },
+      (r) => r.status === "incompatible" && r.failures.includes("batch"),
+    ],
+    [
+      "a failing pool route is unreachable",
+      { poolStatus: 502 },
+      (r) =>
+        r.status === "unreachable" &&
+        r.compatible === true &&
+        r.unreachable.some((item) => item.code === "pool" && item.status === 502),
+    ],
+    [
+      "a malformed pool answer is incompatible",
+      { poolInvalid: true },
+      (r) => r.status === "incompatible" && r.failures.includes("pool"),
+    ],
+    [
+      "a failing transactions route is unreachable",
+      { transactionsStatus: 503 },
+      (r) =>
+        r.status === "unreachable" &&
+        r.compatible === true &&
+        r.unreachable.some((item) => item.code === "transactions" && item.status === 503),
+    ],
+    [
+      "a malformed transactions answer is incompatible",
+      { transactionsInvalid: true },
+      (r) => r.status === "incompatible" && r.failures.includes("transactions"),
     ],
   ];
   let failed = 0;
+  let count = 0;
   for (const [name, options, want] of cases) {
     const r = await checkPublicNode(
       { url: "https://node.example", operator: "test" },
@@ -205,12 +399,13 @@ async function selfTest({ mutate = true } = {}) {
     );
     const ok = want(r);
     console.log((ok ? "  ok    " : "  FAIL  ") + name + (ok ? "" : " " + JSON.stringify(r)));
+    count += 1;
     if (!ok) failed += 1;
   }
   let probes = 0;
   const flaky = async (url, init) => {
     if (new URL(url).pathname === "/json_rpc") probes += 1;
-    return fakeNode(probes === 1 ? { pool: false } : {})(url, init);
+    return fakeNode(probes === 1 ? { poolStatus: 500 } : {})(url, init);
   };
   const retryCases = [
     [
@@ -223,19 +418,23 @@ async function selfTest({ mutate = true } = {}) {
       (r) => r.ok === true && r.attempts === 2,
     ],
     [
-      "a node that fails every attempt still fails",
+      "a node that fails every attempt is still unreachable",
       () =>
         checkPublicNode(
           { url: "https://node.example", operator: "test" },
-          { network: "stagenet", fetchImpl: fakeNode({ pool: false }), attempts: 2, retryDelayMs: 0 },
+          { network: "stagenet", fetchImpl: fakeNode({ poolStatus: 500 }), attempts: 2, retryDelayMs: 0 },
         ),
-      (r) => r.ok === false && r.attempts === 2 && r.failures.includes("pool"),
+      (r) =>
+        r.status === "unreachable" &&
+        r.attempts === 2 &&
+        r.unreachable.some((item) => item.code === "pool" && item.status === 500),
     ],
   ];
   for (const [name, probe, want] of retryCases) {
     const r = await probe();
     const ok = want(r);
     console.log((ok ? "  ok    " : "  FAIL  ") + name + (ok ? "" : " " + JSON.stringify(r)));
+    count += 1;
     if (!ok) failed += 1;
   }
   if (failed) throw new Error("public nodes self-test failed");
@@ -256,15 +455,20 @@ async function selfTest({ mutate = true } = {}) {
     const dir = mkdtempSync(join(tmpdir(), "check-public-nodes-"));
     try {
       const file = join(dir, "check-public-nodes.mjs");
-      const corsAnchor = 'if (!corsHeader(res)) add("cors");';
-      const corsChanged = source.replace(corsAnchor, 'if (false) add("cors");');
+      const corsAnchor =
+        'if (!corsHeader(res)) addIncompatible("cors", path, res.status, "missing access-control-allow-origin");';
+      const corsChanged = source.replace(
+        corsAnchor,
+        'if (false) addIncompatible("cors", path, res.status, "missing access-control-allow-origin");',
+      );
       if (corsChanged === source) throw new Error("the CORS guard anchor was not found");
       writeFileSync(file, copyOf(corsChanged), "utf8");
       const run = spawnSync(process.execPath, [file, "--self-test"], { encoding: "utf8" });
-      if (run.status === 0 || !run.stdout.includes("a missing CORS header fails")) {
+      if (run.status === 0 || !run.stdout.includes("a missing CORS header is incompatible")) {
         throw new Error("removing the CORS guard did not redden the check");
       }
       console.log("  ok    breaking run: removing the CORS guard reddens the self-test");
+      count += 1;
 
       const retryAnchor = "if (result.ok || attempt === limit) return result;";
       const retryChanged = source.replace(retryAnchor, "if (true) return result;");
@@ -275,52 +479,85 @@ async function selfTest({ mutate = true } = {}) {
         throw new Error("removing the live retry did not redden the check");
       }
       console.log("  ok    breaking run: removing the live retry reddens the self-test");
+      count += 1;
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   }
+  return count;
 }
 
 const live = process.argv.includes("--live") || process.env.PUBLIC_NODES_LIVE === "1";
 try {
   if (process.argv.includes("--self-test")) {
-    await selfTest({ mutate: false });
-    console.log("public nodes: " + 11 + " checks passed (self-test only)");
+    const count = await selfTest({ mutate: false });
+    console.log("public nodes: " + count + " checks passed (self-test only)");
   } else if (!live) {
-    await selfTest();
-    console.log("public nodes: " + 12 + " checks passed (use --live to check the default nodes)");
+    const count = await selfTest();
+    console.log("public nodes: " + count + " checks passed (use --live to check the public nodes)");
   } else {
-    let failed = 0;
-    let checked = 0;
-    for (const [network, nodes] of Object.entries(DEFAULT_XMR_NODES)) {
-      for (const node of nodes) {
-        checked += 1;
-        const r = await checkPublicNode(node, {
-          network,
-          attempts: LIVE_ATTEMPTS,
-          retryDelayMs: LIVE_RETRY_DELAY_MS,
-        });
-        console.log(
-          (r.ok ? "  ok    " : "  FAIL  ") +
-            network +
-            " " +
-            r.url +
-            (r.height ? " height=" + r.height : "") +
-            (r.attempts > 1 ? " attempts=" + r.attempts : "") +
-            (r.failures.length ? " " + r.failures.join(",") : ""),
-        );
-        if (!r.ok) failed += 1;
+    const targets = [];
+    const seen = new Set();
+    const addTargets = (source, map) => {
+      for (const [network, nodes] of Object.entries(map)) {
+        for (const node of nodes) {
+          const key = network + ":" + node.url;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          targets.push({ source, network, node });
+        }
       }
-    }
-    if (!checked) {
-      console.error("public nodes: no default nodes to check");
+    };
+    addTargets("default", DEFAULT_XMR_NODES);
+    addTargets("candidate", EXTRA_PUBLIC_NODE_CHECKS);
+    if (!targets.length) {
+      console.error("public nodes: no public nodes to check");
       process.exit(1);
     }
-    if (failed) {
-      console.error("public nodes: " + failed + " node(s) failed");
+    const describe = (items) =>
+      items
+        .map((item) => {
+          const path = item.path ? " " + item.path : "";
+          const status = item.status === null || item.status === undefined ? "" : " HTTP " + item.status;
+          const detail = item.detail ? " (" + item.detail + ")" : "";
+          return item.code + path + status + detail;
+        })
+        .join("; ");
+    let incompatible = 0;
+    let unreachable = 0;
+    for (const { source, network, node } of targets) {
+      const r = await checkPublicNode(node, {
+        network,
+        attempts: LIVE_ATTEMPTS,
+        retryDelayMs: LIVE_RETRY_DELAY_MS,
+      });
+      const problems = [];
+      if (r.failures.length) {
+        problems.push("incompatible=[" + describe(r.diagnostics.filter((item) => item.kind === "incompatible")) + "]");
+      }
+      if (r.unreachable.length) problems.push("unavailable=[" + describe(r.unreachable) + "]");
+      const prefix = r.status === "ok" ? "  ok    " : r.status === "incompatible" ? "  FAIL  " : "  WARN  ";
+      console.log(
+        prefix +
+          (source === "candidate" ? "candidate " : "") +
+          network +
+          " " +
+          r.url +
+          (r.height ? " height=" + r.height : "") +
+          (r.attempts > 1 ? " attempts=" + r.attempts : "") +
+          (problems.length ? " " + problems.join(" ") : ""),
+      );
+      if (r.status === "incompatible") incompatible += 1;
+      else if (r.status === "unreachable") unreachable += 1;
+    }
+    if (incompatible) {
+      console.error("public nodes: " + incompatible + " node(s) incompatible with the SDK");
       process.exit(1);
     }
-    console.log("public nodes: all default nodes passed");
+    if (unreachable) {
+      console.log("public nodes: " + unreachable + " node(s) unreachable; not compatibility failures");
+    }
+    console.log("public nodes: " + (targets.length - unreachable) + " node(s) compatible");
   }
 } catch (error) {
   console.error("public nodes: " + ((error && error.message) || error));
