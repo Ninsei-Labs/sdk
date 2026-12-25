@@ -1,8 +1,8 @@
 name: Public nodes
 
 # PUBLIC MONERO NODES ARE THIRD-PARTY INFRASTRUCTURE. Their availability is checked in its own workflow so a
-# short outage at one operator is visible as this status instead of reddening the SDK's Monero live checks. Only a
-# response shape incompatible with the SDK fails this job; an unreachable node is reported and stays non-fatal.
+# short outage at one operator is visible as this status instead of reddening the SDK's Monero live checks. A
+# failed default node fails this job; a candidate node is reported as a warning.
 on:
   schedule:
     - cron: "47 3 * * *"
