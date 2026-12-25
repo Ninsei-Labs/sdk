@@ -1,5 +1,6 @@
 ## Unreleased
 
+- `swaps.get` and `swaps.list` show a sale with its own two amounts in whole coins: `pay` is the XMR the seller sends (`pay.amount` and exact `pay.atoms`), and `get` is the ETH the seller receives after the fee and the claim tip (`get.eth` and exact `get.atoms`); for a purchase they keep the existing values and gain exact `atoms` text. Old sale records with the signed quote show the corrected figures, and records without enough data show none instead of the old wei value.
 - The unused `engine/sdk/bridge.js` page shim is removed. Hosts own the cache-busting URL or headers for the committed `assets/vendors/sdk/sdk-browser.js` bundle; no exported package entry changes.
 
 ## 0.68.1 — 2026-12-21

@@ -9,7 +9,9 @@ import { buildOwnSideFromHalves, jointAddress } from "../src/order.mjs";
 import { keccak256, secp256k1 } from "../src/primitives.mjs";
 import { quoteDigest, signQuoteDigest } from "../src/quoteEip712Spec.mjs";
 import { createSwaps } from "../src/swaps.mjs";
+import { createRecord } from "../src/record.mjs";
 import { encodeRead, encodeStatus } from "../engine/evm/escrow.js";
+import { loadState, memoryStorage, saveState, setStorage } from "../engine/core/store.js";
 import { halfCommitmentHex } from "../engine/atomic/orderHalfCommit.js";
 import { FACTORY_METHODS } from "../engine/evm/factory.js";
 
@@ -807,7 +809,6 @@ try {
 // A SELL MUST NOT HAND OUT THE ONE-TIME ADDRESS BEFORE THE KEY IS SAVED. A fresh mnemonic and a fresh storage make
 // the backup prompt unavoidable; a declined answer stops before any record reaches send-xmr.
 {
-  const { setStorage, memoryStorage } = await import("../engine/core/store.js");
   setStorage(memoryStorage());
   const fresh = createRecoveryKey();
   try {
@@ -820,6 +821,125 @@ try {
   } catch (error) {
     check(error && error.code === "recovery-declined", "a declined sell backup is refused");
   }
+}
+
+// A SALE SHOWS ITS OWN TWO AMOUNTS IN WHOLE COINS, WITH EXACT ATOMS BESIDE THEM.
+{
+  setStorage(memoryStorage());
+  const saleQuote = signQuote({
+    id: "oq_sell_own_amounts",
+    fee: "5000000000000000",
+    claimTip: "1000000000000000",
+  });
+  const amountsOffer = {
+    ...offer,
+    escrow: "0x" + "e9".repeat(20),
+    quote: saleQuote,
+    orderQuote: saleQuote,
+    jointAddress: jointText,
+  };
+  const checkSale = (label, state) =>
+    check(
+      state &&
+        state.direction === "sell" &&
+        state.pay &&
+        state.pay.token === "XMR" &&
+        state.pay.amount === 1 &&
+        state.pay.atoms === "1000000000000" &&
+        state.get &&
+        state.get.xmr === null &&
+        state.get.eth === 0.994 &&
+        state.get.atoms === "994000000000000000",
+      label,
+    );
+  try {
+    const first = await createSwaps({ config: {}, call: read }).startSell({
+      offer: amountsOffer,
+      recoveryKey: mnemonic,
+      onRecoveryKey: accept,
+    });
+    checkSale(
+      "a sale says 1 XMR given and 0.994 ETH received in get",
+      await createSwaps({ config: {}, call: read }).get(first.id),
+    );
+    const listed = (await createSwaps({ config: {}, call: read }).list()).find((item) => item.id === first.id);
+    checkSale("a sale says the same amounts in list", listed);
+    checkSale(
+      "a sale keeps the same amounts after a reload",
+      await createSwaps({ config: {}, call: read }).get(first.id),
+    );
+    // A RECORD SAVED BEFORE THE CHANGE (0.68.1): ETH token and wei payAmount, with its signed quote.
+    const stored = loadState();
+    const record = stored.swaps[first.id];
+    record.payToken = "ETH";
+    record.payAmount = saleQuote.amount;
+    saveState(stored);
+    checkSale(
+      "an old sale record with its signed quote shows the corrected amounts",
+      await createSwaps({ config: {}, call: read }).get(first.id),
+    );
+    // WITHOUT A QUOTE THE OLD RECORD SHOWS NO ETH FIGURE; IT NEVER SHOWS THE OLD WEI PAY SIDE.
+    delete record.quote;
+    delete record.orderQuote;
+    record.payToken = "ETH";
+    record.payAmount = saleQuote.amount;
+    saveState(stored);
+    const bare = await createSwaps({ config: {}, call: read }).get(first.id);
+    check(
+      bare &&
+        bare.pay &&
+        bare.pay.token === "XMR" &&
+        bare.pay.amount === 1 &&
+        bare.pay.atoms === "1000000000000" &&
+        bare.get &&
+        bare.get.xmr === null &&
+        bare.get.eth === null &&
+        bare.get.atoms === null,
+      "an old sale record without a quote shows the XMR side and no ETH figure instead of the old wei value",
+    );
+  } catch (error) {
+    check(
+      false,
+      "sale amounts failed: " +
+        JSON.stringify(error && (error.code || error.message)) +
+        " " +
+        JSON.stringify(error && error.params),
+    );
+  }
+}
+
+// A PURCHASE KEEPS ITS EXISTING WHOLE-COIN VALUES AND GAINS EXACT ATOMS.
+{
+  setStorage(memoryStorage());
+  const purchase = createRecord(
+    {
+      side: "buy",
+      chainMode: "live",
+      network: "421614",
+      moneroNetwork: XMR_NETWORK,
+      payToken: "eth",
+      payAmount: 1.005,
+      xmrAmount: 1,
+      expectedAtomic: "1000000000000",
+      rate: 0,
+      fee: 0,
+      createdAt: new Date(0).toISOString(),
+    },
+    { side: own.side },
+  );
+  const state = await createSwaps({ config: {}, call: read }).get(purchase.swap.id);
+  check(
+    state &&
+      state.direction === "buy" &&
+      state.pay &&
+      state.pay.token === "eth" &&
+      state.pay.amount === 1.005 &&
+      state.pay.atoms === "1005000000000000000" &&
+      state.get &&
+      state.get.xmr === 1 &&
+      state.get.atoms === "1000000000000",
+    "a purchase says 1.005 ETH given and 1 XMR received, with exact atoms",
+  );
 }
 
 if (problems.length) {
