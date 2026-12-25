@@ -2110,8 +2110,17 @@ export interface RecoveryFile {
 export interface SwapState {
   readonly id: string;
   readonly direction: "buy" | "sell";
-  readonly pay: { readonly token: string; readonly amount: number | null };
-  readonly get: { readonly xmr: number | null };
+  /**
+   * What the user gives: for a purchase the EVM token, for a sale the XMR the seller sends. `amount` is in whole
+   * coins of `token`; `atoms` carries the exact atomic units as text when the record keeps the exact digits and
+   * is null when an amount is missing or too rounded to be exact.
+   */
+  readonly pay: { readonly token: string; readonly amount: number | null; readonly atoms: string | null };
+  /**
+   * What the user receives: for a purchase `xmr` in whole XMR; for a sale `eth` (the EVM payout after the fee and
+   * the claim tip) and `xmr` is null. `atoms` carries the exact atomic units as text when they can be established.
+   */
+  readonly get: { readonly xmr: number | null; readonly eth?: number | null; readonly atoms: string | null };
   /** The current step's code. The texts are the interface's. */
   readonly step: StepCode;
   /** All steps in the order of passage: what is done, what is running now, what failed. */
