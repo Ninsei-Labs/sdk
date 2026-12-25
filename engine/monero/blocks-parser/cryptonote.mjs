@@ -246,7 +246,7 @@ const readTransactionBody = (r, options = {}) => {
   if (options.extraBudget) {
     options.extraBudget.remaining -= extraBytes.length;
     if (options.extraBudget.remaining < 0) {
-      fail("limits", `total extra bytes exceed ${options.extraBudget.limit}`, r.pos);
+      fail("limits", `total extra bytes exceed ${options.extraBudget.limit}`, r.pos, { batchLimit: true });
     }
   }
   const extra = Array.from(extraBytes);

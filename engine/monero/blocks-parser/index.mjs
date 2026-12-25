@@ -32,7 +32,7 @@ const text = (bytes, what) => {
  */
 export function decodeBlocksResponse(bytes, options = {}) {
   if (bytes instanceof Uint8Array && bytes.length > MAX_RESPONSE_BYTES) {
-    fail("limits", `response length ${bytes.length} exceeds ${MAX_RESPONSE_BYTES}`);
+    fail("limits", `response length ${bytes.length} exceeds ${MAX_RESPONSE_BYTES}`, null, { batchLimit: true });
   }
   const root = decodePortableStorage(bytes);
   const status = text(root.status, "status");

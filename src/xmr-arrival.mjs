@@ -636,7 +636,9 @@ async function getBlockTxs(node, hashes, fetchImpl, timeoutMs, options = {}) {
 
 // ONE BATCH OF 20 BLOCKS FROM /get_blocks_by_height.bin. The binary parser binds every transaction body to the
 // block's tx_hashes, computes the block id and returns the miner transaction. This adapter turns that answer into
-// the same block+txs shape the single-block reader uses, including the miner transaction and its hash.
+// the same block+txs shape the single-block reader uses, including the miner transaction and its hash. A batch
+// that exceeds the parser's response or total-extra limit is fetched again in smaller contiguous parts; only a
+// real invalid answer is reported as a bad answer.
 const BLOCK_BATCH_SIZE = 20;
 const normalizeBlockRead = (request) => {
   const value = request && request.blockRead;
@@ -665,6 +667,16 @@ async function readBatchBlocks(node, heights, fetchImpl, timeoutMs, options = {}
   try {
     decoded = engine.blocksParser.decodeBlocksResponse(raw, { includeMinerHashes: true });
   } catch (error) {
+    if (error && error.batchLimit === true && heights.length > 1) {
+      const mid = Math.ceil(heights.length / 2);
+      const merged = new Map();
+      for (const part of [heights.slice(0, mid), heights.slice(mid)]) {
+        for (const [height, item] of await readBatchBlocks(node, part, fetchImpl, timeoutMs, options)) {
+          merged.set(height, item);
+        }
+      }
+      return merged;
+    }
     throw batchFailure(node, error);
   }
   if (decoded.untrusted === true) throw new SdkError("xmr-no-nodes", { node: node.url, why: "untrusted" });

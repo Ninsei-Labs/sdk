@@ -3,8 +3,8 @@ import { toHex } from "./hex.mjs";
 
 export const MAX_TX_BYTES = 1_000_000; // CRYPTONOTE_MAX_TX_SIZE
 export const MAX_BLOCK_BYTES = 4 * 1024 * 1024; // defensive cap for header+miner+tx hashes
-export const MAX_RESPONSE_BYTES = 16 * 1024 * 1024; // defensive cap for one batch response
-export const MAX_TOTAL_EXTRA_BYTES = 2_000_000; // total extra budget per response
+export const MAX_RESPONSE_BYTES = 16 * 1024 * 1024; // defensive cap for one batch response; a larger one is split
+export const MAX_TOTAL_EXTRA_BYTES = 2_000_000; // total extra budget for one response; a larger one is split
 
 export class BinaryReader {
   constructor(bytes, limits = {}) {

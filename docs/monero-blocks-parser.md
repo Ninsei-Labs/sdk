@@ -46,7 +46,10 @@ useful). The response shape follows monero-ts `binaryBlocksToJson`:
 
 Limits are enforced before allocation: `MAX_TX_BYTES` (1,000,000), `MAX_BLOCK_BYTES` (4 MiB),
 `MAX_RESPONSE_BYTES` (16 MiB), a 2,000,000-byte total `extra` budget per response, and Monero's vin, vout and
-key-offset caps. `untrusted` is returned as a real boolean; a string value is refused with `bad-bool`.
+key-offset caps. When a batch answer exceeds the response cap or the total `extra` budget, the parser marks the
+error with `batchLimit: true` and the SDK retries the requested heights in smaller contiguous parts; it is not a bad
+answer unless a single block still exceeds the limit or a block is malformed. `untrusted` is returned as a real
+boolean; a string value is refused with `bad-bool`.
 
 ## FCMP++ / Carrot boundary
 
