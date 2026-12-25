@@ -2112,7 +2112,8 @@ export interface SwapState {
   readonly direction: "buy" | "sell";
   /**
    * What the user gives: for a purchase the EVM token, for a sale the XMR the seller sends. `amount` is in whole
-   * coins of `token`; `atoms` carries the exact atomic units as text when they can be established.
+   * coins of `token`; `atoms` carries the exact atomic units as text when the record keeps the exact digits and
+   * is null when an amount is missing or too rounded to be exact.
    */
   readonly pay: { readonly token: string; readonly amount: number | null; readonly atoms: string | null };
   /**

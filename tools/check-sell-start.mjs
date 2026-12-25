@@ -858,6 +858,12 @@ try {
       recoveryKey: mnemonic,
       onRecoveryKey: accept,
     });
+    const stored = loadState();
+    const record = stored.swaps[first.id];
+    check(
+      record && record.payToken === "XMR" && record.payAmount === 1 && record.xmrAmount === 1,
+      "the sale record stores XMR as the paid amount",
+    );
     checkSale(
       "a sale says 1 XMR given and 0.994 ETH received in get",
       await createSwaps({ config: {}, call: read }).get(first.id),
@@ -869,8 +875,6 @@ try {
       await createSwaps({ config: {}, call: read }).get(first.id),
     );
     // A RECORD SAVED BEFORE THE CHANGE (0.68.1): ETH token and wei payAmount, with its signed quote.
-    const stored = loadState();
-    const record = stored.swaps[first.id];
     record.payToken = "ETH";
     record.payAmount = saleQuote.amount;
     saveState(stored);
@@ -878,9 +882,16 @@ try {
       "an old sale record with its signed quote shows the corrected amounts",
       await createSwaps({ config: {}, call: read }).get(first.id),
     );
-    // WITHOUT A QUOTE THE OLD RECORD SHOWS NO ETH FIGURE; IT NEVER SHOWS THE OLD WEI PAY SIDE.
+    // WITHOUT A QUOTE OR EXACT XMR FIELDS THE OLD RECORD SHOWS NO AMOUNTS; IT NEVER SHOWS THE OLD WEI PAY SIDE.
     delete record.quote;
     delete record.orderQuote;
+    if (record.escrow) {
+      delete record.escrow.xmrAmount;
+      delete record.escrow.expectedAtomic;
+    }
+    if (record.order) delete record.order.xmrAmount;
+    delete record.expectedAtomic;
+    record.xmrAmount = null;
     record.payToken = "ETH";
     record.payAmount = saleQuote.amount;
     saveState(stored);
@@ -889,13 +900,13 @@ try {
       bare &&
         bare.pay &&
         bare.pay.token === "XMR" &&
-        bare.pay.amount === 1 &&
-        bare.pay.atoms === "1000000000000" &&
+        bare.pay.amount === null &&
+        bare.pay.atoms === null &&
         bare.get &&
         bare.get.xmr === null &&
         bare.get.eth === null &&
         bare.get.atoms === null,
-      "an old sale record without a quote shows the XMR side and no ETH figure instead of the old wei value",
+      "an old sale record without a quote shows no amounts instead of the old wei value",
     );
   } catch (error) {
     check(
@@ -939,6 +950,27 @@ try {
       state.get.xmr === 1 &&
       state.get.atoms === "1000000000000",
     "a purchase says 1.005 ETH given and 1 XMR received, with exact atoms",
+  );
+  const lossy = createRecord(
+    {
+      side: "buy",
+      chainMode: "live",
+      network: "421614",
+      moneroNetwork: XMR_NETWORK,
+      payToken: "eth",
+      payAmount: "0.12345678901234567890",
+      xmrAmount: 1,
+      expectedAtomic: "1000000000000",
+      rate: 0,
+      fee: 0,
+      createdAt: new Date(0).toISOString(),
+    },
+    { side: own.side },
+  );
+  const lossyState = await createSwaps({ config: {}, call: read }).get(lossy.swap.id);
+  check(
+    lossyState && lossyState.pay && lossyState.pay.atoms === null,
+    "a purchase pay amount that lost digits does not claim exact atoms",
   );
 }
 

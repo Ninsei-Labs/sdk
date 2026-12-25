@@ -114,10 +114,17 @@ const wholeFromAtoms = (atoms, decimals) => {
   const n = Number(fraction ? whole + "." + fraction : whole);
   return Number.isFinite(n) ? n : null;
 };
+const significantDigits = (text) =>
+  text
+    .replace(/[^0-9]/g, "")
+    .replace(/^0+/, "")
+    .replace(/0+$/, "").length;
 const wholeText = (value) => {
   if (typeof value === "string" && /^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value.trim())) return value.trim();
   if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+    if (Number.isInteger(value)) return Number.isSafeInteger(value) ? String(value) : null;
     const text = String(value);
+    if (significantDigits(text) > 15) return null;
     if (/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(text)) return text;
     return value.toFixed(18).replace(/\.?0+$/, "");
   }
