@@ -1119,6 +1119,93 @@ console.log("=== 18) NEAR THE DEADLINE A PAYMENT ON ITS WAY STAYS REFUNDABLE AND
   const lateClientOpen = at(-600, confirming(1), { refundLeadSec: 600 });
   equal(lateClientOpen.action, "refund", "the later client window opens the refund at T-600");
   equal(lateClientOpen.reason, "arrival-confirming", "the later client window names the confirming payment");
+
+  const outputOf = (amount) => [
+    { index: 0, key: "11".repeat(32), amountAtomic: amount, amountVerified: true, derivation: "22".repeat(32) },
+  ];
+  const mixedPool = at(-600, {
+    seen: false,
+    state: "pool",
+    txid: "f1".repeat(32),
+    amountAtomic: "1000",
+    amountRule: "exact",
+    amountComparison: "exact",
+    confirmations: 0,
+    needConfirmations: 10,
+    pool: true,
+    operators: ["a", "b"],
+    outputs: outputOf("1000"),
+    transfers: [
+      {
+        txid: "f1".repeat(32),
+        confirmations: 0,
+        pool: true,
+        agreed: true,
+        amountAtomic: "600",
+        operators: ["a", "b"],
+        outputs: outputOf("600"),
+      },
+      {
+        txid: "u1".repeat(32),
+        confirmations: 3,
+        pool: false,
+        agreed: false,
+        amountAtomic: "400",
+        operators: ["c"],
+        outputs: outputOf("400"),
+      },
+    ],
+  });
+  equal(mixedPool.payment, "pool", "an unagreed transfer does not change the pool payment name");
+  equal(mixedPool.confirmations, 0, "an unagreed transfer does not change the pool confirmations");
+  check(
+    mixedPool.waiting.length === 1 &&
+      mixedPool.waiting[0].txid === "f1".repeat(32) &&
+      mixedPool.waiting[0].pool === true,
+    "an unagreed transfer is not named as payment on its way",
+    mixedPool.waiting,
+  );
+
+  const unknownCount = at(-600, {
+    seen: false,
+    state: "confirming",
+    txid: "t1".repeat(32),
+    amountAtomic: "1000",
+    amountRule: "exact",
+    amountComparison: "exact",
+    needConfirmations: 10,
+    operators: ["a", "b"],
+    outputs: outputOf("1000"),
+    transfers: [
+      {
+        txid: "t1".repeat(32),
+        confirmations: null,
+        pool: false,
+        agreed: true,
+        amountAtomic: "400",
+        operators: ["a", "b"],
+        outputs: outputOf("400"),
+      },
+      {
+        txid: "t2".repeat(32),
+        confirmations: 5,
+        pool: false,
+        agreed: true,
+        amountAtomic: "600",
+        operators: ["a", "b"],
+        outputs: outputOf("600"),
+      },
+    ],
+  });
+  equal(unknownCount.payment, "confirming", "the unknown-count payment is still named confirming");
+  equal(unknownCount.confirmations, null, "the top-level count is unknown when any waiting part has no count");
+  check(
+    unknownCount.waiting.length === 2 &&
+      unknownCount.waiting[0].confirmations === null &&
+      unknownCount.waiting[1].confirmations === 5,
+    "each waiting part keeps its own count",
+    unknownCount.waiting,
+  );
 }
 
 if (problems.length) {

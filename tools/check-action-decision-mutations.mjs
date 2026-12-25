@@ -110,6 +110,18 @@ const cases = [
     to: "if (false) {",
     wants: "the refund names the confirming payment",
   },
+  {
+    name: "an unagreed transfer is named as payment on its way",
+    from: 'transfer && typeof transfer === "object" && transfer.agreed !== false',
+    to: 'transfer && typeof transfer === "object"',
+    wants: "an unagreed transfer is not named as payment on its way",
+  },
+  {
+    name: "the top-level count ignores an unknown waiting count",
+    from: "return counts.some((count) => count === null) ? null : Math.min(...counts);",
+    to: "return counts.filter((count) => count !== null).length ? Math.min(...counts.filter((count) => count !== null)) : null;",
+    wants: "the top-level count is unknown when any waiting part has no count",
+  },
 ];
 const fail = (message) => {
   console.log("  FAIL  " + message);

@@ -263,7 +263,7 @@ const paymentOnItsWayDetails = (arrival, kind) => {
   const needConfirmations = rawNeed !== null && rawNeed > 0 ? rawNeed : null;
   const transfers =
     arrival && Array.isArray(arrival.transfers)
-      ? arrival.transfers.filter((transfer) => transfer && typeof transfer === "object")
+      ? arrival.transfers.filter((transfer) => transfer && typeof transfer === "object" && transfer.agreed !== false)
       : [];
   const waiting = [];
   let confirmedPart = false;
@@ -303,8 +303,11 @@ const paymentOnItsWayDetails = (arrival, kind) => {
   const split = splitBuyStillConfirming(arrival, kind);
   const poolOnly = waiting.length > 0 && waiting.every((entry) => entry.pool) && !confirmedPart && !split;
   const partial = !poolOnly && (confirmedPart || split || waiting.some((entry) => entry.pool));
-  const counts = waiting.map((entry) => entry.confirmations).filter((count) => count !== null);
-  const confirmations = counts.length ? Math.min(...counts) : confirmationCount(arrival && arrival.confirmations);
+  const confirmations = (() => {
+    if (!waiting.length) return confirmationCount(arrival && arrival.confirmations);
+    const counts = waiting.map((entry) => entry.confirmations);
+    return counts.some((count) => count === null) ? null : Math.min(...counts);
+  })();
   return {
     payment: poolOnly ? "pool" : partial ? "partly-confirming" : "confirming",
     confirmations,

@@ -2939,7 +2939,7 @@ export interface ActionDecision {
   readonly read: SwapActionDecisionRead;
   /** How a payment on its way was seen, or null when the answer is not about such a payment. */
   readonly payment: "confirming" | "pool" | "partly-confirming" | null;
-  /** The lowest confirmation count still waiting; 0 for a pool payment; null when no count is available. */
+  /** The lowest confirmation count still waiting; 0 for a pool payment; null when any waiting part has no count. */
   readonly confirmations: number | null;
   /** Confirmations such a payment needs; null when no target is available. */
   readonly needConfirmations: number | null;
