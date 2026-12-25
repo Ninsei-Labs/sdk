@@ -160,13 +160,21 @@ Before any of those calls signs, it asks `actionDecision` with the same escrow c
 `too-early`; `refundIfXmrMissing` returns `escrow-unknown` and signs nothing when it has no order-read cut. The pure
 rule, not a private margin in the action, owns those answers.
 
+A payment on its way does not close the early refund in the last 13 minutes before `readyBy`, until its 180 s margin
+closes it: `actionDecision` answers `refund` with `reason: "arrival-confirming"` and names the payment in `payment`
+(`confirming`, `partly-confirming` or `pool`), `confirmations`, `needConfirmations` and `waiting` (one entry per
+transfer still short of its target, `pool: true` for a pool transfer). Outside those minutes, and in the last 180 s, it
+keeps answering `later / confirmations`; a client that opens its own earlier refund window does not move the 13-minute
+start. A signed `refund` uses the same decision, while `refundIfXmrMissing` still refunds only when no payment is
+visible.
+
 The signing paths name their refusal in `params.step` and `params.why`:
 
 | Step | `why` | Meaning |
 | --- | --- | --- |
 | `refund` | `too-early` | The early refund is not open yet, or its 180 s margin has closed; a late refund opens only at `t1`. |
 | `refund` | `ready-marked` | The maker marked the order ready, so the early refund is gone and the claim window owns it. |
-| `refund` | `confirmations` | The payment was seen but is still confirming; a refund would cut a swap that is going fine. |
+| `refund` | `confirmations` | The payment is seen but still confirming outside the 13-minute warning window or inside the last 180 s; in the warning window the decision offers `refund` with `reason: "arrival-confirming"` instead. |
 | `claim` | `not-ready` | Before `readyBy` an unmarked sale has no claim. |
 | `claim` | `window-closed` | The claim's 60 s margin or `t1` has closed. |
 | `claim` | `arrival-unknown`, `confirmations`, `claim-not-proven` | The unmarked claim lacks the exact completed proof. |

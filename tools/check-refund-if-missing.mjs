@@ -170,6 +170,35 @@ export const refundIfMissingCheck = async () => {
       `${name} reported ${JSON.stringify(got.result && got.result.state)}`,
     );
   }
+  {
+    const got = await run(
+      {
+        seen: false,
+        state: "confirming",
+        txid: "ab".repeat(32),
+        amountAtomic: "1000000000000",
+        amountComparison: "exact",
+        confirmations: 1,
+        needConfirmations: 10,
+        operators: ["a", "b"],
+        outputs: [
+          {
+            index: 0,
+            key: "11".repeat(32),
+            amountAtomic: "1000000000000",
+            amountVerified: true,
+            derivation: "22".repeat(32),
+          },
+        ],
+      },
+      { request: { readyBySec: now + 600, leadSec: 780 } },
+    );
+    check(
+      !got.error && got.result && got.result.refunded === false && got.result.state === "arrival-pending",
+      "T-600 with 1 of 10 did not stay a pending arrival in refundIfXmrMissing",
+    );
+    check(got.refunds === 0, "T-600 with 1 of 10 called the refund from refundIfXmrMissing");
+  }
 
   // A SHORT OR LOCKED PAYMENT IS NAMED AND SIGNS NOTHING. It is not an empty address and not an arrival.
   for (const [name, code, state] of [

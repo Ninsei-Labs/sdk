@@ -250,6 +250,69 @@ const splitBuyStillConfirming = (arrival, kind) => {
   }
 };
 
+const confirmationCount = (value) => {
+  if (value === null || value === undefined || value === "") return null;
+  const n = Number(value);
+  return Number.isSafeInteger(n) && n >= 0 ? n : null;
+};
+
+// A PAYMENT ON ITS WAY IS NAMED WITH ITS CONFIRMATIONS. The top-level count is the lowest count still waiting;
+// `waiting` names each part that is short of its target (a pool part has zero confirmations and `pool: true`).
+const paymentOnItsWayDetails = (arrival, kind) => {
+  const rawNeed = confirmationCount(arrival && arrival.needConfirmations);
+  const needConfirmations = rawNeed !== null && rawNeed > 0 ? rawNeed : null;
+  const transfers =
+    arrival && Array.isArray(arrival.transfers)
+      ? arrival.transfers.filter((transfer) => transfer && typeof transfer === "object")
+      : [];
+  const waiting = [];
+  let confirmedPart = false;
+  for (const transfer of transfers) {
+    const pool = transfer.pool === true;
+    const confirmations = pool ? 0 : confirmationCount(transfer.confirmations);
+    const done =
+      !pool &&
+      (transfer.confirmed === true ||
+        (needConfirmations !== null && confirmations !== null && confirmations >= needConfirmations));
+    if (done) {
+      confirmedPart = true;
+      continue;
+    }
+    waiting.push({
+      txid: transfer.txid === undefined || transfer.txid === null ? null : String(transfer.txid),
+      confirmations,
+      needConfirmations,
+      pool,
+    });
+  }
+  if (!transfers.length) {
+    const pool = kind === "pool" || arrival.pool === true || arrival.state === "pool";
+    const confirmations = pool ? 0 : confirmationCount(arrival.confirmations);
+    const done = !pool && needConfirmations !== null && confirmations !== null && confirmations >= needConfirmations;
+    if (done) {
+      confirmedPart = true;
+    } else {
+      waiting.push({
+        txid: arrival.txid === undefined || arrival.txid === null ? null : String(arrival.txid),
+        confirmations,
+        needConfirmations,
+        pool,
+      });
+    }
+  }
+  const split = splitBuyStillConfirming(arrival, kind);
+  const poolOnly = waiting.length > 0 && waiting.every((entry) => entry.pool) && !confirmedPart && !split;
+  const partial = !poolOnly && (confirmedPart || split || waiting.some((entry) => entry.pool));
+  const counts = waiting.map((entry) => entry.confirmations).filter((count) => count !== null);
+  const confirmations = counts.length ? Math.min(...counts) : confirmationCount(arrival && arrival.confirmations);
+  return {
+    payment: poolOnly ? "pool" : partial ? "partly-confirming" : "confirming",
+    confirmations,
+    needConfirmations,
+    waiting,
+  };
+};
+
 const knownArrival = (kind) => ["arrived", "short", "locked", "absent"].includes(kind);
 
 export function actionDecision(request) {
@@ -264,13 +327,17 @@ export function actionDecision(request) {
   const arrival = request.arrival === undefined ? null : request.arrival;
   const kind = arrivalKindOf(arrival, request.arrivalError, requiredOperators);
   const read = knownArrival(kind) ? "complete" : "unknown";
-  const answer = (action, reason, untilSec = null) => ({
+  const answer = (action, reason, untilSec = null, payment = null) => ({
     action,
     reason,
     untilSec,
     blockTimeSec: escrow ? escrow.blockTimeSec : null,
     deviceTimeSec,
     read,
+    payment: payment ? payment.payment : null,
+    confirmations: payment ? payment.confirmations : null,
+    needConfirmations: payment ? payment.needConfirmations : null,
+    waiting: payment ? payment.waiting : [],
   });
 
   if (!escrow) return answer("unknown", "escrow-unread");
@@ -320,15 +387,23 @@ export function actionDecision(request) {
     }
 
     // Both operators see the full amount; its confirmations are still accruing. A refund would cut a swap that is
-    // going fine, and a ready mark is not allowed until the arrival is complete.
-    if (kind === "seen") return answer("later", "confirmations");
-
-    // A BUY PAID IN PARTS: the confirmed part is short only because the rest has not reached its confirmation
-    // count. The visible amount covers the signed amount, so this is a wait, not an empty address.
-    if (splitBuyStillConfirming(arrival, kind)) return answer("later", "confirmations");
-    if (kind === "pool" || kind === "confirming") {
-      const visible = paymentEvidence(arrival);
-      if (visible && visible.operators >= requiredOperators) return answer("later", "confirmations");
+    // going fine, and a ready mark is not allowed until the arrival is complete. In the last part of the refund
+    // window the payment stays visible in the answer, but the person may take the way out before its confirmations
+    // complete; the protective margin still closes that offer.
+    const visiblePayment = kind === "pool" || kind === "confirming" ? paymentEvidence(arrival) : null;
+    const paymentOnItsWay =
+      kind === "seen" ||
+      splitBuyStillConfirming(arrival, kind) ||
+      ((kind === "pool" || kind === "confirming") &&
+        visiblePayment !== null &&
+        visiblePayment.operators >= requiredOperators);
+    if (paymentOnItsWay) {
+      const payment = paymentOnItsWayDetails(arrival, kind);
+      const paymentRefundOpensAt = Math.max(readyBy - refundLeadSec, readyBy - ACTION_DECISION_DEFAULTS.refundLeadSec);
+      if (blockTimeSec >= paymentRefundOpensAt && closingNow < earlyRefundClosesAt) {
+        return answer("refund", "arrival-confirming", earlyRefundClosesAt, payment);
+      }
+      return answer("later", "confirmations", null, payment);
     }
 
     // A short or locked payment is already a reason to offer the way out. The protective margin still closes it.

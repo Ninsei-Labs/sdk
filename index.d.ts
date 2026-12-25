@@ -2905,6 +2905,17 @@ export interface ActionDecisionRequest {
   readonly saleLeadSec?: number;
 }
 
+export interface ActionDecisionWaiting {
+  /** The transfer still short of its confirmation target; null when the read named no txid. */
+  readonly txid: string | null;
+  /** Its confirmations; 0 for a pool transfer, null when the read did not supply a count. */
+  readonly confirmations: number | null;
+  /** Confirmations the payment needs; null when the read did not name the target. */
+  readonly needConfirmations: number | null;
+  /** True while the transfer is only in a node's pool. */
+  readonly pool: boolean;
+}
+
 export interface ActionDecision {
   readonly action: SwapActionDecisionAction;
   /** A stable token naming why this action is allowed or refused. */
@@ -2917,6 +2928,14 @@ export interface ActionDecision {
   readonly deviceTimeSec: number;
   /** Whether both reads were complete enough to prove the arrival. */
   readonly read: SwapActionDecisionRead;
+  /** How a payment on its way was seen, or null when the answer is not about such a payment. */
+  readonly payment: "confirming" | "pool" | "partly-confirming" | null;
+  /** The lowest confirmation count still waiting; 0 for a pool payment; null when no count is available. */
+  readonly confirmations: number | null;
+  /** Confirmations such a payment needs; null when no target is available. */
+  readonly needConfirmations: number | null;
+  /** Each payment part that is still short of its confirmations; pool parts carry `pool: true`. */
+  readonly waiting: readonly ActionDecisionWaiting[];
 }
 
 export declare function actionDecision(request: ActionDecisionRequest): ActionDecision;

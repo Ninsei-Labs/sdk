@@ -86,6 +86,30 @@ const cases = [
     to: "const closingNow = deviceTimeSec;",
     wants: "short: a block at the closing second closes the early refund",
   },
+  {
+    name: "the payment refund window ignores the fixed 13 minutes",
+    from: "const paymentRefundOpensAt = Math.max(readyBy - refundLeadSec, readyBy - ACTION_DECISION_DEFAULTS.refundLeadSec);",
+    to: "const paymentRefundOpensAt = readyBy - refundLeadSec;",
+    wants: "T-1700 with a client window of 1740 s waits for confirmations",
+  },
+  {
+    name: "the payment refund ignores the protective margin",
+    from: "if (blockTimeSec >= paymentRefundOpensAt && closingNow < earlyRefundClosesAt) {",
+    to: "if (blockTimeSec >= paymentRefundOpensAt) {",
+    wants: "T-180 with 1 of 10 waits for confirmations as before",
+  },
+  {
+    name: "a payment on its way is not named in the refund answer",
+    from: 'payment: poolOnly ? "pool" : partial ? "partly-confirming" : "confirming",',
+    to: 'payment: "confirming",',
+    wants: "partly confirming payment",
+  },
+  {
+    name: "a payment on its way is not given the warning-window refund",
+    from: "if (paymentOnItsWay) {",
+    to: "if (false) {",
+    wants: "the refund names the confirming payment",
+  },
 ];
 const fail = (message) => {
   console.log("  FAIL  " + message);
