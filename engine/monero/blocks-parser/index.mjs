@@ -164,6 +164,7 @@ export async function decodeBlocksResponseAsync(bytes, options = {}, afterEach =
         fail("tx-hash-mismatch", `blocks[${i}].txs[${j}] hash ${decodedTx.hash} != ${decodedBlock.json.tx_hashes[j]}`);
       }
       outTxs[j] = decodedTx.json;
+      if (typeof afterEach === "function") await afterEach(i, j);
     }
     blocks.push(decodedBlock.json);
     txs.push(outTxs);
