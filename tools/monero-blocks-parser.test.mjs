@@ -176,6 +176,10 @@ test("rejects oversized transactions", () => {
   const tiny = Uint8Array.from([1, 0, 1, 0xff, 0, 1, 0, 0x02, ...key, 10, ...new Uint8Array(10)]);
   throwsCode(() => decodeTransactionBlob(tiny, { extraBudget: { remaining: 9, limit: 9 } }), "limits");
   throwsCode(() => decodeBlocksResponse(new Uint8Array(16 * 1024 * 1024 + 1)), "limits");
+  const batchLimited = (fn) =>
+    assert.throws(fn, (e) => e instanceof ParserError && e.code === "limits" && e.batchLimit === true);
+  batchLimited(() => decodeTransactionBlob(tiny, { extraBudget: { remaining: 9, limit: 9 } }));
+  batchLimited(() => decodeBlocksResponse(new Uint8Array(16 * 1024 * 1024 + 1)));
 });
 
 test("enforces vin count and total key-offset protocol limits", () => {

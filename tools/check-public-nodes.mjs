@@ -50,7 +50,10 @@ const errorDetail = (error) => {
 };
 
 /** Probe one node once for browser compatibility: CORS, get_info, the 20-block batch, pool and get_transactions. */
-async function probePublicNode(node, { network, fetchImpl = globalThis.fetch, timeoutMs = TIMEOUT_MS } = {}) {
+async function probePublicNode(
+  node,
+  { network, fetchImpl = globalThis.fetch, timeoutMs = TIMEOUT_MS, decodeBlocks = decodeBlocksResponse } = {},
+) {
   const url = String((node && node.url) || "").replace(/\/+$/, "");
   const failures = [];
   const unreachable = [];
@@ -140,25 +143,35 @@ async function probePublicNode(node, { network, fetchImpl = globalThis.fetch, ti
 
   if (info) {
     const heights = Array.from({ length: 20 }, (_, i) => info.height - 20 + i);
-    const batchRes = await post("/get_blocks_by_height.bin", encodeBlocksByHeightRequest(heights), "batch");
-    if (batchRes) {
+    const checkBatch = async (batchHeights) => {
+      const batchRes = await post("/get_blocks_by_height.bin", encodeBlocksByHeightRequest(batchHeights), "batch");
+      if (!batchRes) return false;
       try {
         const bytes = new Uint8Array(await batchRes.arrayBuffer());
-        const decoded = decodeBlocksResponse(bytes, { includeMinerHashes: true });
+        const decoded = decodeBlocks(bytes, { includeMinerHashes: true });
         if (decoded.untrusted === true) {
           addIncompatible("untrusted", "/get_blocks_by_height.bin", batchRes.status, "batch marked untrusted");
-        } else if (!Array.isArray(decoded.blocks) || decoded.blocks.length !== 20) {
+        } else if (!Array.isArray(decoded.blocks) || decoded.blocks.length !== batchHeights.length) {
           addIncompatible(
             "batch",
             "/get_blocks_by_height.bin",
             batchRes.status,
             "blocks=" + String(decoded.blocks && decoded.blocks.length),
           );
+          return false;
         }
+        return true;
       } catch (error) {
+        if (error && error.batchLimit === true && batchHeights.length > 1) {
+          const mid = Math.ceil(batchHeights.length / 2);
+          if (!(await checkBatch(batchHeights.slice(0, mid)))) return false;
+          return checkBatch(batchHeights.slice(mid));
+        }
         addIncompatible("batch", "/get_blocks_by_height.bin", batchRes.status, "decode: " + errorDetail(error));
+        return false;
       }
-    }
+    };
+    await checkBatch(heights);
   }
 
   const poolRes = await post("/get_transaction_pool_hashes", "{}", "pool");
@@ -235,13 +248,20 @@ async function probePublicNode(node, { network, fetchImpl = globalThis.fetch, ti
 /** Check one node, retrying a failed probe up to `attempts` times after `retryDelayMs`. */
 export async function checkPublicNode(
   node,
-  { network, fetchImpl = globalThis.fetch, timeoutMs = TIMEOUT_MS, attempts = 1, retryDelayMs = 0 } = {},
+  {
+    network,
+    fetchImpl = globalThis.fetch,
+    timeoutMs = TIMEOUT_MS,
+    attempts = 1,
+    retryDelayMs = 0,
+    decodeBlocks = decodeBlocksResponse,
+  } = {},
 ) {
   const limit = Number.isSafeInteger(attempts) && attempts > 0 ? attempts : 1;
   const delay = Number.isFinite(retryDelayMs) && retryDelayMs > 0 ? Number(retryDelayMs) : 0;
   let result = null;
   for (let attempt = 1; attempt <= limit; attempt += 1) {
-    result = await probePublicNode(node, { network, fetchImpl, timeoutMs });
+    result = await probePublicNode(node, { network, fetchImpl, timeoutMs, decodeBlocks });
     result.attempts = attempt;
     if (result.ok || attempt === limit) return result;
     if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
@@ -583,6 +603,21 @@ async function selfTest({ mutate = true } = {}) {
     if (new URL(url).pathname === "/json_rpc") probes += 1;
     return fakeNode(probes === 1 ? { poolStatus: 500 } : {})(url, init);
   };
+  const splitCalls = [];
+  const batchSplitFetch = async (url, init) => {
+    if (new URL(url).pathname === "/get_blocks_by_height.bin") {
+      const batchCount = (init.body.length - 20) / 8;
+      splitCalls.push(batchCount);
+      const headers = new Headers({ "access-control-allow-origin": "*" });
+      return {
+        ok: true,
+        status: 200,
+        headers,
+        arrayBuffer: async () => Uint8Array.of(batchCount).buffer,
+      };
+    }
+    return fakeNode({})(url, init);
+  };
   const retryCases = [
     [
       "a node that fails once passes on the retry",
@@ -604,6 +639,28 @@ async function selfTest({ mutate = true } = {}) {
         r.status === "unreachable" &&
         r.attempts === 2 &&
         r.unreachable.some((item) => item.code === "pool" && item.status === 500),
+    ],
+    [
+      "an oversized batch answer is retried in smaller contiguous parts",
+      () =>
+        checkPublicNode(
+          { url: "https://node.example", operator: "test" },
+          {
+            network: "stagenet",
+            fetchImpl: batchSplitFetch,
+            decodeBlocks: (bytes) => {
+              const batchCount = bytes[0];
+              if (batchCount > 10) {
+                const error = new Error("total extra bytes exceed 2000000");
+                error.code = "limits";
+                error.batchLimit = true;
+                throw error;
+              }
+              return { blocks: Array.from({ length: batchCount }, () => ({})) };
+            },
+          },
+        ),
+      (r) => r.ok === true && JSON.stringify(splitCalls) === JSON.stringify([20, 10, 10]),
     ],
   ];
   for (const [name, probe, want] of retryCases) {
@@ -762,6 +819,12 @@ async function selfTest({ mutate = true } = {}) {
             'const untrusted = parsed.untrusted === true || (r && typeof r === "object" && r.untrusted === true);',
           replacement: "const untrusted = false;",
           caseName: "an untrusted get_info result is incompatible",
+        },
+        {
+          name: "removing the batch split",
+          anchor: "if (error && error.batchLimit === true && batchHeights.length > 1) {",
+          replacement: "if (false) {",
+          caseName: "an oversized batch answer is retried in smaller contiguous parts",
         },
       ];
       for (const item of breakingRuns) {

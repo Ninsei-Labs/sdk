@@ -65,6 +65,11 @@ try {
       from: "!Number.isSafeInteger(minerHeight) ||\n      minerHeight !== height",
       to: "!Number.isSafeInteger(minerHeight)",
     },
+    {
+      name: "the smaller-batch split on a batch limit",
+      from: "if (error && error.batchLimit === true && heights.length > 1) {",
+      to: "if (false) {",
+    },
   ];
 
   try {

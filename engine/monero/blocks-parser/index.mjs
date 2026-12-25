@@ -1,6 +1,6 @@
 import { decodePortableStorage } from "./portable-storage.mjs";
 import { decodeBlockBlob, decodeTransactionBlob } from "./cryptonote.mjs";
-import { MAX_RESPONSE_BYTES, MAX_TOTAL_EXTRA_BYTES } from "./binary.mjs";
+import { MAX_BLOCK_BYTES, MAX_RESPONSE_BYTES, MAX_TOTAL_EXTRA_BYTES } from "./binary.mjs";
 import { fail } from "./errors.mjs";
 
 export { decodePortableStorage } from "./portable-storage.mjs";
@@ -32,7 +32,7 @@ const text = (bytes, what) => {
  */
 export function decodeBlocksResponse(bytes, options = {}) {
   if (bytes instanceof Uint8Array && bytes.length > MAX_RESPONSE_BYTES) {
-    fail("limits", `response length ${bytes.length} exceeds ${MAX_RESPONSE_BYTES}`);
+    fail("limits", `response length ${bytes.length} exceeds ${MAX_RESPONSE_BYTES}`, null, { batchLimit: true });
   }
   const root = decodePortableStorage(bytes);
   const status = text(root.status, "status");
@@ -58,7 +58,8 @@ export function decodeBlocksResponse(bytes, options = {}) {
   const txs = [];
   const blockHashes = [];
   const minerHashes = options.includeMinerHashes === true ? [] : null;
-  const extraBudget = { remaining: MAX_TOTAL_EXTRA_BYTES, limit: MAX_TOTAL_EXTRA_BYTES };
+  const extraBudgetLimit = root.blocks.length === 1 ? MAX_BLOCK_BYTES : MAX_TOTAL_EXTRA_BYTES;
+  const extraBudget = { remaining: extraBudgetLimit, limit: extraBudgetLimit };
   for (let i = 0; i < root.blocks.length; i++) {
     const entry = root.blocks[i];
     if (!entry || typeof entry !== "object" || !(entry.block instanceof Uint8Array)) {
