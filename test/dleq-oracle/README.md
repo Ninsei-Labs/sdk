@@ -12,7 +12,7 @@ bundle; `package.json` `files` does not include `test/`.
 - `rust/` — an independently written verifier (from the construction and the reference source), extended to
   `ninsei-dleq-vector/2` with `pokA`/`pokB` and the pure-multiple refusal. It does not generate proofs.
 
-The Go oracle requires Go 1.27.5 or newer and generates the proofs. The Rust verifier requires Rust 1.100.1 or newer.
+The Go oracle requires Go 1.27.5 or newer and generates the proofs. The Rust verifier requires Rust 1.101.0 or newer.
 The SDK and Rust both verify the Go proofs; the SDK prover is also checked by Go and Rust. The JS runner is
 `tools/check-dleq-oracle.mjs`. It also replays the committed JS fixtures through all three verifiers and checks that
 a wrong context, a wrong public point, a low-order ed25519 point and a different witness are refused.
