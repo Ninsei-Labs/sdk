@@ -416,6 +416,14 @@ const cases = [
     wants: "bigint salt retry",
   },
   {
+    check: "key-view",
+    source: "src/lock.mjs",
+    name: "a wallet error after the send is no longer classified",
+    from: 'if (walletAsked) throw walletError(error, "lock");',
+    to: 'if (false) throw walletError(error, "lock");',
+    wants: "lost wallet answer",
+  },
+  {
     check: "relay-adapter",
     source: "src/config.mjs",
     name: "the cashier is dropped from the network projection",

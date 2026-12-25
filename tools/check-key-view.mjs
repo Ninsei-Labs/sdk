@@ -237,6 +237,36 @@ console.log("=== 1a2) A CALLER'S OWN REFUSAL REACHES START AS CALLER-REFUSED ===
     );
 }
 
+console.log("=== 1a2b) WALLETCONNECT 5000 IS STILL THE PERSON'S REFUSAL ===");
+{
+  const refusal = Object.assign(new Error("User rejected."), { code: 5000 });
+  const { result, sent } = await startWith(derived.makerViewHalf, order.salt, {}, false, { failure: refusal });
+  const record = Object.values((loadState() && loadState().swaps) || {})[0];
+  if (
+    result &&
+    result.code === "wallet-rejected" &&
+    result.params &&
+    result.params.step === "lock" &&
+    sent === 1 &&
+    record &&
+    record.escrow &&
+    record.escrow.fundingPending !== true &&
+    record.escrow.fundingReason === "send-rejected" &&
+    record.escrow.sendAttempted === false
+  ) {
+    ok("WalletConnect code 5000 is a person's refusal and clears the pending intent");
+  } else
+    bad(
+      "WalletConnect 5000 at start: " +
+        JSON.stringify({
+          code: result && result.code,
+          params: result && result.params,
+          sent,
+          record: record && record.escrow,
+        }),
+    );
+}
+
 console.log("=== 1b2) A START USES THE CHUNKED ORDER STEP ===");
 {
   let yields = 0;
@@ -1405,6 +1435,111 @@ console.log("=== 1d2a6) AN AMBIGUOUS SEND ERROR IS NOT A FREE RETRY ===");
       "ambiguous send error: " +
         JSON.stringify({
           code: first.result && first.result.code,
+          record: record && record.escrow,
+          step: second.result && second.result.step,
+          reason: second.result && second.result.reason,
+          sent: second.sent,
+        }),
+    );
+  }
+}
+
+console.log("=== 1d2a6a) A LOST WALLET ANSWER WITHOUT A CODE KEEPS THE SEND UNKNOWN AND RECONCILES ===");
+{
+  const failure = new Error("Request expired. Please try again.");
+  const first = await startWith(derived.makerViewHalf, order.salt, {}, false, { failure });
+  const state = loadState();
+  const record = Object.values((state && state.swaps) || {})[0];
+  const id = record && (record.id || Object.keys(state.swaps)[0]);
+  const second = await startPending({ fresh: false, receipt: null });
+  const status = (funded) =>
+    "0x" + [funded ? 1 : 0, 0, 0, 0].map((value) => BigInt(value).toString(16).padStart(64, "0")).join("");
+  let funded = false;
+  const api = createSwaps({
+    mode: "live",
+    xmrNetwork: "stagenet",
+    logs: async () => [],
+    call: async () => status(funded),
+  });
+  const before = id ? await api.reconcileFunding({ id }) : null;
+  funded = true;
+  const after = id ? await api.reconcileFunding({ id }) : null;
+  if (
+    first.result &&
+    first.result.code === "unknown" &&
+    first.result.params &&
+    first.result.params.step === "lock" &&
+    first.result.params.why === "unclassified" &&
+    first.sent === 1 &&
+    record &&
+    record.escrow &&
+    record.escrow.sendAttempted === true &&
+    record.escrow.fundingReason === "send-unknown" &&
+    record.escrow.fundingPending === true &&
+    second.result &&
+    second.result.step === "funding-pending" &&
+    second.result.reason === "hash-unrecorded" &&
+    second.sent === 0 &&
+    before &&
+    before.state === "unknown" &&
+    before.reason === "hash-unrecorded" &&
+    after &&
+    after.state === "funded"
+  ) {
+    ok(
+      "a wallet that sent and threw an error without a code stays unknown, finds the deposit once mined, and never sends twice",
+    );
+  } else {
+    bad(
+      "lost wallet answer: " +
+        JSON.stringify({
+          code: first.result && first.result.code,
+          params: first.result && first.result.params,
+          record: record && record.escrow,
+          step: second.result && second.result.step,
+          reason: second.result && second.result.reason,
+          secondSent: second.sent,
+          before: before && { state: before.state, reason: before.reason },
+          after: after && { state: after.state, reason: after.reason },
+        }),
+    );
+  }
+}
+
+console.log("=== 1d2a6b) ERR_BAD_RESPONSE FROM THE WALLET AFTER SENDING KEEPS THE SEND UNKNOWN ===");
+{
+  const failure = Object.assign(new Error("Request failed with status code 502"), {
+    code: "ERR_BAD_RESPONSE",
+  });
+  const first = await startWith(derived.makerViewHalf, order.salt, {}, false, { failure });
+  const state = loadState();
+  const record = Object.values((state && state.swaps) || {})[0];
+  const second = await startPending({ fresh: false, receipt: null });
+  if (
+    first.result &&
+    first.result.code === "wallet-not-connected" &&
+    first.result.params &&
+    first.result.params.step === "lock" &&
+    first.result.params.why === "transport" &&
+    first.result.params.providerCode === "ERR_BAD_RESPONSE" &&
+    first.sent === 1 &&
+    record &&
+    record.escrow &&
+    record.escrow.sendAttempted === true &&
+    record.escrow.fundingReason === "send-unknown" &&
+    record.escrow.fundingPending === true &&
+    second.result &&
+    second.result.step === "funding-pending" &&
+    second.result.reason === "hash-unrecorded" &&
+    second.sent === 0
+  ) {
+    ok("ERR_BAD_RESPONSE after the wallet send keeps the pending intent and does not retry blind");
+  } else {
+    bad(
+      "ERR_BAD_RESPONSE send: " +
+        JSON.stringify({
+          code: first.result && first.result.code,
+          params: first.result && first.result.params,
           record: record && record.escrow,
           step: second.result && second.result.step,
           reason: second.result && second.result.reason,
