@@ -1,11 +1,12 @@
 #!/usr/bin/env node
+/* global ReadableStream */
 // THE BATCH BLOCK READER IN THE SDK. The real binary parser fixture is served through a fake daemon; the default
 // /get_blocks_by_height.bin walk must match the legacy JSON walk, a partial or malformed batch must stay an
 // incomplete read, and the plain witness must ask for one whole grid window per batch.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readRecovery, readRecoveryWitness, readWithdrawalCheck } from "../src/xmr-arrival.mjs";
+import { readRecovery, readRecoveryWitness, readWithdrawalCheck, verifyArrival } from "../src/xmr-arrival.mjs";
 import { addressFromKeys } from "../engine/monero/address.js";
 import { ed25519, keccak256 } from "../src/primitives.mjs";
 import {
@@ -75,14 +76,49 @@ const check = (condition, message) => {
   console.log("  ok    " + message);
 };
 
+function responseOf(bytes, onBytes) {
+  let offset = 0;
+  const chunkSize = 64 * 1024;
+  const body = new ReadableStream({
+    pull(controller) {
+      if (offset >= bytes.length) {
+        controller.close();
+        return;
+      }
+      const end = Math.min(bytes.length, offset + chunkSize);
+      const chunk = bytes.slice(offset, end);
+      offset = end;
+      if (onBytes) onBytes(chunk.length);
+      controller.enqueue(chunk);
+    },
+  });
+  return {
+    ok: true,
+    status: 200,
+    body,
+    arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+  };
+}
+const jsonResponse = (value, onBytes) => responseOf(new TextEncoder().encode(JSON.stringify(value)), onBytes);
+const binaryResponse = (bytes, onBytes) => responseOf(bytes, onBytes);
+
 function daemon({
   binary = twenty,
   binaryFor = null,
+  headers = null,
   topHeight = 2271620,
   decodedBlocks = decoded,
   blockHashes = BLOCK_HASHES,
+  poolHashes = [],
+  poolBody = null,
 } = {}) {
   const calls = [];
+  let bytes = 0;
+  const bytesByPath = {};
+  const count = (path) => (n) => {
+    bytes += n;
+    bytesByPath[path] = (bytesByPath[path] || 0) + n;
+  };
   const byHeight = new Map(
     decodedBlocks.blocks.map((block, i) => [
       Number(block.miner_tx.vin[0].gen.height),
@@ -97,6 +133,7 @@ function daemon({
         tx: decodedBlocks.txs[i][j],
       });
   }
+  const poolHashSet = new Set((poolHashes || []).map((hash) => String(hash).toLowerCase()));
   const fetch = async (url, init = {}) => {
     const path = new URL(url).pathname;
     const body = typeof init.body === "string" ? JSON.parse(init.body) : null;
@@ -108,26 +145,35 @@ function daemon({
       contentType: init.headers ? init.headers["Content-Type"] || init.headers["content-type"] || null : null,
     });
     if (path.endsWith("/get_blocks_by_height.bin")) {
-      const bytes = binaryFor ? await binaryFor(requestHeights(init.body)) : binary;
-      return {
-        ok: true,
-        status: 200,
-        arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
-      };
+      const bytesOut = binaryFor ? await binaryFor(requestHeights(init.body)) : binary;
+      return binaryResponse(bytesOut, count(path));
     }
     if (path.endsWith("/json_rpc") && method === "get_info") {
-      return {
-        ok: true,
-        json: async () => ({ result: { status: "OK", height: topHeight, synchronized: true, nettype: "stagenet" } }),
-      };
+      return jsonResponse(
+        { result: { status: "OK", height: topHeight, synchronized: true, nettype: "stagenet" } },
+        count(path),
+      );
+    }
+    if (path.endsWith("/json_rpc") && method === "get_block_header_by_height") {
+      const height = Number(body.params && body.params.height);
+      const header = (headers && headers.get(height)) || byHeight.get(height);
+      if (!header) return { ok: false, status: 404 };
+      return jsonResponse(
+        {
+          result: {
+            status: "OK",
+            block_header: { height, hash: header.hash, orphan_status: false },
+          },
+        },
+        count(path),
+      );
     }
     if (path.endsWith("/json_rpc") && method === "get_block") {
       const height = Number(body.params && body.params.height);
       const entry = byHeight.get(height);
       if (!entry) return { ok: false, status: 404 };
-      return {
-        ok: true,
-        json: async () => ({
+      return jsonResponse(
+        {
           result: {
             status: "OK",
             block_header: {
@@ -140,30 +186,50 @@ function daemon({
             tx_hashes: entry.block.tx_hashes,
             json: JSON.stringify(entry.block),
           },
-        }),
-      };
+        },
+        count(path),
+      );
     }
     if (path.endsWith("/get_transactions")) {
       const hashes = body.txs_hashes || [];
       const txs = [],
         txsAsJson = [];
       for (const hash of hashes) {
-        const entry = byHash.get(String(hash).toLowerCase());
-        if (!entry) continue;
+        const normalized = String(hash).toLowerCase();
+        const entry = byHash.get(normalized);
+        if (!entry) {
+          if (poolBody && poolHashSet.has(normalized)) {
+            txs.push({ tx_hash: normalized, in_pool: true, block_height: 0 });
+            txsAsJson.push(JSON.stringify(poolBody));
+            continue;
+          }
+          continue;
+        }
         txs.push({ tx_hash: hash, block_height: entry.height, confirmations: 3 });
         txsAsJson.push(JSON.stringify(entry.tx));
       }
-      return { ok: true, json: async () => ({ status: "OK", txs, txs_as_json: txsAsJson }) };
+      return jsonResponse({ status: "OK", txs, txs_as_json: txsAsJson }, count(path));
     }
     if (path.endsWith("/get_transaction_pool_hashes"))
-      return { ok: true, json: async () => ({ status: "OK", tx_hashes: [] }) };
+      return jsonResponse({ status: "OK", tx_hashes: poolHashes }, count(path));
     if (path.endsWith("/is_key_image_spent")) {
       const images = body && Array.isArray(body.key_images) ? body.key_images : [];
-      return { ok: true, json: async () => ({ status: "OK", spent_status: images.map(() => 0) }) };
+      return jsonResponse({ status: "OK", spent_status: images.map(() => 0) }, count(path));
     }
     return { ok: false, status: 404 };
   };
-  return { fetch, calls };
+  return {
+    fetch,
+    calls,
+    get bytes() {
+      return bytes;
+    },
+    bytesByPath,
+    resetBytes() {
+      bytes = 0;
+      for (const key of Object.keys(bytesByPath)) delete bytesByPath[key];
+    },
+  };
 }
 
 const request = (d, extra = {}) => ({
@@ -337,9 +403,9 @@ const syntheticMinerTx = (height) =>
     cryptonoteVarint(0),
     Uint8Array.of(0),
   );
-const syntheticChain = (startHeight, blockCount, txCount, extraLength, payment = null) => {
+const syntheticChain = (startHeight, blockCount, txCount, extraLength, payment = null, startPrev = null) => {
   const entries = [];
-  let previous = new Uint8Array(32);
+  let previous = startPrev ? Uint8Array.from(Buffer.from(startPrev, "hex")) : new Uint8Array(32);
   for (let i = 0; i < blockCount; i += 1) {
     const height = startHeight + i;
     const txs = [];
@@ -396,12 +462,14 @@ const syntheticResponse = (entries) =>
       ),
     ),
   ]);
-const syntheticDaemon = (entries) => {
+const syntheticDaemon = (entries, extra = {}) => {
   const byHeight = new Map(entries.map((entry) => [entry.height, entry]));
   return daemon({
     binaryFor: (heights) => syntheticResponse(heights.map((height) => byHeight.get(height))),
+    headers: byHeight,
     decodedBlocks: { blocks: [], txs: [], miner_hashes: [] },
     blockHashes: [],
+    ...extra,
   });
 };
 
@@ -712,6 +780,172 @@ const syntheticDaemon = (entries) => {
   check(
     verdict(read) === verdict(ordinaryRead),
     "the single oversized block gives the same verdict as an ordinary block",
+  );
+}
+
+// THE PAGE BLOCK CACHE HOLDS THE LONGEST CHECK, FOR EVERY OPERATOR. 170 blocks of 52 transactions are read once;
+// a second check with one new block downloads only that new block, and the header check validates the cached tip.
+{
+  const chain = syntheticChain(2271600, 171, 52, 1980);
+  const averageBytes =
+    chain.reduce((sum, entry) => sum + entry.blockBlob.length + entry.txs.reduce((n, tx) => n + tx.length, 0), 0) /
+    chain.length;
+  check(
+    averageBytes > 90 * 1024 && averageBytes < 120 * 1024,
+    `the 170-block fixture is about 105 KB per block (${Math.round(averageBytes / 1024)} KB)`,
+  );
+  const firstEntries = chain.slice(0, 170);
+  const first = syntheticDaemon(firstEntries, { topHeight: 2271770 });
+  const second = syntheticDaemon(chain, { topHeight: 2271771 });
+  let active = first;
+  const sharedFetch = (url, init) => active.fetch(url, init);
+  const node = { url: "https://stagenet-cache.example", operator: "stagenet" };
+  const firstRead = await readRecovery(
+    request(first, { fetch: sharedFetch, node, fromHeight: 2271600, toHeight: null }),
+  );
+  check(
+    firstRead.complete === true && firstRead.through && firstRead.through.height === 2271769,
+    "170 blocks of 52 transactions read completely in the first check",
+  );
+  active = second;
+  const secondRead = await readRecovery(
+    request(second, { fetch: sharedFetch, node, fromHeight: 2271600, toHeight: null }),
+  );
+  const secondBlocks = second.calls.filter((call) => call.path.endsWith("/get_blocks_by_height.bin"));
+  const secondHeights = secondBlocks.flatMap((call) => requestHeights(call.body));
+  check(
+    secondRead.complete === true &&
+      secondRead.through &&
+      secondRead.through.height === 2271770 &&
+      secondHeights.length === 1 &&
+      secondHeights[0] === 2271770,
+    "the second check downloads only the new block after 170 cached blocks",
+  );
+}
+
+// AFTER A REORGANISATION OF ANY DEPTH THE ANSWER IS THE FRESH-PAGE ANSWER. The cache walks down to the common
+// ancestor, drops only the suffix above it and keeps the prefix that is still in the chain.
+for (const depth of [1, 2, 9]) {
+  const base = syntheticChain(2271600, 60, 2, 4);
+  const forkAt = base.length - depth;
+  const prefix = base.slice(0, forkAt);
+  const branch = [
+    ...prefix,
+    ...syntheticChain(base[0].height + forkAt, depth, 2, 4, null, prefix[prefix.length - 1].hash),
+  ];
+  const cachedDaemon = syntheticDaemon(base, { topHeight: 2271660 });
+  const branchDaemon = syntheticDaemon(branch, { topHeight: 2271660 });
+  let active = cachedDaemon;
+  const sharedFetch = (url, init) => active.fetch(url, init);
+  const node = { url: `https://stagenet-reorg-${depth}.example`, operator: "stagenet" };
+  const first = await readRecovery(
+    request(cachedDaemon, { fetch: sharedFetch, node, fromHeight: 2271600, toHeight: 2271659 }),
+  );
+  active = branchDaemon;
+  const after = await readRecovery(
+    request(branchDaemon, { fetch: sharedFetch, node, fromHeight: 2271600, toHeight: 2271659 }),
+  );
+  const fresh = await readRecovery(
+    request(syntheticDaemon(branch, { topHeight: 2271660 }), {
+      node: { url: `https://stagenet-fresh-${depth}.example`, operator: "stagenet" },
+      fromHeight: 2271600,
+      toHeight: 2271659,
+    }),
+  );
+  const heights = branchDaemon.calls
+    .filter((call) => call.path.endsWith("/get_blocks_by_height.bin"))
+    .flatMap((call) => requestHeights(call.body));
+  const verdict = (read) =>
+    JSON.stringify({
+      complete: read.complete,
+      through: read.through,
+      transfers: read.transfers,
+      failed: read.failed,
+    });
+  check(
+    first.complete === true &&
+      after.complete === true &&
+      verdict(after) === verdict(fresh) &&
+      heights.every((height) => height >= base[0].height + forkAt),
+    `reorganisation depth ${depth} matches a fresh page and keeps the valid cached prefix`,
+  );
+}
+
+// A FULL POOL IS ADVISORY: THE PAYMENT IN A BLOCK GIVES THE SAME VERDICT, WITH LESS THAN 10 MB MORE DOWNLOAD.
+// The partial pool is named apart from a failed pool read, never proves absence, and a repeat does not spend the
+// budget again.
+{
+  const payment = { block: 15, tx: 0 };
+  const chain = syntheticChain(2271600, 20, 2, 4, payment);
+  const poolHashes = Array.from({ length: 35000 }, (_, i) =>
+    (BigInt(i + 1) * 0x9e3779b97f4a7c15n).toString(16).padStart(64, "0").slice(-64),
+  );
+  const poolBody = decodeTransactionBlob(syntheticTx(syntheticExtra(1000, 7))).json;
+  const emptyDaemon = syntheticDaemon(chain);
+  const fullDaemon = syntheticDaemon(chain, { poolHashes, poolBody });
+  const baseRequest = (d, extra = {}) => ({
+    nodes: [
+      { url: "https://stagenet-pool-a.example", operator: "stagenet-a" },
+      { url: "https://stagenet-pool-b.example", operator: "stagenet-b" },
+    ],
+    address: ADDRESS,
+    viewSecret: VIEW,
+    spendPub: SPEND_PUB,
+    fromHeight: 2271600,
+    toHeight: 2271619,
+    expectedAtomic: WATCHED_AMOUNT,
+    minConfirmations: 1,
+    amountRule: "exact",
+    spentStatus: false,
+    fetch: d.fetch,
+    ...extra,
+  });
+  const withEmpty = await verifyArrival(baseRequest(emptyDaemon));
+  const withFull = await verifyArrival(baseRequest(fullDaemon));
+  check(
+    withEmpty.state === "arrived" &&
+      withEmpty.seen === true &&
+      withFull.state === withEmpty.state &&
+      withFull.seen === withEmpty.seen &&
+      withFull.absent === false &&
+      withFull.poolIncomplete === "budget" &&
+      !withFull.failed.some((failure) => failure.why === "pool-read"),
+    "a payment in a block keeps its verdict with a 35,000-transaction pool and names the partial pool",
+  );
+  const difference = fullDaemon.bytes - emptyDaemon.bytes;
+  check(difference < 10 * 1024 * 1024, `the 35,000-transaction pool adds less than 10 MB (${difference} bytes)`);
+  fullDaemon.resetBytes();
+  const repeated = await verifyArrival(baseRequest(fullDaemon));
+  const poolBytes =
+    (fullDaemon.bytesByPath["/get_transaction_pool_hashes"] || 0) + (fullDaemon.bytesByPath["/get_transactions"] || 0);
+  check(
+    repeated.poolIncomplete === "budget" && repeated.absent === false && poolBytes === 0,
+    "a repeat check remembers the over-budget pool and spends no pool budget",
+  );
+
+  const noPay = syntheticChain(2271600, 20, 2, 4);
+  const emptyNoPay = syntheticDaemon(noPay);
+  const fullNoPay = syntheticDaemon(noPay, { poolHashes, poolBody });
+  const absentEmpty = await verifyArrival({
+    ...baseRequest(emptyNoPay),
+    nodes: [
+      { url: "https://stagenet-absent-a.example", operator: "stagenet-a" },
+      { url: "https://stagenet-absent-b.example", operator: "stagenet-b" },
+    ],
+  });
+  const absentFull = await verifyArrival({
+    ...baseRequest(fullNoPay),
+    nodes: [
+      { url: "https://stagenet-absent-c.example", operator: "stagenet-c" },
+      { url: "https://stagenet-absent-d.example", operator: "stagenet-d" },
+    ],
+  });
+  check(
+    absentEmpty.absent === true &&
+      absentFull.absent === false &&
+      absentFull.poolIncomplete === "budget" &&
+      !absentFull.failed.some((failure) => failure.why === "pool-read"),
+    "a pool that was not read in full never gives absent: true and is named apart from a failed pool read",
   );
 }
 

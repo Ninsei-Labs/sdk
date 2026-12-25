@@ -1196,6 +1196,8 @@ export interface XmrRecoveryReadVerdict extends XmrRecoveryTotals {
   readonly through: { readonly height: number; readonly hash: string } | null;
   /** The requested `txid`, when the walk met it in a block or in the pool. */
   readonly target?: XmrRecoveryTarget | null;
+  /** A pool read that stopped at the shared byte budget; `complete` still describes the block walk. */
+  readonly poolIncomplete?: "budget" | null;
   readonly spends?: readonly XmrRecoverySpend[];
   /** Verified, confirmed, unlocked funding outputs minus matched spends. Null when the read is incomplete or a key image has no `outputKey`. */
   readonly availableAtomic?: string | null;
@@ -1421,6 +1423,9 @@ export interface XmrRecoveryVerdict extends XmrRecoveryTotals {
   /** True when a witness's tip advanced after its pool answer, so the read may have missed a payment. Absence must
    * stay closed; a payment already agreed at its depth may still settle. */
   readonly topMoved?: boolean;
+  /** A pool read that stopped at the shared byte budget. The block evidence stays usable, the pool is not complete,
+   * and absence stays closed. This is separate from a failed pool read in `failed`. */
+  readonly poolIncomplete?: "budget" | null;
   readonly completedOperators?: readonly string[];
   /** Named point refusals. An output-key refusal does not block the range; an uncorroborated derivation refusal does. */
   readonly pointRefusals?: readonly {
@@ -1499,6 +1504,9 @@ export interface XmrArrivalVerdict {
   /** True when a witness's tip advanced after its pool answer, so the read may have missed a payment. Absence must
    * stay closed; a payment already agreed at its depth may still settle. */
   readonly topMoved?: boolean;
+  /** A pool read that stopped at the shared byte budget. The block verdict still answers, the pool is not complete,
+   * and `absent` stays false. This is separate from a failed pool read in `failed`. */
+  readonly poolIncomplete?: "budget" | null;
   readonly txid: string | null;
   /** A block height; null when the matching transfer is still in a node's pool. */
   readonly height?: number | null;

@@ -61,6 +61,113 @@ const TOP_TOLERANCE = 2;
 // A node can mint once more between the block walk and the spent-status answer. Two extensions cover a burst
 // without turning a continuously moving tip into an unbounded read; a later move stays unknown.
 const MAX_STATUS_TIP_RETRIES = 2;
+// A POOL IS ADVISORY, NOT A VERDICT. The whole check shares one byte budget across every configured node, including
+// the hash lists and the transaction bodies. A node that cannot fit remembers that for a short interval, so a
+// repeat check does not spend the budget again. A remembered incomplete pool never proves absence.
+const POOL_READ_BUDGET_BYTES = 8 * 1024 * 1024;
+const POOL_OVER_BUDGET_MS = 60000;
+const fetchScopedMaps = new WeakMap();
+const scopedStore = (fetchImpl, nodeUrl, factory) => {
+  const impl = typeof fetchImpl === "function" ? fetchImpl : globalThis.fetch;
+  let map = fetchScopedMaps.get(impl);
+  if (!map) {
+    map = new Map();
+    fetchScopedMaps.set(impl, map);
+  }
+  let value = map.get(nodeUrl);
+  if (value === undefined) {
+    value = factory();
+    map.set(nodeUrl, value);
+  }
+  return value;
+};
+const makePoolBudget = () => ({ used: 0, limit: POOL_READ_BUDGET_BYTES });
+const poolBudgetExhausted = (budget) => budget && budget.used >= budget.limit;
+const isPoolBudgetError = (error) => {
+  const why = error && error.params && error.params.why;
+  return why === "pool-budget";
+};
+const poolRemembersOverBudget = (node, fetchImpl) => {
+  const map = typeof fetchImpl === "function" ? fetchScopedMaps.get(fetchImpl) : null;
+  if (!map) return false;
+  const entry = map.get(node.url);
+  if (!entry || !entry.poolOverBudgetUntil) return false;
+  if (Date.now() < entry.poolOverBudgetUntil) return true;
+  delete entry.poolOverBudgetUntil;
+  return false;
+};
+const rememberPoolOverBudget = (node, fetchImpl) => {
+  if (typeof fetchImpl !== "function") return;
+  const entry = scopedStore(fetchImpl, node.url, () => ({}));
+  entry.poolOverBudgetUntil = Date.now() + POOL_OVER_BUDGET_MS;
+};
+// COOPERATIVE YIELDING KEEPS THE PAGE ALIVE. Node checks do not pay timer overhead; a browser page yields after a
+// short CPU slice so no task runs long enough to freeze the interface.
+let lastYieldAt = 0;
+const nowMs = () =>
+  typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
+const maybeYield = async () => {
+  if (typeof globalThis.window === "undefined" || typeof globalThis.document === "undefined") return;
+  const now = nowMs();
+  if (now - lastYieldAt < 20) return;
+  lastYieldAt = now;
+  if (globalThis.scheduler && typeof globalThis.scheduler.yield === "function") {
+    try {
+      await globalThis.scheduler.yield();
+      lastYieldAt = nowMs();
+      return;
+    } catch {
+      /* fall through to a timer */
+    }
+  }
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  lastYieldAt = nowMs();
+};
+// PARSED BLOCKS ARE KEPT AS THEIR RAW BLOBS, NOT AS DECODED JSON. The longest check has hundreds of blocks per
+// operator; raw blobs are about ten times smaller. The cache lives in page memory only and is bounded per node.
+const BLOCK_CACHE_MAX_BYTES = 64 * 1024 * 1024;
+const pageBlockCache = (node, fetchImpl) => {
+  const entry = scopedStore(fetchImpl, node.url, () => ({}));
+  if (!entry.blockCache) entry.blockCache = { blocks: new Map(), bytes: 0 };
+  return entry.blockCache;
+};
+const cachedBlockBytes = (source) => {
+  let bytes = source.block ? source.block.byteLength || source.block.length || 0 : 0;
+  for (const tx of source.txs || []) bytes += tx.byteLength || tx.length || 0;
+  return bytes;
+};
+const storePageBlock = (node, fetchImpl, height, source) => {
+  if (!source || !source.block) return;
+  const cache = pageBlockCache(node, fetchImpl);
+  const previous = cache.blocks.get(height);
+  if (previous) cache.bytes -= previous.bytes;
+  const entry = {
+    block: source.block,
+    txs: source.txs || [],
+    hash: normalizedHash(source.hash),
+    bytes: cachedBlockBytes(source),
+  };
+  cache.blocks.set(height, entry);
+  cache.bytes += entry.bytes;
+  while (cache.bytes > BLOCK_CACHE_MAX_BYTES && cache.blocks.size > 1) {
+    const oldest = cache.blocks.keys().next().value;
+    const dropped = cache.blocks.get(oldest);
+    cache.blocks.delete(oldest);
+    cache.bytes -= dropped.bytes;
+  }
+};
+const dropPageBlocksAbove = (node, fetchImpl, height) => {
+  const entry = typeof fetchImpl === "function" ? (fetchScopedMaps.get(fetchImpl) || new Map()).get(node.url) : null;
+  const cache = entry && entry.blockCache;
+  if (!cache) return;
+  for (const key of [...cache.blocks.keys()]) {
+    if (key > height) {
+      const dropped = cache.blocks.get(key);
+      cache.blocks.delete(key);
+      cache.bytes -= dropped.bytes;
+    }
+  }
+};
 
 // ONE FAILED REQUEST, IN THE SHAPE THE CALLER CAN SHOW. A node that did not answer is not evidence about the
 // transaction; it is a visible reason: a timeout, a transport failure, an HTTP status or a bad answer. The list
@@ -276,6 +383,10 @@ async function call(node, path, body, fetchImpl, timeoutMs, options = {}) {
           arm();
           if (value && value.byteLength) {
             if (typeof options.onBytes === "function") options.onBytes(value.byteLength);
+            if (options.byteBudget && options.byteBudget.used > options.byteBudget.limit) {
+              controller.abort();
+              throw new SdkError("xmr-no-nodes", { node: node.url, why: "pool-budget" });
+            }
             text += decoder.decode(value, { stream: true });
           }
         }
@@ -293,6 +404,10 @@ async function call(node, path, body, fetchImpl, timeoutMs, options = {}) {
       } catch {
         /* the body is the answer */
       }
+    }
+    if (options.byteBudget && options.byteBudget.used > options.byteBudget.limit) {
+      controller.abort();
+      throw new SdkError("xmr-no-nodes", { node: node.url, why: "pool-budget" });
     }
     try {
       const parsed = await res.json();
@@ -665,7 +780,10 @@ async function readBatchBlocks(node, heights, fetchImpl, timeoutMs, options = {}
   const raw = await callBinary(node, "/get_blocks_by_height.bin", request, fetchImpl, timeoutMs, options);
   let decoded;
   try {
-    decoded = engine.blocksParser.decodeBlocksResponse(raw, { includeMinerHashes: true });
+    decoded = engine.blocksParser.decodeBlocksResponse(raw, {
+      includeMinerHashes: true,
+      ...(options.withSources === true ? { includeSources: true } : {}),
+    });
   } catch (error) {
     if (error && error.batchLimit === true && heights.length > 1) {
       const mid = Math.ceil(heights.length / 2);
@@ -684,11 +802,13 @@ async function readBatchBlocks(node, heights, fetchImpl, timeoutMs, options = {}
   const txsList = Array.isArray(decoded.txs) ? decoded.txs : null;
   const hashes = Array.isArray(decoded.block_hashes) ? decoded.block_hashes : null;
   const minerHashes = Array.isArray(decoded.miner_hashes) ? decoded.miner_hashes : null;
+  const sources = options.withSources === true ? (Array.isArray(decoded.sources) ? decoded.sources : null) : null;
   if (
     !blocks ||
     !txsList ||
     !hashes ||
     !minerHashes ||
+    (options.withSources === true && (!sources || sources.length !== heights.length)) ||
     blocks.length !== heights.length ||
     txsList.length !== heights.length ||
     hashes.length !== heights.length ||
@@ -751,16 +871,125 @@ async function readBatchBlocks(node, heights, fetchImpl, timeoutMs, options = {}
       if (shape) throw shape;
     }
     const block = { hash, parent, numTxes: txHashes.length, txHashes, minerHash, minerTx };
-    out.set(height, { height, block, txs: [minerTx, ...txs] });
+    const entry = { height, block, txs: [minerTx, ...txs] };
+    if (sources) entry.source = { block: sources[i].block, txs: sources[i].txs, hash, minerHash };
+    out.set(height, entry);
   }
   return out;
 }
 
+function decodeCachedBlockEntry(source, height, node) {
+  let decodedBlock;
+  let decodedTxs;
+  try {
+    decodedBlock = engine.blocksParser.decodeBlockBlob(source.block);
+    decodedTxs = (source.txs || []).map((blob) => engine.blocksParser.decodeTransactionBlob(blob));
+  } catch (error) {
+    throw batchFailure(node, error);
+  }
+  const json = decodedBlock.json;
+  const hash = normalizedHash(decodedBlock.hash);
+  const minerHash = normalizedHash(decodedBlock.minerHash);
+  const parent = normalizedHash(json && json.prev_id);
+  const minerGen =
+    json && json.miner_tx && Array.isArray(json.miner_tx.vin) && json.miner_tx.vin[0] && json.miner_tx.vin[0].gen
+      ? json.miner_tx.vin[0].gen
+      : null;
+  const minerHeight = minerGen ? Number(minerGen.height) : null;
+  const txHashes = json && Array.isArray(json.tx_hashes) ? json.tx_hashes.map((value) => normalizedHash(value)) : null;
+  if (
+    !hash64(hash) ||
+    hash !== normalizedHash(source.hash) ||
+    !hash64(minerHash) ||
+    !hash64(parent) ||
+    !txHashes ||
+    decodedTxs.length !== txHashes.length ||
+    txHashes.some((value) => !hash64(value)) ||
+    new Set(txHashes).size !== txHashes.length ||
+    txHashes.includes(minerHash) ||
+    !json.miner_tx ||
+    typeof json.miner_tx !== "object" ||
+    !Number.isSafeInteger(minerHeight) ||
+    minerHeight !== height
+  ) {
+    throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-ambiguous", height, got: minerHeight });
+  }
+  for (let j = 0; j < decodedTxs.length; j += 1) {
+    if (normalizedHash(decodedTxs[j].hash) !== txHashes[j]) {
+      throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-ambiguous", height });
+    }
+  }
+  const minerTx = { ...json.miner_tx, tx_hash: minerHash, block_height: height };
+  const txs = decodedTxs.map((decoded, j) => ({
+    ...decoded.json,
+    tx_hash: txHashes[j],
+    block_height: height,
+    confirmations: null,
+  }));
+  for (const tx of [minerTx, ...txs]) {
+    const shape = transactionShapeError(node, tx, height);
+    if (shape) throw shape;
+  }
+  const block = { hash, parent, numTxes: txHashes.length, txHashes, minerHash, minerTx };
+  return { height, block, txs: [minerTx, ...txs] };
+}
+
 // The block walk reads through this object. `single` keeps today's get_block + /get_transactions sequence; `batch`
-// asks /get_blocks_by_height.bin for the next 20 blocks and serves each height from that answer. Batch boundaries
-// are always the first requested height, so a witness window (20 blocks on its grid) is one complete batch.
+// asks /get_blocks_by_height.bin for the next 20 blocks and serves each height from that answer. A verified block
+// stays in page memory as raw blobs, and a check reuses it after one header answer proves its chain segment is
+// still in the chain. A failed or foreign header request is a miss; a moved chain walks down to the common
+// ancestor and drops only the suffix above it.
 const makeBlockReader = (mode, node, fetchImpl, timeoutMs, options = {}) => {
   const cache = new Map();
+  const rangeStart = Number.isSafeInteger(Number(options.rangeStart)) ? Number(options.rangeStart) : null;
+  const rangeEnd = Number.isSafeInteger(Number(options.rangeEnd)) ? Number(options.rangeEnd) : rangeStart;
+  const cacheEnabled = mode !== "single" && rangeStart !== null;
+  let cachePrepared = false;
+  let cacheDisabled = false;
+  let prefixThrough = rangeStart === null ? null : rangeStart - 1;
+  const prepareCache = async () => {
+    if (cachePrepared) return;
+    cachePrepared = true;
+    if (!cacheEnabled) {
+      cacheDisabled = true;
+      return;
+    }
+    const page = pageBlockCache(node, fetchImpl);
+    if (!page || !page.blocks.size) return;
+    let height = rangeStart;
+    let highest = null;
+    while (height <= rangeEnd && page.blocks.has(height)) {
+      highest = height;
+      height += 1;
+    }
+    if (highest === null) return;
+    let candidate = highest;
+    while (candidate >= rangeStart && page.blocks.has(candidate)) {
+      let headerHash = null;
+      try {
+        headerHash = await getBlockHashAt(node, candidate, fetchImpl, timeoutMs, options);
+      } catch {
+        cacheDisabled = true;
+        return;
+      }
+      if (!headerHash) {
+        cacheDisabled = true;
+        return;
+      }
+      if (headerHash === page.blocks.get(candidate).hash) {
+        prefixThrough = candidate;
+        dropPageBlocksAbove(node, fetchImpl, candidate);
+        return;
+      }
+      candidate -= 1;
+    }
+    page.blocks.clear();
+    page.bytes = 0;
+  };
+  const storeSource = (height, item) => {
+    if (!item || !item.source) return;
+    storePageBlock(node, fetchImpl, height, item.source);
+  };
   const readBlock = async (height, maxHeight = height) => {
     if (mode === "single") {
       const block = await getBlock(node, height, fetchImpl, timeoutMs, options);
@@ -771,12 +1000,21 @@ const makeBlockReader = (mode, node, fetchImpl, timeoutMs, options = {}) => {
       return { height, block, txs };
     }
     if (cache.has(height)) return cache.get(height);
+    await prepareCache();
+    if (cacheEnabled && !cacheDisabled && height <= prefixThrough) {
+      const page = pageBlockCache(node, fetchImpl);
+      const raw = page && page.blocks.get(height);
+      if (raw) return decodeCachedBlockEntry(raw, height, node);
+    }
     const end = Math.min(height + BLOCK_BATCH_SIZE - 1, maxHeight);
     const heights = [];
     for (let h = height; h <= end; h += 1) heights.push(h);
-    const entries = await readBatchBlocks(node, heights, fetchImpl, timeoutMs, options);
+    const entries = await readBatchBlocks(node, heights, fetchImpl, timeoutMs, { ...options, withSources: true });
     cache.clear();
-    for (const [h, item] of entries) cache.set(h, item);
+    for (const [h, item] of entries) {
+      cache.set(h, item);
+      storeSource(h, item);
+    }
     return cache.get(height);
   };
   return { readBlock };
@@ -1819,9 +2057,34 @@ function availableAtomicOf(transfers, tracked, spends, minConfirmations = 1) {
   return complete ? total.toString() : null;
 }
 
-async function scanRecoveryPoolState(node, { watched, tracked, tip, nowSec, fetchImpl, timeoutMs, txid = null }) {
+async function scanRecoveryPoolState(
+  node,
+  { watched, tracked, tip, nowSec, fetchImpl, timeoutMs, txid = null, poolBudget = null },
+) {
+  const incomplete = { transfers: [], spends: [], target: null, refusals: [], poolIncomplete: "budget" };
+  if (poolBudget && (poolRemembersOverBudget(node, fetchImpl) || poolBudgetExhausted(poolBudget))) {
+    rememberPoolOverBudget(node, fetchImpl);
+    return incomplete;
+  }
+  const budgetOptions = poolBudget
+    ? {
+        byteBudget: poolBudget,
+        onBytes: (n) => {
+          if (Number.isFinite(n) && n > 0) poolBudget.used += n;
+        },
+      }
+    : {};
   const refusals = [];
-  const body = await call(node, "/get_transaction_pool_hashes", {}, fetchImpl, timeoutMs);
+  let body;
+  try {
+    body = await call(node, "/get_transaction_pool_hashes", {}, fetchImpl, timeoutMs, budgetOptions);
+  } catch (error) {
+    if (poolBudget && isPoolBudgetError(error)) {
+      rememberPoolOverBudget(node, fetchImpl);
+      return incomplete;
+    }
+    throw error;
+  }
   // A BUSY NODE HAS NOT FINISHED ITS OWN VIEW. Its empty list is not evidence that the pool is empty; the same
   // holds for an answer the node marks untrusted. Both make the pool read incomplete, never absent.
   if (body && body.untrusted === true) throw new SdkError("xmr-no-nodes", { node: node.url, why: "untrusted" });
@@ -1831,11 +2094,21 @@ async function scanRecoveryPoolState(node, { watched, tracked, tip, nowSec, fetc
         .filter((hash) => /^[0-9a-f]{64}$/.test(hash))
     : [];
   if (!hashes.length) return { transfers: [], spends: [], target: null };
-  const txs = await getBlockTxs(node, hashes, fetchImpl, timeoutMs);
+  let txs;
+  try {
+    txs = await getBlockTxs(node, hashes, fetchImpl, timeoutMs, budgetOptions);
+  } catch (error) {
+    if (poolBudget && isPoolBudgetError(error)) {
+      rememberPoolOverBudget(node, fetchImpl);
+      return incomplete;
+    }
+    throw error;
+  }
   const transfers = [];
   const spends = [];
   let target = null;
   for (const tx of txs) {
+    await maybeYield();
     if (
       txid !== null &&
       target === null &&
@@ -2810,6 +3083,8 @@ export async function readRecovery(request) {
   const boundWatched = engine.xmrScan.bindWatched([watched]);
   const tracked = normalizeKeyImages(request.keyImages);
   const spentStatus = request.spentStatus !== false;
+  const poolBudget =
+    request._poolBudget && typeof request._poolBudget === "object" ? request._poolBudget : makePoolBudget();
   // An arrival verdict keeps its stricter rule: a primary whose top moves during its read is not promoted to an
   // arrived or absent sale. The public recovery read, by contrast, can finish a chain that only grew.
   const strictTop = request.strictTop === true;
@@ -2885,6 +3160,7 @@ export async function readRecovery(request) {
     let spends = [];
     let poolFailure = null;
     let failures = [];
+    let poolIncomplete = null;
     try {
       const pool = await scanRecoveryPoolState(node, {
         watched,
@@ -2894,7 +3170,9 @@ export async function readRecovery(request) {
         fetchImpl,
         timeoutMs,
         txid: targetTxid,
+        poolBudget,
       });
+      if (pool.poolIncomplete) poolIncomplete = pool.poolIncomplete;
       if (pool.target) target = pool.target;
       transfers = pool.transfers;
       spends = pool.spends;
@@ -2940,6 +3218,7 @@ export async function readRecovery(request) {
       ...totals,
       checkpoint: null,
       blocked: false,
+      ...(poolIncomplete ? { poolIncomplete } : {}),
       ...(poolFailure
         ? { availableAtomic: null, failed: failures }
         : {
@@ -2978,7 +3257,12 @@ export async function readRecovery(request) {
   }
   let replay = 0;
   const run = async (startRecord) => {
-    const reader = makeBlockReader(blockRead, node, fetchImpl, timeoutMs, { signal, onBytes: countBytes });
+    const reader = makeBlockReader(blockRead, node, fetchImpl, timeoutMs, {
+      signal,
+      onBytes: countBytes,
+      rangeStart: fromHeight,
+      rangeEnd: top,
+    });
     target = null;
     let transfers = [];
     let spends = [];
@@ -3067,6 +3351,7 @@ export async function readRecovery(request) {
         }
         const tipHeight = Math.max(0, targetTip - 1);
         for (const tx of txs) {
+          await maybeYield();
           const txid = normalizedHash(tx.tx_hash);
           const previous = transfers.find((transfer) => transfer.txid === txid);
           // A PAYMENT THAT WAS IN THE POOL IS REPLACED BY ITS MINED COPY, not appended beside it. The pool read
@@ -3158,6 +3443,7 @@ export async function readRecovery(request) {
         };
       }
       for (const tx of txs) {
+        await maybeYield();
         if (targetTxid !== null && target === null && normalizedHash(tx.tx_hash) === targetTxid) {
           target = { txid: targetTxid, height, blockHash: normalizedHash(block.hash), pool: false };
         }
@@ -3193,6 +3479,7 @@ export async function readRecovery(request) {
     }
     let poolFailure = null;
     let failures = [];
+    let poolIncomplete = null;
     // A CLOSED WINDOW DOES NOT READ THE POOL. A pool transaction has no height; after `t1` it may be a late transfer
     // that the swap window excludes. The open window still reads it as before.
     const windowClosed = toHeight !== null && top < tipTop;
@@ -3206,16 +3493,20 @@ export async function readRecovery(request) {
           fetchImpl,
           timeoutMs,
           txid: targetTxid,
+          poolBudget,
         });
-        if (target === null && pool.target) target = pool.target;
-        const known = new Set(transfers.map((transfer) => transfer.txid));
-        for (const transfer of pool.transfers) {
-          if (known.has(transfer.txid)) continue;
-          known.add(transfer.txid);
-          transfers.push(transfer);
+        if (pool.poolIncomplete) poolIncomplete = pool.poolIncomplete;
+        else {
+          if (target === null && pool.target) target = pool.target;
+          const known = new Set(transfers.map((transfer) => transfer.txid));
+          for (const transfer of pool.transfers) {
+            if (known.has(transfer.txid)) continue;
+            known.add(transfer.txid);
+            transfers.push(transfer);
+          }
+          addSpends(spendMap, pool.spends);
+          pointRefusals.push(...(pool.refusals || []));
         }
-        addSpends(spendMap, pool.spends);
-        pointRefusals.push(...(pool.refusals || []));
       } catch (error) {
         poolFailure = { ...failureOf(error, node), why: "pool-read" };
         failures = [poolFailure];
@@ -3407,6 +3698,7 @@ export async function readRecovery(request) {
           ? checkpointRecord({ ...identity, through, transfers: confirmedTransfers, spends: confirmedSpends })
           : null,
         blocked: false,
+        ...(poolIncomplete ? { poolIncomplete } : {}),
         failed: failures,
       };
     }
@@ -3428,6 +3720,7 @@ export async function readRecovery(request) {
         ? checkpointRecord({ ...identity, through, transfers: confirmedTransfers, spends: confirmedSpends })
         : null,
       blocked: false,
+      ...(poolIncomplete ? { poolIncomplete } : {}),
       failed: [],
     };
   };
@@ -3690,7 +3983,12 @@ export async function readRecoveryWitness(request) {
   const total = targetTop - gridStart(firstWindow) + 1;
   let replay = 0;
   const run = async (startRecord) => {
-    const reader = makeBlockReader(blockRead, node, fetchImpl, timeoutMs, { signal, onBytes: countBytes });
+    const reader = makeBlockReader(blockRead, node, fetchImpl, timeoutMs, {
+      signal,
+      onBytes: countBytes,
+      rangeStart: fromHeight,
+      rangeEnd: top,
+    });
     const fromWindow = startRecord ? gridIndex(startRecord.through.height) : firstWindow;
     const windowStart = gridStart(fromWindow);
     // A RECORD FROM BEFORE THIS FIX MAY HOLD A LATE TRANSFER. A resumed closed window must drop it too, not only
@@ -3783,6 +4081,7 @@ export async function readRecoveryWitness(request) {
         if (priorThrough && height === priorThrough.height && normalizedHash(block.hash) !== priorThrough.hash)
           throw new Error("reorg");
         for (const tx of txs) {
+          await maybeYield();
           // A CLOSED WINDOW ENDS AT toHeight. The witness still walks its whole grid window for privacy, but a
           // transfer or spend mined after the end belongs to the next window and must not enter this answer.
           if (toHeight !== null && height > toHeight) continue;
@@ -4180,6 +4479,7 @@ export async function verifyArrivalFromRead(request) {
     seen,
     state,
     absent,
+    ...(recovery.poolIncomplete ? { poolIncomplete: recovery.poolIncomplete } : {}),
     // True when this answer has the whole agreed payment, verified and unlocked, before the confirmation count is
     // met. A client stores the latest answer with keep:true and passes it to readWithdrawalCheck.
     keep,
@@ -4366,6 +4666,8 @@ export async function verifyRecovery(request) {
   // the operator quorum; `exact` and absence may not.
   let complete = failed.length === 0;
   let topMoved = false;
+  let poolIncomplete = null;
+  const poolBudget = makePoolBudget();
   const completedOperators = new Set();
   const refusedOperators = new Set();
   const pointRefusals = [];
@@ -4427,6 +4729,7 @@ export async function verifyRecovery(request) {
         fetch: fetchImpl,
         spentStatus: request.spentStatus,
         blockRead: request.blockRead,
+        _poolBudget: poolBudget,
       };
       // THE WITNESS NEVER GETS KEY IMAGES. Its job is agreement on the block data; spent status belongs to the
       // trusted primary node. `spentStatus: false` reaches this read too, so a caller that opted out sends none.
@@ -4453,6 +4756,10 @@ export async function verifyRecovery(request) {
       continue;
     }
     const nodeTransfers = [...read.transfers];
+    if (read.poolIncomplete) {
+      poolComplete = false;
+      poolIncomplete = poolIncomplete || read.poolIncomplete;
+    }
     let poolFailure = null;
     if (!isPrimary && !(toHeight !== null && toHeight < top)) {
       try {
@@ -4463,14 +4770,20 @@ export async function verifyRecovery(request) {
           nowSec,
           fetchImpl,
           timeoutMs,
+          poolBudget,
         });
-        for (const transfer of pool.transfers) {
-          nodeTransfers.push(transfer);
-          if (!observations.has(transfer.txid)) observations.set(transfer.txid, []);
-          observations.get(transfer.txid).push(transfer);
+        if (pool.poolIncomplete) {
+          poolComplete = false;
+          poolIncomplete = poolIncomplete || pool.poolIncomplete;
+        } else {
+          for (const transfer of pool.transfers) {
+            nodeTransfers.push(transfer);
+            if (!observations.has(transfer.txid)) observations.set(transfer.txid, []);
+            observations.get(transfer.txid).push(transfer);
+          }
+          addSpends(spendMap, pool.spends);
+          if (Array.isArray(read.pointRefusals)) read.pointRefusals.push(...(pool.refusals || []));
         }
-        addSpends(spendMap, pool.spends);
-        if (Array.isArray(read.pointRefusals)) read.pointRefusals.push(...(pool.refusals || []));
       } catch (error) {
         failed.push({ ...failureOf(error, node), why: "pool-read" });
         complete = false;
@@ -4547,6 +4860,10 @@ export async function verifyRecovery(request) {
       answer.confirmations = first.confirmations;
       answer.pool = first.pool === true;
       answer.locked = first.locked === true;
+    }
+    if (!poolComplete && nodeTransfers.length === 0 && answer.outcome === "saw-nothing") {
+      answer.outcome = "unknown";
+      answer.code = "pool-budget";
     }
     for (const transfer of read.transfers) {
       if (!observations.has(transfer.txid)) observations.set(transfer.txid, []);
@@ -4671,6 +4988,7 @@ export async function verifyRecovery(request) {
     complete: completeVerdict,
     topsEqual,
     topMoved,
+    ...(poolIncomplete ? { poolIncomplete } : {}),
     completedOperators: [...completedOperators],
     spends,
     spendsDisagreements,

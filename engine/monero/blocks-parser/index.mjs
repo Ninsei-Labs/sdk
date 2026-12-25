@@ -51,6 +51,7 @@ export function decodeBlocksResponse(bytes, options = {}) {
       status,
       untrusted,
       ...(options.includeMinerHashes === true ? { miner_hashes: [] } : {}),
+      ...(options.includeSources === true ? { sources: [] } : {}),
     };
   }
   if (!Array.isArray(root.blocks)) fail("bad-shape", "blocks is not an array");
@@ -58,6 +59,7 @@ export function decodeBlocksResponse(bytes, options = {}) {
   const txs = [];
   const blockHashes = [];
   const minerHashes = options.includeMinerHashes === true ? [] : null;
+  const sources = options.includeSources === true ? [] : null;
   const extraBudgetLimit = root.blocks.length === 1 ? MAX_BLOCK_BYTES : MAX_TOTAL_EXTRA_BYTES;
   const extraBudget = { remaining: extraBudgetLimit, limit: extraBudgetLimit };
   for (let i = 0; i < root.blocks.length; i++) {
@@ -91,6 +93,8 @@ export function decodeBlocksResponse(bytes, options = {}) {
     txs.push(outTxs);
     blockHashes.push(decodedBlock.hash);
     if (minerHashes) minerHashes.push(decodedBlock.minerHash);
+    if (sources)
+      sources.push({ block: entry.block, txs: blockTxs, hash: decodedBlock.hash, minerHash: decodedBlock.minerHash });
   }
   return {
     blocks,
@@ -99,5 +103,6 @@ export function decodeBlocksResponse(bytes, options = {}) {
     status,
     untrusted,
     ...(minerHashes ? { miner_hashes: minerHashes } : {}),
+    ...(sources ? { sources } : {}),
   };
 }
