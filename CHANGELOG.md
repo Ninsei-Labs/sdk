@@ -1,3 +1,7 @@
+## Unreleased
+
+- An arrival read that sees the chain move between two block batches drops the node's page cache before its replay. The replay then starts from the new branch, and later checks on that page reuse only the new branch.
+
 ## 0.69.0 — 2026-12-26
 
 - An arrival check keeps the pool advisory: the pool read shares one 8 MiB budget across all operators, including the pool hash lists and transaction bodies. A pool that does not fit is named `poolIncomplete: "budget"` in the answer, separate from a failed pool read, and never gives `absent: true`; the page remembers the over-budget result for a minute so a repeat check spends no pool budget. Verified blocks stay in page memory as raw blobs per operator: a header request proves the cached prefix after a reorganisation of any depth, and a check with 170 blocks of 52 transactions downloads only new blocks on the next pass. Scan loops yield in the browser so the page keeps answering during a check.

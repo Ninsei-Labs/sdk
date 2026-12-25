@@ -877,6 +877,53 @@ for (const depth of [1, 2, 9]) {
   );
 }
 
+// A REORGANISATION BETWEEN TWO BATCHES OF ONE READ leaves no blocks of the old branch in page memory. Without the
+// reset, the replay reuses the old prefix below the new branch, hits the same broken parent link and stays incomplete
+// until the page is reloaded.
+{
+  const start = 2271600;
+  const base = syntheticChain(start, 40, 2, 4);
+  const forkOffset = 15;
+  const prefix = base.slice(0, forkOffset);
+  const branch = [
+    ...prefix,
+    ...syntheticChain(start + forkOffset, base.length - forkOffset, 2, 4, null, prefix[prefix.length - 1].hash),
+  ];
+  const oldDaemon = syntheticDaemon(base, { topHeight: start + 40 });
+  const newDaemon = syntheticDaemon(branch, { topHeight: start + 40 });
+  let active = oldDaemon;
+  let batches = 0;
+  const switchingFetch = (url, init) => {
+    if (String(url).includes("/get_blocks_by_height.bin")) {
+      batches += 1;
+      if (batches === 2) active = newDaemon;
+    }
+    return active.fetch(url, init);
+  };
+  const node = { url: "https://stagenet-reorg-between-batches.example", operator: "stagenet" };
+  const read = await readRecovery(
+    request(oldDaemon, { fetch: switchingFetch, node, fromHeight: start, toHeight: start + 39 }),
+  );
+  const fresh = await readRecovery(
+    request(syntheticDaemon(branch, { topHeight: start + 40 }), {
+      node: { url: "https://stagenet-reorg-between-batches-fresh.example", operator: "stagenet" },
+      fromHeight: start,
+      toHeight: start + 39,
+    }),
+  );
+  const verdict = (result) =>
+    JSON.stringify({
+      complete: result.complete,
+      through: result.through,
+      transfers: result.transfers,
+      failed: result.failed,
+    });
+  check(
+    read.complete === true && verdict(read) === verdict(fresh),
+    "a reorganisation between two batches of one read completes with the fresh-page answer",
+  );
+}
+
 // A FULL POOL IS ADVISORY: THE PAYMENT IN A BLOCK GIVES THE SAME VERDICT, WITH LESS THAN 10 MB MORE DOWNLOAD.
 // The partial pool is named apart from a failed pool read, never proves absence, and a repeat does not spend the
 // budget again.
