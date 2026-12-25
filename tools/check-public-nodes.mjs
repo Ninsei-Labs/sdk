@@ -117,7 +117,10 @@ async function probePublicNode(node, { network, fetchImpl = globalThis.fetch, ti
     }
     const r = parsed && parsed.result;
     if (parsed) {
-      if (!r || typeof r !== "object") addIncompatible("info", "/json_rpc", infoRes.status, "missing result");
+      const untrusted = parsed.untrusted === true || (r && typeof r === "object" && r.untrusted === true);
+      if (untrusted) {
+        addIncompatible("untrusted", "/json_rpc", infoRes.status, "get_info marked untrusted");
+      } else if (!r || typeof r !== "object") addIncompatible("info", "/json_rpc", infoRes.status, "missing result");
       else if (r.status === "BUSY" || r.busy === true || r.busy_syncing === true) {
         addUnreachable("info", "/json_rpc", infoRes.status, "node busy");
       } else if (r.status !== "OK") {
@@ -142,7 +145,9 @@ async function probePublicNode(node, { network, fetchImpl = globalThis.fetch, ti
       try {
         const bytes = new Uint8Array(await batchRes.arrayBuffer());
         const decoded = decodeBlocksResponse(bytes, { includeMinerHashes: true });
-        if (!Array.isArray(decoded.blocks) || decoded.blocks.length !== 20) {
+        if (decoded.untrusted === true) {
+          addIncompatible("untrusted", "/get_blocks_by_height.bin", batchRes.status, "batch marked untrusted");
+        } else if (!Array.isArray(decoded.blocks) || decoded.blocks.length !== 20) {
           addIncompatible(
             "batch",
             "/get_blocks_by_height.bin",
@@ -167,6 +172,8 @@ async function probePublicNode(node, { network, fetchImpl = globalThis.fetch, ti
     if (body !== null) {
       if (!body || typeof body !== "object")
         addIncompatible("pool", "/get_transaction_pool_hashes", poolRes.status, "not an object");
+      else if (body.untrusted === true)
+        addIncompatible("untrusted", "/get_transaction_pool_hashes", poolRes.status, "pool marked untrusted");
       else if (body.status === "BUSY")
         addUnreachable("pool", "/get_transaction_pool_hashes", poolRes.status, "node busy");
       else if (body.status !== "OK") {
@@ -196,6 +203,8 @@ async function probePublicNode(node, { network, fetchImpl = globalThis.fetch, ti
     if (body !== null) {
       if (!body || typeof body !== "object") {
         addIncompatible("transactions", "/get_transactions", txRes.status, "not an object");
+      } else if (body.untrusted === true) {
+        addIncompatible("untrusted", "/get_transactions", txRes.status, "transactions marked untrusted");
       } else if (body.status === "BUSY") {
         addUnreachable("transactions", "/get_transactions", txRes.status, "node busy");
       } else if (body.status !== "OK") {
@@ -302,20 +311,49 @@ export async function runPublicNodesLive({
   return 0;
 }
 
+const untrustedBatchResponse = () =>
+  Uint8Array.from([
+    0x01,
+    0x11,
+    0x01,
+    0x01,
+    0x01,
+    0x01,
+    0x02,
+    0x01,
+    0x01,
+    0x08, // two fields: status and untrusted
+    6,
+    ...Buffer.from("status"),
+    10,
+    0x08,
+    0x4f,
+    0x4b,
+    9,
+    ...Buffer.from("untrusted"),
+    11,
+    1,
+  ]);
+
 const fakeNode =
   ({
     cors = true,
     networkError = false,
     allStatus = null,
     batchStatus = 200,
+    batchUntrusted = false,
     info = true,
     infoStatus = 200,
+    infoUntrusted = false,
+    infoTopUntrusted = false,
     nettype = "stagenet",
     poolStatus = 200,
     poolInvalid = false,
     poolEmpty = false,
+    poolUntrusted = false,
     transactionsStatus = 200,
     transactionsInvalid = false,
+    transactionsUntrusted = false,
     status = "OK",
     height = 2271620,
   } = {}) =>
@@ -326,11 +364,12 @@ const fakeNode =
     if (allStatus !== null) return { ok: false, status: allStatus, headers };
     if (path === "/get_blocks_by_height.bin") {
       if (batchStatus !== 200) return { ok: false, status: batchStatus, headers };
+      const bytes = batchUntrusted ? untrustedBatchResponse() : FIXTURE;
       return {
         ok: true,
         status: 200,
         headers,
-        arrayBuffer: async () => FIXTURE.buffer.slice(FIXTURE.byteOffset, FIXTURE.byteOffset + FIXTURE.byteLength),
+        arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
       };
     }
     if (path === "/json_rpc") {
@@ -341,7 +380,10 @@ const fakeNode =
           ok: true,
           status: 200,
           headers,
-          json: async () => ({ result: { status, height, synchronized: info, nettype } }),
+          json: async () => ({
+            ...(infoTopUntrusted ? { untrusted: true } : {}),
+            result: { status, height, synchronized: info, nettype, ...(infoUntrusted ? { untrusted: true } : {}) },
+          }),
         };
       }
       return { ok: false, status: 404, headers };
@@ -366,7 +408,12 @@ const fakeNode =
           json: async () => ({ credits: 0, status, top_hash: "", untrusted: false }),
         };
       }
-      return { ok: true, status: 200, headers, json: async () => ({ status, tx_hashes: [] }) };
+      return {
+        ok: true,
+        status: 200,
+        headers,
+        json: async () => ({ status, tx_hashes: [], ...(poolUntrusted ? { untrusted: true } : {}) }),
+      };
     }
     if (path === "/get_transactions") {
       if (transactionsStatus !== 200) return { ok: false, status: transactionsStatus, headers };
@@ -380,7 +427,17 @@ const fakeNode =
           },
         };
       }
-      return { ok: true, status: 200, headers, json: async () => ({ status, txs: [], txs_as_json: [] }) };
+      return {
+        ok: true,
+        status: 200,
+        headers,
+        json: async () => ({
+          status,
+          txs: [],
+          txs_as_json: [],
+          ...(transactionsUntrusted ? { untrusted: true } : {}),
+        }),
+      };
     }
     return { ok: false, status: 404, headers };
   };
@@ -467,6 +524,46 @@ async function selfTest({ mutate = true } = {}) {
       "a malformed transactions answer is incompatible",
       { transactionsInvalid: true },
       (r) => r.status === "incompatible" && r.failures.includes("transactions"),
+    ],
+    [
+      "an untrusted get_info result is incompatible",
+      { infoUntrusted: true },
+      (r) =>
+        r.status === "incompatible" &&
+        r.failures.includes("untrusted") &&
+        r.diagnostics.some((item) => item.code === "untrusted" && item.path === "/json_rpc"),
+    ],
+    [
+      "a top-level untrusted get_info answer is incompatible",
+      { infoTopUntrusted: true },
+      (r) =>
+        r.status === "incompatible" &&
+        r.failures.includes("untrusted") &&
+        r.diagnostics.some((item) => item.code === "untrusted" && item.path === "/json_rpc"),
+    ],
+    [
+      "an untrusted pool answer is incompatible",
+      { poolUntrusted: true },
+      (r) =>
+        r.status === "incompatible" &&
+        r.failures.includes("untrusted") &&
+        r.diagnostics.some((item) => item.code === "untrusted" && item.path === "/get_transaction_pool_hashes"),
+    ],
+    [
+      "an untrusted transactions answer is incompatible",
+      { transactionsUntrusted: true },
+      (r) =>
+        r.status === "incompatible" &&
+        r.failures.includes("untrusted") &&
+        r.diagnostics.some((item) => item.code === "untrusted" && item.path === "/get_transactions"),
+    ],
+    [
+      "an untrusted batch answer is incompatible",
+      { batchUntrusted: true },
+      (r) =>
+        r.status === "incompatible" &&
+        r.failures.includes("untrusted") &&
+        r.diagnostics.some((item) => item.code === "untrusted" && item.path === "/get_blocks_by_height.bin"),
     ],
   ];
   let failed = 0;
@@ -658,6 +755,13 @@ async function selfTest({ mutate = true } = {}) {
           anchor: 'source === "default" ? "fail" : "warn"',
           replacement: '"fail"',
           caseName: "a candidate node that answers 502 only warns and leaves the run green",
+        },
+        {
+          name: "accepting an untrusted get_info answer",
+          anchor:
+            'const untrusted = parsed.untrusted === true || (r && typeof r === "object" && r.untrusted === true);',
+          replacement: "const untrusted = false;",
+          caseName: "an untrusted get_info result is incompatible",
         },
       ];
       for (const item of breakingRuns) {
