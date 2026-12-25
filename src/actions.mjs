@@ -80,6 +80,15 @@ const PROVIDER_STRING_CODES = new Set([
   "UNSUPPORTED_OPERATION",
   "BAD_DATA",
   "ERR_BAD_RESPONSE",
+  "ERR_BAD_REQUEST",
+  "ERR_NETWORK",
+  "ERR_CANCELED",
+  "ERR_FR_TOO_MANY_REDIRECTS",
+  "ERR_DEPRECATED",
+  "ERR_BAD_OPTION_VALUE",
+  "ERR_BAD_OPTION",
+  "ERR_NOT_SUPPORT",
+  "ERR_INVALID_URL",
   // Node/undici socket codes. They are transport failures, not a caller's decision inside its own `send` wrapper;
   // classifying them as `caller-refused` made a dropped RPC look like a deliberate refusal.
   "ECONNRESET",

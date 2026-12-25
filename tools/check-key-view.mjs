@@ -239,7 +239,7 @@ console.log("=== 1a2) A CALLER'S OWN REFUSAL REACHES START AS CALLER-REFUSED ===
 
 console.log("=== 1a2b) WALLETCONNECT 5000 IS STILL THE PERSON'S REFUSAL ===");
 {
-  const refusal = Object.assign(new Error("User rejected."), { code: 5000 });
+  const refusal = Object.assign(new Error("Request rejected"), { code: 5000 });
   const { result, sent } = await startWith(derived.makerViewHalf, order.salt, {}, false, { failure: refusal });
   const record = Object.values((loadState() && loadState().swaps) || {})[0];
   if (
@@ -1506,46 +1506,54 @@ console.log("=== 1d2a6a) A LOST WALLET ANSWER WITHOUT A CODE KEEPS THE SEND UNKN
   }
 }
 
-console.log("=== 1d2a6b) ERR_BAD_RESPONSE FROM THE WALLET AFTER SENDING KEEPS THE SEND UNKNOWN ===");
+console.log("=== 1d2a6b) STRING-CODED TRANSPORT ERRORS FROM THE WALLET AFTER SENDING KEEP THE SEND UNKNOWN ===");
 {
-  const failure = Object.assign(new Error("Request failed with status code 502"), {
-    code: "ERR_BAD_RESPONSE",
-  });
-  const first = await startWith(derived.makerViewHalf, order.salt, {}, false, { failure });
-  const state = loadState();
-  const record = Object.values((state && state.swaps) || {})[0];
-  const second = await startPending({ fresh: false, receipt: null });
-  if (
-    first.result &&
-    first.result.code === "wallet-not-connected" &&
-    first.result.params &&
-    first.result.params.step === "lock" &&
-    first.result.params.why === "transport" &&
-    first.result.params.providerCode === "ERR_BAD_RESPONSE" &&
-    first.sent === 1 &&
-    record &&
-    record.escrow &&
-    record.escrow.sendAttempted === true &&
-    record.escrow.fundingReason === "send-unknown" &&
-    record.escrow.fundingPending === true &&
-    second.result &&
-    second.result.step === "funding-pending" &&
-    second.result.reason === "hash-unrecorded" &&
-    second.sent === 0
-  ) {
-    ok("ERR_BAD_RESPONSE after the wallet send keeps the pending intent and does not retry blind");
+  const cases = [
+    ["ERR_BAD_RESPONSE", "Request failed with status code 502"],
+    ["ERR_NETWORK", "Network Error"],
+  ];
+  let allOk = true;
+  const details = [];
+  for (const [providerCode, message] of cases) {
+    const failure = Object.assign(new Error(message), { code: providerCode });
+    const first = await startWith(derived.makerViewHalf, order.salt, {}, false, { failure });
+    const state = loadState();
+    const record = Object.values((state && state.swaps) || {})[0];
+    const second = await startPending({ fresh: false, receipt: null });
+    const good =
+      first.result &&
+      first.result.code === "wallet-not-connected" &&
+      first.result.params &&
+      first.result.params.step === "lock" &&
+      first.result.params.why === "transport" &&
+      first.result.params.providerCode === providerCode &&
+      first.sent === 1 &&
+      record &&
+      record.escrow &&
+      record.escrow.sendAttempted === true &&
+      record.escrow.fundingReason === "send-unknown" &&
+      record.escrow.fundingPending === true &&
+      second.result &&
+      second.result.step === "funding-pending" &&
+      second.result.reason === "hash-unrecorded" &&
+      second.sent === 0;
+    if (!good) {
+      allOk = false;
+      details.push({
+        providerCode,
+        code: first.result && first.result.code,
+        params: first.result && first.result.params,
+        record: record && record.escrow,
+        step: second.result && second.result.step,
+        reason: second.result && second.result.reason,
+        sent: second.sent,
+      });
+    }
+  }
+  if (allOk) {
+    ok("ERR_BAD_RESPONSE and ERR_NETWORK after the wallet send keep the pending intent and do not retry blind");
   } else {
-    bad(
-      "ERR_BAD_RESPONSE send: " +
-        JSON.stringify({
-          code: first.result && first.result.code,
-          params: first.result && first.result.params,
-          record: record && record.escrow,
-          step: second.result && second.result.step,
-          reason: second.result && second.result.reason,
-          sent: second.sent,
-        }),
-    );
+    bad("string-coded send: " + JSON.stringify(details));
   }
 }
 

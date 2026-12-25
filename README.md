@@ -539,8 +539,9 @@ refusal. A retry after a late receipt or a process restart finds that record by 
 the predicted escrow, and reads the same transaction; it does not build a second side or send a second deposit.
 `not-sent` is used only while no hash is known and no send was attempted. Once the wallet was asked to send, only a
 provable pre-send refusal clears the pending mark: code 4001 or WalletConnect 5000, a gas-sizing refusal, a wrong
-chain, insufficient funds or a caller refusal. Any other error, with or without a code, including an expired wallet
-request or `ERR_BAD_RESPONSE`, keeps `send-unknown` until `reconcileFunding` reads the chain. A transaction that was
+chain, insufficient funds, a wallet not connected or already handling the request, a caller refusal, or bad input
+rejected before signing. Any other error, with or without a code, including an expired wallet request or
+`ERR_BAD_RESPONSE`/`ERR_NETWORK`, keeps `send-unknown` until `reconcileFunding` reads the chain. A transaction that was
 already mined is stopped by the escrow state guard; one still in the mempool can make the resend revert and cost gas,
 but cannot create a second deposit.
 
