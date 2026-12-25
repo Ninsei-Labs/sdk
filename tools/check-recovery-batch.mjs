@@ -68,6 +68,7 @@ const requestHeights = (body) => {
   return heights;
 };
 
+let daemonSequence = 0;
 const check = (condition, message) => {
   if (!condition) {
     console.log("  FAIL  " + message);
@@ -112,6 +113,7 @@ function daemon({
   poolHashes = [],
   poolBody = null,
 } = {}) {
+  const nodeUrl = `https://stagenet-${++daemonSequence}.example`;
   const calls = [];
   let bytes = 0;
   const bytesByPath = {};
@@ -221,6 +223,7 @@ function daemon({
   return {
     fetch,
     calls,
+    url: nodeUrl,
     get bytes() {
       return bytes;
     },
@@ -233,7 +236,7 @@ function daemon({
 }
 
 const request = (d, extra = {}) => ({
-  node: { url: "https://stagenet.example", operator: "stagenet" },
+  node: { url: d.url || "https://stagenet.example", operator: "stagenet" },
   address: ADDRESS,
   viewSecret: VIEW,
   spendPub: SPEND_PUB,
@@ -667,6 +670,8 @@ const syntheticDaemon = (entries, extra = {}) => {
       ...transfer,
       txid: "<txid>",
       blockHash: "<blockHash>",
+      url: "<url>",
+      agreedBy: (transfer.agreedBy || []).map((entry) => ({ ...entry, url: "<url>" })),
     }));
   const verdict = (read) =>
     JSON.stringify({
@@ -798,18 +803,19 @@ const syntheticDaemon = (entries, extra = {}) => {
   const first = syntheticDaemon(firstEntries, { topHeight: 2271770 });
   const second = syntheticDaemon(chain, { topHeight: 2271771 });
   let active = first;
-  const sharedFetch = (url, init) => active.fetch(url, init);
   const node = { url: "https://stagenet-cache.example", operator: "stagenet" };
+  const firstFetch = (url, init) => active.fetch(url, init);
   const firstRead = await readRecovery(
-    request(first, { fetch: sharedFetch, node, fromHeight: 2271600, toHeight: null }),
+    request(first, { fetch: firstFetch, node, fromHeight: 2271600, toHeight: null }),
   );
   check(
     firstRead.complete === true && firstRead.through && firstRead.through.height === 2271769,
     "170 blocks of 52 transactions read completely in the first check",
   );
   active = second;
+  const secondFetch = (url, init) => active.fetch(url, init);
   const secondRead = await readRecovery(
-    request(second, { fetch: sharedFetch, node, fromHeight: 2271600, toHeight: null }),
+    request(second, { fetch: secondFetch, node, fromHeight: 2271600, toHeight: null }),
   );
   const secondBlocks = second.calls.filter((call) => call.path.endsWith("/get_blocks_by_height.bin"));
   const secondHeights = secondBlocks.flatMap((call) => requestHeights(call.body));
@@ -819,7 +825,7 @@ const syntheticDaemon = (entries, extra = {}) => {
       secondRead.through.height === 2271770 &&
       secondHeights.length === 1 &&
       secondHeights[0] === 2271770,
-    "the second check downloads only the new block after 170 cached blocks",
+    "the second check with a new fetch wrapper downloads only the new block after 170 cached blocks",
   );
 }
 
@@ -900,8 +906,9 @@ for (const depth of [1, 2, 9]) {
     fetch: d.fetch,
     ...extra,
   });
-  const withEmpty = await verifyArrival(baseRequest(emptyDaemon));
-  const withFull = await verifyArrival(baseRequest(fullDaemon));
+  const wrapFetch = (d) => (url, init) => d.fetch(url, init);
+  const withEmpty = await verifyArrival(baseRequest({ fetch: wrapFetch(emptyDaemon) }));
+  const withFull = await verifyArrival(baseRequest({ fetch: wrapFetch(fullDaemon) }));
   check(
     withEmpty.state === "arrived" &&
       withEmpty.seen === true &&
@@ -915,13 +922,35 @@ for (const depth of [1, 2, 9]) {
   const difference = fullDaemon.bytes - emptyDaemon.bytes;
   check(difference < 10 * 1024 * 1024, `the 35,000-transaction pool adds less than 10 MB (${difference} bytes)`);
   fullDaemon.resetBytes();
-  const repeated = await verifyArrival(baseRequest(fullDaemon));
+  const repeated = await verifyArrival(baseRequest({ fetch: wrapFetch(fullDaemon) }));
   const poolBytes =
     (fullDaemon.bytesByPath["/get_transaction_pool_hashes"] || 0) + (fullDaemon.bytesByPath["/get_transactions"] || 0);
   check(
     repeated.poolIncomplete === "budget" && repeated.absent === false && poolBytes === 0,
-    "a repeat check remembers the over-budget pool and spends no pool budget",
+    "a repeat check with a new fetch wrapper remembers the over-budget pool and spends no pool budget",
   );
+  const realNow = Date.now;
+  const baseNow = realNow();
+  try {
+    Date.now = () => baseNow + 30000;
+    fullDaemon.resetBytes();
+    await verifyArrival(baseRequest({ fetch: wrapFetch(fullDaemon) }));
+    const midPoolBytes =
+      (fullDaemon.bytesByPath["/get_transaction_pool_hashes"] || 0) +
+      (fullDaemon.bytesByPath["/get_transactions"] || 0);
+    fullDaemon.resetBytes();
+    Date.now = () => baseNow + 61000;
+    const afterMinute = await verifyArrival(baseRequest({ fetch: wrapFetch(fullDaemon) }));
+    const afterPoolBytes =
+      (fullDaemon.bytesByPath["/get_transaction_pool_hashes"] || 0) +
+      (fullDaemon.bytesByPath["/get_transactions"] || 0);
+    check(
+      midPoolBytes === 0 && afterPoolBytes > 0 && afterMinute.poolIncomplete === "budget",
+      "a repeat inside the minute does not extend it, and the pool is read again after the interval",
+    );
+  } finally {
+    Date.now = realNow;
+  }
 
   const noPay = syntheticChain(2271600, 20, 2, 4);
   const emptyNoPay = syntheticDaemon(noPay);

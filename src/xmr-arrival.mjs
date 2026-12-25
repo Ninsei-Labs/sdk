@@ -66,40 +66,24 @@ const MAX_STATUS_TIP_RETRIES = 2;
 // repeat check does not spend the budget again. A remembered incomplete pool never proves absence.
 const POOL_READ_BUDGET_BYTES = 8 * 1024 * 1024;
 const POOL_OVER_BUDGET_MS = 60000;
-const fetchScopedMaps = new WeakMap();
-const scopedStore = (fetchImpl, nodeUrl, factory) => {
-  const impl = typeof fetchImpl === "function" ? fetchImpl : globalThis.fetch;
-  let map = fetchScopedMaps.get(impl);
-  if (!map) {
-    map = new Map();
-    fetchScopedMaps.set(impl, map);
-  }
-  let value = map.get(nodeUrl);
-  if (value === undefined) {
-    value = factory();
-    map.set(nodeUrl, value);
-  }
-  return value;
-};
+// PAGE MEMORY BELONGS TO THE NODE, NOT TO THE CALLER'S fetch WRAPPER. A site can wrap fetch for every check;
+// the same node in the same page still reuses its verified blocks and its over-budget pool memory.
+const poolOverBudgetUntil = new Map();
 const makePoolBudget = () => ({ used: 0, limit: POOL_READ_BUDGET_BYTES });
 const poolBudgetExhausted = (budget) => budget && budget.used >= budget.limit;
 const isPoolBudgetError = (error) => {
   const why = error && error.params && error.params.why;
   return why === "pool-budget";
 };
-const poolRemembersOverBudget = (node, fetchImpl) => {
-  const map = typeof fetchImpl === "function" ? fetchScopedMaps.get(fetchImpl) : null;
-  if (!map) return false;
-  const entry = map.get(node.url);
-  if (!entry || !entry.poolOverBudgetUntil) return false;
-  if (Date.now() < entry.poolOverBudgetUntil) return true;
-  delete entry.poolOverBudgetUntil;
+const poolRemembersOverBudget = (node) => {
+  const until = poolOverBudgetUntil.get(node.url);
+  if (until === undefined) return false;
+  if (Date.now() < until) return true;
+  poolOverBudgetUntil.delete(node.url);
   return false;
 };
-const rememberPoolOverBudget = (node, fetchImpl) => {
-  if (typeof fetchImpl !== "function") return;
-  const entry = scopedStore(fetchImpl, node.url, () => ({}));
-  entry.poolOverBudgetUntil = Date.now() + POOL_OVER_BUDGET_MS;
+const rememberPoolOverBudget = (node) => {
+  poolOverBudgetUntil.set(node.url, Date.now() + POOL_OVER_BUDGET_MS);
 };
 // COOPERATIVE YIELDING KEEPS THE PAGE ALIVE. Node checks do not pay timer overhead; a browser page yields after a
 // short CPU slice so no task runs long enough to freeze the interface.
@@ -126,19 +110,23 @@ const maybeYield = async () => {
 // PARSED BLOCKS ARE KEPT AS THEIR RAW BLOBS, NOT AS DECODED JSON. The longest check has hundreds of blocks per
 // operator; raw blobs are about ten times smaller. The cache lives in page memory only and is bounded per node.
 const BLOCK_CACHE_MAX_BYTES = 32 * 1024 * 1024;
-const pageBlockCache = (node, fetchImpl) => {
-  const entry = scopedStore(fetchImpl, node.url, () => ({}));
-  if (!entry.blockCache) entry.blockCache = { blocks: new Map(), bytes: 0 };
-  return entry.blockCache;
+const pageBlockCaches = new Map();
+const pageBlockCache = (node) => {
+  let cache = pageBlockCaches.get(node.url);
+  if (!cache) {
+    cache = { blocks: new Map(), bytes: 0 };
+    pageBlockCaches.set(node.url, cache);
+  }
+  return cache;
 };
 const cachedBlockBytes = (source) => {
   let bytes = source.block ? source.block.byteLength || source.block.length || 0 : 0;
   for (const tx of source.txs || []) bytes += tx.byteLength || tx.length || 0;
   return bytes;
 };
-const storePageBlock = (node, fetchImpl, height, source) => {
+const storePageBlock = (node, height, source) => {
   if (!source || !source.block) return;
-  const cache = pageBlockCache(node, fetchImpl);
+  const cache = pageBlockCache(node);
   const previous = cache.blocks.get(height);
   if (previous) cache.bytes -= previous.bytes;
   // COPY THE BLOBS. The parser returns views into the whole batch buffer; keeping the view would pin every block
@@ -164,9 +152,8 @@ const storePageBlock = (node, fetchImpl, height, source) => {
     cache.bytes -= dropped.bytes;
   }
 };
-const dropPageBlocksAbove = (node, fetchImpl, height) => {
-  const entry = typeof fetchImpl === "function" ? (fetchScopedMaps.get(fetchImpl) || new Map()).get(node.url) : null;
-  const cache = entry && entry.blockCache;
+const dropPageBlocksAbove = (node, height) => {
+  const cache = pageBlockCaches.get(node.url);
   if (!cache) return;
   for (const key of [...cache.blocks.keys()]) {
     if (key > height) {
@@ -788,10 +775,14 @@ async function readBatchBlocks(node, heights, fetchImpl, timeoutMs, options = {}
   const raw = await callBinary(node, "/get_blocks_by_height.bin", request, fetchImpl, timeoutMs, options);
   let decoded;
   try {
-    decoded = engine.blocksParser.decodeBlocksResponse(raw, {
-      includeMinerHashes: true,
-      ...(options.withSources === true ? { includeSources: true } : {}),
-    });
+    decoded = await engine.blocksParser.decodeBlocksResponseAsync(
+      raw,
+      {
+        includeMinerHashes: true,
+        ...(options.withSources === true ? { includeSources: true } : {}),
+      },
+      () => maybeYield(),
+    );
   } catch (error) {
     if (error && error.batchLimit === true && heights.length > 1) {
       const mid = Math.ceil(heights.length / 2);
@@ -962,7 +953,7 @@ const makeBlockReader = (mode, node, fetchImpl, timeoutMs, options = {}) => {
       cacheDisabled = true;
       return;
     }
-    const page = pageBlockCache(node, fetchImpl);
+    const page = pageBlockCache(node);
     if (!page || !page.blocks.size) return;
     let height = rangeStart;
     let highest = null;
@@ -986,7 +977,7 @@ const makeBlockReader = (mode, node, fetchImpl, timeoutMs, options = {}) => {
       }
       if (headerHash === page.blocks.get(candidate).hash) {
         prefixThrough = candidate;
-        dropPageBlocksAbove(node, fetchImpl, candidate);
+        dropPageBlocksAbove(node, candidate);
         return;
       }
       candidate -= 1;
@@ -996,7 +987,7 @@ const makeBlockReader = (mode, node, fetchImpl, timeoutMs, options = {}) => {
   };
   const storeSource = (height, item) => {
     if (!item || !item.source) return;
-    storePageBlock(node, fetchImpl, height, item.source);
+    storePageBlock(node, height, item.source);
   };
   const readBlock = async (height, maxHeight = height) => {
     if (mode === "single") {
@@ -1010,7 +1001,7 @@ const makeBlockReader = (mode, node, fetchImpl, timeoutMs, options = {}) => {
     if (cache.has(height)) return cache.get(height);
     await prepareCache();
     if (cacheEnabled && !cacheDisabled && height <= prefixThrough) {
-      const page = pageBlockCache(node, fetchImpl);
+      const page = pageBlockCache(node);
       const raw = page && page.blocks.get(height);
       if (raw) return decodeCachedBlockEntry(raw, height, node);
     }
@@ -2070,9 +2061,13 @@ async function scanRecoveryPoolState(
   { watched, tracked, tip, nowSec, fetchImpl, timeoutMs, txid = null, poolBudget = null },
 ) {
   const incomplete = { transfers: [], spends: [], target: null, refusals: [], poolIncomplete: "budget" };
-  if (poolBudget && (poolRemembersOverBudget(node, fetchImpl) || poolBudgetExhausted(poolBudget))) {
-    rememberPoolOverBudget(node, fetchImpl);
-    return incomplete;
+  if (poolBudget) {
+    // A remembered over-budget pool is returned without touching its expiry: repeats do not extend the minute.
+    if (poolRemembersOverBudget(node)) return incomplete;
+    if (poolBudgetExhausted(poolBudget)) {
+      rememberPoolOverBudget(node);
+      return incomplete;
+    }
   }
   const budgetOptions = poolBudget
     ? {
@@ -2088,7 +2083,7 @@ async function scanRecoveryPoolState(
     body = await call(node, "/get_transaction_pool_hashes", {}, fetchImpl, timeoutMs, budgetOptions);
   } catch (error) {
     if (poolBudget && isPoolBudgetError(error)) {
-      rememberPoolOverBudget(node, fetchImpl);
+      rememberPoolOverBudget(node);
       return incomplete;
     }
     throw error;
@@ -2107,7 +2102,7 @@ async function scanRecoveryPoolState(
     txs = await getBlockTxs(node, hashes, fetchImpl, timeoutMs, budgetOptions);
   } catch (error) {
     if (poolBudget && isPoolBudgetError(error)) {
-      rememberPoolOverBudget(node, fetchImpl);
+      rememberPoolOverBudget(node);
       return incomplete;
     }
     throw error;
