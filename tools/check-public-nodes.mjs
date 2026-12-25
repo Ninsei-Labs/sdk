@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // PUBLIC MONERO NODE COMPATIBILITY FOR THE SDK. A browser caller reads a node directly, so the node must answer
 // the SDK's routes and CORS. This check is deterministic by default (a fake node), and `--live` re-checks the
-// default mainnet and stagenet lists at their current tips. The self-test also has a breaking run: removing the
-// CORS guard from a copy of this file must redden the check.
+// default mainnet and stagenet lists at their current tips: a failed default node fails the run, a candidate
+// node is reported as a warning. The self-test also has breaking runs for the CORS guard, the live retry, the
+// default/candidate policy and an empty pool.
 // Run: node tools/check-public-nodes.mjs [--live]
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,7 +20,8 @@ const LIVE_ATTEMPTS = 2;
 const LIVE_RETRY_DELAY_MS = 1500;
 
 // ADDITIONAL PUBLIC MAINNET NODES. They are checked beside the SDK defaults to spot compatible candidates before
-// any of them is promoted into DEFAULT_XMR_NODES; an unreachable candidate is reported, not a compatibility failure.
+// any of them is promoted into DEFAULT_XMR_NODES; a failed candidate is reported as a warning and never fails
+// the live run.
 export const EXTRA_PUBLIC_NODE_CHECKS = Object.freeze({
   mainnet: [
     { url: "https://monero.econanon.com", operator: "econanon.com" },
@@ -174,7 +176,7 @@ async function probePublicNode(node, { network, fetchImpl = globalThis.fetch, ti
           poolRes.status,
           "status=" + JSON.stringify(body.status ?? "missing"),
         );
-      } else if (!Array.isArray(body.tx_hashes)) {
+      } else if (body.tx_hashes !== undefined && !Array.isArray(body.tx_hashes)) {
         addIncompatible("pool", "/get_transaction_pool_hashes", poolRes.status, "tx_hashes is not an array");
       }
     }
@@ -238,16 +240,80 @@ export async function checkPublicNode(
   return result;
 }
 
+/** Run the live check over its targets and return the process exit code: a default node failure is red. */
+export async function runPublicNodesLive({
+  targets,
+  fetchImpl = globalThis.fetch,
+  attempts = LIVE_ATTEMPTS,
+  retryDelayMs = LIVE_RETRY_DELAY_MS,
+  timeoutMs = TIMEOUT_MS,
+  log = (line) => console.log(line),
+  error = (line) => console.error(line),
+} = {}) {
+  const list = Array.isArray(targets) ? targets : [];
+  if (!list.length) {
+    error("public nodes: no public nodes to check");
+    return 1;
+  }
+  const describe = (items) =>
+    items
+      .map((item) => {
+        const path = item.path ? " " + item.path : "";
+        const status = item.status === null || item.status === undefined ? "" : " HTTP " + item.status;
+        const detail = item.detail ? " (" + item.detail + ")" : "";
+        return item.code + path + status + detail;
+      })
+      .join("; ");
+  let failedDefault = 0;
+  let warningCandidates = 0;
+  const failedNames = [];
+  for (const { source, network, node } of list) {
+    const r = await checkPublicNode(node, { network, fetchImpl, timeoutMs, attempts, retryDelayMs });
+    const problems = [];
+    if (r.failures.length) {
+      problems.push("incompatible=[" + describe(r.diagnostics.filter((item) => item.kind === "incompatible")) + "]");
+    }
+    if (r.unreachable.length) problems.push("unavailable=[" + describe(r.unreachable) + "]");
+    const level = r.status === "ok" ? "ok" : source === "default" ? "fail" : "warn";
+    const prefix = level === "ok" ? "  ok    " : level === "fail" ? "  FAIL  " : "  WARN  ";
+    log(
+      prefix +
+        (source === "candidate" ? "candidate " : "") +
+        network +
+        " " +
+        r.url +
+        (r.height ? " height=" + r.height : "") +
+        (r.attempts > 1 ? " attempts=" + r.attempts : "") +
+        (problems.length ? " " + problems.join(" ") : ""),
+    );
+    if (level === "fail") {
+      failedDefault += 1;
+      failedNames.push(r.url);
+    } else if (level === "warn") warningCandidates += 1;
+  }
+  if (failedDefault) {
+    error("public nodes: " + failedDefault + " default node(s) failed: " + failedNames.join(", "));
+    return 1;
+  }
+  if (warningCandidates) {
+    log("public nodes: " + warningCandidates + " candidate node(s) reported warnings");
+  }
+  log("public nodes: " + (list.length - failedDefault - warningCandidates) + " node(s) compatible");
+  return 0;
+}
+
 const fakeNode =
   ({
     cors = true,
     networkError = false,
+    allStatus = null,
     batchStatus = 200,
     info = true,
     infoStatus = 200,
     nettype = "stagenet",
     poolStatus = 200,
     poolInvalid = false,
+    poolEmpty = false,
     transactionsStatus = 200,
     transactionsInvalid = false,
     status = "OK",
@@ -257,6 +323,7 @@ const fakeNode =
     if (networkError) throw new TypeError("fetch failed");
     const path = new URL(url).pathname;
     const headers = new Headers(cors ? { "access-control-allow-origin": "*" } : {});
+    if (allStatus !== null) return { ok: false, status: allStatus, headers };
     if (path === "/get_blocks_by_height.bin") {
       if (batchStatus !== 200) return { ok: false, status: batchStatus, headers };
       return {
@@ -291,6 +358,14 @@ const fakeNode =
           },
         };
       }
+      if (poolEmpty) {
+        return {
+          ok: true,
+          status: 200,
+          headers,
+          json: async () => ({ credits: 0, status, top_hash: "", untrusted: false }),
+        };
+      }
       return { ok: true, status: 200, headers, json: async () => ({ status, tx_hashes: [] }) };
     }
     if (path === "/get_transactions") {
@@ -313,6 +388,11 @@ const fakeNode =
 async function selfTest({ mutate = true } = {}) {
   const cases = [
     ["a good node passes", {}, (r) => r.status === "ok" && r.height === 2271620],
+    [
+      "an empty pool answer is normal",
+      { poolEmpty: true },
+      (r) => r.status === "ok" && r.failures.length === 0 && r.unreachable.length === 0,
+    ],
     [
       "a missing CORS header is incompatible",
       { cors: false },
@@ -436,6 +516,86 @@ async function selfTest({ mutate = true } = {}) {
     count += 1;
     if (!ok) failed += 1;
   }
+  const liveCapture = async (fetchImpl, targets, options = {}) => {
+    const out = [];
+    const err = [];
+    const code = await runPublicNodesLive({
+      targets,
+      fetchImpl,
+      attempts: options.attempts ?? 2,
+      retryDelayMs: 0,
+      log: (line) => out.push(String(line)),
+      error: (line) => err.push(String(line)),
+    });
+    return { code, out: out.join("\n"), err: err.join("\n") };
+  };
+  const oneTarget = (source, url = "https://node.example") => [
+    { source, network: "stagenet", node: { url, operator: "test" } },
+  ];
+  let flakyLiveCalls = 0;
+  const flakyLive = async (url, init) => {
+    if (new URL(url).pathname === "/json_rpc") flakyLiveCalls += 1;
+    return fakeNode(flakyLiveCalls === 1 ? { poolStatus: 502 } : {})(url, init);
+  };
+  const liveCases = [
+    [
+      "a default node that answers 502 fails the live run and is named",
+      () => liveCapture(fakeNode({ allStatus: 502 }), oneTarget("default", "https://dead.example")),
+      (r) =>
+        r.code !== 0 &&
+        r.out.includes("FAIL  stagenet https://dead.example") &&
+        r.out.includes("HTTP 502") &&
+        r.err.includes("1 default node(s) failed") &&
+        r.err.includes("https://dead.example"),
+    ],
+    [
+      "a candidate node that answers 502 only warns and leaves the run green",
+      () => liveCapture(fakeNode({ allStatus: 502 }), oneTarget("candidate", "https://candidate.example")),
+      (r) =>
+        r.code === 0 &&
+        r.out.includes("WARN  candidate stagenet https://candidate.example") &&
+        r.out.includes("HTTP 502") &&
+        !r.out.includes("FAIL") &&
+        r.err === "" &&
+        r.out.includes("1 candidate node(s) reported warnings"),
+    ],
+    [
+      "an incompatible answer on a default node fails the live run",
+      () => liveCapture(fakeNode({ infoStatus: 404 }), oneTarget("default")),
+      (r) =>
+        r.code !== 0 &&
+        r.out.includes("FAIL  stagenet") &&
+        r.out.includes("incompatible=[info /json_rpc HTTP 404]") &&
+        r.err.includes("1 default node(s) failed"),
+    ],
+    [
+      "an incompatible answer on a candidate only warns",
+      () => liveCapture(fakeNode({ infoStatus: 404 }), oneTarget("candidate", "https://candidate.example")),
+      (r) =>
+        r.code === 0 &&
+        r.out.includes("WARN  candidate stagenet") &&
+        r.out.includes("incompatible=[info /json_rpc HTTP 404]") &&
+        !r.out.includes("FAIL") &&
+        r.err === "",
+    ],
+    [
+      "a default node with an empty pool passes the live run",
+      () => liveCapture(fakeNode({ poolEmpty: true }), oneTarget("default")),
+      (r) => r.code === 0 && r.out.includes("  ok    stagenet https://node.example") && r.err === "",
+    ],
+    [
+      "a default node that recovers on the retry passes the live run",
+      () => liveCapture(flakyLive, oneTarget("default")),
+      (r) => r.code === 0 && r.out.includes("attempts=2") && r.err === "",
+    ],
+  ];
+  for (const [name, probe, want] of liveCases) {
+    const r = await probe();
+    const ok = want(r);
+    console.log((ok ? "  ok    " : "  FAIL  ") + name + (ok ? "" : " " + JSON.stringify(r)));
+    count += 1;
+    if (!ok) failed += 1;
+  }
   if (failed) throw new Error("public nodes self-test failed");
 
   if (mutate) {
@@ -479,6 +639,38 @@ async function selfTest({ mutate = true } = {}) {
       }
       console.log("  ok    breaking run: removing the live retry reddens the self-test");
       count += 1;
+
+      const breakingRuns = [
+        {
+          name: "treating an empty pool as incompatible",
+          anchor: "body.tx_hashes !== undefined && !Array.isArray(body.tx_hashes)",
+          replacement: "!Array.isArray(body.tx_hashes)",
+          caseName: "an empty pool answer is normal",
+        },
+        {
+          name: "treating a failed default node as a warning",
+          anchor: 'source === "default" ? "fail" : "warn"',
+          replacement: '"warn"',
+          caseName: "a default node that answers 502 fails the live run and is named",
+        },
+        {
+          name: "treating a failed candidate node as a failure",
+          anchor: 'source === "default" ? "fail" : "warn"',
+          replacement: '"fail"',
+          caseName: "a candidate node that answers 502 only warns and leaves the run green",
+        },
+      ];
+      for (const item of breakingRuns) {
+        const changed = source.replace(item.anchor, item.replacement);
+        if (changed === source) throw new Error("the " + item.name + " guard anchor was not found");
+        writeFileSync(file, copyOf(changed), "utf8");
+        const mutationRun = spawnSync(process.execPath, [file, "--self-test"], { encoding: "utf8" });
+        if (mutationRun.status === 0 || !mutationRun.stdout.includes(item.caseName)) {
+          throw new Error("mutation " + item.name + " did not redden the check");
+        }
+        console.log("  ok    breaking run: " + item.name + " reddens the self-test");
+        count += 1;
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -509,54 +701,8 @@ try {
     };
     addTargets("default", DEFAULT_XMR_NODES);
     addTargets("candidate", EXTRA_PUBLIC_NODE_CHECKS);
-    if (!targets.length) {
-      console.error("public nodes: no public nodes to check");
-      process.exit(1);
-    }
-    const describe = (items) =>
-      items
-        .map((item) => {
-          const path = item.path ? " " + item.path : "";
-          const status = item.status === null || item.status === undefined ? "" : " HTTP " + item.status;
-          const detail = item.detail ? " (" + item.detail + ")" : "";
-          return item.code + path + status + detail;
-        })
-        .join("; ");
-    let incompatible = 0;
-    let unreachable = 0;
-    for (const { source, network, node } of targets) {
-      const r = await checkPublicNode(node, {
-        network,
-        attempts: LIVE_ATTEMPTS,
-        retryDelayMs: LIVE_RETRY_DELAY_MS,
-      });
-      const problems = [];
-      if (r.failures.length) {
-        problems.push("incompatible=[" + describe(r.diagnostics.filter((item) => item.kind === "incompatible")) + "]");
-      }
-      if (r.unreachable.length) problems.push("unavailable=[" + describe(r.unreachable) + "]");
-      const prefix = r.status === "ok" ? "  ok    " : r.status === "incompatible" ? "  FAIL  " : "  WARN  ";
-      console.log(
-        prefix +
-          (source === "candidate" ? "candidate " : "") +
-          network +
-          " " +
-          r.url +
-          (r.height ? " height=" + r.height : "") +
-          (r.attempts > 1 ? " attempts=" + r.attempts : "") +
-          (problems.length ? " " + problems.join(" ") : ""),
-      );
-      if (r.status === "incompatible") incompatible += 1;
-      else if (r.status === "unreachable") unreachable += 1;
-    }
-    if (incompatible) {
-      console.error("public nodes: " + incompatible + " node(s) incompatible with the SDK");
-      process.exit(1);
-    }
-    if (unreachable) {
-      console.log("public nodes: " + unreachable + " node(s) unreachable; not compatibility failures");
-    }
-    console.log("public nodes: " + (targets.length - unreachable) + " node(s) compatible");
+    const code = await runPublicNodesLive({ targets });
+    if (code) process.exit(code);
   }
 } catch (error) {
   console.error("public nodes: " + ((error && error.message) || error));
