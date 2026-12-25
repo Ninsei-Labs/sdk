@@ -133,7 +133,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## @noble/curves 2.5.1
+## @noble/curves 2.5.2
 
 License: MIT
 Source: git+https://github.com/paulmillr/noble-curves.git
