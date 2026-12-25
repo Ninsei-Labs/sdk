@@ -197,6 +197,29 @@ const cases = [
     "wallet-not-connected",
     "transport",
   ],
+  [
+    "5000 with a message that does not name a rejection",
+    Object.assign(new Error("Request rejected"), { code: 5000 }),
+    "wallet-rejected",
+  ],
+  [
+    "provider ERR_BAD_RESPONSE",
+    Object.assign(new Error("Request failed with status code 502"), { code: "ERR_BAD_RESPONSE" }),
+    "wallet-not-connected",
+    "transport",
+  ],
+  [
+    "provider ERR_NETWORK",
+    Object.assign(new Error("Network Error"), { code: "ERR_NETWORK" }),
+    "wallet-not-connected",
+    "transport",
+  ],
+  [
+    "provider ERR_BAD_REQUEST",
+    Object.assign(new Error("Request failed with status code 400"), { code: "ERR_BAD_REQUEST" }),
+    "wallet-not-connected",
+    "transport",
+  ],
   ["ambiguous request rejected", new Error("Request rejected"), "unknown", "unclassified"],
   ["unclassified", new Error("boom"), "unknown", "unclassified"],
 ];

@@ -537,9 +537,13 @@ deposit automatically. A funded escrow recovers the row and reports it locked; a
 `wallet.send` error after the request may have reached the provider is kept as `send-unknown`, not mistaken for a
 refusal. A retry after a late receipt or a process restart finds that record by the salt, the chain, the factory and
 the predicted escrow, and reads the same transaction; it does not build a second side or send a second deposit.
-`not-sent` is used only while no hash is known and no send was attempted. An explicit refusal before broadcast
-clears the pending mark so the person can sign again. A transaction that was already mined is stopped by the escrow
-state guard; one still in the mempool can make the resend revert and cost gas, but cannot create a second deposit.
+`not-sent` is used only while no hash is known and no send was attempted. Once the wallet was asked to send, only a
+provable pre-send refusal clears the pending mark: code 4001 or WalletConnect 5000, a gas-sizing refusal, a wrong
+chain, insufficient funds, a wallet not connected or already handling the request, a caller refusal, or bad input
+rejected before signing. Any other error, with or without a code, including an expired wallet request or
+`ERR_BAD_RESPONSE`/`ERR_NETWORK`, keeps `send-unknown` until `reconcileFunding` reads the chain. A transaction that was
+already mined is stopped by the escrow state guard; one still in the mempool can make the resend revert and cost gas,
+but cannot create a second deposit.
 
 `swaps.reconcileFunding({ id, wallet?, evmLogs? })` is the read-only recovery answer after an ambiguous send. It
 reads a known receipt, the predicted escrow, `OrderCreated` from the expected factory and, when the adapter supplies

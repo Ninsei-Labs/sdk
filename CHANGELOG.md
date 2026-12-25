@@ -1,6 +1,7 @@
 ## Unreleased
 
 - The default mainnet Monero nodes are Cake Wallet, cryptostorm and Triplebit, all named operators. A later change adds an operator only when it identifies itself and its node passes `check:public-nodes --live`; the default stagenet list is unchanged.
+- A funding send whose wallet answer is lost or fails without a code, including an expired WalletConnect request or `ERR_NETWORK`/`ERR_BAD_RESPONSE`, keeps the pending deposit for `reconcileFunding` instead of clearing it; code 4001 and WalletConnect 5000 remain the person's refusal.
 - The unused `engine/sdk/bridge.js` page shim is removed. Hosts own the cache-busting URL or headers for the committed `assets/vendors/sdk/sdk-browser.js` bundle; no exported package entry changes.
 
 ## 0.68.1 — 2026-12-21
