@@ -8,6 +8,14 @@ import { fileURLToPath } from "node:url";
 import { readRecovery, readRecoveryWitness, readWithdrawalCheck } from "../src/xmr-arrival.mjs";
 import { addressFromKeys } from "../engine/monero/address.js";
 import { ed25519, keccak256 } from "../src/primitives.mjs";
+import {
+  amountMaskCommitment,
+  derivedOutputKey,
+  hashToScalar,
+  keyDerivation,
+  scalarToBytesLE,
+  varint,
+} from "../engine/monero/scan.js";
 import { decodeBlockBlob, decodeBlocksResponse, decodeTransactionBlob } from "../engine/monero/blocks-parser/index.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -216,8 +224,79 @@ const portableSection = (fields) => concatBytes(portableVarint(fields.length), .
 const portableMap = (fields) => concatBytes(portableHeader, portableSection(fields));
 
 const RELAY_EXTRA_BYTES = 1060;
+const WATCHED_AMOUNT = 150_000_000_000n;
 const SYNTHETIC_KEY = Uint8Array.from({ length: 32 }, (_, i) => (i + 1) & 0xff);
 const SYNTHETIC_KEY_IMAGE = Uint8Array.from({ length: 32 }, (_, i) => 0xa0 + (i % 32));
+const watchedTxPublicKey = G.multiply(17n).toHex();
+const watchedDerivation = keyDerivation(watchedTxPublicKey, VIEW);
+const watchedScalarLE = scalarToBytesLE(hashToScalar(watchedDerivation, varint(0)));
+const watchedMask = hashToScalar(new TextEncoder().encode("commitment_mask"), watchedScalarLE);
+const watchedOutPk = amountMaskCommitment(WATCHED_AMOUNT, watchedMask);
+const watchedOutputKey = derivedOutputKey(watchedDerivation, 0, SPEND_PUB).toLowerCase();
+const le8Bytes = (value) => {
+  const out = new Uint8Array(8);
+  let rest = BigInt(value);
+  for (let i = 0; i < 8; i += 1) {
+    out[i] = Number(rest & 0xffn);
+    rest >>= 8n;
+  }
+  return out;
+};
+const factorBytes = (label, scalarLE) => {
+  const name = new TextEncoder().encode(label);
+  const input = new Uint8Array(name.length + scalarLE.length);
+  input.set(name, 0);
+  input.set(scalarLE, name.length);
+  return keccak256(input);
+};
+const watchedAmountCipher = (() => {
+  const plain = le8Bytes(WATCHED_AMOUNT);
+  const mask = factorBytes("amount", watchedScalarLE);
+  return plain.map((byte, index) => byte ^ (mask[index] || 0));
+})();
+const watchedExtraPrefix = concatBytes(Uint8Array.of(0x01), Uint8Array.from(Buffer.from(watchedTxPublicKey, "hex")));
+const watchedExtra = (length, sequence) => {
+  if (length < watchedExtraPrefix.length) throw new Error("watched extra is too short");
+  if (length === watchedExtraPrefix.length) return watchedExtraPrefix;
+  let payloadLength = length - watchedExtraPrefix.length - 2;
+  while (watchedExtraPrefix.length + 1 + cryptonoteVarint(payloadLength).length + payloadLength !== length) {
+    payloadLength -= 1;
+  }
+  const payload = new Uint8Array(payloadLength);
+  payload[0] = sequence & 0xff;
+  payload[1] = (sequence >> 8) & 0xff;
+  return concatBytes(watchedExtraPrefix, Uint8Array.of(0x03), cryptonoteVarint(payloadLength), payload);
+};
+const watchedTx = (extra) =>
+  concatBytes(
+    cryptonoteVarint(2),
+    cryptonoteVarint(0),
+    cryptonoteVarint(1),
+    Uint8Array.of(0x02),
+    cryptonoteVarint(0),
+    cryptonoteVarint(1),
+    cryptonoteVarint(0),
+    SYNTHETIC_KEY_IMAGE,
+    cryptonoteVarint(1),
+    cryptonoteVarint(0),
+    Uint8Array.of(0x02),
+    Uint8Array.from(Buffer.from(watchedOutputKey, "hex")),
+    cryptonoteVarint(extra.length),
+    extra,
+    Uint8Array.of(6),
+    cryptonoteVarint(0),
+    watchedAmountCipher,
+    Uint8Array.from(Buffer.from(watchedOutPk, "hex")),
+    cryptonoteVarint(1),
+    new Uint8Array(6 * 32),
+    cryptonoteVarint(6),
+    new Uint8Array(6 * 32),
+    cryptonoteVarint(6),
+    new Uint8Array(6 * 32),
+    new Uint8Array(32),
+    new Uint8Array(64),
+    new Uint8Array(32),
+  );
 const syntheticExtra = (length, sequence) => {
   let payloadLength = length - 2;
   while (1 + cryptonoteVarint(payloadLength).length + payloadLength !== length) payloadLength -= 1;
@@ -258,7 +337,7 @@ const syntheticMinerTx = (height) =>
     cryptonoteVarint(0),
     Uint8Array.of(0),
   );
-const syntheticChain = (startHeight, blockCount, txCount, extraLength) => {
+const syntheticChain = (startHeight, blockCount, txCount, extraLength, payment = null) => {
   const entries = [];
   let previous = new Uint8Array(32);
   for (let i = 0; i < blockCount; i += 1) {
@@ -266,7 +345,11 @@ const syntheticChain = (startHeight, blockCount, txCount, extraLength) => {
     const txs = [];
     const txHashes = [];
     for (let j = 0; j < txCount; j += 1) {
-      const blob = syntheticTx(syntheticExtra(extraLength, i * txCount + j));
+      const sequence = i * txCount + j;
+      const isPayment = payment && payment.block === i && payment.tx === j;
+      const blob = isPayment
+        ? watchedTx(watchedExtra(Math.max(extraLength, watchedExtraPrefix.length), sequence))
+        : syntheticTx(syntheticExtra(extraLength, sequence));
       txs.push(blob);
       txHashes.push(decodeTransactionBlob(blob).hash);
     }
@@ -286,7 +369,7 @@ const syntheticChain = (startHeight, blockCount, txCount, extraLength) => {
       ...txHashes.map((hash) => Uint8Array.from(Buffer.from(hash, "hex"))),
     );
     const blockHash = decodeBlockBlob(blockBlob).hash;
-    entries.push({ height, blockBlob, txs, hash: blockHash, minerHash });
+    entries.push({ height, blockBlob, txs, txHashes, hash: blockHash, minerHash });
     previous = Uint8Array.from(Buffer.from(blockHash, "hex"));
   }
   return entries;
@@ -468,20 +551,33 @@ const syntheticDaemon = (entries) => {
 
 // 20 blocks with 150 relay-limit extra transactions exceed the parser's total extra budget for one response.
 // The reader must fetch smaller contiguous parts, never call the node bad; the verdict matches ordinary blocks,
-// the withdrawal walk uses the same read, and a damaged block is still refused.
+// the watched payment survives the split, the withdrawal walk uses the same read, and a damaged block is refused.
 {
   const heights = Array.from({ length: 20 }, (_, i) => 2271600 + i);
-  const largeChain = syntheticChain(2271600, 20, 150, RELAY_EXTRA_BYTES);
-  const ordinaryChain = syntheticChain(2271600, 20, 150, 4);
+  const payment = { block: 15, tx: 0 };
+  const largeChain = syntheticChain(2271600, 20, 150, RELAY_EXTRA_BYTES, payment);
+  const ordinaryChain = syntheticChain(2271600, 20, 150, 4, payment);
+  const largePaymentTx = largeChain[15].txHashes[0];
+  const ordinaryPaymentTx = ordinaryChain[15].txHashes[0];
   const largeDaemon = syntheticDaemon(largeChain);
   const large = await readRecovery(request(largeDaemon));
+  const largeTransfer = large.transfers[0];
   check(
     large.complete === true &&
       large.through &&
       large.through.height === 2271619 &&
-      large.transfers.length === 0 &&
+      large.transfers.length === 1 &&
+      largeTransfer &&
+      largeTransfer.txid === largePaymentTx &&
+      largeTransfer.height === 2271615 &&
+      largeTransfer.amountAtomic === WATCHED_AMOUNT.toString() &&
+      largeTransfer.amountVerified === true &&
+      largeTransfer.locked === false &&
+      largeTransfer.outputs.length === 1 &&
+      largeTransfer.outputs[0].key === watchedOutputKey &&
+      largeTransfer.outputs[0].amountVerified === true &&
       large.failed.length === 0,
-    "20 blocks with 150 relay-limit extra transactions read completely",
+    "20 blocks with 150 relay-limit extra transactions read completely with the watched payment",
   );
   const batchCalls = largeDaemon.calls.filter((call) => call.path.endsWith("/get_blocks_by_height.bin"));
   const sentHeights = batchCalls.map((call) => requestHeights(call.body));
@@ -490,6 +586,20 @@ const syntheticDaemon = (entries) => {
     "the oversized answer is requested again in smaller contiguous parts",
   );
   const ordinary = await readRecovery(request(syntheticDaemon(ordinaryChain)));
+  check(
+    ordinary.complete === true &&
+      ordinary.transfers.length === 1 &&
+      ordinary.transfers[0].txid === ordinaryPaymentTx &&
+      ordinary.transfers[0].amountAtomic === WATCHED_AMOUNT.toString() &&
+      ordinary.failed.length === 0,
+    "ordinary blocks contain the same watched payment",
+  );
+  const normalizeTransfers = (read) =>
+    (read.transfers || []).map((transfer) => ({
+      ...transfer,
+      txid: "<txid>",
+      blockHash: "<blockHash>",
+    }));
   const verdict = (read) =>
     JSON.stringify({
       complete: read.complete,
@@ -497,7 +607,7 @@ const syntheticDaemon = (entries) => {
       fromHeight: read.fromHeight,
       toHeight: read.toHeight,
       throughHeight: read.through ? read.through.height : null,
-      transfers: read.transfers,
+      transfers: normalizeTransfers(read),
       spends: read.spends,
       failed: read.failed,
       blocked: read.blocked,
@@ -509,17 +619,29 @@ const syntheticDaemon = (entries) => {
     });
   check(verdict(large) === verdict(ordinary), "the oversized blocks give the same verdict as ordinary blocks");
 
-  const keyImages = [{ keyImage: "11".repeat(32), outputKey: "22".repeat(32) }];
+  const keyImages = [{ keyImage: "11".repeat(32), outputKey: watchedOutputKey }];
   const withdrawal = await readWithdrawalCheck(request(syntheticDaemon(largeChain), { spentStatus: true, keyImages }));
   check(
     withdrawal.complete === true &&
       withdrawal.fromArrival === false &&
       withdrawal.failed.length === 0 &&
-      withdrawal.withdrawalState === "empty",
-    "the withdrawal walk reads the same oversized blocks completely",
+      withdrawal.transfers.length === 1 &&
+      withdrawal.transfers[0].txid === largePaymentTx &&
+      withdrawal.receivedAtomic === WATCHED_AMOUNT.toString() &&
+      withdrawal.unspentAtomic === WATCHED_AMOUNT.toString() &&
+      withdrawal.availableAtomic === WATCHED_AMOUNT.toString() &&
+      withdrawal.withdrawalState === "unspent",
+    "the withdrawal walk reads the same oversized blocks with the watched payment",
   );
   const ordinaryWithdrawal = await readWithdrawalCheck(
     request(syntheticDaemon(ordinaryChain), { spentStatus: true, keyImages }),
+  );
+  check(
+    ordinaryWithdrawal.complete === true &&
+      ordinaryWithdrawal.transfers.length === 1 &&
+      ordinaryWithdrawal.transfers[0].txid === ordinaryPaymentTx &&
+      ordinaryWithdrawal.withdrawalState === "unspent",
+    "the withdrawal walk has the same watched payment on ordinary blocks",
   );
   const withdrawalVerdict = (read) =>
     JSON.stringify({
@@ -529,6 +651,7 @@ const syntheticDaemon = (entries) => {
       spentAtomic: read.spentAtomic,
       unspentAtomic: read.unspentAtomic,
       availableAtomic: read.availableAtomic,
+      transfers: normalizeTransfers(read),
       failed: read.failed,
     });
   check(
@@ -555,6 +678,40 @@ const syntheticDaemon = (entries) => {
       damaged.through === null &&
       damaged.failed.some((failure) => failure.why === "bad-answer" && failure.parserCode === "tx-hash-mismatch"),
     "a damaged block in the oversized batch is still refused",
+  );
+}
+
+// One valid block over the multi-block extra budget must still be read, not failed as a bad answer.
+{
+  const largeSingle = syntheticDaemon(syntheticChain(2271600, 1, 1900, RELAY_EXTRA_BYTES));
+  const read = await readRecovery(request(largeSingle, { fromHeight: 2271600, toHeight: 2271600 }));
+  const batchCalls = largeSingle.calls.filter((call) => call.path.endsWith("/get_blocks_by_height.bin"));
+  check(
+    read.complete === true &&
+      read.through &&
+      read.through.height === 2271600 &&
+      read.transfers.length === 0 &&
+      read.failed.length === 0 &&
+      batchCalls.length === 1,
+    "one valid block over the batch extra budget is still read",
+  );
+  const ordinaryRead = await readRecovery(
+    request(syntheticDaemon(syntheticChain(2271600, 1, 1900, 4)), { fromHeight: 2271600, toHeight: 2271600 }),
+  );
+  const verdict = (result) =>
+    JSON.stringify({
+      complete: result.complete,
+      tip: result.tip,
+      fromHeight: result.fromHeight,
+      toHeight: result.toHeight,
+      throughHeight: result.through ? result.through.height : null,
+      transfers: result.transfers,
+      failed: result.failed,
+      blocked: result.blocked,
+    });
+  check(
+    verdict(read) === verdict(ordinaryRead),
+    "the single oversized block gives the same verdict as an ordinary block",
   );
 }
 
