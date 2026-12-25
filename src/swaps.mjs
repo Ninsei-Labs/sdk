@@ -33,7 +33,9 @@ import {
   fundingReceiptVerdict,
   escrowFromReceipt,
   receiptConfirmed,
+  toWei,
 } from "../engine/evm/funding.js";
+import { feeWeiFor, salePayoutBeforeClaim } from "../engine/evm/fees.js";
 import { readProviderBlockNumber, readProviderBlockHash } from "../engine/evm/session.js";
 import { ORDER_CREATED_TOPIC } from "../engine/evm/factory.js";
 import { vmOfChain, legFor } from "./legs/index.mjs";
@@ -90,6 +92,119 @@ const num = (v) => {
   if (v === null || v === undefined || v === "") return null;
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
+};
+
+const TOKEN_DECIMALS = { eth: 18, xmr: 12 };
+const tokenDecimals = (token) => TOKEN_DECIMALS[String(token || "").toLowerCase()] ?? null;
+const atomText = (value) => {
+  if (value === null || value === undefined || value === "") return null;
+  try {
+    const n = BigInt(typeof value === "string" ? value.trim() : value);
+    return n >= 0n ? n.toString() : null;
+  } catch {
+    return null;
+  }
+};
+const wholeFromAtoms = (atoms, decimals) => {
+  const text = atomText(atoms);
+  if (text === null || !Number.isSafeInteger(decimals) || decimals < 0) return null;
+  const padded = text.padStart(decimals + 1, "0");
+  const whole = padded.slice(0, padded.length - decimals);
+  const fraction = padded.slice(padded.length - decimals).replace(/0+$/, "");
+  const n = Number(fraction ? whole + "." + fraction : whole);
+  return Number.isFinite(n) ? n : null;
+};
+const significantDigits = (text) =>
+  text
+    .replace(/[^0-9]/g, "")
+    .replace(/^0+/, "")
+    .replace(/0+$/, "").length;
+const wholeText = (value) => {
+  if (typeof value === "string" && /^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value.trim())) return value.trim();
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+    if (Number.isInteger(value)) return Number.isSafeInteger(value) ? String(value) : null;
+    const text = String(value);
+    if (significantDigits(text) > 15) return null;
+    if (/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(text)) return text;
+    return value.toFixed(18).replace(/\.?0+$/, "");
+  }
+  return null;
+};
+const atomsFromWhole = (value, decimals) => {
+  if (!Number.isSafeInteger(decimals) || decimals < 0) return null;
+  const text = wholeText(value);
+  if (text === null) return null;
+  try {
+    return toWei(text, decimals).toString();
+  } catch {
+    return null;
+  }
+};
+const quoteField = (swap, keys) => {
+  const quotes = [swap && swap.orderQuote, swap && swap.quote].filter((q) => q && typeof q === "object");
+  for (const key of keys) {
+    for (const quote of quotes) {
+      const value = quote[key];
+      if (value !== undefined && value !== null && value !== "") return value;
+    }
+  }
+  return null;
+};
+const saleAmounts = (swap) => {
+  const xmrAtomic =
+    atomText(quoteField(swap, ["xmrAmount"])) ||
+    atomText(swap && swap.expectedAtomic) ||
+    atomText(swap && swap.escrow && swap.escrow.expectedAtomic) ||
+    atomText(swap && swap.escrow && swap.escrow.xmrAmount) ||
+    atomText(swap && swap.order && swap.order.xmrAmount);
+  const xmrDisplay = num(swap && swap.xmrAmount);
+  const payAmount = xmrAtomic !== null ? wholeFromAtoms(xmrAtomic, 12) : xmrDisplay;
+  const payAtoms = xmrAtomic !== null ? xmrAtomic : atomsFromWhole(payAmount, 12);
+  let ethAmount = null;
+  let ethAtoms = null;
+  const amountWei = atomText(quoteField(swap, ["amount"]));
+  let feeWei = atomText(quoteField(swap, ["fee"]));
+  if (amountWei !== null && feeWei === null) {
+    const bps = quoteField(swap, ["feeBps"]);
+    if (bps !== null) {
+      try {
+        feeWei = feeWeiFor(amountWei, bps).toString();
+      } catch {
+        feeWei = null;
+      }
+    }
+  }
+  const tipSource = quoteField(swap, ["claimTip"]);
+  const tipWei = atomText(tipSource !== null ? tipSource : swap && swap.claimTip);
+  if (amountWei !== null && feeWei !== null && tipWei !== null) {
+    const payout = salePayoutBeforeClaim({ amountWei, feeWei, claimTipWei: tipWei });
+    if (payout && payout.guaranteedMinimumWei !== null) {
+      ethAtoms = payout.guaranteedMinimumWei.toString();
+      ethAmount = wholeFromAtoms(ethAtoms, 18);
+    }
+  }
+  return {
+    pay: { token: "XMR", amount: payAmount, atoms: payAtoms },
+    get: { xmr: null, eth: ethAmount, atoms: ethAtoms },
+  };
+};
+const purchaseAmounts = (swap) => {
+  const token = (swap && swap.payToken) || "eth";
+  const payDecimals = tokenDecimals(token);
+  const payAmount = num(swap && swap.payAmount);
+  const payAtoms = payDecimals === null ? null : atomsFromWhole(swap && swap.payAmount, payDecimals);
+  const xmrAtomic =
+    atomText(swap && swap.expectedAtomic) ||
+    atomText(swap && swap.escrow && swap.escrow.expectedAtomic) ||
+    atomText(swap && swap.orderQuote && swap.orderQuote.xmrAmount) ||
+    atomText(swap && swap.quote && swap.quote.xmrAmount) ||
+    atomText(swap && swap.order && swap.order.xmrAmount);
+  const xmrAmount = num(swap && swap.xmrAmount);
+  const xmrAtoms = xmrAtomic !== null ? xmrAtomic : atomsFromWhole(xmrAmount, 12);
+  return {
+    pay: { token, amount: payAmount, atoms: payAtoms },
+    get: { xmr: xmrAmount, atoms: xmrAtoms },
+  };
 };
 
 // THE SERVICE'S NAMED STATE FOR FUNDS THAT ARE ON THE ADDRESS BUT BARRED BY THE TRANSACTION'S unlock_time
@@ -173,6 +288,7 @@ export function toState(swap) {
   // A STORED RECORD IS NOT A FRESH CHAIN READ. `chainMode` says how this record was made; a record made in the
   // simulator must not present its derived progress as a live chain fact, even when its network is configured live.
   const simulatedEvm = !!(d.simulated && d.simulated.evm) || swap.chainMode !== "live";
+  const amounts = swap.side === "sell" ? saleAmounts(swap) : purchaseAmounts(swap);
   return {
     id: swap.id,
     direction: swap.side === "sell" ? "sell" : "buy",
@@ -208,8 +324,8 @@ export function toState(swap) {
           : null,
       escrowLocked: !!(swap.escrow && (swap.escrow.fundTx || swap.escrow.secret || swap.escrow.funded === true)),
     },
-    pay: { token: swap.payToken || "eth", amount: num(swap.payAmount) },
-    get: { xmr: num(swap.xmrAmount) },
+    pay: amounts.pay,
+    get: amounts.get,
     step: active.code,
     steps,
     deadlines: {
@@ -3103,8 +3219,8 @@ export function createSwaps({
           side: "sell",
           network: String(order.chainId),
           moneroNetwork: xmrNetwork || undefined,
-          payToken: order.asset || quote.asset || undefined,
-          payAmount: quote.amount,
+          payToken: "XMR",
+          payAmount: Number(quote.xmrAmount) / 1e12,
           xmrAmount: Number(quote.xmrAmount) / 1e12,
           orderQuoteId: quoteId || undefined,
           receiveAddress: order.claimer,
