@@ -57,7 +57,7 @@ try {
     },
     {
       name: "the partial-batch length check",
-      from: "if (\n    !blocks ||\n    !txsList ||\n    !hashes ||\n    !minerHashes ||\n    blocks.length !== heights.length ||\n    txsList.length !== heights.length ||\n    hashes.length !== heights.length ||\n    minerHashes.length !== heights.length\n  ) {",
+      from: "if (\n    !blocks ||\n    !txsList ||\n    !hashes ||\n    !minerHashes ||\n    (options.withSources === true && (!sources || sources.length !== heights.length)) ||\n    blocks.length !== heights.length ||\n    txsList.length !== heights.length ||\n    hashes.length !== heights.length ||\n    minerHashes.length !== heights.length\n  ) {",
       to: "if (!blocks || !txsList || !hashes || !minerHashes) {",
     },
     {
@@ -69,6 +69,26 @@ try {
       name: "the smaller-batch split on a batch limit",
       from: "if (error && error.batchLimit === true && heights.length > 1) {",
       to: "if (false) {",
+    },
+    {
+      name: "the pool-budget incomplete answer",
+      from: "if (poolBudget && isPoolBudgetError(error)) {",
+      to: "if (false) {",
+    },
+    {
+      name: "the header-validated cache prefix",
+      from: "if (headerHash === page.blocks.get(candidate).hash) {",
+      to: "if (false) {",
+    },
+    {
+      name: "the reorganisation walk-down to the common ancestor",
+      from: "candidate -= 1;",
+      to: "break;",
+    },
+    {
+      name: "the absence gate for a partial pool",
+      from: "    !recovery.poolIncomplete &&\n",
+      to: "    true &&\n",
     },
   ];
 

@@ -947,6 +947,28 @@ for (const depth of [1, 2, 9]) {
       !absentFull.failed.some((failure) => failure.why === "pool-read"),
     "a pool that was not read in full never gives absent: true and is named apart from a failed pool read",
   );
+
+  const smallThird = syntheticDaemon(noPay);
+  const largeThird = syntheticDaemon(noPay, { poolHashes, poolBody });
+  const routerFetch = (url, init) => {
+    const host = new URL(url).hostname;
+    return host.includes("third-large") ? largeThird.fetch(url, init) : smallThird.fetch(url, init);
+  };
+  const threeNodes = await verifyArrival({
+    ...baseRequest(smallThird),
+    fetch: routerFetch,
+    nodes: [
+      { url: "https://stagenet-third-small-a.example", operator: "stagenet-a" },
+      { url: "https://stagenet-third-small-b.example", operator: "stagenet-b" },
+      { url: "https://stagenet-third-large-c.example", operator: "stagenet-c" },
+    ],
+  });
+  check(
+    threeNodes.absent === false &&
+      threeNodes.poolIncomplete === "budget" &&
+      !threeNodes.failed.some((failure) => failure.why === "pool-read"),
+    "a quorum of pool-complete nodes cannot prove absence while another configured node's pool was not read",
+  );
 }
 
 console.log("monero block batch: all checks passed");

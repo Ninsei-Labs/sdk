@@ -125,7 +125,7 @@ const maybeYield = async () => {
 };
 // PARSED BLOCKS ARE KEPT AS THEIR RAW BLOBS, NOT AS DECODED JSON. The longest check has hundreds of blocks per
 // operator; raw blobs are about ten times smaller. The cache lives in page memory only and is bounded per node.
-const BLOCK_CACHE_MAX_BYTES = 64 * 1024 * 1024;
+const BLOCK_CACHE_MAX_BYTES = 32 * 1024 * 1024;
 const pageBlockCache = (node, fetchImpl) => {
   const entry = scopedStore(fetchImpl, node.url, () => ({}));
   if (!entry.blockCache) entry.blockCache = { blocks: new Map(), bytes: 0 };
@@ -141,18 +141,26 @@ const storePageBlock = (node, fetchImpl, height, source) => {
   const cache = pageBlockCache(node, fetchImpl);
   const previous = cache.blocks.get(height);
   if (previous) cache.bytes -= previous.bytes;
+  // COPY THE BLOBS. The parser returns views into the whole batch buffer; keeping the view would pin every block
+  // of the response and make the byte count much smaller than the retained memory.
+  const block = source.block.slice();
+  const txs = (source.txs || []).map((tx) => tx.slice());
   const entry = {
-    block: source.block,
-    txs: source.txs || [],
+    block,
+    txs,
     hash: normalizedHash(source.hash),
-    bytes: cachedBlockBytes(source),
+    bytes: cachedBlockBytes({ block, txs }),
   };
   cache.blocks.set(height, entry);
   cache.bytes += entry.bytes;
+  // EVICT FROM THE TOP. The prefix starting at the range start is what the next check reuses; dropping the lowest
+  // heights would make a range over the cap miss from the start and download everything again.
   while (cache.bytes > BLOCK_CACHE_MAX_BYTES && cache.blocks.size > 1) {
-    const oldest = cache.blocks.keys().next().value;
-    const dropped = cache.blocks.get(oldest);
-    cache.blocks.delete(oldest);
+    let highest = null;
+    for (const key of cache.blocks.keys()) if (key !== height && (highest === null || key > highest)) highest = key;
+    if (highest === null) break;
+    const dropped = cache.blocks.get(highest);
+    cache.blocks.delete(highest);
     cache.bytes -= dropped.bytes;
   }
 };
@@ -4386,6 +4394,7 @@ export async function verifyArrivalFromRead(request) {
     recovery.complete === true &&
     recovery.topsEqual === true &&
     !topMoved &&
+    !recovery.poolIncomplete &&
     quorate;
   const lockedTransfer = source.find((transfer) => transfer.locked === true) || null;
   const need = Number(recovery.minConfirmations) || 1;
