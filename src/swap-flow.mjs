@@ -713,9 +713,14 @@ const decisionReason = (decision, what) => {
     return "ready-window-closed";
   if (
     what === "mark-ready" &&
-    ["refund-window", "refund-window-opens", "confirmations", "arrival-unknown", "sale-lead-unknown"].includes(
-      decision.reason,
-    )
+    [
+      "refund-window",
+      "refund-window-opens",
+      "confirmations",
+      "arrival-confirming",
+      "arrival-unknown",
+      "sale-lead-unknown",
+    ].includes(decision.reason)
   )
     return "arrival-unread";
   if (what === "refund" && decision.reason === "refund-window-opens") return "too-early";

@@ -86,6 +86,42 @@ const cases = [
     to: "const closingNow = deviceTimeSec;",
     wants: "short: a block at the closing second closes the early refund",
   },
+  {
+    name: "the payment refund window ignores the fixed 13 minutes",
+    from: "const paymentRefundOpensAt = Math.max(readyBy - refundLeadSec, readyBy - ACTION_DECISION_DEFAULTS.refundLeadSec);",
+    to: "const paymentRefundOpensAt = readyBy - refundLeadSec;",
+    wants: "T-1700 with a client window of 1740 s waits for confirmations",
+  },
+  {
+    name: "the payment refund ignores the protective margin",
+    from: "if (blockTimeSec >= paymentRefundOpensAt && closingNow < earlyRefundClosesAt) {",
+    to: "if (blockTimeSec >= paymentRefundOpensAt) {",
+    wants: "T-180 with 1 of 10 waits for confirmations as before",
+  },
+  {
+    name: "a payment on its way is not named in the refund answer",
+    from: 'payment: poolOnly ? "pool" : partial ? "partly-confirming" : "confirming",',
+    to: 'payment: "confirming",',
+    wants: "partly confirming payment",
+  },
+  {
+    name: "a payment on its way is not given the warning-window refund",
+    from: "if (paymentOnItsWay) {",
+    to: "if (false) {",
+    wants: "the refund names the confirming payment",
+  },
+  {
+    name: "an unagreed transfer is named as payment on its way",
+    from: 'transfer && typeof transfer === "object" && transfer.agreed !== false',
+    to: 'transfer && typeof transfer === "object"',
+    wants: "an unagreed transfer is not named as payment on its way",
+  },
+  {
+    name: "the top-level count ignores an unknown waiting count",
+    from: "return counts.some((count) => count === null) ? null : Math.min(...counts);",
+    to: "return counts.filter((count) => count !== null).length ? Math.min(...counts.filter((count) => count !== null)) : null;",
+    wants: "the top-level count is unknown when any waiting part has no count",
+  },
 ];
 const fail = (message) => {
   console.log("  FAIL  " + message);

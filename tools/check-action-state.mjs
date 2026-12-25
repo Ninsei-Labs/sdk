@@ -716,6 +716,68 @@ export const actionStateCheck = async () => {
     }
   }
 
+  // AT T-600 A PAYMENT WITH 1 OF 10 CONFIRMATIONS IS NAMED BY THE DECISION AND THE SIGNED REFUND IS NOT REFUSED.
+  {
+    const now = 1300;
+    const chain = fake({ ready: 0, now, readyBy: now + 600, t1: now + 1_200 });
+    const actionApi = createActions({
+      call: chain.call,
+      blockTime: async () => now,
+      deviceTime: async () => now,
+      block: async () => ({ number: 123, timestamp: now, hash: "0x" + "66".repeat(32) }),
+    });
+    const sent = [];
+    const wallet = {
+      address: async () => "0x" + "11".repeat(20),
+      chainId: async () => 421613,
+      send: async () => {
+        sent.push("refund");
+        return "0x" + "cd".repeat(32);
+      },
+      receipt: async () => ({ status: 1 }),
+    };
+    const arrival = {
+      seen: false,
+      state: "confirming",
+      txid: "dd".repeat(32),
+      amountAtomic: "1000",
+      amountRule: "exact",
+      amountComparison: "exact",
+      confirmations: 1,
+      needConfirmations: 10,
+      operators: ["a", "b"],
+      outputs: [
+        {
+          index: 0,
+          key: "11".repeat(32),
+          amountAtomic: "1000",
+          amountVerified: true,
+          derivation: "22".repeat(32),
+        },
+      ],
+    };
+    let failure = null;
+    try {
+      await actionApi.refund(
+        {
+          escrow: "0x" + "aa".repeat(20),
+          halfLocker: slot,
+          expect: { ...expect, chainId: 421613 },
+          arrival,
+        },
+        wallet,
+      );
+    } catch (error) {
+      failure = error;
+    }
+    if (failure) {
+      problems.push(`T-600 with 1 of 10 refused the refund signer: ${JSON.stringify(failure.params || failure.code)}`);
+    }
+    if (sent.length !== 1) {
+      problems.push(`T-600 with 1 of 10 sent ${sent.length} refund transactions`);
+    }
+  }
+
   return {
     note: "claim, refund and mark-ready check the order and the chain clock before signing",
     problems,

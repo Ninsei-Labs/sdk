@@ -43,7 +43,10 @@ pool, locked, agreed, or seen by one operator only. Each transfer keeps its veri
 `countedAtomic` is the confirmed, unlocked, agreed part used by the exact rule. `seenAtomic` is every transfer the read
 found, whatever its state. Both are atomic decimal strings, or null when the read is not complete or an amount is not
 verified. A payment whose `seenAtomic` reaches the signed amount while part is still confirming is waiting for
-confirmations, not short; `actionDecision` reports `later / confirmations`.
+confirmations, not short; outside the warning window, and in the last 180 s, `actionDecision` reports
+`later / confirmations`. In the last 13 minutes before `readyBy` while the early refund is still open, it offers
+`refund` with `reason: "arrival-confirming"` and names the payment (`payment`, `confirmations`, `needConfirmations` and
+each waiting transfer in `waiting`).
 
 A point refusal keeps `code: "xmr-point-invalid"` in `pointRefusals`. A refused output key cannot match our prime-order
 key and does not block a complete range. A refused derivation input (`txPublicKey` or `additionalPublicKey`) can hide

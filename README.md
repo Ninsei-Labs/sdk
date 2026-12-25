@@ -15,10 +15,12 @@ The security-invariant map and the V8 line-coverage command are described in [`d
 
 `actionDecision({ side, escrow, arrival, deviceTimeSec })` is the one pure rule for `refund`, `claim`, `markReady`,
 `sendXmr`, `later`, `none` and `unknown`. The escrow cut, the arrival verdict and both clocks are inputs; the
-function never calls `Date.now()`. It returns the action allowed now, `untilSec` and a stable `reason`. The protective
-margins are exported as `ACTION_DECISION_DEFAULTS`; a sale must pass the node's own send lead whenever it may still
-send XMR. A missing lead is `unknown`, never a request to send. The signing paths, the site and the recovery page use
-this answer rather than carrying their own copies of the rule.
+function never calls `Date.now()`. It returns the action allowed now, `untilSec` and a stable `reason`. Near `readyBy`
+a payment on its way in the last 13 minutes before the 180 s margin leaves `refund` open and is named in `payment`,
+`confirmations`, `needConfirmations` and `waiting`; outside those minutes, and in the last 180 s, it waits for
+confirmations. The protective margins are exported as `ACTION_DECISION_DEFAULTS`; a sale must pass the node's own send
+lead whenever it may still send XMR. A missing lead is `unknown`, never a request to send. The signing paths, the site
+and the recovery page use this answer rather than carrying their own copies of the rule.
 
 ## Integration
 
