@@ -1,8 +1,8 @@
 // BUILD THE BROWSER BUNDLE THE PAGE IMPORTS, AND THE RECOVERY WORKER IT STARTS.
 //
 // Two entries, two outputs, no runtime build on the page. The outputs are committed: the page stays static, and
-// the bridge's `?v=<hash>` link is updated separately. The host page owns every other browser dependency; the SDK
-// does not ship a WalletConnect bundle or load one at runtime.
+// the host page owns any cache-busting URL or headers for them. The host page owns every other browser dependency;
+// the SDK does not ship a WalletConnect bundle or load one at runtime.
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";

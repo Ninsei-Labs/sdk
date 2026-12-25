@@ -1,3 +1,7 @@
+## Unreleased
+
+- The unused `engine/sdk/bridge.js` page shim is removed. Hosts own the cache-busting URL or headers for the committed `assets/vendors/sdk/sdk-browser.js` bundle; no exported package entry changes.
+
 ## 0.68.1 — 2026-12-21
 
 - The binary block parser refuses FCMP++ and Carrot transaction variants at the batch boundary (`bad-rct-type` / `bad-output-type`) instead of reading them as legacy outputs; a batch containing them stays an incomplete read.
