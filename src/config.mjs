@@ -90,8 +90,8 @@ const chainConfig = (chain) => ({
 // carry a client for the old node's HTTP surface: those routes were retired, and a client that still names them
 // would silently make every request against a service that no longer exists.
 
-// THE MONERO NODES THE ARRIVAL IS CHECKED AGAINST. Defaults are the list verified on 2026-12-24:
-// mainnet - four public nodes of different operators; stagenet - our node and the one independent public node.
+// THE MONERO NODES THE ARRIVAL IS CHECKED AGAINST. Defaults are the list verified on 2026-12-25:
+// mainnet - three public nodes of named operators; stagenet - our node and the one independent public node.
 // `ready` opens only when two nodes of DIFFERENT operators agree on the block (see sdk/src/xmr-arrival.mjs), so
 // the list is a list of WITNESSES, not of equal endpoints. A browser node must also answer CORS and the routes
 // the SDK calls; run `pnpm run check:public-nodes -- --live` to re-check the defaults.
@@ -101,10 +101,10 @@ const chainConfig = (chain) => ({
 // own node). The checks themselves are not configurable - only the addresses.
 export const DEFAULT_XMR_NODES = Object.freeze({
   mainnet: [
+    // A later change adds an operator only when it says who it is and its node passes `check:public-nodes --live`.
     { url: "https://xmr-node.cakewallet.com:18081", operator: "Cake Wallet" },
     { url: "https://xmr.cryptostorm.is", operator: "cryptostorm" },
-    { url: "https://mainnet.xmr.kernal.eu:18089", operator: "kernal.eu" },
-    { url: "https://xmr.unshakled.net", operator: "unshakled.net" },
+    { url: "https://xmr.triplebit.org", operator: "Triplebit" },
   ],
   stagenet: [
     { url: "https://xmr-stagenet.ninsei.finance", operator: "Ninsei" },
