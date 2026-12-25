@@ -56,6 +56,36 @@ const cases = [
     to: "if (!txid) return null;",
     wants: "a txid without an output is not a payment",
   },
+  {
+    name: "a short or locked refund counts only the block time",
+    from: "if (closingNow < earlyRefundClosesAt)",
+    to: "if (blockTimeSec < earlyRefundClosesAt)",
+    wants: "short: a device clock at the closing second closes the early refund",
+  },
+  {
+    name: "an unmarked sale claim counts only the block time",
+    from: 'if (closingNow < claimClosesAt) return answer("claim", "claim-proof", claimClosesAt);',
+    to: 'if (blockTimeSec < claimClosesAt) return answer("claim", "claim-proof", claimClosesAt);',
+    wants: "unmarked sale: a device clock at the closing second closes the claim",
+  },
+  {
+    name: "the short or locked refund accepts its closing second",
+    from: "if (closingNow < earlyRefundClosesAt)",
+    to: "if (closingNow <= earlyRefundClosesAt)",
+    wants: "short: the closing second is not an early refund",
+  },
+  {
+    name: "the unmarked sale claim accepts its closing second",
+    from: 'if (closingNow < claimClosesAt) return answer("claim", "claim-proof", claimClosesAt);',
+    to: 'if (closingNow <= claimClosesAt) return answer("claim", "claim-proof", claimClosesAt);',
+    wants: "unmarked sale: the closing second is not a claim",
+  },
+  {
+    name: "every closing window counts only the device time",
+    from: "const closingNow = Math.max(blockTimeSec, deviceTimeSec);",
+    to: "const closingNow = deviceTimeSec;",
+    wants: "short: a block at the closing second closes the early refund",
+  },
 ];
 const fail = (message) => {
   console.log("  FAIL  " + message);

@@ -819,6 +819,81 @@ console.log("=== 16) REOPENED SALE, EXACT PROOF, STALE BLOCK, LAZY LEAD ===");
   equal(expiredNoLead.reason, "claim-window-closed", "the expired sale names its window");
 }
 
+console.log("=== 17) THE CLOSING SECOND USES THE LATER OF BLOCK AND DEVICE TIME ===");
+{
+  const refundClosesAt = READY_BY - 180;
+  const refundAt = (arrival, blockTime, deviceTime) =>
+    decide({
+      escrow: escrow({ block: { ...escrow().block, timestamp: blockTime } }),
+      arrival,
+      deviceTimeSec: deviceTime,
+    });
+  for (const [name, arrival, reason] of [
+    ["short", short(), "arrival-short"],
+    ["locked", locked(), "arrival-locked"],
+  ]) {
+    const lastSafe = refundAt(arrival, refundClosesAt - 1, refundClosesAt - 1);
+    check(
+      lastSafe.action === "refund" && lastSafe.reason === reason && lastSafe.untilSec === refundClosesAt,
+      `${name}: the last safe second is an early refund`,
+      lastSafe,
+    );
+    const closing = refundAt(arrival, refundClosesAt, refundClosesAt);
+    check(
+      closing.action === "none" && closing.reason === "refund-margin",
+      `${name}: the closing second is not an early refund`,
+      closing,
+    );
+    const deviceAhead = refundAt(arrival, refundClosesAt - 1, refundClosesAt);
+    check(
+      deviceAhead.action === "none" && deviceAhead.reason === "refund-margin",
+      `${name}: a device clock at the closing second closes the early refund`,
+      deviceAhead,
+    );
+    const blockAhead = refundAt(arrival, refundClosesAt, refundClosesAt - 1);
+    check(
+      blockAhead.action === "none" && blockAhead.reason === "refund-margin",
+      `${name}: a block at the closing second closes the early refund`,
+      blockAhead,
+    );
+  }
+
+  const claimClosesAt = T1 - 60;
+  const claimAt = (blockTime, deviceTime) =>
+    decide({
+      side: "sale",
+      escrow: escrow({ block: { ...escrow().block, timestamp: blockTime } }),
+      arrival: arrived(),
+      deviceTimeSec: deviceTime,
+    });
+  const lastSafeClaim = claimAt(claimClosesAt - 1, claimClosesAt - 1);
+  check(
+    lastSafeClaim.action === "claim" &&
+      lastSafeClaim.reason === "claim-proof" &&
+      lastSafeClaim.untilSec === claimClosesAt,
+    "unmarked sale: the last safe second is a claim",
+    lastSafeClaim,
+  );
+  const closingClaim = claimAt(claimClosesAt, claimClosesAt);
+  check(
+    closingClaim.action === "none" && closingClaim.reason === "claim-margin",
+    "unmarked sale: the closing second is not a claim",
+    closingClaim,
+  );
+  const deviceAheadClaim = claimAt(claimClosesAt - 1, claimClosesAt);
+  check(
+    deviceAheadClaim.action === "none" && deviceAheadClaim.reason === "claim-margin",
+    "unmarked sale: a device clock at the closing second closes the claim",
+    deviceAheadClaim,
+  );
+  const blockAheadClaim = claimAt(claimClosesAt, claimClosesAt - 1);
+  check(
+    blockAheadClaim.action === "none" && blockAheadClaim.reason === "claim-margin",
+    "unmarked sale: a block at the closing second closes the claim",
+    blockAheadClaim,
+  );
+}
+
 if (problems.length) {
   for (const problem of problems) console.log("  FAIL  " + problem);
   console.log("FAILED: " + problems.length + " problem(s)");
