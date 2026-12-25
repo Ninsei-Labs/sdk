@@ -670,6 +670,25 @@ async function selfTest({ mutate = true } = {}) {
     count += 1;
     if (!ok) failed += 1;
   }
+  const defaultNodesOk =
+    JSON.stringify(DEFAULT_XMR_NODES.mainnet.map((node) => [node.url, node.operator])) ===
+      JSON.stringify([
+        ["https://xmr-node.cakewallet.com:18081", "Cake Wallet"],
+        ["https://xmr.cryptostorm.is", "cryptostorm"],
+        ["https://xmr.triplebit.org", "Triplebit"],
+      ]) &&
+    JSON.stringify(DEFAULT_XMR_NODES.stagenet.map((node) => [node.url, node.operator])) ===
+      JSON.stringify([
+        ["https://xmr-stagenet.ninsei.finance", "Ninsei"],
+        ["https://stagenet.xmr.kernal.eu:38089", "kernal.eu"],
+      ]);
+  console.log(
+    (defaultNodesOk ? "  ok    " : "  FAIL  ") +
+      "the default mainnet nodes name the three known operators and stagenet is unchanged" +
+      (defaultNodesOk ? "" : " " + JSON.stringify(DEFAULT_XMR_NODES)),
+  );
+  count += 1;
+  if (!defaultNodesOk) failed += 1;
   const liveCapture = async (fetchImpl, targets, options = {}) => {
     const out = [];
     const err = [];
