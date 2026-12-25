@@ -79,6 +79,16 @@ const PROVIDER_STRING_CODES = new Set([
   "REPLACEMENT_UNDERPRICED",
   "UNSUPPORTED_OPERATION",
   "BAD_DATA",
+  "ERR_BAD_RESPONSE",
+  "ERR_BAD_REQUEST",
+  "ERR_NETWORK",
+  "ERR_CANCELED",
+  "ERR_FR_TOO_MANY_REDIRECTS",
+  "ERR_DEPRECATED",
+  "ERR_BAD_OPTION_VALUE",
+  "ERR_BAD_OPTION",
+  "ERR_NOT_SUPPORT",
+  "ERR_INVALID_URL",
   // Node/undici socket codes. They are transport failures, not a caller's decision inside its own `send` wrapper;
   // classifying them as `caller-refused` made a dropped RPC look like a deliberate refusal.
   "ECONNRESET",
@@ -145,6 +155,7 @@ const actionFailure = (error, step) => {
   const receiptStatus = error && error.receipt && error.receipt.status;
   const explicitReject =
     code === 4001 ||
+    code === 5000 ||
     code === "ACTION_REJECTED" ||
     /user rejected|user denied|rejected by user|denied by user|action_rejected/i.test(message);
   // A NAMED REVERT WINS OVER A MESSAGE THAT MENTIONS "revert"; a wallet's own 4001 wins over generic
@@ -157,7 +168,7 @@ const actionFailure = (error, step) => {
     receiptStatus === "0";
   if (namedRevert) throw new SdkError("contract-reverted", { step, why: "revert" });
   // 4001 IS THE PERSON'S DECISION, not a chain answer. A textual rejection is accepted as the same event
-  // because some injected providers send no numeric code.
+  // because some injected providers send no numeric code. WalletConnect uses 5000 for the same decision.
   if (explicitReject) throw new SdkError("wallet-rejected", { step });
   // REVERT DATA ONLY COUNTS AFTER A REFUSAL. A 4001/ACTION_REJECTED error may carry arbitrary provider data;
   // it is still the person's decision, not an escrow answer. A revert reason inside a failed estimate is the

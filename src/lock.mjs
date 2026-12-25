@@ -11,6 +11,7 @@ import * as engine from "./engine.mjs";
 import * as flow from "./swap-flow.mjs";
 import { walletError, isGasFailure } from "./actions.mjs";
 import { assertWalletChain } from "./chainGuard.mjs";
+import { ERROR_CODES } from "./codes.mjs";
 
 // Bring these bytes32 fields to 0x form once, at the boundary. The encoder requires the prefix. These are the
 // fields encoded as bytes32 that do not enter the order context string.
@@ -115,6 +116,7 @@ export async function send(request, wallet, deps = {}) {
       : provider
         ? (at) => evm.readProviderBlockHash(provider, at)
         : null;
+  let walletAsked = false;
   try {
     return await evm.fundOrder({
       ...canonical,
@@ -124,7 +126,10 @@ export async function send(request, wallet, deps = {}) {
       nowSec: Number.isSafeInteger(Number(deps.nowSec)) && Number(deps.nowSec) > 0 ? Number(deps.nowSec) : null,
       onPredicted: deps.onPredicted,
       onSent: deps.onSent,
-      send: (tx) => wallet.send({ ...tx, chainId: canonical.chainId, from: canonical.locker }),
+      send: (tx) => {
+        walletAsked = true;
+        return wallet.send({ ...tx, chainId: canonical.chainId, from: canonical.locker });
+      },
       // NORMALISING THE RECEIPT ARGUMENT'S SHAPE - HERE, AT THE CORE'S BOUNDARY, NOT AT EVERY CALLER.
       //
       // funding.js calls the receipt with an OBJECT { hash } (waitReceipt), while the adapter contract declares
@@ -138,7 +143,15 @@ export async function send(request, wallet, deps = {}) {
       transaction: typeof wallet.transaction === "function" ? (hash) => wallet.transaction(hash) : null,
     });
   } catch (error) {
-    // A named reason passes as is. The adapter and reader codes are the answer and must not be overridden.
+    // A named reason from the flow passes as is; the original error keeps its receipt fields for the revert
+    // cleanup in swaps.start. The adapter and reader codes are the answer and must not be overridden.
+    if (error && typeof error.code === "string" && (error instanceof SdkError || ERROR_CODES.includes(error.code))) {
+      throw error;
+    }
+    // ONCE THE WALLET WAS ASKED TO SEND, AN UNNAMED ERROR IS NOT PROOF THAT NOTHING WAS SENT. Classify the
+    // wallet's answer with the same vocabulary as the other actions: a refusal keeps its refusal code, while an
+    // unclassified error stays unknown and leaves the pending deposit for reconcileFunding.
+    if (walletAsked) throw walletError(error, "lock");
     if (error && typeof error.code === "string") throw error;
     // A NUMERIC PROVIDER CODE IS A WALLET ANSWER, NOT BAD INPUT. The funding send runs through the same adapter as
     // markReady/claim/refund; 4001 is a person's rejection, 4100/-32002 are wallet state. Classify it before this
