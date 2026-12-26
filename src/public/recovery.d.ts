@@ -551,13 +551,13 @@ export interface SettlementLogReaderOptions {
   readonly timeoutMs?: number;
   /** A lower span than the shape limit; it cannot raise the provider limit. */
   readonly maxWindow?: number;
-  /** The smallest span the reader may split to. Defaults to one block. */
+  /** The smallest span the reader may split to. Defaults to 1000 blocks. */
   readonly minWindow?: number;
   /** Spans asked at once. Defaults to six. */
   readonly concurrency?: number;
   /** Retries for a busy or timed-out provider. Defaults to two. */
   readonly retries?: number;
-  /** A hard cap on the `eth_getLogs` requests one read may send. By default it follows the initial span. */
+  /** A hard cap on the `eth_getLogs` requests one read may send. By default it follows the initial span and widens when a smaller provider limit is adopted. */
   readonly maxRequests?: number;
   /** The pause between busy retries; an injected clock keeps tests deterministic. */
   readonly pause?: (ms: number) => Promise<void>;

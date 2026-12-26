@@ -106,10 +106,27 @@ const failureOf = (url, method, outcome = {}) => ({
   ...(outcome.status === undefined ? {} : { status: outcome.status }),
   ...(outcome.code === undefined ? {} : { code: outcome.code }),
   ...(outcome.message === undefined ? {} : { message: String(outcome.message) }),
+  ...(outcome.data === undefined ? {} : { data: outcome.data }),
 });
 
-const rangeFailure = (failure) => {
+const providerWords = (failure) => {
   const message = String(failure.message || "");
+  const data = failure.data;
+  if (data === undefined || data === null || data === "") return message;
+  let extra = "";
+  if (typeof data === "string") extra = data;
+  else {
+    try {
+      extra = JSON.stringify(data);
+    } catch {
+      /* an unreadable provider detail is not a refusal */
+    }
+  }
+  return extra ? `${message} ${extra}` : message;
+};
+
+const rangeFailure = (failure) => {
+  const message = providerWords(failure);
   if (
     Number(failure.code) === -32005 &&
     !/rate|too many requests|busy|retry|request limit|limit reached/i.test(message)
@@ -122,14 +139,21 @@ const rangeFailure = (failure) => {
 
 /** The span a provider names in its refusal, when it names one. */
 const namedLimit = (failure) => {
-  const message = String(failure.message || "");
-  const match =
-    /only (\d+) (?:blocks )?are allowed/i.exec(message) ??
-    /ranges over (\d+) blocks are not supported/i.exec(message) ??
-    /limit(?:ed)? (?:to )?(\d+) (?:blocks|results)/i.exec(message);
-  if (!match) return null;
-  const limit = Number(match[1]);
-  return Number.isSafeInteger(limit) && limit > 0 ? limit : null;
+  const text = providerWords(failure);
+  const patterns = [
+    /only (\d+) (?:blocks )?are allowed/i,
+    /ranges over (\d+) blocks are not supported/i,
+    /limit(?:ed)? (?:to )?(\d+) (?:blocks|results)/i,
+    /maximum\s+(?:block\s+)?range\s*:?\s*(\d+)/i,
+    /maximum\s+(\d+)\s+blocks?\b/i,
+  ];
+  for (const pattern of patterns) {
+    const match = pattern.exec(text);
+    if (!match) continue;
+    const limit = Number(match[1]);
+    if (Number.isSafeInteger(limit) && limit > 0) return limit;
+  }
+  return null;
 };
 
 const busyFailure = (failure) => {
@@ -138,7 +162,7 @@ const busyFailure = (failure) => {
   if (Number(failure.code) === 429) return true;
   if (Number(failure.code) === -32005) return true;
   return /rate limit|too many requests|busy|timeout|timed out|temporarily unavailable|request limit|limit reached|retry/i.test(
-    String(failure.message || ""),
+    providerWords(failure),
   );
 };
 
@@ -204,7 +228,13 @@ export function createSettlementLogReader(options = {}) {
   }
   if (typeof pause !== "function") throw bad("pause");
 
-  const requestProvider = async (url, method, params) => {
+  const requestProvider = async (url, method, params, budget = null) => {
+    if (budget) {
+      budget.requests += 1;
+      if (budget.requests > budget.max) {
+        throw failed("too-many-requests", [{ url, method, message: "request cap" }]);
+      }
+    }
     let response;
     try {
       response = await fetchImpl(url, {
@@ -236,6 +266,7 @@ export function createSettlementLogReader(options = {}) {
           status: response.status,
           code: body.error.code,
           message: body.error.message || "provider error",
+          data: body.error.data,
         }),
       };
     }
@@ -245,10 +276,10 @@ export function createSettlementLogReader(options = {}) {
     return { body };
   };
 
-  const askProvider = async (url, method, params) => {
+  const askProvider = async (url, method, params, budget = null) => {
     let last = null;
     for (let attempt = 0; attempt <= retries; attempt++) {
-      const outcome = await requestProvider(url, method, params);
+      const outcome = await requestProvider(url, method, params, budget);
       if (outcome.body !== undefined) return outcome;
       last = outcome.failure;
       if (rangeFailure(last) || !busyFailure(last) || attempt === retries) return outcome;
@@ -262,13 +293,7 @@ export function createSettlementLogReader(options = {}) {
     let refusedWidth = false;
     let limit = null;
     for (const url of rpcs) {
-      if (budget) {
-        budget.requests += 1;
-        if (budget.requests > budget.max) {
-          throw failed("too-many-requests", [{ url, method: "eth_getLogs", message: "request cap" }]);
-        }
-      }
-      const outcome = await askProvider(url, "eth_getLogs", [filter]);
+      const outcome = await askProvider(url, "eth_getLogs", [filter], budget);
       if (outcome.body !== undefined) {
         if (Array.isArray(outcome.body.result)) return outcome.body.result;
         failures.push(failureOf(url, "eth_getLogs", { message: "logs are not a list" }));
@@ -399,13 +424,17 @@ export function createSettlementLogReader(options = {}) {
     let span = initialSpan;
     const total = numericTo - numericFrom + 1;
     // A CALLER CANNOT MAKE THE READ UNBOUNDED. The cap follows the work the initial span implies, with room for
-    // splitting and retries. A node with a 100-block limit therefore fails this cap instead of asking 180,000 times.
+    // every provider and its busy retries. A node that names a smaller limit widens the cap when the reader adopts
+    // that limit, so a healthy answering node is never cut off by the request budget.
+    const plannedRequests = (size) =>
+      Math.max(100, Math.ceil(total / size) * rpcs.length * (retries + 1) + concurrency);
     const budget = {
       requests: 0,
-      max:
-        configuredMaxRequests === undefined
-          ? Math.max(100, Math.ceil(total / initialSpan) * 2 + concurrency)
-          : configuredMaxRequests,
+      max: configuredMaxRequests === undefined ? plannedRequests(initialSpan) : configuredMaxRequests,
+    };
+    const widenBudget = (size) => {
+      if (configuredMaxRequests !== undefined) return;
+      budget.max = Math.max(budget.max, plannedRequests(size));
     };
     const waiting = [];
     for (let at = numericFrom; at <= numericTo; at += span) {
@@ -453,6 +482,7 @@ export function createSettlementLogReader(options = {}) {
           if (error.limit !== null && error.limit < size) {
             if (error.limit < minWindow) throw failed("range-too-wide", error.providers);
             span = Math.min(span, error.limit);
+            widenBudget(span);
             for (let at = start; at <= end; at += error.limit) {
               enqueue(at, Math.min(end, at + error.limit - 1));
             }

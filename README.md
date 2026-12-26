@@ -415,7 +415,8 @@ privacy-preserving path for a recovery page, because the RPC does not learn whic
 The transport is separate from the decoder. `createSettlementLogReader({ rpcs, fetchImpl?, timeoutMs?, maxWindow?, minWindow?, concurrency?, retries?, maxRequests?, pause? })`
 returns the `evmLogs` seam: it chooses the span from the filter shape (10 million blocks for one address and one
 topic, 100 thousand for one address and two topics or several addresses, 30 thousand without an address), asks
-spans in parallel, and learns a smaller span when a provider refuses one. It tries the caller's RPCs in order,
+spans in parallel, and learns a smaller span when a provider refuses one (the limit may be named in the error message
+or in `error.data`). It tries the caller's RPCs in order,
 splits a refused numeric range, and for a single block that every RPC refuses it reads `eth_getBlockReceipts` by
 block number only and applies the address and topic filters locally. A busy answer is retried. A tag range cannot
 be subdivided, so a refusal there is the named unknown. If the evidence cannot be completed the reader throws
