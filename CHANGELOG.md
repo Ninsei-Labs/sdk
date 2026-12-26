@@ -1,3 +1,7 @@
+## 0.69.2 — 2026-12-26
+
+- `sweep.restore` progress no longer counts the library's block-hash list or pool reads as swap progress. Heights below the scan range keep `at` at the scan start and `ratio` at zero; heights inside the range follow the scanned blocks up to the top. The final result and balances are unchanged.
+
 ## 0.69.1 — 2026-12-26
 
 - An arrival read that sees the chain move between two block batches drops the node's page cache before its replay. The replay then starts from the new branch, and later checks on that page reuse only the new branch.
