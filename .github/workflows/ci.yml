@@ -1,9 +1,10 @@
 name: CI
 
 # The checks run on every pull request and on every push to main. A cheap preflight fails fast on a stale browser
-# bundle, a manifest mismatch or a secret-shaped literal. The expensive work then runs in three parallel matrix
-# blocks: the full coverage battery, the core guard checks, and the claim and funding checks. The matrix
-# uses fail-fast, so one red block cancels its siblings instead of leaving the workflow running for another hour.
+# bundle, a manifest mismatch or a secret-shaped literal. The expensive work then runs in five parallel matrix
+# blocks: the full coverage battery, the quote and wire guards, two action and recovery guard blocks, and the claim
+# and funding checks. The matrix uses fail-fast, so one red block cancels its siblings instead of leaving the
+# workflow running for another hour.
 on:
   pull_request:
     # `ready_for_review` is not part of the default pull_request types: without it, marking a draft ready would not
@@ -116,7 +117,7 @@ jobs:
       - name: Check that every script CI names exists
         run: pnpm run check:ci-scripts
 
-  # FOUR INDEPENDENT BLOCKS, ONE JOB ID. `fail-fast` cancels the other matrix legs when one fails. Coverage is
+  # FIVE INDEPENDENT BLOCKS, ONE JOB ID. `fail-fast` cancels the other matrix legs when one fails. Coverage is
   # deliberately one block: its baseline is computed over the complete registry, so splitting the registry would
   # change the meaning of the gate. The core guard battery is split by measured runtime, not by test meaning.
   checks:
@@ -124,15 +125,17 @@ jobs:
     needs: preflight
     strategy:
       fail-fast: true
-      max-parallel: 4
+      max-parallel: 5
       matrix:
         include:
           - block: coverage
             label: SDK coverage
           - block: quote-wire
             label: 'SDK core: quote/wire'
-          - block: action-recovery
-            label: 'SDK core: action/recovery'
+          - block: action-recovery-a
+            label: 'SDK core: action/recovery A'
+          - block: action-recovery-b
+            label: 'SDK core: action/recovery B'
           - block: claim
             label: SDK claim
     runs-on: ubuntu-latest
@@ -166,59 +169,63 @@ jobs:
         run: pnpm run check:factory-selectors
 
       - name: Break the pack guard (both containers read, unknown shapes refused)
-        if: matrix.block == 'action-recovery'
+        if: matrix.block == 'action-recovery-a'
         run: pnpm run check:pack-mutations
 
       - name: Break the vendor-bundle guard (RED, then named)
-        if: matrix.block == 'action-recovery'
+        if: matrix.block == 'action-recovery-b'
         run: pnpm run check:vendor-bundles-mutations
 
       - name: Break the batch recovery guard (RED, then restored)
-        if: matrix.block == 'action-recovery'
+        if: matrix.block == 'action-recovery-a'
         run: pnpm run check:recovery-batch-mutations
 
       - name: Break the relay and wire guards (RED, then restored)
         if: matrix.block == 'quote-wire'
         run: pnpm run check:guard-mutations -- --group=quote-wire
 
-      - name: Break the action and recovery guards (RED, then restored)
-        if: matrix.block == 'action-recovery'
-        run: pnpm run check:guard-mutations -- --group=action-recovery
+      - name: Break the action and recovery guards A (RED, then restored)
+        if: matrix.block == 'action-recovery-a'
+        run: pnpm run check:guard-mutations -- --group=action-recovery-a
+
+      - name: Break the action and recovery guards B (RED, then restored)
+        if: matrix.block == 'action-recovery-b'
+        run: pnpm run check:guard-mutations -- --group=action-recovery-b
 
       - name: Break the entry-types guard (RED, then restored)
-        if: matrix.block == 'action-recovery'
+        if: matrix.block == 'action-recovery-b'
         run: pnpm run check:types-mutations
 
       - name: Break the refusals guard (RED, then restored)
-        if: matrix.block == 'action-recovery'
+        if: matrix.block == 'action-recovery-a'
         run: pnpm run check:refusals-mutations
 
       # THE NATIVE AMOUNT AND THE SIGNED XMR ATOMIC. The native check runs in the coverage battery; this step
       # proves its rounding guards are load-bearing.
       - name: Break the native amount guard (RED, then restored)
-        if: matrix.block == 'action-recovery'
+        if: matrix.block == 'action-recovery-b'
         run: pnpm run check:native-amount-mutations
 
       - name: Break the decline guard (RED, then restored)
-        if: matrix.block == 'action-recovery'
+        if: matrix.block == 'action-recovery-b'
         run: pnpm run check:decline-mutations
 
       - name: Break the terminal-states guard (RED, then restored)
-        if: matrix.block == 'action-recovery'
+        if: matrix.block == 'action-recovery-a'
         run: pnpm run check:terminal-mutations
 
       - name: Break the action-decision guard (RED, then restored)
-        if: matrix.block == 'action-recovery'
+        if: matrix.block == 'action-recovery-b'
         run: pnpm run check:action-decision-mutations
 
       # DLEQ WIRE IS JS-ONLY. Keeping it out of the oracle job means a Go/Rust build failure cannot hide a parser
       # regression, and the check does not wait for the external binaries.
       - name: Fuzz the DLEQ wire shape
-        if: matrix.block == 'action-recovery'
+        if: matrix.block == 'action-recovery-b'
         run: pnpm run check:dleq-wire
 
       # THE CLAIM AND FUNDING CHECKS: the second money path. Keeping them beside the core checks would make one job wait
-      # for the 27-minute action-window suite before it starts.
+      # for the action and recovery mutation blocks before it starts.
       - name: Break the 0.61.0 claim guards (RED, then restored)
         if: matrix.block == 'claim'
         run: pnpm run check:claim-mutations
