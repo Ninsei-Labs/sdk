@@ -1,6 +1,8 @@
-## Unreleased
+## 0.69.1 — 2026-12-26
 
 - An arrival read that sees the chain move between two block batches drops the node's page cache before its replay. The replay then starts from the new branch, and later checks on that page reuse only the new branch.
+- A checkpointed witness read no longer reuses page blocks from an earlier read. Its request sequence matches a cold read, and the resumed window is read from the node; checks without a checkpoint keep the page block cache.
+- The settlement log reader counts every `eth_getLogs` HTTP request, including busy retries, against the default request budget and widens that budget when it adopts a smaller provider limit. A range limit named in a provider's error message or `error.data` (PublicNode `exceed maximum block range: N`, Tenderly `maximum N blocks`) is obeyed from the next span on, so a long read completes with the default options while one configured node answers.
 
 ## 0.69.0 — 2026-12-26
 
