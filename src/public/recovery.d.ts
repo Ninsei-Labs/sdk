@@ -551,7 +551,7 @@ export interface SettlementLogReaderOptions {
   readonly timeoutMs?: number;
   /** A lower span than the shape limit; it cannot raise the provider limit. */
   readonly maxWindow?: number;
-  /** The smallest span the reader may split to. Defaults to one block. */
+  /** The smallest span the reader may split to. Defaults to 1000 blocks. */
   readonly minWindow?: number;
   /** Spans asked at once. Defaults to six. */
   readonly concurrency?: number;

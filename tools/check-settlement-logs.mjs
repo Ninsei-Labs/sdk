@@ -370,6 +370,78 @@ const log = (address, topic, data = "0x") => ({
   ok("a provider limit named in error.data is learned and used");
 }
 
+// A STRUCTURED error.data IS READ THE SAME WAY. JSON-encoded provider details carry the same words.
+{
+  let calls = 0;
+  const ranges = [];
+  const reader = createSettlementLogReader({
+    rpcs: [RPCS[0]],
+    pause: async () => {},
+    fetchImpl: async (url, init) => {
+      calls += 1;
+      const [filter] = requestOf(init).params;
+      const range = Number(BigInt(filter.toBlock)) - Number(BigInt(filter.fromBlock)) + 1;
+      ranges.push(range);
+      if (range > 55_000) {
+        return response({
+          jsonrpc: "2.0",
+          id: 1,
+          error: {
+            code: -32602,
+            message: "invalid params",
+            data: { detail: "Block range too large: maximum 55000 blocks without an access key" },
+          },
+        });
+      }
+      return response({ jsonrpc: "2.0", id: 1, result: [] });
+    },
+  });
+  await reader({ address: ESCROW, topics: [TOPIC], fromBlock: 0, toBlock: 119_999 });
+  assert.equal(calls, 1 + Math.ceil(120_000 / 55_000), "the structured data limit was not used");
+  assert.ok(ranges.slice(1).every((range) => range <= 55_000));
+  ok("a provider limit in a structured error.data is learned and used");
+}
+
+// AN EXPLICIT maxRequests IS NOT WIDENED. The named limit lowers the span, but the caller's hard request cap still
+// stops the read after the second HTTP request.
+{
+  let calls = 0;
+  const reader = createSettlementLogReader({
+    rpcs: [RPCS[0]],
+    pause: async () => {},
+    maxRequests: 2,
+    fetchImpl: async (url, init) => {
+      calls += 1;
+      const [filter] = requestOf(init).params;
+      const range = Number(BigInt(filter.toBlock)) - Number(BigInt(filter.fromBlock)) + 1;
+      if (range > 55_000) {
+        return response({
+          jsonrpc: "2.0",
+          id: 1,
+          error: {
+            code: -32602,
+            message: "invalid params",
+            data: "Block range too large: maximum 55000 blocks without an access key. Try [...]",
+          },
+        });
+      }
+      return response({ jsonrpc: "2.0", id: 1, result: [] });
+    },
+  });
+  let error = null;
+  try {
+    await reader({ address: ESCROW, topics: [TOPIC], fromBlock: 0, toBlock: 6_199_999 });
+  } catch (caught) {
+    error = caught;
+  }
+  assert.ok(
+    error instanceof SdkError && error.code === "recovery-failed" && error.params.why === "too-many-requests",
+    "an explicit maxRequests did not stop the read",
+  );
+  assert.equal(calls, 2, "an explicit maxRequests was widened past its hard cap");
+  ok("an explicit maxRequests stays a hard cap after a named limit");
+}
+
 // THE FIRST NODE IS DOWN. The other two refuse different widths in their own words: PublicNode says
 // `exceed maximum block range: 50000`, Tenderly puts `maximum 55000 blocks` into error.data, and without an
 // address PublicNode refuses the query outright while Tenderly answers. A 6.2M-block read must complete with the
@@ -512,6 +584,30 @@ const log = (address, topic, data = "0x") => ({
   await reader({ topics: [[TOPIC]], fromBlock: 0, toBlock: 1 });
   assert.equal(calls, 2, "HTTP 503 was not retried");
   ok("HTTP 503 is retried");
+}
+
+// BUSY WORDS CAN LIVE IN error.data TOO. The reader must retry the provider instead of treating the answer as a
+// permanent failure just because the message says only `invalid params`.
+{
+  let calls = 0;
+  const reader = createSettlementLogReader({
+    rpcs: [RPCS[0]],
+    pause: async () => {},
+    fetchImpl: async () => {
+      calls += 1;
+      if (calls === 1) {
+        return response({
+          jsonrpc: "2.0",
+          id: 1,
+          error: { code: -32000, message: "invalid params", data: "rate limit exceeded, try again" },
+        });
+      }
+      return response({ jsonrpc: "2.0", id: 1, result: [] });
+    },
+  });
+  await reader({ topics: [[TOPIC]], fromBlock: 0, toBlock: 1 });
+  assert.equal(calls, 2, "busy words in error.data were not retried");
+  ok("busy wording in error.data is retried");
 }
 
 // THE ORDER SEARCH USES THE SAME SHAPE RULE. Both OrderCreated forms are queried one at a time, so the factory's

@@ -153,10 +153,14 @@ try {
   } catch (error) {
     mutantDataError = error;
   }
-  if (mutantDataError instanceof SdkError && mutantDataError.code === "recovery-failed") {
+  if (
+    mutantDataError instanceof SdkError &&
+    mutantDataError.code === "recovery-failed" &&
+    mutantDataError.params.why === "providers"
+  ) {
     ok("dropping error.data makes a Tenderly limit fail (the data limit is load-bearing)");
   } else {
-    bad("error.data mutation", "the mutant did not fail after dropping error.data");
+    bad("error.data mutation", "the mutant did not fail with providers after dropping error.data");
   }
 
   // THE BUDGET WIDENED FOR A LEARNED LIMIT IS LOAD-BEARING. Mutate that widening away and prove the same read

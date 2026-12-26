@@ -162,7 +162,7 @@ const busyFailure = (failure) => {
   if (Number(failure.code) === 429) return true;
   if (Number(failure.code) === -32005) return true;
   return /rate limit|too many requests|busy|timeout|timed out|temporarily unavailable|request limit|limit reached|retry/i.test(
-    String(failure.message || ""),
+    providerWords(failure),
   );
 };
 
@@ -228,7 +228,13 @@ export function createSettlementLogReader(options = {}) {
   }
   if (typeof pause !== "function") throw bad("pause");
 
-  const requestProvider = async (url, method, params) => {
+  const requestProvider = async (url, method, params, budget = null) => {
+    if (budget) {
+      budget.requests += 1;
+      if (budget.requests > budget.max) {
+        throw failed("too-many-requests", [{ url, method, message: "request cap" }]);
+      }
+    }
     let response;
     try {
       response = await fetchImpl(url, {
@@ -270,10 +276,10 @@ export function createSettlementLogReader(options = {}) {
     return { body };
   };
 
-  const askProvider = async (url, method, params) => {
+  const askProvider = async (url, method, params, budget = null) => {
     let last = null;
     for (let attempt = 0; attempt <= retries; attempt++) {
-      const outcome = await requestProvider(url, method, params);
+      const outcome = await requestProvider(url, method, params, budget);
       if (outcome.body !== undefined) return outcome;
       last = outcome.failure;
       if (rangeFailure(last) || !busyFailure(last) || attempt === retries) return outcome;
@@ -287,13 +293,7 @@ export function createSettlementLogReader(options = {}) {
     let refusedWidth = false;
     let limit = null;
     for (const url of rpcs) {
-      if (budget) {
-        budget.requests += 1;
-        if (budget.requests > budget.max) {
-          throw failed("too-many-requests", [{ url, method: "eth_getLogs", message: "request cap" }]);
-        }
-      }
-      const outcome = await askProvider(url, "eth_getLogs", [filter]);
+      const outcome = await askProvider(url, "eth_getLogs", [filter], budget);
       if (outcome.body !== undefined) {
         if (Array.isArray(outcome.body.result)) return outcome.body.result;
         failures.push(failureOf(url, "eth_getLogs", { message: "logs are not a list" }));
@@ -424,8 +424,8 @@ export function createSettlementLogReader(options = {}) {
     let span = initialSpan;
     const total = numericTo - numericFrom + 1;
     // A CALLER CANNOT MAKE THE READ UNBOUNDED. The cap follows the work the initial span implies, with room for
-    // every provider in the list and its busy retries. A node that names a smaller limit widens the cap when the
-    // reader adopts that limit, so a healthy answering node is never cut off by the attempt budget.
+    // every provider and its busy retries. A node that names a smaller limit widens the cap when the reader adopts
+    // that limit, so a healthy answering node is never cut off by the request budget.
     const plannedRequests = (size) =>
       Math.max(100, Math.ceil(total / size) * rpcs.length * (retries + 1) + concurrency);
     const budget = {
