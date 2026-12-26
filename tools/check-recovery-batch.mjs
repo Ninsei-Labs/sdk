@@ -885,9 +885,10 @@ for (const depth of [1, 2, 9]) {
   const base = syntheticChain(start, 40, 2, 4);
   const forkOffset = 15;
   const prefix = base.slice(0, forkOffset);
+  const payment = { block: 7, tx: 0 };
   const branch = [
     ...prefix,
-    ...syntheticChain(start + forkOffset, base.length - forkOffset, 2, 4, null, prefix[prefix.length - 1].hash),
+    ...syntheticChain(start + forkOffset, base.length - forkOffset, 2, 4, payment, prefix[prefix.length - 1].hash),
   ];
   const oldDaemon = syntheticDaemon(base, { topHeight: start + 40 });
   const newDaemon = syntheticDaemon(branch, { topHeight: start + 40 });
@@ -911,16 +912,63 @@ for (const depth of [1, 2, 9]) {
       toHeight: start + 39,
     }),
   );
+  const normalizeTransfers = (result) =>
+    (result.transfers || []).map((transfer) => ({
+      ...transfer,
+      url: "<url>",
+      agreedBy: (transfer.agreedBy || []).map((entry) => ({ ...entry, url: "<url>" })),
+    }));
   const verdict = (result) =>
     JSON.stringify({
       complete: result.complete,
       through: result.through,
-      transfers: result.transfers,
+      transfers: normalizeTransfers(result),
       failed: result.failed,
     });
   check(
-    read.complete === true && verdict(read) === verdict(fresh),
+    read.complete === true &&
+      read.transfers.length === 1 &&
+      read.transfers[0].height === start + forkOffset + payment.block &&
+      verdict(read) === verdict(fresh),
     "a reorganisation between two batches of one read completes with the fresh-page answer",
+  );
+
+  const witnessOld = syntheticDaemon(base, { topHeight: start + 40 });
+  const witnessNew = syntheticDaemon(branch, { topHeight: start + 40 });
+  let witnessActive = witnessOld;
+  let witnessBatches = 0;
+  const witnessFetch = (url, init) => {
+    if (String(url).includes("/get_blocks_by_height.bin")) {
+      witnessBatches += 1;
+      if (witnessBatches === 2) witnessActive = witnessNew;
+    }
+    return witnessActive.fetch(url, init);
+  };
+  const witnessRequest = (d, fetchImpl, nodeUrl) => ({
+    node: { url: nodeUrl, operator: "stagenet" },
+    address: ADDRESS,
+    viewSecret: VIEW,
+    spendPub: SPEND_PUB,
+    fromHeight: start,
+    tipHeight: start + 39,
+    fetch: fetchImpl || d.fetch,
+  });
+  const witness = await readRecoveryWitness(
+    witnessRequest(witnessOld, witnessFetch, "https://stagenet-reorg-witness.example"),
+  );
+  const freshWitness = await readRecoveryWitness(
+    witnessRequest(
+      syntheticDaemon(branch, { topHeight: start + 40 }),
+      null,
+      "https://stagenet-reorg-witness-fresh.example",
+    ),
+  );
+  check(
+    witness.complete === true &&
+      witness.transfers.length === 1 &&
+      witness.transfers[0].height === start + forkOffset + payment.block &&
+      verdict(witness) === verdict(freshWitness),
+    "a witness read with a reorganisation between two batches completes with the fresh-witness answer",
   );
 }
 

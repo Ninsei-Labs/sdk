@@ -3742,9 +3742,9 @@ export async function readRecovery(request) {
     } catch (error) {
       if (signal && signal.aborted) throw error;
       if (error && error.caller) throw error;
+      if (String(error && error.message) === "reorg") clearPageBlocks(node);
       if (String(error && error.message) === "reorg" && replay === 0) {
         replay += 1;
-        clearPageBlocks(node);
         prior = null;
         if (checkpoint && typeof checkpoint.discard === "function") {
           try {
@@ -4157,9 +4157,9 @@ export async function readRecoveryWitness(request) {
     } catch (error) {
       if (signal && signal.aborted) throw error;
       if (error && error.caller) throw error;
+      if (String(error && error.message) === "reorg") clearPageBlocks(node);
       if (String(error && error.message) === "reorg" && replay === 0) {
         replay += 1;
-        clearPageBlocks(node);
         prior = null;
         if (checkpoint && typeof checkpoint.discard === "function") {
           try {

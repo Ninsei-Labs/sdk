@@ -92,8 +92,8 @@ try {
     },
     {
       name: "the page cache reset on a reorganisation between batches",
-      from: "        clearPageBlocks(node);\n",
-      to: "",
+      from: 'if (String(error && error.message) === "reorg") clearPageBlocks(node);',
+      to: "if (false) clearPageBlocks(node);",
     },
   ];
 
