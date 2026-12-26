@@ -17,7 +17,9 @@
 // BREAKING RUNS (each mutates a COPY of the module in a temp directory; the tree is never touched):
 //   A) drop the `scanBack` subtraction -> the height assertion reddens;
 //   B) drop the locked second pass -> the locked case reddens;
-//   C) make the sync failure fatal -> the failing-sync case reddens.
+//   C) make the sync failure fatal -> the failing-sync case reddens;
+//   D) remove the progress path -> the progress checks redden;
+//   E) derive heights below the range from the library's share -> the share check reddens.
 //
 // Run: node tools/check-restore.mjs
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -299,22 +301,23 @@ function progressStandIn({
   steps = null,
   heightAtStart = 1,
   syncThrows = false,
+  reports = null,
 } = {}) {
   const calls = { rescan: 0, driverSync: [], walletSync: [], added: 0, removed: 0, emitted: 0, syncThrows: 0 };
   const listeners = new Set();
   let height = heightAtStart;
-  const points = steps || Array.from({ length: toHeight - fromHeight + 1 }, (_, i) => fromHeight + i);
+  const points =
+    reports ||
+    (steps || Array.from({ length: toHeight - fromHeight + 1 }, (_, i) => fromHeight + i)).map((at) => [
+      at,
+      toHeight > fromHeight ? (at - fromHeight) / (toHeight - fromHeight) : 1,
+    ]);
   const emit = async (listener = null) => {
     const targets = listener ? [listener] : [...listeners];
     for (const target of targets) {
-      for (const at of points) {
+      for (const [at, percent] of points) {
         calls.emitted += 1;
-        await target.onSyncProgress(
-          at,
-          fromHeight,
-          toHeight,
-          toHeight > fromHeight ? (at - fromHeight) / (toHeight - fromHeight) : 1,
-        );
+        await target.onSyncProgress(at, fromHeight, toHeight, percent);
       }
     }
   };
@@ -405,6 +408,43 @@ function progressStandIn({
   else bad("a progress scan ran rescanBlockchain " + a.calls.rescan + " time(s)");
   if (a.calls.added === 1 && a.calls.removed === 1) ok("the progress listener is removed when the scan ends");
   else bad("progress listener was added " + a.calls.added + " time(s) and removed " + a.calls.removed + " time(s)");
+}
+{
+  // THE LIBRARY'S BLOCK-HASH LIST IS NOT SWAP PROGRESS. Heights far below the range with the library's share rising
+  // to 0.98 do not move the caller's share. Once ten heights inside the range arrive, each reports its own block's
+  // share and the reported heights follow those blocks.
+  const below = Array.from({ length: 20 }, (_, i) => [100 + i * 40, 0.1 + (i * 0.88) / 19]);
+  const inside = Array.from({ length: 10 }, (_, i) => 1001 + i);
+  const reports = [...below, ...inside.map((at) => [at, (at - 1000) / 100])];
+  const a = progressStandIn({ fromHeight: 1000, toHeight: 1100, reports });
+  const events = [];
+  const result = await restoreWallet({
+    wallet: a.wallet,
+    fromHeight: 1010,
+    scanBack: 10,
+    onProgress: (event) => events.push(event),
+  });
+  const first = events[0];
+  if (
+    result.scanComplete === true &&
+    first &&
+    first.from === 1000 &&
+    first.to === 1100 &&
+    first.at === 1000 &&
+    first.ratio === 0 &&
+    events.filter((event) => event.at <= 1000).every((event) => event.ratio === 0)
+  ) {
+    ok("heights below the range keep the reported height at the start and the share at zero");
+  } else bad("below-range progress: " + JSON.stringify(events.slice(0, 4)));
+  const everyInside = inside.every((at) => {
+    const event = events.find((item) => item.at === at);
+    return event && Math.abs(event.ratio - (at - 1000) / 100) < 1e-9;
+  });
+  if (everyInside) ok("ten heights inside the range report each block's own share");
+  else bad("inside-range progress: " + JSON.stringify(events.map((event) => [event.at, event.ratio])));
+  const extras = events.filter((event) => event.at !== 1000 && event.at !== 1100 && !inside.includes(event.at));
+  if (extras.length === 0) ok("no height outside the range's blocks is reported");
+  else bad("unexpected progress heights: " + JSON.stringify(extras.map((event) => event.at)));
 }
 {
   const { wallet } = progressStandIn();
@@ -615,6 +655,40 @@ console.log("=== 8) BREAKING RUN D: no progress path -> the progress checks redd
             rescan: a.calls.rescan,
           }),
       );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+console.log("=== 9) BREAKING RUN E: heights below the range -> the share check reddens ===");
+{
+  const { file, dir } = mutated((source) => {
+    const before = source;
+    const src = source.replace("if (!Number.isFinite(at)) {", "if (!Number.isFinite(at) || at < from) {");
+    if (src === before) throw new Error("mutation E did not apply");
+    return src;
+  }, "e");
+  try {
+    const mod = await importFresh(file);
+    const below = Array.from({ length: 20 }, (_, i) => [100 + i * 40, 0.1 + (i * 0.88) / 19]);
+    const inside = Array.from({ length: 10 }, (_, i) => 1001 + i);
+    const reports = [...below, ...inside.map((at) => [at, (at - 1000) / 100])];
+    const a = progressStandIn({ fromHeight: 1000, toHeight: 1100, reports });
+    const events = [];
+    await mod.restoreWallet({
+      wallet: a.wallet,
+      fromHeight: 1010,
+      scanBack: 10,
+      onProgress: (event) => events.push(event),
+    });
+    const everyInside = inside.every((at) => {
+      const event = events.find((item) => item.at === at);
+      return event && Math.abs(event.ratio - (at - 1000) / 100) < 1e-9;
+    });
+    const extras = events.filter((event) => event.at !== 1000 && event.at !== 1100 && !inside.includes(event.at));
+    if (!everyInside || extras.length > 0)
+      ok("breaking run E REDDENS: deriving a height from the library's share invents blocks below the range");
+    else bad("breaking run E does not redden: the below-range share still looked like scan progress");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

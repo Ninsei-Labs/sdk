@@ -444,8 +444,9 @@ split silently. Both `sweep.sign` and `swaps.start` check the destination with `
 address for another Monero network is refused before a wallet or a funding send.
 
 `sweep.restore` accepts `onProgress({ from, to, at, ratio })`: `from` is the scan height, `to` the node's top, `at`
-the height reached and `ratio` the share done. It is called at the start, when the whole percent moves and once at the
-top. The callback is presentation only: a throwing listener does not change the balances, `scanComplete` or
+the height reached and `ratio` the share done. Progress below `from`, such as the library's block-hash list, leaves
+`at` at `from` and `ratio` at zero. It is called at the start, when the whole percent moves and once at the top. The
+callback is presentation only: a throwing listener does not change the balances, `scanComplete` or
 `scanIncompleteReason`, and a caller that omits it gets the same restore result.
 
 `sweep.sign` also requires the verified unspent `keyImages` (strings or records from `sweep.keyImages`). It reads the

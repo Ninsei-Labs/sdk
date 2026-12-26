@@ -215,11 +215,14 @@ const scanReporter = (onProgress, from, to) => {
   const report = (height, fraction = null, force = false, final = false) => {
     let at = Number(height);
     const ratio = Number(fraction);
-    // SOME LIBRARIES REPORT A WALLET-WIDE HEIGHT, NOT THE HEIGHT WITHIN THE REQUESTED RANGE. Use the block height
-    // when it is inside the range; otherwise derive the reached height from the library's share done. The caller
-    // still gets a height in the requested range, never a jump below its start.
-    if (!Number.isFinite(at) || at < from || at > to) {
+    // A LIBRARY REPORTS THE HEIGHT IT HAS READ, NOT A SHARE OF THE REQUESTED RANGE. Heights below the range are
+    // its block-hash list before the swap's blocks: keep the reported height at the range start and its share at
+    // zero until the library reaches the range. Heights inside the range follow the blocks, and heights above it
+    // stop at the top. Only a missing height falls back to the library's share.
+    if (!Number.isFinite(at)) {
       at = Number.isFinite(ratio) && ratio >= 0 && ratio <= 1 ? from + Math.round(ratio * (to - from)) : from;
+    } else if (at < from) {
+      at = from;
     }
     at = Math.max(from, Math.min(to, Math.floor(at)));
     if (!force && at <= lastAt) return;
