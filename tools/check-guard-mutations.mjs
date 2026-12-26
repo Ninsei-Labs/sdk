@@ -773,8 +773,9 @@ const cases = [
   },
 ];
 
-// TWO BALANCED CORE GROUPS. The split is by check, so a check's baseline is paid once per group and the two jobs
-// never mutate the same source file at the same time. Keep every check in exactly one group; the CI matrix runs both.
+// THREE BALANCED CORE GROUPS. The split is by check, so a check's baseline is paid once per group and the jobs
+// never mutate the same source file at the same time. Keep every check in exactly one group; the CI matrix runs all.
+// The action/recovery groups are split by measured runtime so both CI blocks finish in about the same time.
 const groups = {
   "quote-wire": new Set([
     "relay-adapter",
@@ -786,10 +787,9 @@ const groups = {
     "arrival-consensus",
     "recovery-key",
   ]),
-  "action-recovery": new Set([
+  "action-recovery-a": new Set(["sell-start", "sell-watch", "relay-claim", "arrival-recovery", "sweep-window"]),
+  "action-recovery-b": new Set([
     "action-state",
-    "sell-start",
-    "sell-watch",
     "action-decision",
     "actions-wallet-errors",
     "claim-sender",
@@ -797,15 +797,12 @@ const groups = {
     "order-proof",
     "claim-tip",
     "refund-if-missing",
-    "relay-claim",
     "key-view",
     "wallet-balances",
-    "arrival-recovery",
     "monerod-untrusted",
     "monerod-status",
     "recovery-read",
     "sweep-adapter",
-    "sweep-window",
   ]),
 };
 const groupArg = process.argv.find((arg) => arg.startsWith("--group="));
