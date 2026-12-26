@@ -95,6 +95,11 @@ try {
       from: 'if (String(error && error.message) === "reorg") clearPageBlocks(node);',
       to: "if (false) clearPageBlocks(node);",
     },
+    {
+      name: "the checkpoint witness page cache bypass",
+      from: "pageCache: checkpoint === null,",
+      to: "pageCache: true,",
+    },
   ];
 
   try {

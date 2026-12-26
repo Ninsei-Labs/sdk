@@ -550,6 +550,48 @@ const syntheticDaemon = (entries, extra = {}) => {
   check(!d.calls.some((call) => call.method === "get_block"), "the plain witness uses no per-block get_block");
 }
 
+// A checkpointed witness read reads its window from the node on resume, even when page memory holds the blocks.
+{
+  const d = daemon({ binary: twenty, topHeight: 2271620 });
+  let saved = null;
+  const checkpoint = {
+    read: () => saved,
+    save: (value) => {
+      saved = structuredClone(value);
+    },
+    discard: () => {
+      saved = null;
+    },
+  };
+  const witnessRequest = {
+    node: { url: "https://witness-checkpoint.example", operator: "witness" },
+    address: ADDRESS,
+    viewSecret: VIEW,
+    spendPub: SPEND_PUB,
+    fromHeight: 2271605,
+    tipHeight: 2271619,
+    fetch: d.fetch,
+    checkpoint,
+  };
+  const cold = await readRecoveryWitness(witnessRequest);
+  const coldBatchCalls = d.calls.filter((call) => call.path.endsWith("/get_blocks_by_height.bin"));
+  d.calls.length = 0;
+  const resumed = await readRecoveryWitness(witnessRequest);
+  const resumedBatchCalls = d.calls.filter((call) => call.path.endsWith("/get_blocks_by_height.bin"));
+  check(
+    cold.complete === true &&
+      resumed.complete === true &&
+      coldBatchCalls.length === 1 &&
+      resumedBatchCalls.length === 1,
+    "a checkpointed witness read requests its window again on resume, not from page blocks",
+  );
+  check(
+    resumedBatchCalls.length === 1 &&
+      JSON.stringify(Array.from(resumedBatchCalls[0].body)) === JSON.stringify(Array.from(req20)),
+    "the resumed witness batch still covers the whole grid window",
+  );
+}
+
 // A partial answer is a failed read, never an empty range.
 {
   const d = daemon({ binary: genesis, decodedBlocks: genesisDecoded, blockHashes: GENESIS_HASHES, topHeight: 2271620 });
