@@ -332,6 +332,124 @@ const log = (address, topic, data = "0x") => ({
   ok("a named provider limit is applied without halving");
 }
 
+// A PROVIDER CAN PUT ITS LIMIT IN error.data. Tenderly answers `invalid params` and names the block limit only in
+// data; the reader must read both places and obey the named span from the next request on.
+{
+  let calls = 0;
+  const ranges = [];
+  const reader = createSettlementLogReader({
+    rpcs: [RPCS[0]],
+    pause: async () => {},
+    fetchImpl: async (url, init) => {
+      const request = requestOf(init);
+      calls += 1;
+      const [filter] = request.params;
+      const from = Number(BigInt(filter.fromBlock));
+      const to = Number(BigInt(filter.toBlock));
+      ranges.push(to - from + 1);
+      if (to - from + 1 > 55_000) {
+        return response({
+          jsonrpc: "2.0",
+          id: 1,
+          error: {
+            code: -32602,
+            message: "invalid params",
+            data: "Block range too large: maximum 55000 blocks without an access key. Try [...]",
+          },
+        });
+      }
+      return response({ jsonrpc: "2.0", id: 1, result: [] });
+    },
+  });
+  await reader({ address: ESCROW, topics: [TOPIC], fromBlock: 0, toBlock: 6_199_999 });
+  assert.equal(calls, 1 + Math.ceil(6_200_000 / 55_000), "the data limit was not used from the next span");
+  assert.ok(
+    ranges.slice(1).every((range) => range <= 55_000),
+    "a span after the refusal was wider than the limit named in error.data",
+  );
+  ok("a provider limit named in error.data is learned and used");
+}
+
+// THE FIRST NODE IS DOWN. The other two refuse different widths in their own words: PublicNode says
+// `exceed maximum block range: 50000`, Tenderly puts `maximum 55000 blocks` into error.data, and without an
+// address PublicNode refuses the query outright while Tenderly answers. A 6.2M-block read must complete with the
+// default options: orders within 300 log queries per event form, escrow events within three queries per span.
+{
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    const request = requestOf(init);
+    if (request.method !== "eth_getLogs") throw new Error(`unexpected method ${request.method}`);
+    const [filter] = request.params;
+    calls.push({ url, filter });
+    if (url === RPCS[0]) throw new Error("connect ECONNREFUSED");
+    const range = Number(BigInt(filter.toBlock)) - Number(BigInt(filter.fromBlock)) + 1;
+    if (url === RPCS[1]) {
+      if (filter.address === undefined) {
+        return response({
+          jsonrpc: "2.0",
+          id: 1,
+          error: { code: -32602, message: "eth_getLogs requires an address" },
+        });
+      }
+      if (range > 50_000) {
+        return response({
+          jsonrpc: "2.0",
+          id: 1,
+          error: { code: -32701, message: "exceed maximum block range: 50000" },
+        });
+      }
+      return response({ jsonrpc: "2.0", id: 1, result: [] });
+    }
+    if (range > 55_000) {
+      return response({
+        jsonrpc: "2.0",
+        id: 1,
+        error: {
+          code: -32602,
+          message: "invalid params",
+          data: "Block range too large: maximum 55000 blocks without an access key. Try [...]",
+        },
+      });
+    }
+    return response({ jsonrpc: "2.0", id: 1, result: [] });
+  };
+  const orderReader = createSettlementLogReader({ rpcs: RPCS, fetchImpl, pause: async () => {} });
+  const found = await findSwaps({
+    mnemonic: TEST_MNEMONIC,
+    chainId: 421614,
+    factory: ESCROW,
+    evmLogs: orderReader,
+    fromBlock: 0,
+    toBlock: 6_199_999,
+  });
+  assert.equal(found.swaps.length, 0);
+  const forms = new Map();
+  for (const { filter } of calls) {
+    const key = JSON.stringify(filter.topics);
+    forms.set(key, (forms.get(key) ?? 0) + 1);
+  }
+  assert.equal(forms.size, 2, "the order search did not ask both event forms");
+  for (const count of forms.values()) {
+    assert.ok(count <= 300, `the order search used ${count} log queries for one event form`);
+  }
+  ok("with the first node down, a 6.2M order read completes within 300 log queries per event form");
+
+  calls.length = 0;
+  const eventReader = createSettlementLogReader({ rpcs: RPCS, fetchImpl, pause: async () => {} });
+  const events = await readEscrowEventsByTopic({ evmLogs: eventReader, fromBlock: 0, toBlock: 6_199_999 });
+  assert.equal(events.length, 0);
+  const perSpan = new Map();
+  for (const { filter } of calls) {
+    const key = `${filter.fromBlock}:${filter.toBlock}`;
+    perSpan.set(key, (perSpan.get(key) ?? 0) + 1);
+  }
+  assert.equal(perSpan.size, Math.ceil(6_200_000 / 30_000), "the escrow event read did not cover 6.2M in 30k spans");
+  for (const count of perSpan.values()) {
+    assert.ok(count <= 3, `one escrow event span took ${count} log queries`);
+  }
+  ok("with the first node down, a 6.2M escrow event read completes with at most three queries a span");
+}
+
 // A NAMED LIMIT BELOW THE MINIMUM SPAN IS A REFUSAL, NOT A REASON TO ASK 180,000 TIMES.
 {
   let calls = 0;

@@ -102,6 +102,130 @@ try {
   } else {
     bad("request cap mutation", "the mutant did not complete the two windows");
   }
+
+  // A LIMIT NAMED ONLY IN error.data IS LOAD-BEARING. Mutate the provider-error capture to drop data and prove a
+  // Tenderly-shaped refusal stops working while the shipped reader learns its 55,000-block span.
+  const dataCapture = "data: body.error.data,";
+  if (!source.includes(dataCapture))
+    throw new Error("the provider error.data capture moved; update this mutations check");
+  const dataSource = source
+    .replace('from "./errors.mjs"', `from "${pathToFileURL(join(ROOT, "src", "errors.mjs")).href}"`)
+    .replace(dataCapture, "data: undefined,");
+  if (dataSource === source) throw new Error("the data mutation changed nothing");
+  const dataPath = join(dir, "recovery-logs-data.mjs");
+  writeFileSync(dataPath, dataSource, "utf8");
+  const dataModule = await import(pathToFileURL(dataPath).href + "?v=" + process.pid);
+  const dataFetch = async (url, init) => {
+    const [filter] = JSON.parse(init.body).params;
+    const range = Number(BigInt(filter.toBlock)) - Number(BigInt(filter.fromBlock)) + 1;
+    if (range > 55_000) {
+      return response({
+        jsonrpc: "2.0",
+        id: 1,
+        error: {
+          code: -32602,
+          message: "invalid params",
+          data: "Block range too large: maximum 55000 blocks without an access key. Try [...]",
+        },
+      });
+    }
+    return response({ jsonrpc: "2.0", id: 1, result: [] });
+  };
+  const dataReader = createSettlementLogReader({
+    rpcs: [RPC],
+    fetchImpl: dataFetch,
+    pause: async () => {},
+  });
+  await dataReader({ address: "0x" + "33".repeat(20), topics: [TOPIC], fromBlock: 0, toBlock: 6_199_999 });
+  const mutantDataReader = dataModule.createSettlementLogReader({
+    rpcs: [RPC],
+    fetchImpl: dataFetch,
+    pause: async () => {},
+  });
+  let mutantDataError = null;
+  try {
+    await mutantDataReader({
+      address: "0x" + "33".repeat(20),
+      topics: [TOPIC],
+      fromBlock: 0,
+      toBlock: 6_199_999,
+    });
+  } catch (error) {
+    mutantDataError = error;
+  }
+  if (mutantDataError instanceof SdkError && mutantDataError.code === "recovery-failed") {
+    ok("dropping error.data makes a Tenderly limit fail (the data limit is load-bearing)");
+  } else {
+    bad("error.data mutation", "the mutant did not fail after dropping error.data");
+  }
+
+  // THE BUDGET WIDENED FOR A LEARNED LIMIT IS LOAD-BEARING. Mutate that widening away and prove the same read
+  // stops at the old 100-request cap although the second node answers every 50,000-block span.
+  const widenGuard = "widenBudget(span);";
+  if (!source.includes(widenGuard)) throw new Error("the budget widening moved; update this mutations check");
+  const widenSource = source
+    .replace('from "./errors.mjs"', `from "${pathToFileURL(join(ROOT, "src", "errors.mjs")).href}"`)
+    .replace(widenGuard, "/* widened budget removed */");
+  if (widenSource === source) throw new Error("the widening mutation changed nothing");
+  const widenPath = join(dir, "recovery-logs-widen.mjs");
+  writeFileSync(widenPath, widenSource, "utf8");
+  const widenModule = await import(pathToFileURL(widenPath).href + "?v=" + process.pid);
+  const limitRpcs = ["https://down.example", "https://public.example", "https://tenderly.example"];
+  const limitsFetch = async (url, init) => {
+    const [filter] = JSON.parse(init.body).params;
+    if (url === limitRpcs[0]) throw new Error("connect ECONNREFUSED");
+    const range = Number(BigInt(filter.toBlock)) - Number(BigInt(filter.fromBlock)) + 1;
+    if (url === limitRpcs[1] && range > 50_000) {
+      return response({
+        jsonrpc: "2.0",
+        id: 1,
+        error: { code: -32701, message: "exceed maximum block range: 50000" },
+      });
+    }
+    if (url === limitRpcs[2] && range > 55_000) {
+      return response({
+        jsonrpc: "2.0",
+        id: 1,
+        error: {
+          code: -32602,
+          message: "invalid params",
+          data: "Block range too large: maximum 55000 blocks without an access key. Try [...]",
+        },
+      });
+    }
+    return response({ jsonrpc: "2.0", id: 1, result: [] });
+  };
+  const limitReader = createSettlementLogReader({
+    rpcs: limitRpcs,
+    fetchImpl: limitsFetch,
+    pause: async () => {},
+  });
+  await limitReader({ address: "0x" + "33".repeat(20), topics: [TOPIC], fromBlock: 0, toBlock: 6_199_999 });
+  const mutantWidenReader = widenModule.createSettlementLogReader({
+    rpcs: limitRpcs,
+    fetchImpl: limitsFetch,
+    pause: async () => {},
+  });
+  let mutantWidenError = null;
+  try {
+    await mutantWidenReader({
+      address: "0x" + "33".repeat(20),
+      topics: [TOPIC],
+      fromBlock: 0,
+      toBlock: 6_199_999,
+    });
+  } catch (error) {
+    mutantWidenError = error;
+  }
+  if (
+    mutantWidenError instanceof SdkError &&
+    mutantWidenError.code === "recovery-failed" &&
+    mutantWidenError.params.why === "too-many-requests"
+  ) {
+    ok("removing the widened budget makes the answering node hit the old cap (the budget is load-bearing)");
+  } else {
+    bad("widened budget mutation", "the mutant did not stop at the request cap");
+  }
 } catch (error) {
   bad("mutations setup", String(error && error.message ? error.message : error));
 } finally {

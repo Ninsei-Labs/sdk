@@ -106,10 +106,27 @@ const failureOf = (url, method, outcome = {}) => ({
   ...(outcome.status === undefined ? {} : { status: outcome.status }),
   ...(outcome.code === undefined ? {} : { code: outcome.code }),
   ...(outcome.message === undefined ? {} : { message: String(outcome.message) }),
+  ...(outcome.data === undefined ? {} : { data: outcome.data }),
 });
 
-const rangeFailure = (failure) => {
+const providerWords = (failure) => {
   const message = String(failure.message || "");
+  const data = failure.data;
+  if (data === undefined || data === null || data === "") return message;
+  let extra = "";
+  if (typeof data === "string") extra = data;
+  else {
+    try {
+      extra = JSON.stringify(data);
+    } catch {
+      /* an unreadable provider detail is not a refusal */
+    }
+  }
+  return extra ? `${message} ${extra}` : message;
+};
+
+const rangeFailure = (failure) => {
+  const message = providerWords(failure);
   if (
     Number(failure.code) === -32005 &&
     !/rate|too many requests|busy|retry|request limit|limit reached/i.test(message)
@@ -122,14 +139,21 @@ const rangeFailure = (failure) => {
 
 /** The span a provider names in its refusal, when it names one. */
 const namedLimit = (failure) => {
-  const message = String(failure.message || "");
-  const match =
-    /only (\d+) (?:blocks )?are allowed/i.exec(message) ??
-    /ranges over (\d+) blocks are not supported/i.exec(message) ??
-    /limit(?:ed)? (?:to )?(\d+) (?:blocks|results)/i.exec(message);
-  if (!match) return null;
-  const limit = Number(match[1]);
-  return Number.isSafeInteger(limit) && limit > 0 ? limit : null;
+  const text = providerWords(failure);
+  const patterns = [
+    /only (\d+) (?:blocks )?are allowed/i,
+    /ranges over (\d+) blocks are not supported/i,
+    /limit(?:ed)? (?:to )?(\d+) (?:blocks|results)/i,
+    /maximum\s+(?:block\s+)?range\s*:?\s*(\d+)/i,
+    /maximum\s+(\d+)\s+blocks?\b/i,
+  ];
+  for (const pattern of patterns) {
+    const match = pattern.exec(text);
+    if (!match) continue;
+    const limit = Number(match[1]);
+    if (Number.isSafeInteger(limit) && limit > 0) return limit;
+  }
+  return null;
 };
 
 const busyFailure = (failure) => {
@@ -236,6 +260,7 @@ export function createSettlementLogReader(options = {}) {
           status: response.status,
           code: body.error.code,
           message: body.error.message || "provider error",
+          data: body.error.data,
         }),
       };
     }
@@ -399,13 +424,17 @@ export function createSettlementLogReader(options = {}) {
     let span = initialSpan;
     const total = numericTo - numericFrom + 1;
     // A CALLER CANNOT MAKE THE READ UNBOUNDED. The cap follows the work the initial span implies, with room for
-    // splitting and retries. A node with a 100-block limit therefore fails this cap instead of asking 180,000 times.
+    // every provider in the list and its busy retries. A node that names a smaller limit widens the cap when the
+    // reader adopts that limit, so a healthy answering node is never cut off by the attempt budget.
+    const plannedRequests = (size) =>
+      Math.max(100, Math.ceil(total / size) * rpcs.length * (retries + 1) + concurrency);
     const budget = {
       requests: 0,
-      max:
-        configuredMaxRequests === undefined
-          ? Math.max(100, Math.ceil(total / initialSpan) * 2 + concurrency)
-          : configuredMaxRequests,
+      max: configuredMaxRequests === undefined ? plannedRequests(initialSpan) : configuredMaxRequests,
+    };
+    const widenBudget = (size) => {
+      if (configuredMaxRequests !== undefined) return;
+      budget.max = Math.max(budget.max, plannedRequests(size));
     };
     const waiting = [];
     for (let at = numericFrom; at <= numericTo; at += span) {
@@ -453,6 +482,7 @@ export function createSettlementLogReader(options = {}) {
           if (error.limit !== null && error.limit < size) {
             if (error.limit < minWindow) throw failed("range-too-wide", error.providers);
             span = Math.min(span, error.limit);
+            widenBudget(span);
             for (let at = start; at <= end; at += error.limit) {
               enqueue(at, Math.min(end, at + error.limit - 1));
             }
