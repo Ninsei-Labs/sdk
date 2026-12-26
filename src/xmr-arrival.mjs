@@ -951,7 +951,7 @@ const makeBlockReader = (mode, node, fetchImpl, timeoutMs, options = {}) => {
   const cache = new Map();
   const rangeStart = Number.isSafeInteger(Number(options.rangeStart)) ? Number(options.rangeStart) : null;
   const rangeEnd = Number.isSafeInteger(Number(options.rangeEnd)) ? Number(options.rangeEnd) : rangeStart;
-  const cacheEnabled = mode !== "single" && rangeStart !== null;
+  const cacheEnabled = mode !== "single" && rangeStart !== null && options.pageCache !== false;
   let cachePrepared = false;
   let cacheDisabled = false;
   let prefixThrough = rangeStart === null ? null : rangeStart - 1;
@@ -4001,6 +4001,9 @@ export async function readRecoveryWitness(request) {
       onBytes: countBytes,
       rangeStart: fromHeight,
       rangeEnd: top,
+      // A checkpointed witness read must issue the same window requests as a cold read. Page memory serves
+      // repeated checks without a checkpoint; a checkpoint resume validates and reads its window from the node.
+      pageCache: checkpoint === null,
     });
     const fromWindow = startRecord ? gridIndex(startRecord.through.height) : firstWindow;
     const windowStart = gridStart(fromWindow);
