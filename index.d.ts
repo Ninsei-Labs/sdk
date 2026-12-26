@@ -2292,7 +2292,8 @@ export interface SweepApi {
 }
 
 /** One block-scan report: `from` is the height the scan started at, `to` is the height it reads to, `at` is the
- * height reached so far and `ratio` is the share done (0..1). The last report of a complete scan has `at === to`
+ * height reached so far and `ratio` is the share done (0..1). Progress below `from`, such as the library's
+ * block-hash list, leaves `at` at `from` and `ratio` at zero. The last report of a complete scan has `at === to`
  * and `ratio === 1`. */
 export interface SweepRestoreProgress {
   readonly from: number;
@@ -2317,8 +2318,9 @@ export interface SweepRestoreRequest {
   readonly rescanWhenLocked?: boolean;
   /**
    * Called as the full scan reads blocks. The report names the start, the node top, the reached height and the share
-   * done; it is called at the start, when the whole percent changes and once at the top. A throwing callback does not
-   * change the scan, its balances or `scanComplete`.
+   * done; progress below the start leaves the reached height at the start and the share at zero. It is called at the
+   * start, when the whole percent changes and once at the top. A throwing callback does not change the scan, its
+   * balances or `scanComplete`.
    */
   readonly onProgress?: (event: SweepRestoreProgress) => void;
 
