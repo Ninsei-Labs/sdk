@@ -90,6 +90,11 @@ try {
       from: "    !recovery.poolIncomplete &&\n",
       to: "    true &&\n",
     },
+    {
+      name: "the page cache reset on a reorganisation between batches",
+      from: 'if (String(error && error.message) === "reorg") clearPageBlocks(node);',
+      to: "if (false) clearPageBlocks(node);",
+    },
   ];
 
   try {

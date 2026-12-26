@@ -163,6 +163,15 @@ const dropPageBlocksAbove = (node, height) => {
     }
   }
 };
+// A CHAIN THAT MOVED BETWEEN TWO BATCHES OF ONE READ can leave blocks of both branches in page memory. The reader
+// cannot tell which cached blocks belong to the old branch, so it drops the whole node cache before its one replay.
+// The replay then fills the cache from the new branch only; later checks reuse that branch.
+const clearPageBlocks = (node) => {
+  const cache = pageBlockCaches.get(node.url);
+  if (!cache) return;
+  cache.blocks.clear();
+  cache.bytes = 0;
+};
 
 // ONE FAILED REQUEST, IN THE SHAPE THE CALLER CAN SHOW. A node that did not answer is not evidence about the
 // transaction; it is a visible reason: a timeout, a transport failure, an HTTP status or a bad answer. The list
@@ -3733,6 +3742,7 @@ export async function readRecovery(request) {
     } catch (error) {
       if (signal && signal.aborted) throw error;
       if (error && error.caller) throw error;
+      if (String(error && error.message) === "reorg") clearPageBlocks(node);
       if (String(error && error.message) === "reorg" && replay === 0) {
         replay += 1;
         prior = null;
@@ -4147,6 +4157,7 @@ export async function readRecoveryWitness(request) {
     } catch (error) {
       if (signal && signal.aborted) throw error;
       if (error && error.caller) throw error;
+      if (String(error && error.message) === "reorg") clearPageBlocks(node);
       if (String(error && error.message) === "reorg" && replay === 0) {
         replay += 1;
         prior = null;

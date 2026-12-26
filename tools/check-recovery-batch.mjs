@@ -877,6 +877,101 @@ for (const depth of [1, 2, 9]) {
   );
 }
 
+// A REORGANISATION BETWEEN TWO BATCHES OF ONE READ leaves no blocks of the old branch in page memory. Without the
+// reset, the replay reuses the old prefix below the new branch, hits the same broken parent link and stays incomplete
+// until the page is reloaded.
+{
+  const start = 2271600;
+  const base = syntheticChain(start, 40, 2, 4);
+  const forkOffset = 15;
+  const prefix = base.slice(0, forkOffset);
+  const payment = { block: 7, tx: 0 };
+  const branch = [
+    ...prefix,
+    ...syntheticChain(start + forkOffset, base.length - forkOffset, 2, 4, payment, prefix[prefix.length - 1].hash),
+  ];
+  const oldDaemon = syntheticDaemon(base, { topHeight: start + 40 });
+  const newDaemon = syntheticDaemon(branch, { topHeight: start + 40 });
+  let active = oldDaemon;
+  let batches = 0;
+  const switchingFetch = (url, init) => {
+    if (String(url).includes("/get_blocks_by_height.bin")) {
+      batches += 1;
+      if (batches === 2) active = newDaemon;
+    }
+    return active.fetch(url, init);
+  };
+  const node = { url: "https://stagenet-reorg-between-batches.example", operator: "stagenet" };
+  const read = await readRecovery(
+    request(oldDaemon, { fetch: switchingFetch, node, fromHeight: start, toHeight: start + 39 }),
+  );
+  const fresh = await readRecovery(
+    request(syntheticDaemon(branch, { topHeight: start + 40 }), {
+      node: { url: "https://stagenet-reorg-between-batches-fresh.example", operator: "stagenet" },
+      fromHeight: start,
+      toHeight: start + 39,
+    }),
+  );
+  const normalizeTransfers = (result) =>
+    (result.transfers || []).map((transfer) => ({
+      ...transfer,
+      url: "<url>",
+      agreedBy: (transfer.agreedBy || []).map((entry) => ({ ...entry, url: "<url>" })),
+    }));
+  const verdict = (result) =>
+    JSON.stringify({
+      complete: result.complete,
+      through: result.through,
+      transfers: normalizeTransfers(result),
+      failed: result.failed,
+    });
+  check(
+    read.complete === true &&
+      read.transfers.length === 1 &&
+      read.transfers[0].height === start + forkOffset + payment.block &&
+      verdict(read) === verdict(fresh),
+    "a reorganisation between two batches of one read completes with the fresh-page answer",
+  );
+
+  const witnessOld = syntheticDaemon(base, { topHeight: start + 40 });
+  const witnessNew = syntheticDaemon(branch, { topHeight: start + 40 });
+  let witnessActive = witnessOld;
+  let witnessBatches = 0;
+  const witnessFetch = (url, init) => {
+    if (String(url).includes("/get_blocks_by_height.bin")) {
+      witnessBatches += 1;
+      if (witnessBatches === 2) witnessActive = witnessNew;
+    }
+    return witnessActive.fetch(url, init);
+  };
+  const witnessRequest = (d, fetchImpl, nodeUrl) => ({
+    node: { url: nodeUrl, operator: "stagenet" },
+    address: ADDRESS,
+    viewSecret: VIEW,
+    spendPub: SPEND_PUB,
+    fromHeight: start,
+    tipHeight: start + 39,
+    fetch: fetchImpl || d.fetch,
+  });
+  const witness = await readRecoveryWitness(
+    witnessRequest(witnessOld, witnessFetch, "https://stagenet-reorg-witness.example"),
+  );
+  const freshWitness = await readRecoveryWitness(
+    witnessRequest(
+      syntheticDaemon(branch, { topHeight: start + 40 }),
+      null,
+      "https://stagenet-reorg-witness-fresh.example",
+    ),
+  );
+  check(
+    witness.complete === true &&
+      witness.transfers.length === 1 &&
+      witness.transfers[0].height === start + forkOffset + payment.block &&
+      verdict(witness) === verdict(freshWitness),
+    "a witness read with a reorganisation between two batches completes with the fresh-witness answer",
+  );
+}
+
 // A FULL POOL IS ADVISORY: THE PAYMENT IN A BLOCK GIVES THE SAME VERDICT, WITH LESS THAN 10 MB MORE DOWNLOAD.
 // The partial pool is named apart from a failed pool read, never proves absence, and a repeat does not spend the
 // budget again.
