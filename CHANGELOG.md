@@ -1,3 +1,7 @@
+## 0.69.3 — 2026-12-27
+
+- A repeated arrival check computes only what is new. A verified block keeps its decoded search result for each watched address on the page, and a waiting pool transaction keeps its result per body. Fresh, cached and resumed answers stay equal; reorgs, eviction and replacements drop the cached search results with the raw blobs. Cached and failed reads refresh confirmations and time locks at the current tip, and scan records count in the cache byte limits.
+
 ## 0.69.2 — 2026-12-26
 
 - `sweep.restore` progress no longer counts the library's block-hash list or pool reads as swap progress. Heights below the scan range keep `at` at the scan start and `ratio` at zero; heights inside the range follow the scanned blocks up to the top. The final result and balances are unchanged.
