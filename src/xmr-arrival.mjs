@@ -110,14 +110,38 @@ const maybeYield = async () => {
 // PARSED BLOCKS ARE KEPT AS THEIR RAW BLOBS, NOT AS DECODED JSON. The longest check has hundreds of blocks per
 // operator; raw blobs are about ten times smaller. The cache lives in page memory only and is bounded per node.
 const BLOCK_CACHE_MAX_BYTES = 32 * 1024 * 1024;
+const POOL_SCAN_CACHE_MAX_BYTES = 8 * 1024 * 1024;
 const pageBlockCaches = new Map();
 const pageBlockCache = (node) => {
   let cache = pageBlockCaches.get(node.url);
   if (!cache) {
-    cache = { blocks: new Map(), bytes: 0, poolScans: new Map() };
+    cache = { blocks: new Map(), bytes: 0, poolScans: new Map(), poolBytes: 0 };
     pageBlockCaches.set(node.url, cache);
   }
   return cache;
+};
+// A remembered scan and a remembered pool record are objects and strings, not raw bytes. Their retained size is
+// estimated from their JSON text, and both the block entry's byte count and a separate pool-scan budget are kept
+// under a limit so page memory stays bounded after many checks.
+const jsonBytesOf = (value) => {
+  try {
+    const text = JSON.stringify(value);
+    return text ? text.length * 2 : 0;
+  } catch {
+    return 0;
+  }
+};
+const evictPageBlocks = (cache, keepHeight = null) => {
+  // EVICT FROM THE TOP. The prefix starting at the range start is what the next check reuses; dropping the lowest
+  // heights would make a range over the cap miss from the start and download everything again.
+  while (cache.bytes > BLOCK_CACHE_MAX_BYTES && cache.blocks.size > 1) {
+    let highest = null;
+    for (const key of cache.blocks.keys()) if (key !== keepHeight && (highest === null || key > highest)) highest = key;
+    if (highest === null) break;
+    const dropped = cache.blocks.get(highest);
+    cache.blocks.delete(highest);
+    cache.bytes -= dropped.bytes;
+  }
 };
 // A PAGE CHECK REMEMBERS THE SEARCH IT MADE, NOT ONLY THE RAW BLOCK. A verified block already decoded and searched
 // for one watched address is not decoded or searched again while it stays in the chain; the result belongs to the
@@ -140,7 +164,7 @@ const rememberBlockScan = (node, scanKey, height, block, scan) => {
   const hash = normalizedHash(block.hash);
   if (!entry || entry.hash !== hash) return;
   if (!entry.scans) entry.scans = new Map();
-  entry.scans.set(scanKey, {
+  const record = {
     hash,
     block: {
       hash,
@@ -150,7 +174,17 @@ const rememberBlockScan = (node, scanKey, height, block, scan) => {
       minerHash: normalizedHash(block.minerHash),
     },
     scan,
-  });
+  };
+  record.bytes = jsonBytesOf(record);
+  const previous = entry.scans.get(scanKey);
+  if (previous) {
+    entry.bytes -= previous.bytes || 0;
+    cache.bytes -= previous.bytes || 0;
+  }
+  entry.scans.set(scanKey, record);
+  entry.bytes += record.bytes;
+  cache.bytes += record.bytes;
+  evictPageBlocks(cache, height);
 };
 const rememberPoolScan = (node, scanKey, txid, bodyKey, result) => {
   const cache = pageBlockCache(node);
@@ -159,14 +193,43 @@ const rememberPoolScan = (node, scanKey, txid, bodyKey, result) => {
     byTxid = new Map();
     cache.poolScans.set(scanKey, byTxid);
   }
-  byTxid.set(txid, { bodyKey, result });
-  while (byTxid.size > 50000) byTxid.delete(byTxid.keys().next().value);
+  const record = { bodyKey, result };
+  record.bytes = jsonBytesOf(record);
+  const previous = byTxid.get(txid);
+  if (previous) cache.poolBytes -= previous.bytes || 0;
+  byTxid.set(txid, record);
+  cache.poolBytes += record.bytes;
+  while (byTxid.size > 50000) {
+    const oldest = byTxid.keys().next().value;
+    const dropped = byTxid.get(oldest);
+    byTxid.delete(oldest);
+    cache.poolBytes -= dropped.bytes || 0;
+  }
+  while (cache.poolBytes > POOL_SCAN_CACHE_MAX_BYTES) {
+    let removed = false;
+    for (const map of cache.poolScans.values()) {
+      if (!map.size) continue;
+      const oldest = map.keys().next().value;
+      const dropped = map.get(oldest);
+      map.delete(oldest);
+      cache.poolBytes -= dropped.bytes || 0;
+      removed = true;
+      break;
+    }
+    if (!removed) break;
+  }
 };
 const prunePoolScans = (node, scanKey, txids) => {
   const cache = pageBlockCaches.get(node.url);
   const byTxid = cache && cache.poolScans.get(scanKey);
   if (!byTxid) return;
-  for (const key of [...byTxid.keys()]) if (!txids.has(key)) byTxid.delete(key);
+  for (const key of [...byTxid.keys()]) {
+    if (txids.has(key)) continue;
+    const dropped = byTxid.get(key);
+    byTxid.delete(key);
+    cache.poolBytes -= dropped.bytes || 0;
+  }
+  if (!byTxid.size) cache.poolScans.delete(scanKey);
 };
 // A TXID PROMISES THE BODY, BUT A STAND-IN OR A FAULTY NODE CAN ANSWER ANOTHER BODY UNDER THE SAME HASH. The
 // remembered pool search is keyed by the fields the search reads, so a changed body is searched again like a fresh
@@ -201,16 +264,7 @@ const storePageBlock = (node, height, source) => {
   };
   cache.blocks.set(height, entry);
   cache.bytes += entry.bytes;
-  // EVICT FROM THE TOP. The prefix starting at the range start is what the next check reuses; dropping the lowest
-  // heights would make a range over the cap miss from the start and download everything again.
-  while (cache.bytes > BLOCK_CACHE_MAX_BYTES && cache.blocks.size > 1) {
-    let highest = null;
-    for (const key of cache.blocks.keys()) if (key !== height && (highest === null || key > highest)) highest = key;
-    if (highest === null) break;
-    const dropped = cache.blocks.get(highest);
-    cache.blocks.delete(highest);
-    cache.bytes -= dropped.bytes;
-  }
+  evictPageBlocks(cache, height);
 };
 const dropPageBlocksAbove = (node, height) => {
   const cache = pageBlockCaches.get(node.url);
@@ -232,6 +286,7 @@ const clearPageBlocks = (node) => {
   cache.blocks.clear();
   cache.bytes = 0;
   cache.poolScans.clear();
+  cache.poolBytes = 0;
 };
 
 // ONE FAILED REQUEST, IN THE SHAPE THE CALLER CAN SHOW. A node that did not answer is not evidence about the
@@ -1056,6 +1111,7 @@ const makeBlockReader = (mode, node, fetchImpl, timeoutMs, options = {}) => {
     page.blocks.clear();
     page.bytes = 0;
     page.poolScans.clear();
+    page.poolBytes = 0;
   };
   const storeSource = (height, item) => {
     if (!item || !item.source) return;
@@ -1795,19 +1851,12 @@ function observationBase(tx, hit) {
   };
 }
 
-function hydrateObservation(
-  base,
-  node,
-  { height, blockHash, confirmations, tipHeight, pool = false, confirmationsRaw = null },
-) {
+function hydrateObservation(base, node, { height, blockHash, confirmations, pool = false }) {
   return {
     txid: base.txid,
     height,
     blockHash,
-    confirmations:
-      confirmationsRaw === null || confirmationsRaw === undefined
-        ? confirmations
-        : confirmationsOf({ confirmations: confirmationsRaw }, height, tipHeight),
+    confirmations,
     pool,
     outputs: base.outputs.map((output) => ({ ...output })),
     amountAtomic: base.amountAtomic,
@@ -2318,9 +2367,7 @@ async function scanRecoveryPoolState(
         height: null,
         blockHash: null,
         confirmations: 0,
-        tipHeight: poolTip,
         pool: true,
-        confirmationsRaw: null,
       });
       refreshUnlockState(observation, { tipHeight: poolTip, nowSec });
       transfers.push(observation);
@@ -3605,8 +3652,6 @@ export async function readRecovery(request) {
                 height,
                 blockHash: block.hash,
                 confirmations,
-                tipHeight,
-                confirmationsRaw: entry.confirmationsRaw,
               }),
             );
           }
@@ -3712,8 +3757,6 @@ export async function readRecovery(request) {
               height,
               blockHash: block.hash,
               confirmations,
-              tipHeight: tipTop,
-              confirmationsRaw: entry.confirmationsRaw,
             }),
           );
         }
@@ -4392,8 +4435,6 @@ export async function readRecoveryWitness(request) {
                   height,
                   blockHash: block.hash,
                   confirmations,
-                  tipHeight: observedTip,
-                  confirmationsRaw: entry.confirmationsRaw,
                 }),
               );
             }
