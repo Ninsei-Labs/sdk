@@ -1137,4 +1137,198 @@ for (const depth of [1, 2, 9]) {
   );
 }
 
+// A REPEATED CHECK COMPUTES ONLY WHAT IS NEW. On 170 blocks of 52 transactions for three operators, a
+// second check with nothing new takes at most a tenth of the processor time; with one new block every operator is
+// asked only for that block, once, and its payment is found. The scan results stay in page memory with the block
+// cache, never on disk.
+{
+  const start = 2271600;
+  const prefix = `stagenet-incremental-${++daemonSequence}`;
+  const nodes = ["a", "b", "c"].map((letter) => ({
+    url: `https://${prefix}-${letter}.example`,
+    operator: `${prefix}-${letter}`,
+  }));
+  const routes = (daemons) => {
+    const byHost = new Map(nodes.map((node, index) => [new URL(node.url).hostname, daemons[index]]));
+    return (url, init) => byHost.get(new URL(url).hostname).fetch(url, init);
+  };
+  const checkRequest = (fetch) => ({
+    nodes,
+    address: ADDRESS,
+    viewSecret: VIEW,
+    spendPub: SPEND_PUB,
+    fromHeight: start,
+    toHeight: null,
+    expectedAtomic: WATCHED_AMOUNT,
+    minConfirmations: 1,
+    amountRule: "exact",
+    spentStatus: false,
+    fetch,
+  });
+  const chain170 = syntheticChain(start, 170, 52, 1980);
+  const firstDaemons = nodes.map(() => syntheticDaemon(chain170, { topHeight: start + 170 }));
+  const firstFetch = routes(firstDaemons);
+  const cpuFirstStart = process.cpuUsage();
+  const firstVerdict = await verifyArrival(checkRequest(firstFetch));
+  const cpuFirst = process.cpuUsage(cpuFirstStart);
+  check(firstVerdict.state === "pending" || firstVerdict.state === "arrived",
+    `three operators read 170 blocks of 52 transactions (${firstVerdict.state})`);
+  const secondDaemons = nodes.map(() => syntheticDaemon(chain170, { topHeight: start + 170 }));
+  const secondFetch = routes(secondDaemons);
+  const cpuSecondStart = process.cpuUsage();
+  const secondVerdict = await verifyArrival(checkRequest(secondFetch));
+  const cpuSecond = process.cpuUsage(cpuSecondStart);
+  const firstCpu = firstVerdict && (cpuFirst.user + cpuFirst.system);
+  const secondCpu = cpuSecond.user + cpuSecond.system;
+  check(
+    secondVerdict.state === firstVerdict.state &&
+      secondCpu <= firstCpu / 10 &&
+      secondDaemons.every((d) => !d.calls.some((call) => call.path.endsWith("/get_blocks_by_height.bin"))),
+    `a second check with nothing new takes at most a tenth of the processor time (${Math.round(secondCpu / 1000)} ms of ${Math.round(firstCpu / 1000)} ms)`,
+  );
+
+  const chain171 = syntheticChain(start, 171, 52, 1980, { block: 170, tx: 0 });
+  const thirdDaemons = nodes.map(() => syntheticDaemon(chain171, { topHeight: start + 171 }));
+  const thirdFetch = routes(thirdDaemons);
+  const cpuThirdStart = process.cpuUsage();
+  const thirdVerdict = await verifyArrival(checkRequest(thirdFetch));
+  const cpuThird = process.cpuUsage(cpuThirdStart);
+  const thirdHeights = thirdDaemons.map((d) =>
+    d.calls
+      .filter((call) => call.path.endsWith("/get_blocks_by_height.bin"))
+      .flatMap((call) => requestHeights(call.body)),
+  );
+  check(
+    thirdVerdict.state === "arrived" &&
+      thirdVerdict.seen === true &&
+      thirdVerdict.height === start + 170 &&
+      thirdHeights.every((heights) => heights.length === 1 && heights[0] === start + 170) &&
+      cpuThird.user + cpuThird.system <= firstCpu / 10,
+    `one new block is searched once for every operator and its payment is found (${thirdVerdict.state})`,
+  );
+}
+
+// A PAYMENT MOVES TO ANOTHER BLOCK IN A REORGANISATION OF DEPTH 1, 2 AND 9. The cached prefix stays, the old suffix
+// is dropped and the verdict equals a fresh page on the new branch.
+for (const depth of [1, 2, 9]) {
+  const start = 2271700;
+  const prefix = `stagenet-incremental-reorg-${depth}-${++daemonSequence}`;
+  const nodes = ["a", "b", "c"].map((letter) => ({
+    url: `https://${prefix}-${letter}.example`,
+    operator: `${prefix}-${letter}`,
+  }));
+  const routes = (daemons) => {
+    const byHost = new Map(nodes.map((node, index) => [new URL(node.url).hostname, daemons[index]]));
+    return (url, init) => byHost.get(new URL(url).hostname).fetch(url, init);
+  };
+  const requestFor = (fetch) => ({
+    nodes,
+    address: ADDRESS,
+    viewSecret: VIEW,
+    spendPub: SPEND_PUB,
+    fromHeight: start,
+    toHeight: null,
+    expectedAtomic: WATCHED_AMOUNT,
+    minConfirmations: 1,
+    amountRule: "exact",
+    spentStatus: false,
+    fetch,
+  });
+  const base = syntheticChain(start, 40, 2, 4);
+  const forkAt = base.length - depth;
+  const shared = base.slice(0, forkAt);
+  const oldPayment = { block: 0, tx: 0 };
+  const newPayment = depth === 1 ? { block: 0, tx: 1 } : { block: depth - 1, tx: 0 };
+  const oldChain = [
+    ...shared,
+    ...syntheticChain(start + forkAt, depth, 2, 4, oldPayment, shared[shared.length - 1].hash),
+  ];
+  const branch = [
+    ...shared,
+    ...syntheticChain(start + forkAt, depth, 2, 4, newPayment, shared[shared.length - 1].hash),
+  ];
+  const oldDaemons = nodes.map(() => syntheticDaemon(oldChain, { topHeight: start + 40 }));
+  const oldVerdict = await verifyArrival(requestFor(routes(oldDaemons)));
+  const branchDaemons = nodes.map(() => syntheticDaemon(branch, { topHeight: start + 40 }));
+  const branchVerdict = await verifyArrival(requestFor(routes(branchDaemons)));
+  const freshNodes = nodes.map((node) => ({
+    url: `https://${prefix}-fresh-${new URL(node.url).hostname}`,
+    operator: node.operator,
+  }));
+  const freshDaemons = freshNodes.map(() => syntheticDaemon(branch, { topHeight: start + 40 }));
+  const freshByHost = new Map(freshNodes.map((node, index) => [new URL(node.url).hostname, freshDaemons[index]]));
+  const freshRoute = (url, init) => freshByHost.get(new URL(url).hostname).fetch(url, init);
+  const freshVerdict = await verifyArrival({ ...requestFor(freshRoute), nodes: freshNodes });
+  const normalize = (value) =>
+    JSON.parse(JSON.stringify(value), (key, item) =>
+      typeof item === "string" && /^https:\/\//.test(item) ? "<url>" : item,
+    );
+  const oldTransfer = (oldVerdict.transfers || [])[0] || null;
+  const newTransfer = (branchVerdict.transfers || [])[0] || null;
+  const freshTransfer = (freshVerdict.transfers || [])[0] || null;
+  check(
+    oldVerdict.state === "arrived" &&
+      branchVerdict.state === "arrived" &&
+      freshVerdict.state === "arrived" &&
+      oldTransfer &&
+      newTransfer &&
+      freshTransfer &&
+      newTransfer.height === freshTransfer.height &&
+      newTransfer.blockHash === freshTransfer.blockHash &&
+      newTransfer.blockHash !== oldTransfer.blockHash &&
+      JSON.stringify(normalize(branchVerdict)) === JSON.stringify(normalize(freshVerdict)),
+    `a payment moved to another block in a reorganisation of depth ${depth} matches a fresh page`,
+  );
+}
+
+// A TRANSACTION THAT STILL WAITS IN THE POOL IS NOT SEARCHED AGAIN FOR THE SAME ADDRESS, AND A CHANGED BODY UNDER
+// THE SAME TXID IS SEARCHED LIKE A FRESH PAGE.
+{
+  const start = 2271800;
+  const prefix = `stagenet-incremental-pool-${++daemonSequence}`;
+  const nodes = ["a", "b"].map((letter) => ({
+    url: `https://${prefix}-${letter}.example`,
+    operator: `${prefix}-${letter}`,
+  }));
+  const routes = (daemons) => {
+    const byHost = new Map(nodes.map((node, index) => [new URL(node.url).hostname, daemons[index]]));
+    return (url, init) => byHost.get(new URL(url).hostname).fetch(url, init);
+  };
+  const poolBlob = watchedTx(watchedExtra(1980, 0));
+  const poolDecoded = decodeTransactionBlob(poolBlob);
+  const poolHash = poolDecoded.hash;
+  const poolBody = poolDecoded.json;
+  const chain = syntheticChain(start, 20, 2, 4);
+  const requestFor = (fetch) => ({
+    nodes,
+    address: ADDRESS,
+    viewSecret: VIEW,
+    spendPub: SPEND_PUB,
+    fromHeight: start,
+    toHeight: null,
+    expectedAtomic: WATCHED_AMOUNT,
+    minConfirmations: 1,
+    amountRule: "exact",
+    spentStatus: false,
+    fetch,
+  });
+  const firstDaemons = nodes.map(() => syntheticDaemon(chain, { topHeight: start + 20, poolHashes: [poolHash], poolBody }));
+  const first = await verifyArrival(requestFor(routes(firstDaemons)));
+  const secondDaemons = nodes.map(() => syntheticDaemon(chain, { topHeight: start + 20, poolHashes: [poolHash], poolBody }));
+  const second = await verifyArrival(requestFor(routes(secondDaemons)));
+  check(
+    first.state === "pool" && first.keep === true && second.state === "pool" && second.keep === true,
+    "a waiting pool transaction keeps its verdict on the next check",
+  );
+  const otherBody = decodeTransactionBlob(syntheticTx(syntheticExtra(1980, 99))).json;
+  const changedDaemons = nodes.map(() =>
+    syntheticDaemon(chain, { topHeight: start + 20, poolHashes: [poolHash], poolBody: otherBody }),
+  );
+  const changed = await verifyArrival(requestFor(routes(changedDaemons)));
+  check(
+    changed.state !== "pool" && changed.keep === false,
+    `a different body under the same waiting txid is searched again (${changed.state})`,
+  );
+}
+
 console.log("monero block batch: all checks passed");

@@ -114,10 +114,68 @@ const pageBlockCaches = new Map();
 const pageBlockCache = (node) => {
   let cache = pageBlockCaches.get(node.url);
   if (!cache) {
-    cache = { blocks: new Map(), bytes: 0 };
+    cache = { blocks: new Map(), bytes: 0, poolScans: new Map() };
     pageBlockCaches.set(node.url, cache);
   }
   return cache;
+};
+// A PAGE CHECK REMEMBERS THE SEARCH IT MADE, NOT ONLY THE RAW BLOCK. A verified block already decoded and searched
+// for one watched address is not decoded or searched again while it stays in the chain; the result belongs to the
+// block entry, so eviction, a replacement block and a reorg drop it with the raw blobs. Pool answers are remembered
+// per transaction hash for the same identity while that transaction still waits in the pool.
+const scanIdentityKey = ({ watched, tracked }) => {
+  const w = watched && typeof watched === "object" ? watched : {};
+  const images = tracked && tracked.provided && tracked.byImage
+    ? [...tracked.byImage.values()]
+        .map((entry) => entry.keyImage + ":" + (entry.outputKey || ""))
+        .sort()
+        .join(",")
+    : "";
+  return [String(w.address || ""), String(w.viewSecret ?? ""), String(w.spendPub || ""), images].join("|");
+};
+const rememberBlockScan = (node, scanKey, height, block, scan) => {
+  const cache = pageBlockCaches.get(node.url);
+  const entry = cache && cache.blocks.get(height);
+  const hash = normalizedHash(block.hash);
+  if (!entry || entry.hash !== hash) return;
+  if (!entry.scans) entry.scans = new Map();
+  entry.scans.set(scanKey, {
+    hash,
+    block: {
+      hash,
+      parent: normalizedHash(block.parent),
+      numTxes: block.numTxes,
+      txHashes: block.txHashes.slice(),
+      minerHash: normalizedHash(block.minerHash),
+    },
+    scan,
+  });
+};
+const rememberPoolScan = (node, scanKey, txid, bodyKey, result) => {
+  const cache = pageBlockCache(node);
+  let byTxid = cache.poolScans.get(scanKey);
+  if (!byTxid) {
+    byTxid = new Map();
+    cache.poolScans.set(scanKey, byTxid);
+  }
+  byTxid.set(txid, { bodyKey, result });
+  while (byTxid.size > 50000) byTxid.delete(byTxid.keys().next().value);
+};
+const prunePoolScans = (node, scanKey, txids) => {
+  const cache = pageBlockCaches.get(node.url);
+  const byTxid = cache && cache.poolScans.get(scanKey);
+  if (!byTxid) return;
+  for (const key of [...byTxid.keys()]) if (!txids.has(key)) byTxid.delete(key);
+};
+// A TXID PROMISES THE BODY, BUT A STAND-IN OR A FAULTY NODE CAN ANSWER ANOTHER BODY UNDER THE SAME HASH. The
+// remembered pool search is keyed by the fields the search reads, so a changed body is searched again like a fresh
+// page while the same waiting transaction is not.
+const poolTxBodyKey = (tx) => {
+  const rct = (tx && tx.rct_signatures) || {};
+  const vin = Array.isArray(tx && tx.vin)
+    ? tx.vin.map((entry) => (entry && entry.key && entry.key.k_image) || null)
+    : null;
+  return JSON.stringify([tx && tx.extra, tx && tx.unlock_time, tx && tx.vout, rct.type, rct.ecdhInfo, rct.outPk, vin]);
 };
 const cachedBlockBytes = (source) => {
   let bytes = source.block ? source.block.byteLength || source.block.length || 0 : 0;
@@ -138,6 +196,7 @@ const storePageBlock = (node, height, source) => {
     txs,
     hash: normalizedHash(source.hash),
     bytes: cachedBlockBytes({ block, txs }),
+    scans: new Map(),
   };
   cache.blocks.set(height, entry);
   cache.bytes += entry.bytes;
@@ -171,6 +230,7 @@ const clearPageBlocks = (node) => {
   if (!cache) return;
   cache.blocks.clear();
   cache.bytes = 0;
+  cache.poolScans.clear();
 };
 
 // ONE FAILED REQUEST, IN THE SHAPE THE CALLER CAN SHOW. A node that did not answer is not evidence about the
@@ -952,6 +1012,7 @@ const makeBlockReader = (mode, node, fetchImpl, timeoutMs, options = {}) => {
   const rangeStart = Number.isSafeInteger(Number(options.rangeStart)) ? Number(options.rangeStart) : null;
   const rangeEnd = Number.isSafeInteger(Number(options.rangeEnd)) ? Number(options.rangeEnd) : rangeStart;
   const cacheEnabled = mode !== "single" && rangeStart !== null && options.pageCache !== false;
+  const scanKey = typeof options.scanKey === "string" ? options.scanKey : null;
   let cachePrepared = false;
   let cacheDisabled = false;
   let prefixThrough = rangeStart === null ? null : rangeStart - 1;
@@ -993,6 +1054,7 @@ const makeBlockReader = (mode, node, fetchImpl, timeoutMs, options = {}) => {
     }
     page.blocks.clear();
     page.bytes = 0;
+    page.poolScans.clear();
   };
   const storeSource = (height, item) => {
     if (!item || !item.source) return;
@@ -1012,7 +1074,14 @@ const makeBlockReader = (mode, node, fetchImpl, timeoutMs, options = {}) => {
     if (cacheEnabled && !cacheDisabled && height <= prefixThrough) {
       const page = pageBlockCache(node);
       const raw = page && page.blocks.get(height);
-      if (raw) return decodeCachedBlockEntry(raw, height, node);
+      if (raw) {
+        if (scanKey) {
+          const remembered = raw.scans && raw.scans.get(scanKey);
+          if (remembered && remembered.hash === raw.hash && remembered.block && remembered.scan)
+            return { height, block: remembered.block, txs: [], cachedScan: remembered.scan };
+        }
+        return decodeCachedBlockEntry(raw, height, node);
+      }
     }
     const end = Math.min(height + BLOCK_BATCH_SIZE - 1, maxHeight);
     const heights = [];
@@ -1692,7 +1761,7 @@ export async function verifyArrivalLegacy(request) {
  * several transfers. The recovery path therefore walks the same whole blocks and returns EVERY matching transfer
  * with its verified outputs, instead of choosing one candidate shaped by `expectedAtomic`.
  */
-function recoveryObservation(tx, hit, node, { height, blockHash, confirmations, pool = false }) {
+function observationBase(tx, hit) {
   const outputs = hit[0].outputs.map((o) => ({
     index: o.index,
     key: String(o.key || "")
@@ -1709,15 +1778,28 @@ function recoveryObservation(tx, hit, node, { height, blockHash, confirmations, 
     txid: String(tx.tx_hash || "")
       .replace(/^0x/, "")
       .toLowerCase(),
-    height,
-    blockHash,
-    confirmations,
-    pool,
     outputs,
     amountAtomic: amountAtomic.toString(),
     amountVerified: hit[0].outputs.every((o) => o.amountVerified === true),
     locked: !!(hit[0].unlock && hit[0].unlock.locked),
-    unlock: hit[0].unlock || null,
+    unlock: hit[0].unlock ? { ...hit[0].unlock } : null,
+  };
+}
+
+function hydrateObservation(base, node, { height, blockHash, confirmations, tipHeight, pool = false, confirmationsRaw = null }) {
+  return {
+    txid: base.txid,
+    height,
+    blockHash,
+    confirmations: confirmationsRaw === null || confirmationsRaw === undefined
+      ? confirmations
+      : confirmationsOf({ confirmations: confirmationsRaw }, height, tipHeight),
+    pool,
+    outputs: base.outputs.map((output) => ({ ...output })),
+    amountAtomic: base.amountAtomic,
+    amountVerified: base.amountVerified,
+    locked: base.locked,
+    unlock: base.unlock ? { ...base.unlock } : null,
     url: node.url,
     operator: node.operator,
   };
@@ -1904,27 +1986,30 @@ function recoveryTotals(transfers, tracked, spends) {
 
 // A TRANSFER'S CONFIRMATIONS AND LOCK ARE FACTS ABOUT THE TIP, NOT ABOUT THE READ THAT FOUND IT. A checkpoint
 // stores the observation, but resuming at a later tip must not keep the old counts or the old lock state.
+function refreshUnlockState(transfer, { tipHeight, nowSec }) {
+  if (!transfer.unlock || typeof transfer.unlock !== "object") return;
+  const untilHeight = Number(transfer.unlock.untilHeight);
+  const untilTime = Number(transfer.unlock.untilTime);
+  transfer.locked =
+    Number.isFinite(untilTime) && untilTime > 0
+      ? Number(nowSec) < untilTime
+      : Number.isFinite(untilHeight) && untilHeight > 0
+        ? Number(tipHeight) < untilHeight
+        : false;
+  // THE NESTED LOCK IS PART OF THE SAME FACT. A consumer that reads `unlock.locked` must not see the stored
+  // state after the height or time has passed; the cold and resumed answers have to agree field by field.
+  transfer.unlock = {
+    ...transfer.unlock,
+    locked: transfer.locked,
+    code: transfer.locked ? (untilTime > 0 ? "locked_time" : "locked_height") : "unlocked",
+  };
+}
+
 function refreshTransferState(transfers, { tipHeight, nowSec }) {
   for (const transfer of transfers) {
     if (transfer.pool || !Number.isSafeInteger(Number(transfer.height))) continue;
     transfer.confirmations = Math.max(0, Number(tipHeight) - Number(transfer.height) + 1);
-    if (transfer.unlock && typeof transfer.unlock === "object") {
-      const untilHeight = Number(transfer.unlock.untilHeight);
-      const untilTime = Number(transfer.unlock.untilTime);
-      transfer.locked =
-        Number.isFinite(untilTime) && untilTime > 0
-          ? Number(nowSec) < untilTime
-          : Number.isFinite(untilHeight) && untilHeight > 0
-            ? Number(tipHeight) < untilHeight
-            : false;
-      // THE NESTED LOCK IS PART OF THE SAME FACT. A consumer that reads `unlock.locked` must not see the stored
-      // state after the height or time has passed; the cold and resumed answers have to agree field by field.
-      transfer.unlock = {
-        ...transfer.unlock,
-        locked: transfer.locked,
-        code: transfer.locked ? (untilTime > 0 ? "locked_time" : "locked_height") : "unlocked",
-      };
-    }
+    refreshUnlockState(transfer, { tipHeight, nowSec });
   }
   return transfers;
 }
@@ -1983,6 +2068,46 @@ function addSpends(target, records) {
     const previous = target.get(spend.keyImage);
     if (!previous || (previous.pool && !spend.pool)) target.set(spend.keyImage, spend);
   }
+}
+
+// THE SEARCH A BLOCK GETS FOR ONE WATCHED IDENTITY. It is the same work the walk used to repeat on every check: for
+// each transaction, the tracked spends, the address match and its point refusals. Its result is plain data, kept on
+// the page block entry and replayed for the same address until the block leaves the chain. confirmationsRaw keeps
+// the wrapper's own count for the single-block reader; the batch reader has null and derives it from the tip.
+async function scanBlockTxs({ txs, watched, tracked, node, height, tipHeight, nowSec, boundWatched = undefined }) {
+  const entries = [];
+  for (const tx of txs) {
+    await maybeYield();
+    const entry = {
+      txid: normalizedHash(tx.tx_hash),
+      confirmationsRaw: tx.confirmations === undefined ? null : tx.confirmations,
+      transfers: [],
+      spends: [],
+      refusals: [],
+    };
+    for (const spend of spendsOfTx(tx, tracked, node, { height, blockHash: null })) {
+      entry.spends.push({ keyImage: spend.keyImage, outputKey: spend.outputKey });
+    }
+    const hit = engine.xmrScan.matchTransaction(tx, [watched], {
+      height,
+      tipHeight,
+      nowSec,
+      ...(boundWatched ? { boundWatched } : {}),
+    });
+    if (!hit.length) {
+      for (const refusal of pointRefusalsOf(hit)) entry.refusals.push({ ...refusal });
+    } else {
+      entry.transfers.push(observationBase(tx, hit));
+    }
+    entries.push(entry);
+  }
+  return { txs: entries };
+}
+
+async function rememberBlockScanFor(node, scanKey, height, block, txs, watched, tracked, tipHeight, nowSec, boundWatched) {
+  const scan = await scanBlockTxs({ txs, watched, tracked, node, height, tipHeight, nowSec, boundWatched });
+  rememberBlockScan(node, scanKey, height, block, scan);
+  return scan;
 }
 
 // THE LIVE ANSWER WINS OVER A BLOCK OR A KEPT RECORD. A status of 0 beside a block-derived spend (in this walk or
@@ -2105,7 +2230,10 @@ async function scanRecoveryPoolState(
         .map((hash) => String(hash).replace(/^0x/, "").toLowerCase())
         .filter((hash) => /^[0-9a-f]{64}$/.test(hash))
     : [];
-  if (!hashes.length) return { transfers: [], spends: [], target: null };
+  if (!hashes.length) {
+    prunePoolScans(node, scanIdentityKey({ watched, tracked }), new Set());
+    return { transfers: [], spends: [], target: null };
+  }
   let txs;
   try {
     txs = await getBlockTxs(node, hashes, fetchImpl, timeoutMs, budgetOptions);
@@ -2116,29 +2244,61 @@ async function scanRecoveryPoolState(
     }
     throw error;
   }
+  const scanKey = scanIdentityKey({ watched, tracked });
+  prunePoolScans(node, scanKey, new Set(hashes));
   const transfers = [];
   const spends = [];
   let target = null;
+  const poolTip = Math.max(0, tip);
   for (const tx of txs) {
     await maybeYield();
-    if (
-      txid !== null &&
-      target === null &&
-      String(tx.tx_hash || "")
-        .replace(/^0x/, "")
-        .toLowerCase() === txid
-    ) {
+    const txHash = normalizedHash(tx.tx_hash);
+    if (txid !== null && target === null && txHash === txid) {
       target = { txid, height: null, blockHash: null, pool: true };
     }
-    spends.push(...spendsOfTx(tx, tracked, node, { height: null, blockHash: null, pool: true }));
-    const hit = engine.xmrScan.matchTransaction(tx, [watched], { height: null, tipHeight: Math.max(0, tip), nowSec });
-    if (!hit.length) {
-      for (const refusal of pointRefusalsOf(hit)) {
-        refusals.push({ ...pointFailure(node, refusal, null), txid: normalizedHash(tx.tx_hash) });
-      }
-      continue;
+    const cache = pageBlockCache(node);
+    const cachedByTxid = cache.poolScans.get(scanKey);
+    const bodyKey = poolTxBodyKey(tx);
+    const remembered = cachedByTxid ? cachedByTxid.get(txHash) : null;
+    let entry = remembered && remembered.bodyKey === bodyKey ? remembered.result : null;
+    if (!entry) {
+      const scan = await scanBlockTxs({
+        txs: [tx],
+        watched,
+        tracked,
+        node,
+        height: null,
+        tipHeight: poolTip,
+        nowSec,
+      });
+      entry = scan.txs[0];
+      rememberPoolScan(node, scanKey, txHash, bodyKey, entry);
     }
-    transfers.push(recoveryObservation(tx, hit, node, { height: null, blockHash: null, confirmations: 0, pool: true }));
+    for (const spend of entry.spends) {
+      spends.push({
+        keyImage: spend.keyImage,
+        outputKey: spend.outputKey,
+        txid: txHash,
+        height: null,
+        blockHash: null,
+        pool: true,
+      });
+    }
+    for (const refusal of entry.refusals) {
+      refusals.push({ ...pointFailure(node, refusal, null), txid: txHash });
+    }
+    for (const base of entry.transfers) {
+      const observation = hydrateObservation(base, node, {
+        height: null,
+        blockHash: null,
+        confirmations: 0,
+        tipHeight: poolTip,
+        pool: true,
+        confirmationsRaw: null,
+      });
+      refreshUnlockState(observation, { tipHeight: poolTip, nowSec });
+      transfers.push(observation);
+    }
   }
   return { transfers, spends, target, refusals };
 }
@@ -3269,11 +3429,13 @@ export async function readRecovery(request) {
   }
   let replay = 0;
   const run = async (startRecord) => {
+    const scanKey = scanIdentityKey({ watched, tracked });
     const reader = makeBlockReader(blockRead, node, fetchImpl, timeoutMs, {
       signal,
       onBytes: countBytes,
       rangeStart: fromHeight,
       rangeEnd: top,
+      scanKey,
     });
     target = null;
     let transfers = [];
@@ -3342,10 +3504,12 @@ export async function readRecovery(request) {
       for (let height = through ? through.height + 1 : top + 1; height <= extraTop; height += 1) {
         let block;
         let txs = [];
+        let cachedScan = null;
         try {
           const read = await reader.readBlock(height, extraTop);
           block = read.block;
           txs = read.txs;
+          cachedScan = read.cachedScan || null;
           if (!hash64(block.hash)) throw new SdkError("xmr-no-nodes", { node: node.url, why: "no-block", height });
           if (block.numTxes !== null && block.txHashes.length !== block.numTxes)
             throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-incomplete", height });
@@ -3362,9 +3526,11 @@ export async function readRecovery(request) {
           return false;
         }
         const tipHeight = Math.max(0, targetTip - 1);
-        for (const tx of txs) {
+        const scan = cachedScan || (await rememberBlockScanFor(node, scanKey, height, block, txs, watched, tracked,
+          tipHeight, request.nowSec, boundWatched));
+        for (const entry of scan.txs) {
           await maybeYield();
-          const txid = normalizedHash(tx.tx_hash);
+          const txid = entry.txid;
           const previous = transfers.find((transfer) => transfer.txid === txid);
           // A PAYMENT THAT WAS IN THE POOL IS REPLACED BY ITS MINED COPY, not appended beside it. The pool read
           // already ran before the new block; keeping both would count the same output twice in `recoveryTotals`.
@@ -3372,27 +3538,24 @@ export async function readRecovery(request) {
           if (targetTxid !== null && target === null && txid === targetTxid) {
             target = { txid: targetTxid, height, blockHash: normalizedHash(block.hash), pool: false };
           }
-          addSpends(spendMap, spendsOfTx(tx, tracked, node, { height, blockHash: block.hash }));
-          const hit = engine.xmrScan.matchTransaction(tx, [watched], {
-            height,
-            tipHeight,
-            nowSec: request.nowSec,
-            boundWatched,
-          });
-          if (!hit.length) {
-            for (const refusal of pointRefusalsOf(hit)) {
-              pointRefusals.push({ ...pointFailure(node, refusal, height), txid });
-            }
-            continue;
+          for (const spend of entry.spends) {
+            addSpends(spendMap, [{
+              keyImage: spend.keyImage, outputKey: spend.outputKey, txid, height, blockHash: block.hash, pool: false,
+            }]);
           }
+          for (const refusal of entry.refusals) {
+            pointRefusals.push({ ...pointFailure(node, refusal, height), txid });
+          }
+          if (!entry.transfers.length) continue;
           if (previous) transfers = transfers.filter((transfer) => transfer.txid !== txid);
-          transfers.push(
-            recoveryObservation(tx, hit, node, {
-              height,
-              blockHash: block.hash,
-              confirmations: confirmationsOf(tx, height, tipHeight),
-            }),
-          );
+          const confirmations = entry.confirmationsRaw === null || entry.confirmationsRaw === undefined
+            ? Math.max(0, tipHeight - height + 1)
+            : confirmationsOf({ confirmations: entry.confirmationsRaw }, height, tipHeight);
+          for (const base of entry.transfers) {
+            transfers.push(hydrateObservation(base, node, {
+              height, blockHash: block.hash, confirmations, tipHeight, confirmationsRaw: entry.confirmationsRaw,
+            }));
+          }
         }
         through = { height, hash: normalizedHash(block.hash) };
         previousHash = through.hash;
@@ -3420,10 +3583,12 @@ export async function readRecovery(request) {
         throw new SdkError("xmr-no-nodes", { node: node.url, name: "AbortError", why: "cancelled" });
       let block;
       let txs = [];
+      let cachedScan = null;
       try {
         const read = await reader.readBlock(height, top);
         block = read.block;
         txs = read.txs;
+        cachedScan = read.cachedScan || null;
         if (!hash64(block.hash)) throw new SdkError("xmr-no-nodes", { node: node.url, why: "no-block", height });
         if (block.numTxes !== null && block.txHashes.length !== block.numTxes)
           throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-incomplete", height });
@@ -3454,28 +3619,33 @@ export async function readRecovery(request) {
           failed: [failure],
         };
       }
-      for (const tx of txs) {
+      const scan = cachedScan || (await rememberBlockScanFor(node, scanKey, height, block, txs, watched, tracked,
+        tipTop, request.nowSec, boundWatched));
+      for (const entry of scan.txs) {
         await maybeYield();
-        if (targetTxid !== null && target === null && normalizedHash(tx.tx_hash) === targetTxid) {
+        const txid = entry.txid;
+        if (targetTxid !== null && target === null && txid === targetTxid) {
           target = { txid: targetTxid, height, blockHash: normalizedHash(block.hash), pool: false };
         }
-        addSpends(spendMap, spendsOfTx(tx, tracked, node, { height, blockHash: block.hash }));
-        const hit = engine.xmrScan.matchTransaction(tx, [watched], {
-          height,
-          tipHeight: tipTop,
-          nowSec: request.nowSec,
-          boundWatched,
-        });
+        for (const spend of entry.spends) {
+          addSpends(spendMap, [{
+            keyImage: spend.keyImage, outputKey: spend.outputKey, txid, height, blockHash: block.hash, pool: false,
+          }]);
+        }
         // A REFUSED OUTPUT KEY IS NOT OURS; a refused derivation key is different. Only the latter can hide our
         // output, so it is carried to the cross-operator decision instead of stopping this node's whole range.
-        if (!hit.length) {
-          for (const refusal of pointRefusalsOf(hit)) {
-            pointRefusals.push({ ...pointFailure(node, refusal, height), txid: normalizedHash(tx.tx_hash) });
-          }
-          continue;
+        for (const refusal of entry.refusals) {
+          pointRefusals.push({ ...pointFailure(node, refusal, height), txid });
         }
-        const confirmations = confirmationsOf(tx, height, tipTop);
-        transfers.push(recoveryObservation(tx, hit, node, { height, blockHash: block.hash, confirmations }));
+        if (!entry.transfers.length) continue;
+        const confirmations = entry.confirmationsRaw === null || entry.confirmationsRaw === undefined
+          ? Math.max(0, tipTop - height + 1)
+          : confirmationsOf({ confirmations: entry.confirmationsRaw }, height, tipTop);
+        for (const base of entry.transfers) {
+          transfers.push(hydrateObservation(base, node, {
+            height, blockHash: block.hash, confirmations, tipHeight: tipTop, confirmationsRaw: entry.confirmationsRaw,
+          }));
+        }
       }
       through = { height, hash: normalizedHash(block.hash) };
       previousHash = through.hash;
@@ -3996,11 +4166,13 @@ export async function readRecoveryWitness(request) {
   const total = targetTop - gridStart(firstWindow) + 1;
   let replay = 0;
   const run = async (startRecord) => {
+    const scanKey = scanIdentityKey({ watched, tracked });
     const reader = makeBlockReader(blockRead, node, fetchImpl, timeoutMs, {
       signal,
       onBytes: countBytes,
       rangeStart: fromHeight,
       rangeEnd: top,
+      scanKey,
       // A checkpointed witness read must issue the same window requests as a cold read. Page memory serves
       // repeated checks without a checkpoint; a checkpoint resume validates and reads its window from the node.
       pageCache: checkpoint === null,
@@ -4053,10 +4225,12 @@ export async function readRecoveryWitness(request) {
           throw new SdkError("xmr-no-nodes", { node: node.url, name: "AbortError", why: "cancelled" });
         let block;
         let txs = [];
+        let cachedScan = null;
         try {
           const read = await reader.readBlock(height, end);
           block = read.block;
           txs = read.txs;
+          cachedScan = read.cachedScan || null;
           if (!hash64(block.hash)) throw new SdkError("xmr-no-nodes", { node: node.url, why: "no-block", height });
           if (block.numTxes !== null && block.txHashes.length !== block.numTxes)
             throw new SdkError("xmr-no-nodes", { node: node.url, why: "block-incomplete", height });
@@ -4096,27 +4270,35 @@ export async function readRecoveryWitness(request) {
         }
         if (priorThrough && height === priorThrough.height && normalizedHash(block.hash) !== priorThrough.hash)
           throw new Error("reorg");
-        for (const tx of txs) {
-          await maybeYield();
-          // A CLOSED WINDOW ENDS AT toHeight. The witness still walks its whole grid window for privacy, but a
-          // transfer or spend mined after the end belongs to the next window and must not enter this answer.
-          if (toHeight !== null && height > toHeight) continue;
-          addSpends(spendMap, spendsOfTx(tx, tracked, node, { height, blockHash: block.hash }));
-          const hit = engine.xmrScan.matchTransaction(tx, [watched], {
-            height,
-            tipHeight: observedTip,
-            nowSec: request.nowSec,
-            boundWatched,
-          });
-          if (!hit.length) {
-            for (const refusal of pointRefusalsOf(hit)) {
-              pointRefusals.push({ ...pointFailure(node, refusal, height), txid: normalizedHash(tx.tx_hash) });
+        // A CLOSED WINDOW ENDS AT toHeight. The witness still walks its whole grid window for privacy, but a
+        // transfer or spend mined after the end belongs to the next window and must not enter this answer.
+        const scan = toHeight !== null && height > toHeight
+          ? null
+          : cachedScan || (await rememberBlockScanFor(node, scanKey, height, block, txs, watched, tracked,
+              observedTip, request.nowSec, boundWatched));
+        if (scan) {
+          for (const entry of scan.txs) {
+            await maybeYield();
+            for (const spend of entry.spends) {
+              addSpends(spendMap, [{
+                keyImage: spend.keyImage, outputKey: spend.outputKey, txid: entry.txid, height, blockHash: block.hash, pool: false,
+              }]);
             }
-            continue;
+            for (const refusal of entry.refusals) {
+              pointRefusals.push({ ...pointFailure(node, refusal, height), txid: entry.txid });
+            }
+            if (!entry.transfers.length) continue;
+            if (height < fromHeight) continue;
+            const confirmations = entry.confirmationsRaw === null || entry.confirmationsRaw === undefined
+              ? Math.max(0, observedTip - height + 1)
+              : confirmationsOf({ confirmations: entry.confirmationsRaw }, height, observedTip);
+            for (const base of entry.transfers) {
+              transfers.push(hydrateObservation(base, node, {
+                height, blockHash: block.hash, confirmations, tipHeight: observedTip,
+                confirmationsRaw: entry.confirmationsRaw,
+              }));
+            }
           }
-          if (height < fromHeight) continue;
-          const confirmations = confirmationsOf(tx, height, observedTip);
-          transfers.push(recoveryObservation(tx, hit, node, { height, blockHash: block.hash, confirmations }));
         }
         through = { height, hash: normalizedHash(block.hash) };
         previousHash = through.hash;

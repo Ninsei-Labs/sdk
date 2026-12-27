@@ -100,6 +100,16 @@ try {
       from: "pageCache: checkpoint === null,",
       to: "pageCache: true,",
     },
+    {
+      name: "the page search result reuse",
+      from: "if (remembered && remembered.hash === raw.hash && remembered.block && remembered.scan)",
+      to: "if (false)",
+    },
+    {
+      name: "the pool search body check",
+      from: "let entry = remembered && remembered.bodyKey === bodyKey ? remembered.result : null;",
+      to: "let entry = remembered ? remembered.result : null;",
+    },
   ];
 
   try {
