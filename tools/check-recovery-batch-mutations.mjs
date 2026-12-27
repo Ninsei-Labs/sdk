@@ -100,6 +100,26 @@ try {
       from: "pageCache: checkpoint === null,",
       to: "pageCache: true,",
     },
+    {
+      name: "the page search result reuse",
+      from: "if (remembered && remembered.hash === raw.hash && remembered.block && remembered.scan)",
+      to: "if (false)",
+    },
+    {
+      name: "the pool search body check",
+      from: "let entry = remembered && remembered.bodyKey === bodyKey ? remembered.result : null;",
+      to: "let entry = remembered ? remembered.result : null;",
+    },
+    {
+      name: "the pool search reuse",
+      from: "let entry = remembered && remembered.bodyKey === bodyKey ? remembered.result : null;",
+      to: "let entry = null;",
+    },
+    {
+      name: "the missing clock fallback for a time lock",
+      from: "const nowSecondsOf = (value) => {\n  if (value === null || value === undefined) return Math.floor(Date.now() / 1000);\n  const seconds = Number(value);\n  return Number.isFinite(seconds) ? seconds : Math.floor(Date.now() / 1000);\n};",
+      to: "const nowSecondsOf = (value) => Number(value);",
+    },
   ];
 
   try {
