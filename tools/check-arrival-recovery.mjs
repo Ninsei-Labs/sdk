@@ -1071,14 +1071,15 @@ export const arrivalRecoveryCheck = async () => {
     const sourceFile = join(dirname(fileURLToPath(import.meta.url)), "..", "src", "xmr-arrival.mjs");
     const mutantFile = join(dirname(sourceFile), ".recovery-mutant-" + process.pid + ".mjs");
     const source = readFileSync(sourceFile, "utf8").replace(/\r\n/g, "\n");
-    const from = "        if (!entry.transfers.length) continue;\n        const confirmations = entry.confirmationsRaw === null || entry.confirmationsRaw === undefined\n          ? Math.max(0, tipTop - height + 1)";
+    const from =
+      "        if (!entry.transfers.length) continue;\n        const confirmations =\n          entry.confirmationsRaw === null || entry.confirmationsRaw === undefined\n            ? Math.max(0, tipTop - height + 1)";
     if (!source.includes(from)) {
       bad("the breaking-run mutation did not apply");
     } else {
       const changed = source
         .split(from)
         .join(
-          "        if (!entry.transfers.length) continue;\n        if (entry.transfers.every((base) => BigInt(base.amountAtomic) < 300000000000n)) continue;\n        const confirmations = entry.confirmationsRaw === null || entry.confirmationsRaw === undefined\n          ? Math.max(0, tipTop - height + 1)",
+          "        if (!entry.transfers.length) continue;\n        if (entry.transfers.every((base) => BigInt(base.amountAtomic) < 300000000000n)) continue;\n        const confirmations =\n          entry.confirmationsRaw === null || entry.confirmationsRaw === undefined\n            ? Math.max(0, tipTop - height + 1)",
         );
       writeFileSync(mutantFile, changed, "utf8");
       try {

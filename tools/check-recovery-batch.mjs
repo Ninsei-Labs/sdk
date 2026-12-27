@@ -336,10 +336,10 @@ const watchedExtra = (length, sequence) => {
   payload[1] = (sequence >> 8) & 0xff;
   return concatBytes(watchedExtraPrefix, Uint8Array.of(0x03), cryptonoteVarint(payloadLength), payload);
 };
-const watchedTx = (extra) =>
+const watchedTx = (extra, unlockTime = 0) =>
   concatBytes(
     cryptonoteVarint(2),
-    cryptonoteVarint(0),
+    cryptonoteVarint(unlockTime),
     cryptonoteVarint(1),
     Uint8Array.of(0x02),
     cryptonoteVarint(0),
@@ -417,7 +417,7 @@ const syntheticChain = (startHeight, blockCount, txCount, extraLength, payment =
       const sequence = i * txCount + j;
       const isPayment = payment && payment.block === i && payment.tx === j;
       const blob = isPayment
-        ? watchedTx(watchedExtra(Math.max(extraLength, watchedExtraPrefix.length), sequence))
+        ? watchedTx(watchedExtra(Math.max(extraLength, watchedExtraPrefix.length), sequence), payment.unlockTime || 0)
         : syntheticTx(syntheticExtra(extraLength, sequence));
       txs.push(blob);
       txHashes.push(decodeTransactionBlob(blob).hash);
@@ -1171,14 +1171,16 @@ for (const depth of [1, 2, 9]) {
   const cpuFirstStart = process.cpuUsage();
   const firstVerdict = await verifyArrival(checkRequest(firstFetch));
   const cpuFirst = process.cpuUsage(cpuFirstStart);
-  check(firstVerdict.state === "pending" || firstVerdict.state === "arrived",
-    `three operators read 170 blocks of 52 transactions (${firstVerdict.state})`);
+  check(
+    firstVerdict.state === "pending" || firstVerdict.state === "arrived",
+    `three operators read 170 blocks of 52 transactions (${firstVerdict.state})`,
+  );
   const secondDaemons = nodes.map(() => syntheticDaemon(chain170, { topHeight: start + 170 }));
   const secondFetch = routes(secondDaemons);
   const cpuSecondStart = process.cpuUsage();
   const secondVerdict = await verifyArrival(checkRequest(secondFetch));
   const cpuSecond = process.cpuUsage(cpuSecondStart);
-  const firstCpu = firstVerdict && (cpuFirst.user + cpuFirst.system);
+  const firstCpu = firstVerdict && cpuFirst.user + cpuFirst.system;
   const secondCpu = cpuSecond.user + cpuSecond.system;
   check(
     secondVerdict.state === firstVerdict.state &&
@@ -1312,9 +1314,13 @@ for (const depth of [1, 2, 9]) {
     spentStatus: false,
     fetch,
   });
-  const firstDaemons = nodes.map(() => syntheticDaemon(chain, { topHeight: start + 20, poolHashes: [poolHash], poolBody }));
+  const firstDaemons = nodes.map(() =>
+    syntheticDaemon(chain, { topHeight: start + 20, poolHashes: [poolHash], poolBody }),
+  );
   const first = await verifyArrival(requestFor(routes(firstDaemons)));
-  const secondDaemons = nodes.map(() => syntheticDaemon(chain, { topHeight: start + 20, poolHashes: [poolHash], poolBody }));
+  const secondDaemons = nodes.map(() =>
+    syntheticDaemon(chain, { topHeight: start + 20, poolHashes: [poolHash], poolBody }),
+  );
   const second = await verifyArrival(requestFor(routes(secondDaemons)));
   check(
     first.state === "pool" && first.keep === true && second.state === "pool" && second.keep === true,
@@ -1328,6 +1334,191 @@ for (const depth of [1, 2, 9]) {
   check(
     changed.state !== "pool" && changed.keep === false,
     `a different body under the same waiting txid is searched again (${changed.state})`,
+  );
+}
+
+// A WAITING POOL PAYMENT KEEPS ITS TIME LOCK WHEN THE CALLER GIVES NO CLOCK, AND A CACHED BLOCK PAYMENT IS REPLAYED
+// WITH CURRENT CONFIRMATIONS. A later block read that fails still returns the lock refreshed at the caller's clock.
+{
+  const start = 2271900;
+  const future = Math.floor(Date.now() / 1000) + 3600;
+  const prefix = `stagenet-incremental-locked-pool-${++daemonSequence}`;
+  const node = { url: `https://${prefix}-a.example`, operator: `${prefix}-a` };
+  const poolDecoded = decodeTransactionBlob(watchedTx(watchedExtra(1980, 1), future));
+  const chain = syntheticChain(start, 3, 1, 4);
+  const requestFor = (fetch, nowSec) => ({
+    nodes: [node],
+    address: ADDRESS,
+    viewSecret: VIEW,
+    spendPub: SPEND_PUB,
+    fromHeight: start + 100,
+    toHeight: null,
+    spentStatus: false,
+    ...(nowSec === undefined ? {} : { nowSec }),
+    fetch,
+  });
+  const firstDaemon = syntheticDaemon(chain, {
+    topHeight: start + 3,
+    poolHashes: [poolDecoded.hash],
+    poolBody: poolDecoded.json,
+  });
+  const first = await readRecovery(requestFor((url, init) => firstDaemon.fetch(url, init)));
+  const locked = (first.transfers || []).find((transfer) => transfer.pool === true) || null;
+  check(
+    locked &&
+      locked.locked === true &&
+      locked.unlock &&
+      locked.unlock.locked === true &&
+      locked.unlock.code === "locked_time" &&
+      locked.unlock.untilTime === future,
+    "a waiting pool payment keeps its time lock when no clock is passed",
+  );
+  const secondDaemon = syntheticDaemon(chain, {
+    topHeight: start + 3,
+    poolHashes: [poolDecoded.hash],
+    poolBody: poolDecoded.json,
+  });
+  const second = await readRecovery(requestFor((url, init) => secondDaemon.fetch(url, init), future + 1));
+  const unlocked = (second.transfers || []).find((transfer) => transfer.pool === true) || null;
+  check(
+    unlocked && unlocked.locked === false && unlocked.unlock && unlocked.unlock.code === "unlocked",
+    "a waiting pool payment opens at the caller's clock after its time lock",
+  );
+}
+
+{
+  const start = 2271940;
+  const prefix = `stagenet-incremental-cached-payment-${++daemonSequence}`;
+  const node = { url: `https://${prefix}-a.example`, operator: `${prefix}-a` };
+  const firstChain = syntheticChain(start, 20, 2, 4, { block: 19, tx: 0 });
+  const secondChain = syntheticChain(start, 21, 2, 4, { block: 19, tx: 0 });
+  const requestFor = (fetch) => ({
+    node,
+    address: ADDRESS,
+    viewSecret: VIEW,
+    spendPub: SPEND_PUB,
+    fromHeight: start,
+    toHeight: null,
+    spentStatus: false,
+    fetch,
+  });
+  const firstDaemon = syntheticDaemon(firstChain, { topHeight: start + 20 });
+  const first = await readRecovery(requestFor((url, init) => firstDaemon.fetch(url, init)));
+  const secondDaemon = syntheticDaemon(secondChain, { topHeight: start + 21 });
+  const second = await readRecovery(requestFor((url, init) => secondDaemon.fetch(url, init)));
+  const firstTransfer = (first.transfers || [])[0] || null;
+  const secondTransfer = (second.transfers || [])[0] || null;
+  const fetchedHeights = secondDaemon.calls
+    .filter((call) => call.path.endsWith("/get_blocks_by_height.bin"))
+    .flatMap((call) => requestHeights(call.body));
+  check(
+    firstTransfer &&
+      secondTransfer &&
+      secondTransfer.txid === firstTransfer.txid &&
+      secondTransfer.height === start + 19 &&
+      secondTransfer.confirmations === 2 &&
+      secondTransfer.blockHash === firstTransfer.blockHash &&
+      fetchedHeights.length === 1 &&
+      fetchedHeights[0] === start + 20,
+    "a cached block payment keeps its transfer and updates confirmations when the tip grows",
+  );
+}
+
+{
+  const start = 2271960;
+  const future = Math.floor(Date.now() / 1000) + 7200;
+  const prefix = `stagenet-incremental-stale-lock-${++daemonSequence}`;
+  const node = { url: `https://${prefix}-a.example`, operator: `${prefix}-a` };
+  const chain = syntheticChain(start, 20, 2, 4, { block: 0, tx: 0, unlockTime: future });
+  const requestFor = (fetch, nowSec, checkpoint) => ({
+    node,
+    address: ADDRESS,
+    viewSecret: VIEW,
+    spendPub: SPEND_PUB,
+    fromHeight: start,
+    toHeight: null,
+    spentStatus: false,
+    nowSec,
+    ...(checkpoint ? { checkpoint } : {}),
+    fetch,
+  });
+  const firstDaemon = syntheticDaemon(chain, { topHeight: start + 20 });
+  const first = await readRecovery(requestFor((url, init) => firstDaemon.fetch(url, init), future - 100));
+  const firstTransfer = (first.transfers || [])[0] || null;
+  const failingDaemon = () => syntheticDaemon(chain, { topHeight: start + 21 });
+  const failingFetch = (responder) => async (url, init) => {
+    if (new URL(url).pathname.endsWith("/get_blocks_by_height.bin") && requestHeights(init.body).includes(start + 20)) {
+      return { ok: false, status: 503 };
+    }
+    return responder.fetch(url, init);
+  };
+  const plainDaemon = failingDaemon();
+  const plain = await readRecovery(requestFor(failingFetch(plainDaemon), future + 1));
+  const plainTransfer = (plain.transfers || [])[0] || null;
+  check(
+    firstTransfer &&
+      firstTransfer.locked === true &&
+      plain.complete === false &&
+      plainTransfer &&
+      plainTransfer.locked === false &&
+      plainTransfer.unlock &&
+      plainTransfer.unlock.code === "unlocked",
+    "a failed later block still returns the cached payment with its lock refreshed",
+  );
+  let saved = null;
+  const checkpoint = {
+    read: () => null,
+    save: async (record) => {
+      saved = record;
+    },
+    discard: async () => {},
+  };
+  const checkpointDaemon = failingDaemon();
+  const withCheckpoint = await readRecovery(requestFor(failingFetch(checkpointDaemon), future + 1, checkpoint));
+  const checkpointTransfer = (saved && (saved.transfers || [])[0]) || null;
+  check(
+    withCheckpoint.complete === false &&
+      checkpointTransfer &&
+      checkpointTransfer.locked === false &&
+      checkpointTransfer.unlock &&
+      checkpointTransfer.unlock.code === "unlocked",
+    "a checkpoint saved before a failed block carries the refreshed lock",
+  );
+}
+
+{
+  const start = 2271980;
+  const prefix = `stagenet-incremental-pool-cpu-${++daemonSequence}`;
+  const node = { url: `https://${prefix}-a.example`, operator: `${prefix}-a` };
+  const hashes = Array.from({ length: 80 }, (_, index) => (index + 1).toString(16).padStart(64, "0"));
+  const poolDecoded = decodeTransactionBlob(watchedTx(watchedExtra(1980, 0)));
+  const chain = syntheticChain(start, 3, 1, 4);
+  const requestFor = (fetch) => ({
+    nodes: [node],
+    address: ADDRESS,
+    viewSecret: VIEW,
+    spendPub: SPEND_PUB,
+    fromHeight: start + 100,
+    toHeight: null,
+    spentStatus: false,
+    fetch,
+  });
+  const firstDaemon = syntheticDaemon(chain, { topHeight: start + 3, poolHashes: hashes, poolBody: poolDecoded.json });
+  const cpuFirstStart = process.cpuUsage();
+  const first = await readRecovery(requestFor((url, init) => firstDaemon.fetch(url, init)));
+  const cpuFirst = process.cpuUsage(cpuFirstStart);
+  const secondDaemon = syntheticDaemon(chain, { topHeight: start + 3, poolHashes: hashes, poolBody: poolDecoded.json });
+  const cpuSecondStart = process.cpuUsage();
+  const second = await readRecovery(requestFor((url, init) => secondDaemon.fetch(url, init)));
+  const cpuSecond = process.cpuUsage(cpuSecondStart);
+  const firstCpu = cpuFirst.user + cpuFirst.system;
+  const secondCpu = cpuSecond.user + cpuSecond.system;
+  check(
+    first.complete === true &&
+      second.complete === true &&
+      (second.transfers || []).length === (first.transfers || []).length &&
+      secondCpu <= firstCpu / 2,
+    `a second pool check does not search the waiting transactions again (${Math.round(secondCpu / 1000)} ms of ${Math.round(firstCpu / 1000)} ms)`,
   );
 }
 

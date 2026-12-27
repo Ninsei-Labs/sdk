@@ -125,12 +125,13 @@ const pageBlockCache = (node) => {
 // per transaction hash for the same identity while that transaction still waits in the pool.
 const scanIdentityKey = ({ watched, tracked }) => {
   const w = watched && typeof watched === "object" ? watched : {};
-  const images = tracked && tracked.provided && tracked.byImage
-    ? [...tracked.byImage.values()]
-        .map((entry) => entry.keyImage + ":" + (entry.outputKey || ""))
-        .sort()
-        .join(",")
-    : "";
+  const images =
+    tracked && tracked.provided && tracked.byImage
+      ? [...tracked.byImage.values()]
+          .map((entry) => entry.keyImage + ":" + (entry.outputKey || ""))
+          .sort()
+          .join(",")
+      : "";
   return [String(w.address || ""), String(w.viewSecret ?? ""), String(w.spendPub || ""), images].join("|");
 };
 const rememberBlockScan = (node, scanKey, height, block, scan) => {
@@ -1128,6 +1129,14 @@ const pointFailure = (node, refusal, height = null) => ({
   height,
 });
 
+// ONE FALLBACK FOR A MISSING CLOCK. The matcher and the unlock state default an absent `nowSec` to the wall clock;
+// a cached observation refreshed later must use the same rule or a time lock becomes "unlocked" on the second read.
+const nowSecondsOf = (value) => {
+  if (value === null || value === undefined) return Math.floor(Date.now() / 1000);
+  const seconds = Number(value);
+  return Number.isFinite(seconds) ? seconds : Math.floor(Date.now() / 1000);
+};
+
 // `Number(null)` IS 0. A missing confirmation count is not a mined transfer with zero confirmations; it is a
 // missing field, so the block position supplies the fallback. This is used by every read that turns a daemon
 // wrapper into a transfer.
@@ -1786,14 +1795,19 @@ function observationBase(tx, hit) {
   };
 }
 
-function hydrateObservation(base, node, { height, blockHash, confirmations, tipHeight, pool = false, confirmationsRaw = null }) {
+function hydrateObservation(
+  base,
+  node,
+  { height, blockHash, confirmations, tipHeight, pool = false, confirmationsRaw = null },
+) {
   return {
     txid: base.txid,
     height,
     blockHash,
-    confirmations: confirmationsRaw === null || confirmationsRaw === undefined
-      ? confirmations
-      : confirmationsOf({ confirmations: confirmationsRaw }, height, tipHeight),
+    confirmations:
+      confirmationsRaw === null || confirmationsRaw === undefined
+        ? confirmations
+        : confirmationsOf({ confirmations: confirmationsRaw }, height, tipHeight),
     pool,
     outputs: base.outputs.map((output) => ({ ...output })),
     amountAtomic: base.amountAtomic,
@@ -1990,9 +2004,10 @@ function refreshUnlockState(transfer, { tipHeight, nowSec }) {
   if (!transfer.unlock || typeof transfer.unlock !== "object") return;
   const untilHeight = Number(transfer.unlock.untilHeight);
   const untilTime = Number(transfer.unlock.untilTime);
+  const now = nowSecondsOf(nowSec);
   transfer.locked =
     Number.isFinite(untilTime) && untilTime > 0
-      ? Number(nowSec) < untilTime
+      ? now < untilTime
       : Number.isFinite(untilHeight) && untilHeight > 0
         ? Number(tipHeight) < untilHeight
         : false;
@@ -2104,7 +2119,18 @@ async function scanBlockTxs({ txs, watched, tracked, node, height, tipHeight, no
   return { txs: entries };
 }
 
-async function rememberBlockScanFor(node, scanKey, height, block, txs, watched, tracked, tipHeight, nowSec, boundWatched) {
+async function rememberBlockScanFor(
+  node,
+  scanKey,
+  height,
+  block,
+  txs,
+  watched,
+  tracked,
+  tipHeight,
+  nowSec,
+  boundWatched,
+) {
   const scan = await scanBlockTxs({ txs, watched, tracked, node, height, tipHeight, nowSec, boundWatched });
   rememberBlockScan(node, scanKey, height, block, scan);
   return scan;
@@ -3209,6 +3235,7 @@ export async function readRecovery(request) {
   }
   const fetchImpl = typeof request.fetch === "function" ? request.fetch : globalThis.fetch;
   if (typeof fetchImpl !== "function") throw new SdkError("bad-input", { field: "fetch" });
+  const nowSec = nowSecondsOf(request.nowSec);
   const idleRaw =
     request.idleTimeoutMs === null || request.idleTimeoutMs === undefined ? null : Number(request.idleTimeoutMs);
   const totalRaw = request.timeoutMs === null || request.timeoutMs === undefined ? null : Number(request.timeoutMs);
@@ -3338,7 +3365,7 @@ export async function readRecovery(request) {
         watched,
         tracked,
         tip: tipTop,
-        nowSec: request.nowSec,
+        nowSec,
         fetchImpl,
         timeoutMs,
         txid: targetTxid,
@@ -3461,6 +3488,7 @@ export async function readRecovery(request) {
       } catch (error) {
         const failure = failureOf(error, node);
         failure.height = through.height;
+        refreshTransferState(transfers, { tipHeight: Math.max(0, observedTip - 1), nowSec });
         return {
           transfers,
           tip: info.height,
@@ -3526,8 +3554,20 @@ export async function readRecovery(request) {
           return false;
         }
         const tipHeight = Math.max(0, targetTip - 1);
-        const scan = cachedScan || (await rememberBlockScanFor(node, scanKey, height, block, txs, watched, tracked,
-          tipHeight, request.nowSec, boundWatched));
+        const scan =
+          cachedScan ||
+          (await rememberBlockScanFor(
+            node,
+            scanKey,
+            height,
+            block,
+            txs,
+            watched,
+            tracked,
+            tipHeight,
+            nowSec,
+            boundWatched,
+          ));
         for (const entry of scan.txs) {
           await maybeYield();
           const txid = entry.txid;
@@ -3539,28 +3579,43 @@ export async function readRecovery(request) {
             target = { txid: targetTxid, height, blockHash: normalizedHash(block.hash), pool: false };
           }
           for (const spend of entry.spends) {
-            addSpends(spendMap, [{
-              keyImage: spend.keyImage, outputKey: spend.outputKey, txid, height, blockHash: block.hash, pool: false,
-            }]);
+            addSpends(spendMap, [
+              {
+                keyImage: spend.keyImage,
+                outputKey: spend.outputKey,
+                txid,
+                height,
+                blockHash: block.hash,
+                pool: false,
+              },
+            ]);
           }
           for (const refusal of entry.refusals) {
             pointRefusals.push({ ...pointFailure(node, refusal, height), txid });
           }
           if (!entry.transfers.length) continue;
           if (previous) transfers = transfers.filter((transfer) => transfer.txid !== txid);
-          const confirmations = entry.confirmationsRaw === null || entry.confirmationsRaw === undefined
-            ? Math.max(0, tipHeight - height + 1)
-            : confirmationsOf({ confirmations: entry.confirmationsRaw }, height, tipHeight);
+          const confirmations =
+            entry.confirmationsRaw === null || entry.confirmationsRaw === undefined
+              ? Math.max(0, tipHeight - height + 1)
+              : confirmationsOf({ confirmations: entry.confirmationsRaw }, height, tipHeight);
           for (const base of entry.transfers) {
-            transfers.push(hydrateObservation(base, node, {
-              height, blockHash: block.hash, confirmations, tipHeight, confirmationsRaw: entry.confirmationsRaw,
-            }));
+            transfers.push(
+              hydrateObservation(base, node, {
+                height,
+                blockHash: block.hash,
+                confirmations,
+                tipHeight,
+                confirmationsRaw: entry.confirmationsRaw,
+              }),
+            );
           }
         }
         through = { height, hash: normalizedHash(block.hash) };
         previousHash = through.hash;
         blocksVerified += 1;
         if (checkpoint && typeof checkpoint.save === "function") {
+          refreshTransferState(transfers, { tipHeight: Math.max(0, targetTip - 1), nowSec });
           try {
             await checkpoint.save(
               checkpointRecord({
@@ -3600,6 +3655,7 @@ export async function readRecovery(request) {
         if (signal && signal.aborted) throw error;
         const failure = failureOf(error, node);
         failure.height = height;
+        refreshTransferState(transfers, { tipHeight: Math.max(0, observedTip - 1), nowSec });
         return {
           transfers,
           tip: info.height,
@@ -3619,8 +3675,9 @@ export async function readRecovery(request) {
           failed: [failure],
         };
       }
-      const scan = cachedScan || (await rememberBlockScanFor(node, scanKey, height, block, txs, watched, tracked,
-        tipTop, request.nowSec, boundWatched));
+      const scan =
+        cachedScan ||
+        (await rememberBlockScanFor(node, scanKey, height, block, txs, watched, tracked, tipTop, nowSec, boundWatched));
       for (const entry of scan.txs) {
         await maybeYield();
         const txid = entry.txid;
@@ -3628,9 +3685,16 @@ export async function readRecovery(request) {
           target = { txid: targetTxid, height, blockHash: normalizedHash(block.hash), pool: false };
         }
         for (const spend of entry.spends) {
-          addSpends(spendMap, [{
-            keyImage: spend.keyImage, outputKey: spend.outputKey, txid, height, blockHash: block.hash, pool: false,
-          }]);
+          addSpends(spendMap, [
+            {
+              keyImage: spend.keyImage,
+              outputKey: spend.outputKey,
+              txid,
+              height,
+              blockHash: block.hash,
+              pool: false,
+            },
+          ]);
         }
         // A REFUSED OUTPUT KEY IS NOT OURS; a refused derivation key is different. Only the latter can hide our
         // output, so it is carried to the cross-operator decision instead of stopping this node's whole range.
@@ -3638,19 +3702,27 @@ export async function readRecovery(request) {
           pointRefusals.push({ ...pointFailure(node, refusal, height), txid });
         }
         if (!entry.transfers.length) continue;
-        const confirmations = entry.confirmationsRaw === null || entry.confirmationsRaw === undefined
-          ? Math.max(0, tipTop - height + 1)
-          : confirmationsOf({ confirmations: entry.confirmationsRaw }, height, tipTop);
+        const confirmations =
+          entry.confirmationsRaw === null || entry.confirmationsRaw === undefined
+            ? Math.max(0, tipTop - height + 1)
+            : confirmationsOf({ confirmations: entry.confirmationsRaw }, height, tipTop);
         for (const base of entry.transfers) {
-          transfers.push(hydrateObservation(base, node, {
-            height, blockHash: block.hash, confirmations, tipHeight: tipTop, confirmationsRaw: entry.confirmationsRaw,
-          }));
+          transfers.push(
+            hydrateObservation(base, node, {
+              height,
+              blockHash: block.hash,
+              confirmations,
+              tipHeight: tipTop,
+              confirmationsRaw: entry.confirmationsRaw,
+            }),
+          );
         }
       }
       through = { height, hash: normalizedHash(block.hash) };
       previousHash = through.hash;
       blocksVerified += 1;
       if (checkpoint && typeof checkpoint.save === "function") {
+        refreshTransferState(transfers, { tipHeight: Math.max(0, observedTip - 1), nowSec });
         try {
           await checkpoint.save(checkpointRecord({ ...identity, through, transfers, spends: [...spendMap.values()] }));
         } catch (error) {
@@ -3671,7 +3743,7 @@ export async function readRecovery(request) {
           watched,
           tracked,
           tip: tipTop,
-          nowSec: request.nowSec,
+          nowSec,
           fetchImpl,
           timeoutMs,
           txid: targetTxid,
@@ -3843,7 +3915,7 @@ export async function readRecovery(request) {
     spends = [...spendMap.values()];
     refreshTransferState(transfers, {
       tipHeight: Math.max(0, observedTip - 1),
-      nowSec: request.nowSec ?? Math.floor(Date.now() / 1000),
+      nowSec,
     });
     const totals = poolFailure
       ? { receivedAtomic: null, spentAtomic: null, unspentAtomic: null, withdrawalState: "unknown" }
@@ -4113,6 +4185,7 @@ export async function readRecoveryWitness(request) {
     };
   }
   const identity = { network, address: request.address, fromHeight, toHeight, keyImages: [] };
+  const nowSec = nowSecondsOf(request.nowSec);
   let prior = null;
   if (checkpoint && typeof checkpoint.read === "function") {
     try {
@@ -4135,7 +4208,7 @@ export async function readRecoveryWitness(request) {
     if (prior)
       refreshTransferState(prior.transfers, {
         tipHeight: observedTip,
-        nowSec: request.nowSec ?? Math.floor(Date.now() / 1000),
+        nowSec,
       });
     return {
       transfers: prior ? prior.transfers : [],
@@ -4246,6 +4319,7 @@ export async function readRecoveryWitness(request) {
           const keptThrough = through || (startRecord ? startRecord.through : null);
           const keptTransfers = through ? transfers : startRecord ? startRecord.transfers : transfers;
           const keptSpends = through ? [...spendMap.values()] : startRecord ? startRecord.spends : [];
+          refreshTransferState(keptTransfers, { tipHeight: observedTip, nowSec });
           return {
             transfers: keptTransfers,
             tip: info.height,
@@ -4272,31 +4346,56 @@ export async function readRecoveryWitness(request) {
           throw new Error("reorg");
         // A CLOSED WINDOW ENDS AT toHeight. The witness still walks its whole grid window for privacy, but a
         // transfer or spend mined after the end belongs to the next window and must not enter this answer.
-        const scan = toHeight !== null && height > toHeight
-          ? null
-          : cachedScan || (await rememberBlockScanFor(node, scanKey, height, block, txs, watched, tracked,
-              observedTip, request.nowSec, boundWatched));
+        const scan =
+          toHeight !== null && height > toHeight
+            ? null
+            : cachedScan ||
+              (await rememberBlockScanFor(
+                node,
+                scanKey,
+                height,
+                block,
+                txs,
+                watched,
+                tracked,
+                observedTip,
+                nowSec,
+                boundWatched,
+              ));
         if (scan) {
           for (const entry of scan.txs) {
             await maybeYield();
             for (const spend of entry.spends) {
-              addSpends(spendMap, [{
-                keyImage: spend.keyImage, outputKey: spend.outputKey, txid: entry.txid, height, blockHash: block.hash, pool: false,
-              }]);
+              addSpends(spendMap, [
+                {
+                  keyImage: spend.keyImage,
+                  outputKey: spend.outputKey,
+                  txid: entry.txid,
+                  height,
+                  blockHash: block.hash,
+                  pool: false,
+                },
+              ]);
             }
             for (const refusal of entry.refusals) {
               pointRefusals.push({ ...pointFailure(node, refusal, height), txid: entry.txid });
             }
             if (!entry.transfers.length) continue;
             if (height < fromHeight) continue;
-            const confirmations = entry.confirmationsRaw === null || entry.confirmationsRaw === undefined
-              ? Math.max(0, observedTip - height + 1)
-              : confirmationsOf({ confirmations: entry.confirmationsRaw }, height, observedTip);
+            const confirmations =
+              entry.confirmationsRaw === null || entry.confirmationsRaw === undefined
+                ? Math.max(0, observedTip - height + 1)
+                : confirmationsOf({ confirmations: entry.confirmationsRaw }, height, observedTip);
             for (const base of entry.transfers) {
-              transfers.push(hydrateObservation(base, node, {
-                height, blockHash: block.hash, confirmations, tipHeight: observedTip,
-                confirmationsRaw: entry.confirmationsRaw,
-              }));
+              transfers.push(
+                hydrateObservation(base, node, {
+                  height,
+                  blockHash: block.hash,
+                  confirmations,
+                  tipHeight: observedTip,
+                  confirmationsRaw: entry.confirmationsRaw,
+                }),
+              );
             }
           }
         }
@@ -4304,6 +4403,7 @@ export async function readRecoveryWitness(request) {
         previousHash = through.hash;
         blocksVerified += 1;
         if (checkpoint && typeof checkpoint.save === "function") {
+          refreshTransferState(transfers, { tipHeight: observedTip, nowSec });
           try {
             await checkpoint.save(
               checkpointRecord({ ...identity, through, transfers, spends: [...spendMap.values()], kind: "witness" }),
@@ -4318,7 +4418,7 @@ export async function readRecoveryWitness(request) {
     spends = [...spendMap.values()];
     refreshTransferState(transfers, {
       tipHeight: observedTip,
-      nowSec: request.nowSec ?? Math.floor(Date.now() / 1000),
+      nowSec,
     });
     return {
       transfers,
