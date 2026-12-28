@@ -4625,6 +4625,7 @@ const CHECKS = {
   "action-decision": actionDecisionCheck,
   "sell-start": sellStartCheck,
   "arrival-consensus": arrivalConsensusCheck,
+  "arrival-busy": () => runScriptCheck("check-arrival-busy.mjs", "arrival busy"),
   "arrival-points": arrivalPointsCheck,
   "arrival-recovery": arrivalRecoveryCheck,
   "arrival-uniform-reads": arrivalUniformReadsCheck,

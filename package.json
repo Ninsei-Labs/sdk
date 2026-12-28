@@ -80,6 +80,7 @@
     "check:action-decision-mutations": "node tools/run-mutations-isolated.mjs tools/check-action-decision-mutations.mjs",
     "check:sell-start": "node tools/check-sell-start.mjs",
     "check:arrival-consensus": "node tools/check-arrival-consensus.mjs",
+    "check:arrival-busy": "node tools/check-arrival-busy.mjs",
     "check:arrival-points": "node tools/check-arrival-points.mjs",
     "check:arrival-recovery": "node tools/check-arrival-recovery.mjs",
     "check:arrival-uniform-reads": "node tools/check-arrival-uniform-reads.mjs",

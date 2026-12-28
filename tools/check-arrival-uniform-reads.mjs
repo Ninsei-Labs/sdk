@@ -603,8 +603,8 @@ console.log("=== 3) THE GUARD HAS TEETH ===");
     const rewrite = (sourceText) =>
       sourceText.replace(/from\s+"(\.[^"]+)"/g, (whole, rel) => `from "${pathToFileURL(join(root, "src", rel)).href}"`);
     const mutant = original.replace(
-      "if (!poolFailure) {\n        try {\n          const after = await getInfo(node, fetchImpl, timeoutMs, { signal });",
-      "if (!poolFailure && nodeTransfers.length === 0) {\n        try {\n          const after = await getInfo(node, fetchImpl, timeoutMs, { signal });",
+      "if (!poolFailure) {\n        try {\n          const after = await getInfo(node, fetchImpl, timeoutMs, { signal, allowBusy: true });",
+      "if (!poolFailure && nodeTransfers.length === 0) {\n        try {\n          const after = await getInfo(node, fetchImpl, timeoutMs, { signal, allowBusy: true });",
     );
     if (mutant === original) check(false, "the witness-tip mutation anchor was not found");
     else {

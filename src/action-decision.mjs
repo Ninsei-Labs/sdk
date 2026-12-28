@@ -97,6 +97,9 @@ function arrivalKindOf(arrival, arrivalError, requiredOperators) {
   if (code) return "unknown";
   if (!arrival || typeof arrival !== "object") return "unknown";
   const state = String(arrival.state || "");
+  // A BUSY ANSWER CANNOT PROVE A SHORT PAYMENT. The shown part stays visible in the verdict, but a short
+  // conclusion while an operator was busy must not become arrival-short.
+  if (arrival.busy === true && state === "short") return "unknown";
   // AN UNKNOWN READ THAT ALSO CLAIMS ABSENCE IS STILL UNKNOWN: the flag cannot turn a partial read into a
   // complete absence.
   if (state === "unknown") {
@@ -115,7 +118,7 @@ function arrivalKindOf(arrival, arrivalError, requiredOperators) {
               ? "over"
               : "short"
           : null);
-      if (comparison === "short") return "short";
+      if (comparison === "short") return arrival.busy === true ? "unknown" : "short";
       if (comparison === "exact" || comparison === "over" || comparison === "in-band") return "seen";
     }
     return "unknown";
@@ -144,7 +147,15 @@ function arrivalKindOf(arrival, arrivalError, requiredOperators) {
     if (payment && payment.operators < requiredOperators) return "unknown";
     const amount = String(arrival.amountAtomic ?? "");
     if (arrival.txid && amount && amount !== "0") {
-      if (arrival.amountComparison === "short") return "short";
+      if (arrival.amountComparison === "short") {
+        if (
+          arrival.busy === true &&
+          !splitSaleStillConfirming(arrival, "short") &&
+          !splitBuyStillConfirming(arrival, "short")
+        )
+          return "unknown";
+        return "short";
+      }
       return "seen";
     }
     return state === "pending" ? "unknown" : "confirming";
