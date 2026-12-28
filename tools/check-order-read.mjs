@@ -994,6 +994,65 @@ const createdLog = ({ removed = false, blockNumber = 100, salt = "0x" + "ab".rep
     good.ok === true && good.address === "0x" + "ab".repeat(20) && good.reason === null,
     "factoryEscrow did not return the low 20 bytes of the factory answer",
   );
+  const locker = "0x" + "cd".repeat(20);
+  const namespaced = await factoryEscrow({
+    factory: FACTORY,
+    salt,
+    locker,
+    evmCall: async ({ to, data }) => {
+      check(
+        to === FACTORY.toLowerCase() && data === "0xf9f40303" + "0".repeat(24) + locker.slice(2) + salt.slice(2),
+        "factoryEscrow asked the wrong namespaced selector, locker or salt",
+      );
+      return "0x" + "00".repeat(12) + "cd".repeat(20);
+    },
+  });
+  check(
+    namespaced.ok === true && namespaced.address === locker && namespaced.reason === null,
+    "factoryEscrow did not return the namespaced escrow",
+  );
+  let zeroCalls = 0;
+  const zeroNamespaced = await factoryEscrow({
+    factory: FACTORY,
+    salt,
+    locker,
+    evmCall: async () => {
+      zeroCalls += 1;
+      return "0x" + "00".repeat(32);
+    },
+  });
+  check(
+    zeroNamespaced.ok === true && zeroNamespaced.address === "0x" + "00".repeat(20) && zeroCalls === 1,
+    "a namespaced zero answer fell back to the legacy lookup",
+  );
+  const fallbackCalls = [];
+  const fallback = await factoryEscrow({
+    factory: FACTORY,
+    salt,
+    locker,
+    evmCall: async ({ data }) => {
+      fallbackCalls.push(data);
+      if (data.startsWith("0xf9f40303")) throw new Error("old factory");
+      return "0x" + "00".repeat(12) + "ab".repeat(20);
+    },
+  });
+  check(
+    fallback.ok === true &&
+      fallback.address === "0x" + "ab".repeat(20) &&
+      fallbackCalls.length === 2 &&
+      fallbackCalls[1] === "0xacfa990d" + salt.slice(2),
+    "an old factory did not fall back to escrowBySalt",
+  );
+  let badLocker = null;
+  try {
+    await factoryEscrow({ factory: FACTORY, salt, locker: "0x12", evmCall: async () => "0x" + "00".repeat(32) });
+  } catch (error) {
+    badLocker = error;
+  }
+  check(
+    badLocker && badLocker.code === "bad-input" && badLocker.params.field === "locker",
+    "factoryEscrow accepted a malformed locker",
+  );
   const shape = await factoryEscrow({ factory: FACTORY, salt, evmCall: async () => "0x1234" });
   check(
     shape.ok === false && shape.address === null && shape.reason === "shape",

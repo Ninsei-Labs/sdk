@@ -1285,10 +1285,14 @@ async function recoveredStartHeight(
 }
 
 const FACTORY_ESCROW_SELECTOR = "0xacfa990d";
+const FACTORY_ESCROW_FOR_SELECTOR = "0xf9f40303";
 const SALT_RE = /^0x[0-9a-fA-F]{64}$/;
 
 /**
- * Read `escrowBySalt(bytes32)` from a factory through the reader the caller supplies.
+ * Read the escrow for a salt from a factory through the reader the caller supplies.
+ *
+ * With a `locker`, the namespaced `escrowBySaltFor(address, bytes32)` is asked first. Older factories that do
+ * not have it fall back to the legacy `escrowBySalt(bytes32)`. Without a locker the legacy lookup is used.
  *
  * The reader is part of the trust boundary: a public RPC that also served the logs can answer both with the same
  * forged address. A caller that needs an authenticated binding must pass a reader from a different trust root (for
@@ -1298,19 +1302,42 @@ const SALT_RE = /^0x[0-9a-fA-F]{64}$/;
  * where `reason` is `"unreadable"` (the reader threw) or `"shape"` (the answer is not one 32-byte word). Malformed
  * inputs are refused with `bad-input` before any read.
  */
-export async function factoryEscrow({ factory, salt, evmCall } = {}) {
+export async function factoryEscrow({ factory, salt, locker = null, evmCall } = {}) {
   if (typeof factory !== "string" || !ADDRESS_RE.test(factory)) throw bad("factory");
   if (typeof salt !== "string" || !SALT_RE.test(salt)) throw bad("salt");
+  if (locker !== null && locker !== undefined && (typeof locker !== "string" || !ADDRESS_RE.test(locker))) {
+    throw bad("locker");
+  }
   if (typeof evmCall !== "function") throw bad("evmCall");
+  const readWord = (raw) => {
+    const text = String(raw || "").replace(/^0x/, "");
+    if (!/^[0-9a-fA-F]{64}$/.test(text)) return null;
+    return "0x" + text.slice(-40).toLowerCase();
+  };
+  if (locker !== null && locker !== undefined) {
+    const data =
+      FACTORY_ESCROW_FOR_SELECTOR + "0".repeat(24) + locker.slice(2).toLowerCase() + salt.slice(2).toLowerCase();
+    let raw;
+    try {
+      raw = await evmCall({ to: factory.toLowerCase(), data });
+    } catch {
+      raw = undefined;
+    }
+    if (raw !== undefined && raw !== null && raw !== "" && raw !== "0x") {
+      const address = readWord(raw);
+      if (address === null) return { ok: false, address: null, reason: "shape" };
+      return { ok: true, address, reason: null };
+    }
+  }
   let raw;
   try {
     raw = await evmCall({ to: factory.toLowerCase(), data: FACTORY_ESCROW_SELECTOR + salt.slice(2).toLowerCase() });
   } catch {
     return { ok: false, address: null, reason: "unreadable" };
   }
-  const text = String(raw || "").replace(/^0x/, "");
-  if (!/^[0-9a-fA-F]{64}$/.test(text)) return { ok: false, address: null, reason: "shape" };
-  return { ok: true, address: "0x" + text.slice(-40).toLowerCase(), reason: null };
+  const address = readWord(raw);
+  if (address === null) return { ok: false, address: null, reason: "shape" };
+  return { ok: true, address, reason: null };
 }
 
 /**
@@ -1500,13 +1527,19 @@ export async function findSwaps({
     foundKeys.add(key);
     found.push({ ...order, derivation: "salt-v2", side });
   }
-  // ONE SALT, AT MOST ONE ORDER. The event carries no DLEQ proof and no factory-generation marker, so a key
-  // match alone is first grouped by (factory, salt). Two distinct escrows under one salt are ambiguous by
-  // construction; a single escrow is identified only when the factory answers `escrowBySalt(salt)` with it.
+  // ONE SALT, AT MOST ONE ORDER PER LOCKER. The event carries no DLEQ proof and no factory-generation marker, so
+  // a key match alone is grouped by (factory, locker, salt). Each locker's namespace is independent: a second
+  // locker using the same salt does not make the first order ambiguous. An order is identified when the factory
+  // answers for its (locker, salt) with it; older factories fall back to the legacy `escrowBySalt(salt)`.
   // The optional `evmCall` is the same read seam as the rest of the SDK; without it the row stays unproven.
   const saltGroups = new Map();
   for (const order of found) {
-    const key = String(order.factory).toLowerCase() + ":" + String(order.salt).toLowerCase();
+    const key =
+      String(order.factory).toLowerCase() +
+      ":" +
+      String(order.locker).toLowerCase() +
+      ":" +
+      String(order.salt).toLowerCase();
     if (!saltGroups.has(key)) saltGroups.set(key, []);
     saltGroups.get(key).push(order);
   }
@@ -1516,11 +1549,16 @@ export async function findSwaps({
   const saltOwners = new Map();
   if (typeof evmCall === "function") {
     for (const order of orders) {
-      const key = String(order.factory).toLowerCase() + ":" + String(order.salt).toLowerCase();
+      const key =
+        String(order.factory).toLowerCase() +
+        ":" +
+        String(order.locker).toLowerCase() +
+        ":" +
+        String(order.salt).toLowerCase();
       if (saltOwners.has(key)) continue;
       let owner = null;
       try {
-        const read = await factoryEscrow({ factory: order.factory, salt: order.salt, evmCall });
+        const read = await factoryEscrow({ factory: order.factory, salt: order.salt, locker: order.locker, evmCall });
         owner = read.ok ? read.address : null;
       } catch {
         owner = null;
@@ -1529,7 +1567,12 @@ export async function findSwaps({
     }
   }
   for (const order of found) {
-    const key = String(order.factory).toLowerCase() + ":" + String(order.salt).toLowerCase();
+    const key =
+      String(order.factory).toLowerCase() +
+      ":" +
+      String(order.locker).toLowerCase() +
+      ":" +
+      String(order.salt).toLowerCase();
     const group = saltGroups.get(key);
     order.saltMatches = group.length;
     order.identified = false;

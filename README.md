@@ -398,10 +398,11 @@ read once, and an unreadable log request is a refusal, not a partial answer. `ma
 `recoverySearchStart` line, not a per-key range.
 
 A key match is not automatically an identified order. Results carry `saltMatches`, `identified` and
-`identifiedReason`: two escrows under one factory and salt are `ambiguous-salt`, and a single match is identified
-only when the factory's `escrowBySalt(salt)` returns that escrow through the optional `evmCall` seam. The seam is
-asked about every distinct factory and salt in the log answer, not only the matched ones, so the request list does
-not name the order the key found. A sale's
+`identifiedReason`: two escrows under one factory, locker and salt are `ambiguous-salt`, and a single match is
+identified only when the factory's namespaced `escrowBySaltFor(locker, salt)` returns that escrow through the
+optional `evmCall` seam; older factories fall back to `escrowBySalt(salt)`. The seam is asked about every distinct
+factory, locker and salt in the log answer, not only the matched ones, so the request list does not name the order
+the key found. A sale's
 payment address is shown only after the maker's DLEQ proof verifies; `sweep.fromOrder` still returns the joint
 address and action material for an identified key-only sale, so its taker can claim and withdraw, but
 `paymentAddress` is null. The proof is never in `OrderCreated`; `startSell` still refuses a directly supplied sale
