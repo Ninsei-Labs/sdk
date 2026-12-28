@@ -1,4 +1,4 @@
-## Unreleased — 2026-12-28
+## 0.69.4 — 2026-12-29
 
 - An EVM wallet send now names `maxFeePerGas = 2 x base fee + tip` and `maxPriorityFeePerGas = tip` from a bounded fee read shared by the wallet adapter and the session send path. A small base-fee rise no longer rejects the transaction, a missing tip is sent explicitly as 0, and a failed or hanging base read leaves both fee fields out without holding the request up.
 - A busy Monero node no longer hides a payment it shows from the arrival check. The arrival verdict and each checked row carry `busy`; a busy answer never proves absence or a short payment, while the public recovery and spent checks keep their existing unknown answers.
