@@ -37,6 +37,7 @@ export * as dex from "../engine/evm/dex.js";
 
 export * as rfqSource from "../engine/core/rfqSource.js";
 export * as claimGas from "../engine/evm/claimGas.js";
+export * as walletFee from "../engine/evm/walletFee.js";
 export * as escrow from "../engine/evm/escrow.js";
 export * as halvesSweep from "../engine/monero/halvesSweep.js";
 // MONERO ADDRESSES. The format, the network prefixes and the address check live in engine/monero/address.js

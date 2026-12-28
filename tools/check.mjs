@@ -4653,6 +4653,7 @@ const CHECKS = {
   "relay-claim": relayClaimCheck,
   "ready-windows": readyWindows,
   "chain-guard": chainGuardCheck,
+  "wallet-fees": () => runScriptCheck("check-wallet-fees.mjs", "wallet fees"),
   "wallet-balances": walletBalancesCheck,
   "actions-wallet-errors": actionsWalletErrorsCheck,
   "settlement-profiles": settlementProfilesCheck,

@@ -15,7 +15,7 @@ import { SdkError } from "../errors.mjs";
 // requires the network's name, native coin, rpc and explorer, and all of that is already in the registry the page
 // uses (www/js/evm/session.js, switchChain). The adapter keeps no network table of its own and invents no
 // addresses.
-import { config as engineConfig } from "../engine.mjs";
+import { config as engineConfig, walletFee } from "../engine.mjs";
 
 const hexChainId = (id) => "0x" + Number(id).toString(16);
 // 4902 - the wallet does not know such a network; older wallets answer with text, so we check that too.
@@ -146,8 +146,23 @@ export function evmWallet(provider, { id = "evm" } = {}) {
       }
       // GAS IS PASSED ONLY WHEN THE CALLER SET IT. The funding deposit and the direct actions leave the limit
       // out, so the signing wallet sizes each request at the conditions it can see (including Arbitrum L1 cost).
+      // THE FEE LIMIT FOLLOWS THE SDK'S ONE RULE. A bounded read names 2 x baseFee + tip and the tip explicitly (0
+      // when the wallet cannot name it), so a small base-fee rise does not reject the transaction and MetaMask does
+      // not fill a missing tip with the whole gas price. A failed base read leaves both fields out.
+      let fee = null;
+      try {
+        fee = await walletFee.readWalletFeeFields({
+          request: (method, params) => provider.request({ method, params }),
+        });
+      } catch {
+        /* the wallet decides when the fee read is unavailable */
+      }
       const tx = { from: account, to, data, value: hex(value), chainId: hexChainId(gotChain) };
       if (gas !== null && gas !== undefined) tx.gas = hex(gas);
+      if (fee) {
+        tx.maxFeePerGas = fee.maxFeePerGas;
+        tx.maxPriorityFeePerGas = fee.maxPriorityFeePerGas;
+      }
       return await provider.request({ method: "eth_sendTransaction", params: [tx] });
     },
     async receipt(txHash) {

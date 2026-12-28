@@ -1,5 +1,6 @@
 ## Unreleased — 2026-12-28
 
+- An EVM wallet send now names `maxFeePerGas = 2 x base fee + tip` and `maxPriorityFeePerGas = tip` from a bounded fee read shared by the wallet adapter and the session send path. A small base-fee rise no longer rejects the transaction, a missing tip is sent explicitly as 0, and a failed or hanging base read leaves both fee fields out without holding the request up.
 - A browser recovery read shares the page's verified blocks, remembered scans and over-budget pool memory with its worker, then merges the updated memory back on result or error. Repeated worker reads, page/worker reads in either order, and the over-budget pool minute reuse memory; a timed-out or aborted read leaves the next same-node answer equal to a fresh page. Overlapping reads on one node take turns, and identical concurrent requests share one worker.
 
 ## 0.69.3 — 2026-12-27
