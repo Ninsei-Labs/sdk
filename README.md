@@ -589,6 +589,10 @@ Separately, about what is already in place:
   The core needs only `connect`, `address`, `chainId`, `subscribe` and `driver()`. If a signer without a provider
   appears (a local key, a hardware wallet, MPC), the adapter will gain a "sign" capability — that is an edit of one
   interface, not a rewrite of the swap.
+- **EVM fee limits.** Every send through `evmWallet` names `maxFeePerGas = 2 x base fee + tip` and
+  `maxPriorityFeePerGas = tip`, where the tip is `eth_gasPrice - base fee` (0 when the wallet refuses to name it).
+  The fee read is bounded, so a hanging provider cannot hold the request up. If the base fee is unreadable or the
+  network has no EIP-1559 base fee, both fields are left out and the wallet decides; the wallet still sizes gas.
 - **Executing the DEX leg and aggregators.** The route-provider registry already exists in the EVM driver:
   `routeProviders()` and `routeProviderFor(id)`, a requirement for a provider — `id`, `kind`, `shape`, `plan(...)` and, for `shape: "async"`, `settled(...)`.
   One provider is declared: `declared` (our routes; execution — stage 3). An external aggregator (1inch and the

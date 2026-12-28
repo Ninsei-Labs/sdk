@@ -27,8 +27,9 @@ import {
 } from "./injected.js";
 import { openWalletModal } from "../ui/walletModal.js";
 import { toHuman } from "./amounts.js";
-// THE CLAIM FEE RULE - FROM THE SHARED MODULE: the same formula the node uses for its gift.
-import { claimMaxFeePerGasWei } from "./claimGas.js";
+// THE CLAIM FEE RULE - FROM THE SHARED MODULE: the same formula the node uses for its gift, and the same bounded
+// provider read the wallet adapter uses.
+import { readWalletFeeFields } from "./walletFee.js";
 
 const listeners = new Set();
 
@@ -515,32 +516,17 @@ export async function sendTransaction({ to, data, value = "0x0", gas } = {}) {
   const tx = { from, to, data, value: typeof value === "bigint" ? "0x" + value.toString(16) : value };
   if (gas) tx.gas = typeof gas === "bigint" ? "0x" + gas.toString(16) : gas;
   // WE COMPUTE THE FEE OURSELVES WITH ONE RULE. The formula (2 x baseFee + tip) is in
-  // www/js/evm/claimGas.js - the same module by which the node computes the GIFT at claim. A second
+  // engine/evm/claimGas.js - the same module by which the node computes the GIFT at claim. A second
   // computation here would diverge from the gift. The tip floor is a network policy (Arbitrum: 0), not 1 gwei.
-  try {
-    const latest = await provider.request({ method: "eth_getBlockByNumber", params: ["latest", false] });
-    const baseFee = latest && latest.baseFeePerGas ? BigInt(latest.baseFeePerGas) : 0n;
-    let priorityFeeWei = 0n;
-    try {
-      // The tip is taken from eth_gasPrice: every provider has this method. eth_maxPriorityFeePerGas
-      // is not supported by all, and MetaMask answers it with error -32601, which lands in the user's console.
-      const gp = await provider.request({ method: "eth_gasPrice", params: [] });
-      if (typeof gp === "string" && /^0x[0-9a-fA-F]+$/.test(gp)) {
-        const diff = BigInt(gp) - baseFee;
-        if (diff > 0n) priorityFeeWei = diff; // gasPrice - baseFee is exactly the tip
-      }
-    } catch {
-      /* no hint given - the tip stays zero */
-    }
-    const maxFee = claimMaxFeePerGasWei({ baseFeeWei: baseFee, priorityFeeWei });
-    // maxFee === null means a network without EIP-1559 (baseFee = 0): fields are not set, the wallet decides.
-    if (maxFee !== null) {
-      tx.maxPriorityFeePerGas = "0x" + (maxFee - baseFee * 2n).toString(16);
-      tx.maxFeePerGas = "0x" + maxFee.toString(16);
-    }
-  } catch (feeErr) {
-    // Could not compute - leave the decision to the wallet, as before. Failing silently over this is not allowed.
-    console.warn("could not compute the fee, the wallet decides: " + ((feeErr && feeErr.message) || feeErr));
+  // The bounded read comes from the same helper the wallet adapter uses, so a hanging provider cannot hold the
+  // send request and both senders name the same fields. The helper leaves the fields out when the fee read is
+  // unavailable, so the wallet decides.
+  const fee = await readWalletFeeFields({
+    request: (method, params) => provider.request({ method, params }),
+  });
+  if (fee) {
+    tx.maxPriorityFeePerGas = fee.maxPriorityFeePerGas;
+    tx.maxFeePerGas = fee.maxFeePerGas;
   }
   const hash = await provider.request({ method: "eth_sendTransaction", params: [tx] });
   if (typeof hash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(hash)) {
