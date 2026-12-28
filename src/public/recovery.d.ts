@@ -374,9 +374,10 @@ export interface FoundSwap {
   /** The factory the order was read from; the v2 binding needs it. */
   readonly factory: string;
   readonly side: "locker" | "claimer";
-  /** How many distinct escrows the search found under this factory and salt. More than one is ambiguous. */
+  /** How many distinct escrows the search found under this factory, locker and salt. More than one is ambiguous. */
   readonly saltMatches?: number;
-  /** True only when the factory's `escrowBySalt(salt)` names this escrow; a key match alone is not identity. */
+  /** True only when the factory's namespaced `escrowBySaltFor(locker, salt)` (or the legacy `escrowBySalt(salt)`
+   * fallback) names this escrow; a key match alone is not identity. */
   readonly identified?: boolean;
   readonly identifiedReason?: "ambiguous-salt" | "not-read" | "factory-read" | "salt-owner" | null;
   /** The maker's DLEQ proof, when an offer supplied it. Never present on a log-only search. */
@@ -582,15 +583,18 @@ export type FactoryEscrowResult =
   | { readonly ok: false; readonly address: null; readonly reason: "unreadable" | "shape" };
 
 /**
- * Read `escrowBySalt(bytes32)` from one factory through the caller's reader. The reader is the trust boundary: a
- * public RPC that served the logs can forge both the log and this answer. A caller that needs an authenticated
- * binding must pass a reader from a different trust root (for example the connected wallet provider) and compare
- * the returned address with the found order. Malformed inputs reject with `bad-input`; a reader failure or a bad
- * answer shape returns `{ ok: false, address: null, reason: "unreadable" | "shape" }`.
+ * Read the escrow for a salt from one factory through the caller's reader. With a `locker`, the namespaced
+ * `escrowBySaltFor(address,bytes32)` is asked first, falling back to `escrowBySalt(bytes32)` for older factories.
+ * The reader is the trust boundary: a public RPC that served the logs can forge both the log and this answer. A
+ * caller that needs an authenticated binding must pass a reader from a different trust root (for example the
+ * connected wallet provider) and compare the returned address with the found order. Malformed inputs reject with
+ * `bad-input`; a reader failure or a bad answer shape returns `{ ok: false, address: null, reason: "unreadable" |
+ * "shape" }`.
  */
 export declare function factoryEscrow(request: {
   factory: string;
   salt: string;
+  locker?: string | null;
   evmCall: (request: { to: string; data: string }) => Promise<string>;
 }): Promise<FactoryEscrowResult>;
 
@@ -635,9 +639,9 @@ export declare function findSwaps(request: {
   evmBlockTimes?: (blockNumbers: readonly number[]) => Promise<ReadonlyMap<number, number | null | Error>>;
   /** Reads contract code: (address) -> 0x-hex. Used to read the XMR amount from an order clone. */
   evmCode?: (address: string) => Promise<string>;
-  /** Reads the factory's `escrowBySalt(bytes32)` for the one-salt generation: ({ to, data }) -> 0x-hex. It is asked
-   * for every distinct factory and salt in the `OrderCreated` answer, not only the matched orders, so the request list
-   * does not name the key's match. */
+  /** Reads the factory's `escrowBySaltFor(address, bytes32)` (falling back to `escrowBySalt(bytes32)` for older
+   * factories): ({ to, data }) -> 0x-hex. It is asked for every distinct factory, locker and salt in the
+   * `OrderCreated` answer, not only the matched orders, so the request list does not name the key's match. */
   evmCall?: (request: { to: string; data: string }) => Promise<string>;
   /** The Monero tip at the time of the search: () -> height. */
   moneroTip?: () => Promise<number>;

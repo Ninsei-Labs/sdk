@@ -794,6 +794,40 @@ export const recoveryKeyCheck = async () => {
       "the factory's salt owner did not identify the order",
     );
 
+    // THE SALT NAMESPACE IS PER LOCKER. A second locker using the same salt must not make the first order
+    // ambiguous; both orders are read through escrowBySaltFor(locker, salt), never through the legacy lookup.
+    const strangerLog = {
+      ...logFor({ commitment: halves.spendCommitment, locker: address("dd"), claimer: address("cc"), salt, index: 2 }),
+      topics: [TOPIC, pad(address("ee")), pad(address("dd")), pad(address("cc"))],
+    };
+    const namespacedCalls = [];
+    const crossLocker = await recovery.findSwaps({
+      mnemonic: WORDS,
+      chainId: CHAIN,
+      factory,
+      evmLogs: async () => [v2Log, strangerLog],
+      evmCall: async ({ data }) => {
+        namespacedCalls.push(data);
+        check(data.startsWith("0xf9f40303"), "the identity read did not ask escrowBySaltFor");
+        const argLocker = "0x" + data.slice(34, 74).toLowerCase();
+        const argSalt = "0x" + data.slice(74).toLowerCase();
+        check(argSalt === salt, "the namespaced identity read used another salt");
+        const owner = argLocker === address("bb") ? "aa".repeat(20) : "ee".repeat(20);
+        return "0x" + "00".repeat(12) + owner;
+      },
+    });
+    check(
+      crossLocker.swaps.length === 2 &&
+        crossLocker.swaps.every(
+          (row) => row.saltMatches === 1 && row.identified === true && row.identifiedReason === null,
+        ),
+      "a stranger using the same salt hid or made the order ambiguous",
+    );
+    check(
+      namespacedCalls.length === 2 && namespacedCalls.every((data) => !data.startsWith("0xacfa990d")),
+      "the cross-locker read fell back to the ambiguous legacy lookup",
+    );
+
     // THE IDENTITY READ DOES NOT DEPEND ON THE KEY. Both a key with one match and a key with none ask the factory
     // about every distinct salt in the same log answer, with the same factory address; a read for the matched salt
     // alone would name that match.
