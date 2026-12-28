@@ -63,7 +63,9 @@ Every configured node receives the same request shape whether or not the watched
 methods, the same number of requests and the same number of transactions asked for. The primary anchors a moving
 chain at its last read block instead of re-reading a payment block by height, and every witness reads its tip again
 after the pool whether or not it found a transfer. Arrival reads at a claim and at a refund use this same read; the
-pre-withdrawal check's block-walk fallback is the same address read. The deterministic guard is
+pre-withdrawal check's block-walk fallback is the same address read. The kept-arrival branch of
+`readWithdrawalCheck` and `readWithdrawalState` name the kept transaction id to the selected trusted node by design;
+the uniform-shape rule covers the address scans and fallback above. The deterministic guard is
 `tools/check-arrival-uniform-reads.mjs`; the live public-node check runs in the Public nodes workflow.
 
 ## Check before a withdrawal

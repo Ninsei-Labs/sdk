@@ -41,6 +41,7 @@ const ADDRESS = addressFromKeys(
 const AMOUNT = 1_000_000_000_000n;
 const PAY_TXID = "a".repeat(64);
 const STRANGER_TXID = "b".repeat(64);
+const SPEND_IMAGE = "ab".repeat(32);
 const PAYMENT_TX = paymentFixture(AMOUNT);
 const STRANGER_TX = {
   version: 2,
@@ -144,14 +145,27 @@ function normalizedRequest(path, body) {
   return path;
 }
 
-function scenarioFetch({ kind, tip, block, pool, newBlock = false, poolMovesToBlock = false }) {
+function scenarioFetch({
+  kind,
+  tip,
+  block,
+  pool,
+  newBlock = false,
+  poolMovesToBlock = false,
+  minedBlock = false,
+  spend = false,
+}) {
   const txid = kind === "payment" ? PAY_TXID : STRANGER_TXID;
-  const txBody = kind === "payment" ? PAYMENT_TX : STRANGER_TX;
+  const baseTxBody = kind === "payment" ? PAYMENT_TX : STRANGER_TX;
+  const txBody =
+    spend && kind === "payment"
+      ? { ...structuredClone(baseTxBody), vin: [{ key: { k_image: SPEND_IMAGE } }] }
+      : baseTxBody;
   const blocks = {};
   if (block) blocks[105] = [txid];
-  if (poolMovesToBlock) blocks[106] = [txid];
+  if (poolMovesToBlock || minedBlock) blocks[106] = [txid];
   const poolHashes = pool ? [txid] : [];
-  let poolGone = false;
+  let poolGone = minedBlock;
   const calls = { a: [], b: [], c: [] };
   const infoCalls = { a: 0, b: 0, c: 0 };
   const hostOf = (url) => new URL(url).hostname.split(".")[0];
@@ -175,6 +189,7 @@ function scenarioFetch({ kind, tip, block, pool, newBlock = false, poolMovesToBl
       }
       if (body.method === "get_block") {
         const height = Number(body.params.height);
+        if (newBlock === "error" && height === 106) return { ok: false, status: 503 };
         const hashes = blocks[height] || [];
         const parent = newBlock === "reorg" && height === 106 ? hashAt(999) : hashAt(height - 1);
         return {
@@ -237,7 +252,7 @@ function scenarioFetch({ kind, tip, block, pool, newBlock = false, poolMovesToBl
 async function verifyProfile(modReal, scenario, kind, extra = {}) {
   const moduleUnderTest = modReal || realModule;
   const { fetchImpl, calls } = scenarioFetch({ ...scenario, kind });
-  const checkpoint = scenario.restart ? extra.checkpoint : null;
+  const checkpoint = extra.checkpoint || null;
   const request = {
     nodes: NODES,
     address: ADDRESS,
@@ -250,6 +265,7 @@ async function verifyProfile(modReal, scenario, kind, extra = {}) {
     fetch: fetchImpl,
     ...(checkpoint ? { checkpoint } : {}),
     ...(scenario.amountRule ? { amountRule: scenario.amountRule } : {}),
+    ...(scenario.keyImages ? { keyImages: scenario.keyImages, spentStatus: false } : {}),
   };
   const verdict = await moduleUnderTest.verifyArrival(request);
   return { verdict, calls };
@@ -377,6 +393,83 @@ console.log("=== 1b) A STRICT EMPTY READ KEEPS THE HEIGHT-MOVED REFUSAL ACROSS A
       Array.isArray(reorg.verdict.failed) &&
       reorg.verdict.failed.some((failure) => failure.why === "height-moved"),
     "a reorg in the new block of an empty strict read stays height-moved",
+  );
+  const unreadable = await verifyProfile(
+    realModule,
+    { tip: 106, block: false, pool: false, newBlock: "error" },
+    "stranger",
+  );
+  check(
+    unreadable.verdict.state === "unknown" &&
+      unreadable.verdict.absent === false &&
+      Array.isArray(unreadable.verdict.failed) &&
+      unreadable.verdict.failed.some((failure) => failure.why === "height-moved"),
+    "an unreadable new block in an empty strict read keeps the height-moved refusal",
+  );
+}
+
+console.log("=== 1c) A POOL-TO-MINED CHECKPOINT KEEPS THE MINED PAYMENT ===");
+{
+  const checkpoint = memoryCheckpoint();
+  const first = await verifyProfile(
+    realModule,
+    { tip: 106, block: false, pool: true, newBlock: true, poolMovesToBlock: true },
+    "payment",
+    { checkpoint },
+  );
+  check(first.verdict.state === "pool", "the first pool-to-mined read keeps the pool state");
+  check(
+    Boolean(checkpoint.value) &&
+      Array.isArray(checkpoint.value.transfers) &&
+      checkpoint.value.transfers.some((transfer) => transfer.txid === PAY_TXID && transfer.pool !== true),
+    "the pool-to-mined checkpoint keeps the mined payment copy",
+  );
+  const resumed = await verifyProfile(
+    realModule,
+    { tip: 107, block: false, pool: false, minedBlock: true },
+    "payment",
+    { checkpoint },
+  );
+  check(
+    resumed.verdict.seen === true && resumed.verdict.state === "arrived",
+    "a read resumed from the pool-to-mined checkpoint still reaches arrived",
+  );
+}
+
+console.log("=== 1d) A POOL-TO-MINED SPEND CHECKPOINT KEEPS THE MINED SPEND ===");
+{
+  const spendKeyImages = [{ keyImage: SPEND_IMAGE, outputKey: PAYMENT_TX.vout[0].target.tagged_key.key }];
+  const spendCheckpoint = memoryCheckpoint();
+  const first = await verifyProfile(
+    realModule,
+    {
+      tip: 106,
+      block: false,
+      pool: true,
+      newBlock: true,
+      poolMovesToBlock: true,
+      spend: true,
+      keyImages: spendKeyImages,
+    },
+    "payment",
+    { checkpoint: spendCheckpoint },
+  );
+  check(first.verdict.state === "pool", "the first pool-to-mined spend read keeps the pool state");
+  check(
+    Boolean(spendCheckpoint.value) &&
+      Array.isArray(spendCheckpoint.value.spends) &&
+      spendCheckpoint.value.spends.some((spend) => spend.keyImage === SPEND_IMAGE && spend.pool !== true),
+    "the pool-to-mined spend checkpoint keeps the mined spend copy",
+  );
+  const resumed = await verifyProfile(
+    realModule,
+    { tip: 107, block: false, pool: false, minedBlock: true, spend: true, keyImages: spendKeyImages },
+    "payment",
+    { checkpoint: spendCheckpoint },
+  );
+  check(
+    resumed.verdict.seen === true && resumed.verdict.state === "arrived",
+    "a read resumed from the pool-to-mined spend checkpoint still reaches arrived",
   );
 }
 

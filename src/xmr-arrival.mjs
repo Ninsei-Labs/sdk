@@ -3519,6 +3519,26 @@ export async function readRecovery(request) {
     let transfers = [];
     let spends = [];
     const spendMap = new Map();
+    // A strict empty read that keeps a pool observation for the verdict still records the mined copy in the
+    // checkpoint. Without it a resumed read starts past the block that now carries the payment.
+    const checkpointMinedTransfers = [];
+    const checkpointMinedSpends = new Map();
+    const checkpointTransfers = () => {
+      const confirmed = transfers.filter((transfer) => transfer.pool !== true);
+      const known = new Set(confirmed.map((transfer) => transfer.txid));
+      for (const transfer of checkpointMinedTransfers) {
+        if (known.has(transfer.txid)) continue;
+        known.add(transfer.txid);
+        confirmed.push(transfer);
+      }
+      return confirmed;
+    };
+    const checkpointSpends = () => {
+      const byImage = new Map();
+      for (const spend of spendMap.values()) if (spend.pool !== true) byImage.set(spend.keyImage, spend);
+      for (const [keyImage, spend] of checkpointMinedSpends) byImage.set(keyImage, spend);
+      return [...byImage.values()];
+    };
     let through = null;
     let blocksVerified = 0;
     let previousHash = null;
@@ -3626,8 +3646,35 @@ export async function readRecovery(request) {
           // A PAYMENT THAT WAS IN THE POOL IS REPLACED BY ITS MINED COPY, not appended beside it. The pool read
           // already ran before the new block; keeping both would count the same output twice in `recoveryTotals`.
           // A strict empty read that only extended to keep its requests identical to a payment read keeps the pool
-          // observation: replacing it would drop `poolHit` and turn the old `pool` state into `unknown`.
-          if (previous && (previous.pool !== true || keepPool)) continue;
+          // observation in the verdict: replacing it would drop `poolHit` and turn the old `pool` state into
+          // `unknown`. The mined copy still goes into the checkpoint so a later read does not lose the payment.
+          if (previous && previous.pool !== true) continue;
+          const confirmations =
+            entry.confirmationsRaw === null || entry.confirmationsRaw === undefined
+              ? Math.max(0, tipHeight - height + 1)
+              : confirmationsOf({ confirmations: entry.confirmationsRaw }, height, tipHeight);
+          if (previous && previous.pool === true && keepPool) {
+            for (const spend of entry.spends) {
+              checkpointMinedSpends.set(spend.keyImage, {
+                keyImage: spend.keyImage,
+                outputKey: spend.outputKey,
+                txid,
+                height,
+                blockHash: block.hash,
+                pool: false,
+              });
+            }
+            for (const base of entry.transfers) {
+              checkpointMinedTransfers.push(
+                hydrateObservation(base, node, {
+                  height,
+                  blockHash: block.hash,
+                  confirmations,
+                }),
+              );
+            }
+            continue;
+          }
           if (targetTxid !== null && target === null && txid === targetTxid) {
             target = { txid: targetTxid, height, blockHash: normalizedHash(block.hash), pool: false };
           }
@@ -3648,10 +3695,6 @@ export async function readRecovery(request) {
           }
           if (!entry.transfers.length) continue;
           if (previous) transfers = transfers.filter((transfer) => transfer.txid !== txid);
-          const confirmations =
-            entry.confirmationsRaw === null || entry.confirmationsRaw === undefined
-              ? Math.max(0, tipHeight - height + 1)
-              : confirmationsOf({ confirmations: entry.confirmationsRaw }, height, tipHeight);
           for (const base of entry.transfers) {
             transfers.push(
               hydrateObservation(base, node, {
@@ -3666,14 +3709,16 @@ export async function readRecovery(request) {
         previousHash = through.hash;
         blocksVerified += 1;
         if (checkpoint && typeof checkpoint.save === "function") {
-          refreshTransferState(transfers, { tipHeight: Math.max(0, targetTip - 1), nowSec });
+          const checkpointTipHeight = Math.max(0, targetTip - 1);
+          refreshTransferState(transfers, { tipHeight: checkpointTipHeight, nowSec });
+          refreshTransferState(checkpointMinedTransfers, { tipHeight: checkpointTipHeight, nowSec });
           try {
             await checkpoint.save(
               checkpointRecord({
                 ...identity,
                 through,
-                transfers: transfers.filter((transfer) => transfer.pool !== true),
-                spends: [...spendMap.values()].filter((spend) => spend.pool !== true),
+                transfers: checkpointTransfers(),
+                spends: checkpointSpends(),
               }),
             );
           } catch (error) {
@@ -3883,7 +3928,10 @@ export async function readRecovery(request) {
         if (!strictEmptyMove || String(error && error.message) !== "reorg") throw error;
       }
     }
-    if (strictEmptyMove && poolFailure === null) {
+    if (strictEmptyMove) {
+      // KEEP THE OLD REFUSAL FOR EVERY STRICT EMPTY MOVE, INCLUDING A FAILED NEW-BLOCK READ. The old code refused
+      // immediately as height-moved without reading the new block; the extra read is only for request parity, so
+      // its transport failure must not turn the named refusal into another code.
       poolFailure = {
         url: node.url,
         operator: node.operator,
@@ -3960,11 +4008,15 @@ export async function readRecovery(request) {
       tipHeight: Math.max(0, observedTip - 1),
       nowSec,
     });
+    refreshTransferState(checkpointMinedTransfers, {
+      tipHeight: Math.max(0, observedTip - 1),
+      nowSec,
+    });
     const totals = poolFailure
       ? { receivedAtomic: null, spentAtomic: null, unspentAtomic: null, withdrawalState: "unknown" }
       : recoveryTotals(transfers, tracked, spends);
-    const confirmedSpends = spends.filter((spend) => spend.pool !== true);
-    const confirmedTransfers = transfers.filter((transfer) => transfer.pool !== true);
+    const confirmedSpends = checkpointSpends();
+    const confirmedTransfers = checkpointTransfers();
     // THE SPENT ANSWER IS PART OF THE PREFIX ONLY AFTER THE BLOCK LOOP. Saving only inside the loop drops the
     // trusted spend from the checkpoint, and a later block-derived read would resume past every block without it.
     if (through && checkpoint && typeof checkpoint.save === "function") {
