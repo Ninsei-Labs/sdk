@@ -144,12 +144,14 @@ function normalizedRequest(path, body) {
   return path;
 }
 
-function scenarioFetch({ kind, tip, block, pool, newBlock = false }) {
+function scenarioFetch({ kind, tip, block, pool, newBlock = false, poolMovesToBlock = false }) {
   const txid = kind === "payment" ? PAY_TXID : STRANGER_TXID;
   const txBody = kind === "payment" ? PAYMENT_TX : STRANGER_TX;
   const blocks = {};
   if (block) blocks[105] = [txid];
+  if (poolMovesToBlock) blocks[106] = [txid];
   const poolHashes = pool ? [txid] : [];
+  let poolGone = false;
   const calls = { a: [], b: [], c: [] };
   const infoCalls = { a: 0, b: 0, c: 0 };
   const hostOf = (url) => new URL(url).hostname.split(".")[0];
@@ -161,7 +163,9 @@ function scenarioFetch({ kind, tip, block, pool, newBlock = false }) {
     if (path === "/json_rpc") {
       if (body.method === "get_info") {
         infoCalls[host] += 1;
-        const height = newBlock && host === "a" && infoCalls[host] >= 3 ? tip + 1 : tip;
+        const moved = (newBlock || poolMovesToBlock) && host === "a" && infoCalls[host] >= 3;
+        if (moved && poolMovesToBlock) poolGone = true;
+        const height = moved ? tip + 1 : tip;
         return {
           ok: true,
           json: async () => ({
@@ -172,6 +176,7 @@ function scenarioFetch({ kind, tip, block, pool, newBlock = false }) {
       if (body.method === "get_block") {
         const height = Number(body.params.height);
         const hashes = blocks[height] || [];
+        const parent = newBlock === "reorg" && height === 106 ? hashAt(999) : hashAt(height - 1);
         return {
           ok: true,
           json: async () => ({
@@ -180,7 +185,7 @@ function scenarioFetch({ kind, tip, block, pool, newBlock = false }) {
               block_header: {
                 height,
                 hash: hashAt(height),
-                prev_hash: hashAt(height - 1),
+                prev_hash: parent,
                 num_txes: hashes.length,
               },
               tx_hashes: hashes,
@@ -197,7 +202,7 @@ function scenarioFetch({ kind, tip, block, pool, newBlock = false }) {
       }
     }
     if (path.endsWith("/get_transaction_pool_hashes")) {
-      return { ok: true, json: async () => ({ status: "OK", tx_hashes: poolHashes }) };
+      return { ok: true, json: async () => ({ status: "OK", tx_hashes: poolGone ? [] : poolHashes }) };
     }
     if (path.endsWith("/is_key_image_spent")) {
       const images = body.key_images || [];
@@ -210,7 +215,7 @@ function scenarioFetch({ kind, tip, block, pool, newBlock = false }) {
         json: async () => ({
           status: "OK",
           txs: hashes.map((hash) => {
-            if (poolHashes.includes(hash))
+            if (!poolGone && poolHashes.includes(hash))
               return { tx_hash: hash, block_height: null, confirmations: 0, in_pool: true };
             const height = Object.keys(blocks).find((h) => blocks[h].includes(hash));
             return {
@@ -310,6 +315,15 @@ const scenarios = [
     minConfirmations: 1,
   },
   {
+    name: "a pool payment is mined when the tip moves",
+    tip: 106,
+    block: false,
+    pool: true,
+    newBlock: true,
+    poolMovesToBlock: true,
+    minConfirmations: 1,
+  },
+  {
     name: "first check after a restart from the checkpoint",
     tip: 106,
     block: true,
@@ -342,6 +356,28 @@ for (const scenario of scenarios) {
       "a moved tip with no payment stays unknown, never absent",
     );
   }
+  if (scenario.name === "a pool payment is mined when the tip moves") {
+    check(
+      out.payment.verdict.seen === false && out.payment.verdict.state === "pool",
+      "a pool payment mined while the tip moves keeps the pool state",
+    );
+    check(
+      out.stranger.verdict.state === "unknown" && out.stranger.verdict.absent === false,
+      "a moved tip with a stranger's transaction stays unknown, never absent",
+    );
+  }
+}
+
+console.log("=== 1b) A STRICT EMPTY READ KEEPS THE HEIGHT-MOVED REFUSAL ACROSS A REORG ===");
+{
+  const reorg = await verifyProfile(realModule, { tip: 106, block: false, pool: false, newBlock: "reorg" }, "stranger");
+  check(
+    reorg.verdict.state === "unknown" &&
+      reorg.verdict.absent === false &&
+      Array.isArray(reorg.verdict.failed) &&
+      reorg.verdict.failed.some((failure) => failure.why === "height-moved"),
+    "a reorg in the new block of an empty strict read stays height-moved",
+  );
 }
 
 console.log("=== 2) CLAIM, REFUND AND WITHDRAWAL READS KEEP THE SAME SHAPE ===");
@@ -512,6 +548,40 @@ console.log("=== 3) THE GUARD HAS TEETH ===");
         (host) => JSON.stringify(broken.calls[host]) === JSON.stringify(baseline.calls[host]),
       );
       check(!brokenSame, "reading a payment block by height makes the request shapes differ");
+    }
+    const keepPool = original.replace(
+      "await extendTo(observedTip, { keepPool: strictEmptyMove });",
+      "await extendTo(observedTip);",
+    );
+    if (keepPool === original) check(false, "the keepPool mutation anchor was not found");
+    else {
+      const file = join(dir, "arrival-keep-pool.mjs");
+      writeFileSync(file, rewrite(keepPool), "utf8");
+      const brokenModule = await import(pathToFileURL(file).href + "?v=uniform-reads-keep-pool");
+      const broken = await verifyProfile(
+        brokenModule,
+        { tip: 106, block: false, pool: true, newBlock: true, poolMovesToBlock: true },
+        "payment",
+      );
+      check(broken.verdict.state !== "pool", "removing keepPool drops the pool state");
+    }
+    const reorgCatch = original.replace(
+      'if (!strictEmptyMove || String(error && error.message) !== "reorg") throw error;',
+      "throw error;",
+    );
+    if (reorgCatch === original) check(false, "the reorg-catch mutation anchor was not found");
+    else {
+      const file = join(dir, "arrival-reorg-empty.mjs");
+      writeFileSync(file, rewrite(reorgCatch), "utf8");
+      const brokenModule = await import(pathToFileURL(file).href + "?v=uniform-reads-reorg");
+      const broken = await verifyProfile(
+        brokenModule,
+        { tip: 106, block: false, pool: false, newBlock: "reorg" },
+        "stranger",
+      );
+      const brokenHeightMoved =
+        Array.isArray(broken.verdict.failed) && broken.verdict.failed.some((failure) => failure.why === "height-moved");
+      check(!brokenHeightMoved, "letting the new-block reorg replay removes the height-moved refusal");
     }
   } finally {
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

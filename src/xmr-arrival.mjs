@@ -3578,7 +3578,7 @@ export async function readRecovery(request) {
     // READ THE BLOCKS MINED AFTER THE WALK. This is shared by the post-pool growth and the spent-status retry: both
     // start at the last block already verified and stop at the new tip, so a payment or spend in a newly mined block
     // is folded into the same answer instead of being called absent or stale.
-    const extendTo = async (targetTip) => {
+    const extendTo = async (targetTip, { keepPool = false } = {}) => {
       const extraTop = toHeight === null ? targetTip - 1 : Math.min(targetTip - 1, toHeight);
       for (let height = through ? through.height + 1 : top + 1; height <= extraTop; height += 1) {
         let block;
@@ -3625,7 +3625,9 @@ export async function readRecovery(request) {
           const previous = transfers.find((transfer) => transfer.txid === txid);
           // A PAYMENT THAT WAS IN THE POOL IS REPLACED BY ITS MINED COPY, not appended beside it. The pool read
           // already ran before the new block; keeping both would count the same output twice in `recoveryTotals`.
-          if (previous && previous.pool !== true) continue;
+          // A strict empty read that only extended to keep its requests identical to a payment read keeps the pool
+          // observation: replacing it would drop `poolHit` and turn the old `pool` state into `unknown`.
+          if (previous && (previous.pool !== true || keepPool)) continue;
           if (targetTxid !== null && target === null && txid === targetTxid) {
             target = { txid: targetTxid, height, blockHash: normalizedHash(block.hash), pool: false };
           }
@@ -3872,7 +3874,14 @@ export async function readRecovery(request) {
     // add their transfers. A witness that read only the old top keeps them unagreed, so the combined verdict stays
     // unknown; an empty block adds nothing and leaves the sale claim as before.
     if (poolFailure === null && observedTip > Number(info.height)) {
-      await extendTo(observedTip);
+      try {
+        await extendTo(observedTip, { keepPool: strictEmptyMove });
+      } catch (error) {
+        // A strict empty read keeps its old immediate height-moved refusal. The new block has to be requested for
+        // the request shape to match a payment read, but a reorg in that block must not turn this into a replay
+        // that can complete on the new chain.
+        if (!strictEmptyMove || String(error && error.message) !== "reorg") throw error;
+      }
     }
     if (strictEmptyMove && poolFailure === null) {
       poolFailure = {
