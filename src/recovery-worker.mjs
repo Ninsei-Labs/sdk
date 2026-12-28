@@ -120,7 +120,7 @@ const callbackFailure = (field, cause) => {
  * apply. A caller's abort signal is forwarded to the worker as a signal-shaped message. If the worker cannot load,
  * the direct read is used instead.
  */
-export function readRecoveryWithWorker(request) {
+function runRecoveryWithWorker(request) {
   if (!browserWorker() || !request || typeof request !== "object") return readRecovery(request);
   const checkpoint = request.checkpoint && typeof request.checkpoint === "object" ? request.checkpoint : null;
   let checkpointRecord = null;
@@ -372,4 +372,105 @@ export function readRecoveryWithWorker(request) {
     }
     if (ready) sendRead();
   });
+}
+
+// ONE NODE HAS ONE MEMORY AT A TIME. Overlapping worker reads on the same node would otherwise each start from the
+// page cache as it was and the last returned state would win. A per-node queue lets the next read start after the
+// active one returns its memory, so the second read reuses the first read's cache.
+//
+// IDENTICAL CONCURRENT READS SHARE ONE WORKER. A page poll can fire while the same read is already running; it joins
+// the in-flight answer instead of starting a second worker with no memory. Requests with callbacks, a checkpoint,
+// an abort signal, or a different fetch are not coalesced and take their own turn in the queue.
+const nodeReadQueues = new Map();
+const inflightReads = new Map();
+let fetchIdentitySequence = 0;
+const fetchIdentities = new WeakMap();
+const fetchIdOf = (fetchImpl) => {
+  if (typeof fetchImpl !== "function") return 0;
+  let id = fetchIdentities.get(fetchImpl);
+  if (!id) {
+    id = ++fetchIdentitySequence;
+    fetchIdentities.set(fetchImpl, id);
+  }
+  return id;
+};
+const cloneReadResult = (value) => {
+  try {
+    return typeof structuredClone === "function" ? structuredClone(value) : value;
+  } catch {
+    return value;
+  }
+};
+const nodeUrlOf = (request) => {
+  const node = request.node !== undefined ? request.node : Array.isArray(request.nodes) ? request.nodes[0] : null;
+  const raw = typeof node === "string" ? node : node && typeof node === "object" ? node.url : null;
+  if (typeof raw !== "string") return null;
+  try {
+    return new URL(raw).toString().replace(/\/+$/, "");
+  } catch {
+    return null;
+  }
+};
+const coalesceKey = (request, nodeUrl) => {
+  if (request.onProgress || request.checkpoint || request.signal) return null;
+  const images = Array.isArray(request.keyImages)
+    ? request.keyImages
+        .map((entry) => `${entry && entry.keyImage}:${(entry && entry.outputKey) || ""}`)
+        .sort()
+        .join(",")
+    : null;
+  const budget =
+    request._poolBudget && typeof request._poolBudget === "object"
+      ? `${request._poolBudget.used}:${request._poolBudget.limit}`
+      : null;
+  return JSON.stringify(
+    [
+      nodeUrl,
+      request.address,
+      request.viewSecret,
+      request.spendPub,
+      request.fromHeight ?? null,
+      request.toHeight ?? null,
+      request.minConfirmations ?? null,
+      request.nowSec ?? null,
+      request.spentStatus === undefined ? null : Boolean(request.spentStatus),
+      request.blockRead ?? "batch",
+      request.timeoutMs ?? null,
+      request.idleTimeoutMs ?? null,
+      images,
+      budget,
+      fetchIdOf(request.fetch),
+    ],
+    (_key, value) => (typeof value === "bigint" ? `bigint:${value.toString()}` : value),
+  );
+};
+
+export function readRecoveryWithWorker(request) {
+  if (!browserWorker() || !request || typeof request !== "object") return readRecovery(request);
+  const nodeUrl = nodeUrlOf(request);
+  if (nodeUrl === null) return runRecoveryWithWorker(request);
+  const key = coalesceKey(request, nodeUrl);
+  if (key !== null) {
+    const running = inflightReads.get(key);
+    if (running) return running.promise.then((result) => cloneReadResult(result));
+  }
+  const previous = nodeReadQueues.get(nodeUrl) || Promise.resolve();
+  const runPromise = previous.then(() => runRecoveryWithWorker(request));
+  const tail = runPromise.then(
+    () => {},
+    () => {},
+  );
+  nodeReadQueues.set(nodeUrl, tail);
+  tail.then(() => {
+    if (nodeReadQueues.get(nodeUrl) === tail) nodeReadQueues.delete(nodeUrl);
+  });
+  if (key !== null) {
+    inflightReads.set(key, { promise: runPromise });
+    const clear = () => {
+      const entry = inflightReads.get(key);
+      if (entry && entry.promise === runPromise) inflightReads.delete(key);
+    };
+    runPromise.then(clear, clear);
+  }
+  return runPromise;
 }

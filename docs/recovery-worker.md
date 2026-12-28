@@ -82,9 +82,9 @@ direct/worker/prewarm and `blockRead: "single"` parity, the whole-window witness
 `verifyRecovery`, the `readWithdrawalCheck` block-walk fallback, worker progress/checkpoint callbacks, a stalled
 body and an abort after the first chunk, a slow body that keeps arriving, page-memory sharing across repeated
 worker reads, both page/worker orders with an over-budget pool, six worker reads with an over-budget pool, the
-same-node read after a timeout and after an abort compared with a fresh page, and a partial batch that stays an
-incomplete read without a legacy fallback. It prints elapsed time, request count and bytes for each scenario and
-profile.
+same-node read after a timeout and after an abort compared with a fresh page, overlapping reads on one node with
+and without an identical request, and a partial batch that stays an incomplete read without a legacy fallback. It
+prints elapsed time, request count and bytes for each scenario and profile.
 
 ## Main-thread trace
 

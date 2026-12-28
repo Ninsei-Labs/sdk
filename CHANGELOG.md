@@ -1,6 +1,6 @@
 ## Unreleased — 2026-12-28
 
-- A browser recovery read shares the page's verified blocks, remembered scans and over-budget pool memory with its worker, then merges the updated memory back on result or error. Repeated worker reads, page/worker reads in either order, and the over-budget pool minute reuse memory; a timed-out or aborted read leaves the next same-node answer equal to a fresh page.
+- A browser recovery read shares the page's verified blocks, remembered scans and over-budget pool memory with its worker, then merges the updated memory back on result or error. Repeated worker reads, page/worker reads in either order, and the over-budget pool minute reuse memory; a timed-out or aborted read leaves the next same-node answer equal to a fresh page. Overlapping reads on one node take turns, and identical concurrent requests share one worker.
 
 ## 0.69.3 — 2026-12-27
 

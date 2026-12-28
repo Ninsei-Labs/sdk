@@ -221,7 +221,8 @@ globalThis.run = async (mode) => {
       fromHeight: ${Number(fixture.fromHeight)}, toHeight: ${Number(fixture.toHeight)}, timeoutMs: slow ? 1000 : 20000,
       blockRead: "single" };
     if (parallel > 1) {
-      const answers = await Promise.all(Array.from({ length: parallel }, () => readRecoveryWithWorker(request)));
+      const answers = await Promise.all(Array.from({ length: parallel }, (_, index) =>
+        readRecoveryWithWorker({ ...request, timeoutMs: request.timeoutMs + index })));
       result = { complete: answers.every((answer) => answer.complete === true),
         transfers: answers.reduce((sum, answer) => sum + answer.transfers.length, 0),
         failed: answers.flatMap((answer) => answer.failed || []) };

@@ -303,6 +303,7 @@ const shape = (result) => ({
   verifiedComplete: result.verifiedComplete, poolIncomplete: result.poolIncomplete,
   first: result.first, sameAnswer: result.sameAnswer, freshAnswer: result.freshAnswer,
   freshComplete: result.freshComplete, otherComplete: result.otherComplete,
+  overlapEqual: result.overlapEqual, overlapSecondComplete: result.overlapSecondComplete,
 });
 const pageFetch = (...args) => fetch(...args);
 globalThis.run = async (name) => {
@@ -406,6 +407,19 @@ globalThis.run = async (name) => {
       outcome = { complete: read.complete, failed: read.failed || [] };
     } catch (error) { failure = { code: error.code || null, why: error.params && error.params.why || null, name: error.name || null }; }
     return { error: failure, outcome, elapsed: performance.now() - started };
+  } else if (name === "worker-cache-overlap-same") {
+    const request = base("poolbig", { fetch: pageFetch, _poolBudget: { used: 0, limit: 1000 } });
+    const [first, second] = await Promise.all([readRecoveryWithWorker(request), readRecoveryWithWorker(request)]);
+    const answer = (read) => JSON.stringify({
+      complete: read.complete === true, through: read.through || null,
+      transfers: read.transfers ? read.transfers.length : null, failed: read.failed || [],
+    });
+    result = { ...first, overlapEqual: answer(first) === answer(second), overlapSecondComplete: second.complete === true };
+  } else if (name === "worker-cache-overlap-queue") {
+    const firstReq = base("poolbig", { fetch: pageFetch, _poolBudget: { used: 0, limit: 1000 } });
+    const secondReq = base("poolbig", { fetch: pageFetch, _poolBudget: { used: 0, limit: 1000 }, minConfirmations: 2 });
+    const [first, second] = await Promise.all([readRecoveryWithWorker(firstReq), readRecoveryWithWorker(secondReq)]);
+    result = { ...first, overlapEqual: true, overlapSecondComplete: second.complete === true };
   } else if (name === "worker-cache-timeout-next" || name === "worker-cache-abort-next") {
     let first = null;
     try {
@@ -600,6 +614,8 @@ const SCENARIOS = [
   "worker-cache-pool-six",
   "worker-cache-after-verify",
   "worker-cache-before-verify",
+  "worker-cache-overlap-same",
+  "worker-cache-overlap-queue",
   "batch-single",
   "witness",
   "two-nodes",
@@ -757,6 +773,34 @@ try {
           poolCalls("poolbiga") === 1 && poolCalls("poolbigb") === (scenario === "worker-cache-before-verify" ? 1 : 0),
           `${profileName}: ${scenario} shares the over-budget pool memory for the same node`,
         );
+      }
+      if (scenario === "worker-cache-overlap-same" || scenario === "worker-cache-overlap-queue") {
+        const infoCalls = statsData.calls.filter(
+          (call) => call.path === "/poolbig/json_rpc" && call.method === "get_info",
+        ).length;
+        const poolCalls = statsData.calls.filter(
+          (call) =>
+            call.path === "/poolbig/get_transaction_pool_hashes" && call.method === "/get_transaction_pool_hashes",
+        ).length;
+        check(
+          run.complete === true && run.overlapSecondComplete === true && run.overlapEqual === true,
+          `${profileName}: ${scenario} both overlapping reads complete with the same answer`,
+        );
+        check(
+          batchCalls(statsData, "poolbig").length === 1 && poolCalls === 1,
+          `${profileName}: ${scenario} downloads the blocks and the pool once`,
+        );
+        if (scenario === "worker-cache-overlap-same") {
+          check(
+            infoCalls <= 2,
+            `${profileName}: identical concurrent reads share one worker (${infoCalls} get_info calls)`,
+          );
+        } else {
+          check(
+            infoCalls >= 4,
+            `${profileName}: different concurrent reads take separate turns on the node (${infoCalls} get_info calls)`,
+          );
+        }
       }
       if (scenario === "worker-cache-timeout-next" || scenario === "worker-cache-abort-next") {
         check(
