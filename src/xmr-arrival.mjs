@@ -22,6 +22,10 @@
 // batch (/get_blocks_by_height.bin) and the legacy per-block get_block plus /get_transactions walk both ask for
 // every transaction of every requested block. Both send `text/plain` so a browser does not need a CORS preflight
 // (verified on every node in the default list); the daemon parses the body by route, not by its content type.
+// THE SHAPE OF THE REQUESTS IS PART OF THE SAME RULE. Every node gets the same methods, the same number of
+// requests and the same number of transactions whether or not the watched address has a payment. The walk
+// anchors a moving chain at its last read block instead of re-reading a payment block by height, and every
+// witness reads its tip again after the pool whether or not it saw a transfer.
 //
 // WHAT THE MAKER GIVES IS ONLY A REPORTED HINT. The maker's node may name the payout txid; the backend may relay
 // it, but it does not narrow the walk and cannot hide another transfer. Every matching transfer is judged; the
@@ -3777,6 +3781,7 @@ export async function readRecovery(request) {
     let poolFailure = null;
     let failures = [];
     let poolIncomplete = null;
+    let strictEmptyMove = false;
     // A CLOSED WINDOW DOES NOT READ THE POOL. A pool transaction has no height; after `t1` it may be a late transfer
     // that the swap window excludes. The open window still reads it as before.
     const windowClosed = toHeight !== null && top < tipTop;
@@ -3823,45 +3828,17 @@ export async function readRecovery(request) {
             (transfer) => transfer.pool !== true && Number.isSafeInteger(transfer.height),
           );
           let chainStable = true;
-          if (strictTop) {
-            chainStable = covered.length > 0;
-            // A LATER TOP CAN ALSO BE A REORGANISATION. Re-read each covered payment block before accepting the
-            // movement; a changed hash keeps the read unknown even when the new height is within tolerance.
-            for (const transfer of covered) {
-              try {
-                const anchor = await getBlock(node, transfer.height, fetchImpl, timeoutMs, { signal });
-                if (normalizedHash(anchor.hash) !== normalizedHash(transfer.blockHash)) {
-                  chainStable = false;
-                  break;
-                }
-              } catch {
-                chainStable = false;
-                break;
-              }
-            }
-          } else {
-            // A CHAIN THAT ONLY GREW IS NOT A REORG. The last block already read is the anchor: a replacement
-            // anywhere below it changes its hash, while the block's parent link (checked for every new block above)
-            // proves the continuation. Re-reading the whole prefix would cost one request per block on an old window.
-            if (!through) chainStable = false;
-            else {
-              try {
-                const anchor = await getBlock(node, through.height, fetchImpl, timeoutMs, { signal });
-                if (normalizedHash(anchor.hash) !== normalizedHash(through.hash)) chainStable = false;
-              } catch {
-                chainStable = false;
-              }
-            }
-            // A payment block is named in the answer; its own hash must still match even if the node returns an
-            // unchanged later anchor while replacing that block.
-            for (const transfer of covered) {
-              if (!chainStable) break;
-              try {
-                const anchor = await getBlock(node, transfer.height, fetchImpl, timeoutMs, { signal });
-                if (normalizedHash(anchor.hash) !== normalizedHash(transfer.blockHash)) chainStable = false;
-              } catch {
-                chainStable = false;
-              }
+          // A CHAIN THAT ONLY GREW IS NOT A REORG. The last block already read is the anchor: a replacement
+          // anywhere below it changes its hash, while the block's parent link (checked for every new block above)
+          // proves the continuation. Reading each payment block by its height would tell the node where the
+          // payment was, and the same anchor proves the whole prefix for every reader.
+          if (!through) chainStable = false;
+          else {
+            try {
+              const anchor = await getBlock(node, through.height, fetchImpl, timeoutMs, { signal });
+              if (normalizedHash(anchor.hash) !== normalizedHash(through.hash)) chainStable = false;
+            } catch {
+              chainStable = false;
             }
           }
           if (strictTop ? moved <= TOP_TOLERANCE && chainStable : chainStable) {
@@ -3869,6 +3846,10 @@ export async function readRecovery(request) {
             if (!strictTop) {
               topAdvanced = true;
               emptyBeforeMove = covered.length === 0;
+            } else {
+              // KEEP THE OLD REFUSAL FOR A STRICT EMPTY READ, AFTER THE SAME NEW BLOCKS ARE READ. The requests for
+              // a stranger's chain and for a payment must stay equal; the verdict alone may differ.
+              strictEmptyMove = covered.length === 0;
             }
           } else {
             poolFailure = {
@@ -3892,6 +3873,16 @@ export async function readRecovery(request) {
     // unknown; an empty block adds nothing and leaves the sale claim as before.
     if (poolFailure === null && observedTip > Number(info.height)) {
       await extendTo(observedTip);
+    }
+    if (strictEmptyMove && poolFailure === null) {
+      poolFailure = {
+        url: node.url,
+        operator: node.operator,
+        code: "stale",
+        why: "height-moved",
+        height: Number(observedTip),
+      };
+      failures = [poolFailure];
     }
     // THE SPENT STATUS IS READ AT THE TIP THE BLOCK WALK REACHED, THEN RECHECKED. A block mined in between can
     // make the status stale; an open window follows it, while a closed window retries the status at the new tip.
@@ -5133,8 +5124,10 @@ export async function verifyRecovery(request) {
       }
       // A WITNESS HAS TO SAY ITS POOL ANSWER STILL MATCHED ITS OWN TIP. The pool request is the moment a block can
       // be mined after the walk and before the verdict. An empty pool with a raised top means the witness could have
-      // missed the block's payment; the combined answer must not call that absence.
-      if (!poolFailure && nodeTransfers.length === 0) {
+      // missed the block's payment; the combined answer must not call that absence. The tip is read after the pool
+      // on every witness, whether or not this read found a transfer: skipping it when a payment was found made the
+      // number of requests to that node depend on the payment.
+      if (!poolFailure) {
         try {
           const after = await getInfo(node, fetchImpl, timeoutMs, { signal });
           if (Number(after.height) > Number(info.height)) topMoved = true;

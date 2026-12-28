@@ -34,3 +34,6 @@ jobs:
 
       - name: Check the public node compatibility
         run: pnpm run check:public-nodes-live
+
+      - name: Check the live arrival read asks every node the same questions
+        run: pnpm run check:arrival-uniform-reads-live

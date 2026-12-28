@@ -703,7 +703,7 @@ const cases = [
     check: "arrival-recovery",
     source: "src/xmr-arrival.mjs",
     name: "the through anchor is removed",
-    from: "if (!through) chainStable = false;\n            else {\n              try {\n                const anchor = await getBlock(node, through.height, fetchImpl, timeoutMs, { signal });\n                if (normalizedHash(anchor.hash) !== normalizedHash(through.hash)) chainStable = false;\n              } catch {\n                chainStable = false;\n              }\n            }",
+    from: "if (!through) chainStable = false;\n          else {\n            try {\n              const anchor = await getBlock(node, through.height, fetchImpl, timeoutMs, { signal });\n              if (normalizedHash(anchor.hash) !== normalizedHash(through.hash)) chainStable = false;\n            } catch {\n              chainStable = false;\n            }\n          }",
     to: "if (!through) chainStable = false;",
     wants: "a replaced through block leaves a pool-only grown read incomplete",
   },

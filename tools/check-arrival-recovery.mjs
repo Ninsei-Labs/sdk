@@ -2245,7 +2245,7 @@ export const arrivalRecoveryCheck = async () => {
     };
     const moved = await verifyRecovery(request(moving));
     okIf(
-      moved.complete === true && moved.failed.length === 0 && moved.transfers.length === 1 && witnessInfoCalls === 2,
+      moved.complete === true && moved.failed.length === 0 && moved.transfers.length === 1 && witnessInfoCalls === 3,
       "a witness that moves one block during the read still counts",
     );
 
@@ -3991,7 +3991,7 @@ export const arrivalRecoveryCheck = async () => {
         };
       }
       const response = await replacedBase(url, init);
-      if (body.method === "get_block" && Number(body.params.height) === 1150 && replacedCalls >= 2) {
+      if (body.method === "get_block" && Number(body.params.height) === 1155 && replacedCalls >= 2) {
         const answer = await response.json();
         return {
           ...response,
