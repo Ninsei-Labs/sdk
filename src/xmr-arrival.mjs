@@ -293,6 +293,63 @@ const clearPageBlocks = (node) => {
   cache.poolBytes = 0;
 };
 
+// THE PAGE OWNS THE MEMORY, NOT THE WORKER THREAD. A worker is created for one read and terminated after it, so
+// the verified blocks, remembered scans and over-budget pool notes must cross the boundary as data. The flow
+// carries the same maps both ways: the page exports before the read and imports the worker's state after it, so a
+// `verifyArrival` read on the page and a `readRecovery` read in the worker share one memory in either order.
+export function exportRecoveryPageMemory() {
+  // Shallow copies of the outer maps keep the exported state intact while the page clears its own maps after a
+  // successful transfer; the entries (and their blobs) are shared until postMessage clones/transfers them.
+  return { blocks: new Map(pageBlockCaches), poolOverBudget: new Map(poolOverBudgetUntil) };
+}
+
+export function recoveryPageMemoryTransferList(memory) {
+  const buffers = new Set();
+  const add = (value) => {
+    if (!value) return;
+    if (value instanceof ArrayBuffer) {
+      buffers.add(value);
+      return;
+    }
+    if (ArrayBuffer.isView(value)) {
+      const buffer = value.buffer;
+      if (value.byteOffset === 0 && value.byteLength === buffer.byteLength) buffers.add(buffer);
+    }
+  };
+  for (const cache of memory && memory.blocks && memory.blocks.values ? memory.blocks.values() : []) {
+    for (const entry of cache.blocks && cache.blocks.values ? cache.blocks.values() : []) {
+      add(entry.block);
+      for (const tx of entry.txs || []) add(tx);
+    }
+  }
+  return [...buffers];
+}
+
+export function clearRecoveryPageMemory() {
+  pageBlockCaches.clear();
+  poolOverBudgetUntil.clear();
+}
+
+export function importRecoveryPageMemory(memory) {
+  pageBlockCaches.clear();
+  poolOverBudgetUntil.clear();
+  if (!memory || typeof memory !== "object") return;
+  const blocks = memory.blocks instanceof Map ? memory.blocks : new Map();
+  for (const [url, cache] of blocks) {
+    if (!cache || typeof cache !== "object") continue;
+    pageBlockCaches.set(url, {
+      blocks: cache.blocks instanceof Map ? cache.blocks : new Map(),
+      bytes: Number(cache.bytes) || 0,
+      poolScans: cache.poolScans instanceof Map ? cache.poolScans : new Map(),
+      poolBytes: Number(cache.poolBytes) || 0,
+    });
+  }
+  const overBudget = memory.poolOverBudget instanceof Map ? memory.poolOverBudget : new Map();
+  for (const [url, until] of overBudget) {
+    if (Number.isFinite(Number(until))) poolOverBudgetUntil.set(url, Number(until));
+  }
+}
+
 // ONE FAILED REQUEST, IN THE SHAPE THE CALLER CAN SHOW. A node that did not answer is not evidence about the
 // transaction; it is a visible reason: a timeout, a transport failure, an HTTP status or a bad answer. The list
 // travels beside `checked`, so a pending or arrived verdict never hides a node that failed.

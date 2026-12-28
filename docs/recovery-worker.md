@@ -80,8 +80,9 @@ network and binary request bodies cross the bridge; the worker's own CPU executi
 covers bundle exports and worker readiness, size budgets, no `monero-ts` or WASM resource on recovery paths, batch
 direct/worker/prewarm and `blockRead: "single"` parity, the whole-window witness request, two-operator
 `verifyRecovery`, the `readWithdrawalCheck` block-walk fallback, worker progress/checkpoint callbacks, a stalled
-body and an abort after the first chunk, a slow body that keeps arriving, and a partial batch that stays an
-incomplete read without a legacy fallback. It prints elapsed time, request count and bytes for
+body and an abort after the first chunk, a slow body that keeps arriving, page-memory sharing across repeated
+worker reads and in both page/worker orders, the over-budget pool minute across six worker reads, and a partial
+batch that stays an incomplete read without a legacy fallback. It prints elapsed time, request count and bytes for
 each scenario and profile.
 
 ## Main-thread trace

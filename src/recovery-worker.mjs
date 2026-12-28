@@ -5,7 +5,13 @@
 // fetch is used when there is none. The page keeps the caller's progress callback and checkpoint storage.
 /* global Worker, importScripts */
 import { SdkError } from "./errors.mjs";
-import { readRecovery } from "./xmr-arrival.mjs";
+import {
+  clearRecoveryPageMemory,
+  exportRecoveryPageMemory,
+  importRecoveryPageMemory,
+  readRecovery,
+  recoveryPageMemoryTransferList,
+} from "./xmr-arrival.mjs";
 
 let requestSequence = 0;
 // ONE PREPARED WORKER MAY WAIT BETWEEN CALLS. A recovery page can pay the worker's compile cost while the person
@@ -186,20 +192,32 @@ export function readRecoveryWithWorker(request) {
     const sendRead = () => {
       if (settled) return;
       ready = true;
+      let memory = null;
+      let transfer = [];
       try {
-        worker.postMessage({
-          type: "read",
-          requestId,
-          request: wire,
-          // A PAGE FETCH IS ONLY NEEDED WHEN THE CALLER OWNS A TRANSPORT. Without one the worker uses its own
-          // native fetch, which keeps the 292 request round-trips off the page entirely.
-          usePageFetch: typeof fetchImpl === "function",
-          hasProgress: typeof onProgress === "function",
-          hasCheckpoint: Boolean(checkpoint),
-          checkpoint: checkpointRecord,
-          hasSignal: Boolean(signal),
-          signalAborted: Boolean(signal && signal.aborted),
-        });
+        memory = exportRecoveryPageMemory();
+        transfer = recoveryPageMemoryTransferList(memory);
+        worker.postMessage(
+          {
+            type: "read",
+            requestId,
+            request: wire,
+            // THE PAGE HANDS ITS VERIFIED MEMORY TO THE WORKER AND TAKES IT BACK ON RESULT. The worker thread is
+            // short-lived; otherwise every read would start with an empty block cache and an empty over-budget pool.
+            pageCache: memory,
+            // A PAGE FETCH IS ONLY NEEDED WHEN THE CALLER OWNS A TRANSPORT. Without one the worker uses its own
+            // native fetch, which keeps the 292 request round-trips off the page entirely.
+            usePageFetch: typeof fetchImpl === "function",
+            hasProgress: typeof onProgress === "function",
+            hasCheckpoint: Boolean(checkpoint),
+            checkpoint: checkpointRecord,
+            hasSignal: Boolean(signal),
+            signalAborted: Boolean(signal && signal.aborted),
+          },
+          transfer,
+        );
+        // The buffers are detached once they cross; the page must not keep half-views of the transferred cache.
+        clearRecoveryPageMemory();
       } catch {
         // A REQUEST THAT CANNOT CROSS IS NOT A READ FAILURE. The direct path still has the original functions.
         fallbackDirect();
@@ -273,6 +291,10 @@ export function readRecoveryWithWorker(request) {
         return;
       }
       if (data.requestId !== requestId) return;
+      if (data.type === "cache-state") {
+        if (data.memory) importRecoveryPageMemory(data.memory);
+        return;
+      }
       if (data.type === "fetch") {
         void fetchFromPage(data);
         return;

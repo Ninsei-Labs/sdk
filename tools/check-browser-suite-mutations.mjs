@@ -33,9 +33,11 @@ try {
 
   const sourcePath = join(temp, "src", "xmr-arrival.mjs");
   const workerPath = join(temp, "src", "recovery-worker.mjs");
+  const workerThreadPath = join(temp, "src", "sdk-recovery-worker.js");
   const guardPath = join(temp, "tools", "check-browser-suite.mjs");
   const source = readFileSync(sourcePath, "utf8").replace(/\r\n/g, "\n");
   const workerSource = readFileSync(workerPath, "utf8").replace(/\r\n/g, "\n");
+  const workerThreadSource = readFileSync(workerThreadPath, "utf8").replace(/\r\n/g, "\n");
   const runGuard = ({ scenarios = "batch-direct", profiles = "browser" } = {}) => {
     try {
       const stdout = execFileSync(process.execPath, [guardPath], {
@@ -66,6 +68,10 @@ try {
   const stalledBaseline = runGuard({ scenarios: stalledScenarios });
   if (stalledBaseline.code !== 0)
     problems.push("the unmutated stalled-worker guard is already red: " + stalledBaseline.output.slice(-300));
+  const cacheScenarios = "worker-cache-repeated";
+  const cacheBaseline = runGuard({ scenarios: cacheScenarios });
+  if (cacheBaseline.code !== 0)
+    problems.push("the unmutated worker-cache guard is already red: " + cacheBaseline.output.slice(-300));
 
   const anchor = 'if (value === undefined || value === null) return "batch";';
   if (!source.includes(anchor)) {
@@ -105,6 +111,36 @@ try {
     } finally {
       writeFileSync(sourcePath, source, "utf8");
       writeFileSync(workerPath, workerSource, "utf8");
+    }
+  }
+
+  const pageCacheAnchor = "pageCache: memory,";
+  if (!workerSource.includes(pageCacheAnchor)) {
+    problems.push("the page cache handoff anchor is missing");
+  } else {
+    writeFileSync(workerPath, workerSource.replace(pageCacheAnchor, "pageCache: null,"), "utf8");
+    try {
+      const red = runGuard({ scenarios: cacheScenarios });
+      if (red.code === 0) problems.push("removing the page cache handoff left the worker-cache guard green");
+      else console.log("  ok    removing the page cache handoff turns the worker-cache guard red");
+    } finally {
+      writeFileSync(workerPath, workerSource, "utf8");
+    }
+  }
+
+  const workerImportAnchor = "if (data.pageCache) importRecoveryPageMemory(data.pageCache);";
+  if (!workerThreadSource.includes(workerImportAnchor)) {
+    problems.push("the worker cache import anchor is missing");
+  } else {
+    writeFileSync(workerThreadPath, workerThreadSource.replace(workerImportAnchor, ""), "utf8");
+    rebuildWorker();
+    try {
+      const red = runGuard({ scenarios: cacheScenarios });
+      if (red.code === 0) problems.push("removing the worker cache import left the worker-cache guard green");
+      else console.log("  ok    removing the worker cache import turns the worker-cache guard red");
+    } finally {
+      writeFileSync(workerThreadPath, workerThreadSource, "utf8");
+      rebuildWorker();
     }
   }
 

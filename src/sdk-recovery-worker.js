@@ -6,7 +6,13 @@
 // its headers and abort signal remain in force. A checkpoint record crosses as data too; its callbacks are
 // proxied to the page, which owns storage. No mnemonic and no private spend key enters this worker.
 /* global self */
-import { readRecovery } from "./xmr-arrival.mjs";
+import {
+  clearRecoveryPageMemory,
+  exportRecoveryPageMemory,
+  importRecoveryPageMemory,
+  readRecovery,
+  recoveryPageMemoryTransferList,
+} from "./xmr-arrival.mjs";
 
 const errorOf = (error) => {
   if (error && typeof error === "object" && typeof error.code === "string") {
@@ -114,10 +120,22 @@ const signalStub = () => {
   return stub;
 };
 
+const postPageMemory = (requestId) => {
+  try {
+    const memory = exportRecoveryPageMemory();
+    const transfer = recoveryPageMemoryTransferList(memory);
+    self.postMessage({ type: "cache-state", requestId, memory }, transfer);
+    clearRecoveryPageMemory();
+  } catch {
+    /* a memory message failure must not replace the read's own answer or error */
+  }
+};
+
 const read = async (data) => {
   activeRequestId = data.requestId;
   callerSignal = data.hasSignal ? signalStub() : null;
   if (callerSignal && data.signalAborted) callerSignal.abort();
+  if (data.pageCache) importRecoveryPageMemory(data.pageCache);
   const checkpointBridge = data.hasCheckpoint
     ? {
         // THE PAGE READ THE RECORD BEFORE STARTING THE WORKER. `read()` returns the same record so both sides agree
@@ -140,8 +158,10 @@ const read = async (data) => {
   if (!data.hasSignal) delete request.signal;
   try {
     const result = await readRecovery({ ...request, checkpoint: checkpointBridge });
+    postPageMemory(data.requestId);
     self.postMessage({ type: "result", requestId: data.requestId, result });
   } catch (error) {
+    postPageMemory(data.requestId);
     self.postMessage({ type: "error", requestId: data.requestId, error: errorOf(error) });
   }
 };

@@ -42,7 +42,9 @@ const FIXTURES = {
   fixture20a: { decoded, binary: twenty, hashes: BLOCK_HASHES, topHeight: 2271620 },
   fixture20b: { decoded, binary: twenty, hashes: BLOCK_HASHES, topHeight: 2271620 },
   fixture20partial: { decoded: genesisDecoded, binary: genesis, hashes: GENESIS_HASHES, topHeight: 2271620 },
+  poolbig: { decoded, binary: twenty, hashes: BLOCK_HASHES, topHeight: 2271620 },
 };
+const BIG_POOL_HASHES = Array.from({ length: 300 }, (_, index) => index.toString(16).padStart(64, "0"));
 const work = mkdtempSync(join(tmpdir(), "ninsei-browser-suite-"));
 
 const chromeCandidates = [
@@ -212,6 +214,22 @@ const server = createServer(async (req, res) => {
           url.pathname,
         );
       }
+      if (path === "/json_rpc" && call.method === "get_block_header_by_height") {
+        const height = Number(call.params && call.params.height);
+        const index = record.decoded.blocks.findIndex((block) => Number(block.miner_tx.vin[0].gen.height) === height);
+        if (index < 0) return send(res, 404, {}, url.pathname);
+        return send(
+          res,
+          200,
+          {
+            result: {
+              status: "OK",
+              block_header: { height, hash: record.hashes[index], prev_hash: record.decoded.blocks[index].prev_id },
+            },
+          },
+          url.pathname,
+        );
+      }
       if (path === "/get_transactions") {
         const hashes = call.txs_hashes || [];
         const txs = [],
@@ -234,7 +252,13 @@ const server = createServer(async (req, res) => {
         }
         return send(res, 200, { status: "OK", txs, txs_as_json: txsAsJson }, url.pathname);
       }
-      if (path === "/get_transaction_pool_hashes") return send(res, 200, { status: "OK", tx_hashes: [] }, url.pathname);
+      if (path === "/get_transaction_pool_hashes")
+        return send(
+          res,
+          200,
+          { status: "OK", tx_hashes: fixtureName === "poolbig" ? BIG_POOL_HASHES : [] },
+          url.pathname,
+        );
       if (path === "/is_key_image_spent") {
         const images = Array.isArray(call.key_images) ? call.key_images : [];
         return send(res, 200, { status: "OK", spent_status: images.map(() => 0) }, url.pathname);
@@ -256,7 +280,7 @@ await build({
   logLevel: "silent",
 });
 const html = `<!doctype html><meta charset="utf-8"><script type="module">
-import { readRecovery, readRecoveryWitness, readWithdrawalCheck, verifyRecovery, prepareRecoveryWorker, readRecoveryWithWorker } from "/suite.js";
+import { readRecovery, readRecoveryWitness, readWithdrawalCheck, verifyRecovery, verifyArrival, prepareRecoveryWorker, readRecoveryWithWorker } from "/suite.js";
 const ADDRESS = ${JSON.stringify(ADDRESS)};
 const SPEND_PUB = ${JSON.stringify(SPEND_PUB)};
 const KEY_IMAGES = [{ keyImage: "11".repeat(32), outputKey: "22".repeat(32) }];
@@ -269,7 +293,8 @@ const shape = (result) => ({
   complete: result.complete, through: result.through || null, transfers: result.transfers ? result.transfers.length : 0,
   failed: result.failed || [], fromArrival: result.fromArrival, state: result.state,
   operatorReads: result.operatorReads ? result.operatorReads.length : undefined,
-  progress: result.progress, saved: result.saved,
+  progress: result.progress, saved: result.saved, firstComplete: result.firstComplete,
+  verifiedComplete: result.verifiedComplete, poolIncomplete: result.poolIncomplete,
 });
 const pageFetch = (...args) => fetch(...args);
 globalThis.run = async (name) => {
@@ -290,6 +315,40 @@ globalThis.run = async (name) => {
   }
   if (name === "batch-direct") result = await readRecovery(base("fixture20"));
   else if (name === "batch-worker") result = await readRecoveryWithWorker(base("fixture20", { fetch: pageFetch }));
+  else if (name === "worker-cache-repeated") {
+    const first = await readRecoveryWithWorker(base("fixture20", { fetch: pageFetch }));
+    const second = await readRecoveryWithWorker(base("fixture20", { fetch: pageFetch }));
+    result = { ...second, firstComplete: first.complete === true };
+  }
+  else if (name === "worker-cache-pool-six") {
+    let last = null;
+    for (let index = 0; index < 6; index += 1) {
+      last = await readRecoveryWithWorker(
+        base("poolbig", { fetch: pageFetch, _poolBudget: { used: 0, limit: 1000 } }),
+      );
+    }
+    result = { ...last, poolIncomplete: last.poolIncomplete || null };
+  }
+  else if (name === "worker-cache-after-verify") {
+    const verified = await verifyArrival({
+      nodes: [{ url: location.origin + "/fixture20a", operator: "a" }, { url: location.origin + "/fixture20b", operator: "b" }],
+      address: ADDRESS, viewSecret: ${VIEW}n, spendPub: SPEND_PUB, fromHeight: 2271600, toHeight: 2271619,
+      expectedAtomic: "1", minConfirmations: 1, amountRule: "exact",
+      timeoutMs: 15000, spentStatus: false, keyImages: KEY_IMAGES,
+    });
+    const read = await readRecoveryWithWorker(base("fixture20a", { fetch: pageFetch }));
+    result = { ...read, verifiedComplete: verified.state !== "unknown" && (verified.failed || []).length === 0 };
+  }
+  else if (name === "worker-cache-before-verify") {
+    const read = await readRecoveryWithWorker(base("fixture20a", { fetch: pageFetch }));
+    const verified = await verifyArrival({
+      nodes: [{ url: location.origin + "/fixture20a", operator: "a" }, { url: location.origin + "/fixture20b", operator: "b" }],
+      address: ADDRESS, viewSecret: ${VIEW}n, spendPub: SPEND_PUB, fromHeight: 2271600, toHeight: 2271619,
+      expectedAtomic: "1", minConfirmations: 1, amountRule: "exact",
+      timeoutMs: 15000, spentStatus: false, keyImages: KEY_IMAGES,
+    });
+    result = { ...read, verifiedComplete: verified.state !== "unknown" && (verified.failed || []).length === 0 };
+  }
   else if (name === "batch-worker-prewarm") {
     const ready = await prepareRecoveryWorker();
     const read = await readRecoveryWithWorker(base("fixture20", { fetch: pageFetch }));
@@ -496,6 +555,10 @@ const SCENARIOS = [
   "batch-direct",
   "batch-worker",
   "batch-worker-prewarm",
+  "worker-cache-repeated",
+  "worker-cache-pool-six",
+  "worker-cache-after-verify",
+  "worker-cache-before-verify",
   "batch-single",
   "witness",
   "two-nodes",
@@ -612,6 +675,35 @@ try {
         check(
           batchCalls(statsData, "fixture20").length === 0,
           `${profileName}: single-block walk never calls the batch route`,
+        );
+      }
+      if (scenario === "worker-cache-repeated") {
+        check(run.firstComplete === true && run.complete === true, `${profileName}: repeated worker reads complete`);
+        check(
+          batchCalls(statsData, "fixture20").length === 1,
+          `${profileName}: the second worker read uses the page block cache`,
+        );
+      }
+      if (scenario === "worker-cache-pool-six") {
+        const poolCalls = statsData.calls.filter((call) => call.method === "/get_transaction_pool_hashes");
+        check(
+          run.complete === true && run.poolIncomplete === "budget",
+          `${profileName}: six worker reads keep the incomplete-pool answer`,
+        );
+        check(poolCalls.length === 1, `${profileName}: six worker reads request the over-budget pool once`);
+        check(
+          batchCalls(statsData, "poolbig").length === 1,
+          `${profileName}: six worker reads download the blocks once`,
+        );
+      }
+      if (scenario === "worker-cache-after-verify" || scenario === "worker-cache-before-verify") {
+        check(
+          run.verifiedComplete === true && run.complete === true,
+          `${profileName}: ${scenario} completes both reads`,
+        );
+        check(
+          batchCalls(statsData, "fixture20a").length === 1 && batchCalls(statsData, "fixture20b").length === 1,
+          `${profileName}: ${scenario} shares the page block cache in both orders`,
         );
       }
       if (scenario === "witness") {
