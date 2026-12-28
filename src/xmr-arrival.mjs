@@ -5514,12 +5514,18 @@ export async function verifyRecovery(request) {
   const refusalUnresolved = blockingRefusals.length > 0 && refusedOperators.size > 0 && completedOperators.size === 0;
   if (refusalUnresolved) failed.push(...blockingRefusals);
   const completeVerdict = complete && spendsDisagreements.length === 0 && !refusalUnresolved;
+  for (const entry of checked) entry.busy = entry.busy === true || busyByUrl.has(entry.url);
+  const busy = busyByUrl.size > 0;
+  // A BUSY NODE LEAVES THE SPENT ANSWER UNKNOWN. The shown payment stays in `transfers`, but the spent/unspent
+  // window totals and `availableAtomic` are withheld when spending was actually checked.
+  const spentBusy = busy && request.spentStatus !== false && tracked.provided && tracked.byImage.size > 0;
   // A SPEND ONLY A WITNESS SAW IS NOT A SETTLED FIGURE. The same conservatism that withholds `availableAtomic`
   // makes the window totals unknown rather than including a disputed spend.
-  const totals = completeVerdict
-    ? recoveryTotals(transfers, tracked, spends)
-    : { receivedAtomic: null, spentAtomic: null, unspentAtomic: null, withdrawalState: "unknown" };
-  const availableForVerdict = !spendsDisagreements.length ? availableAtomic : null;
+  const totals =
+    spentBusy || !completeVerdict
+      ? { receivedAtomic: null, spentAtomic: null, unspentAtomic: null, withdrawalState: "unknown" }
+      : recoveryTotals(transfers, tracked, spends);
+  const availableForVerdict = !spentBusy && !spendsDisagreements.length ? availableAtomic : null;
   // A WITNESS-ONLY READ CAN SETTLE `at-least`, BUT IT IS NOT THE PRIMARY'S READY STATE. The ready mark stays with the
   // primary and the required operators; without the primary the caller gets the transfers, not a ready verdict.
   const ready =
@@ -5527,8 +5533,6 @@ export async function verifyRecovery(request) {
     completedOperators.size >= requiredOperators &&
     transfers.some((transfer) => transfer.agreed && transfer.confirmed && !transfer.locked);
   const agreed = transfers.some((transfer) => transfer.agreed);
-  for (const entry of checked) entry.busy = entry.busy === true || busyByUrl.has(entry.url);
-  const busy = busyByUrl.size > 0;
   return {
     state: ready ? "ready" : agreed ? "pending" : transfers.length ? "one-node" : "none",
     transfers,
@@ -5548,7 +5552,10 @@ export async function verifyRecovery(request) {
     spendsDisagreements,
     ...totals,
     availableAtomic: availableForVerdict,
-    availableSource: primaryLive ? { url: primaryLive.node.url, operator: primaryLive.node.operator } : null,
+    availableSource:
+      !spentBusy && availableForVerdict !== null && primaryLive
+        ? { url: primaryLive.node.url, operator: primaryLive.node.operator }
+        : null,
     checked,
     failed,
     operatorReads: [...operatorAnswers.values()],

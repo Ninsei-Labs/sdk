@@ -86,6 +86,8 @@ function fixture(amount, index = 0, r = R) {
 }
 const ATOMIC_QUOTE = 300_000_000_000n; // 0.3 XMR
 const T2 = "b".repeat(64);
+const T3 = "c".repeat(64);
+const REAL_OUTPUT_KEY = derivedOutputKey(keyDerivation(G.multiply(R).toHex(), VIEW), 0, SPEND_PUB);
 
 function rpc({
   blockTxids = [],
@@ -244,10 +246,11 @@ export const arrivalBusyCheck = async () => {
     const base = rpc({ blockTxids: [T2], txs, infoHeight: 111 });
     const counts = await infoCounts(base);
     const lastB = counts["b.example"] || 1;
-    for (const [label, busy] of [
-      ["second node busy at first answer", (host, count) => host === "b.example" && count === 1],
-      ["second node busy at last answer", (host, count) => host === "b.example" && count === lastB],
-      ["both nodes busy", () => true],
+    for (const [label, busy, expectA, expectB] of [
+      ["second node busy at first answer", (host, count) => host === "b.example" && count === 1, false, true],
+      ["second node busy at last answer", (host, count) => host === "b.example" && count === lastB, false, true],
+      ["first node busy only", (host, count) => host === "a.example" && count === 1, true, false],
+      ["both nodes busy", () => true, true, true],
     ]) {
       const verdict = await verifyArrival(busyRequest(markBusy(base, busy)));
       const checkedB = (verdict.checked || []).find((entry) => entry.operator === "B");
@@ -257,9 +260,9 @@ export const arrivalBusyCheck = async () => {
           verdict.seen === false &&
           verdict.busy === true &&
           checkedB &&
-          checkedB.busy === true &&
+          checkedB.busy === expectB &&
           checkedA &&
-          checkedA.busy === (label === "both nodes busy") &&
+          checkedA.busy === expectA &&
           (verdict.failed || []).length === 0,
         `${label}: confirming payment stays visible, busy is public, not failed`,
       );
@@ -321,6 +324,43 @@ export const arrivalBusyCheck = async () => {
     }
   }
 
+  console.log("=== BUSY 2b) THREE OPERATORS WITH BUSY NODES STILL ARRIVE ===");
+  {
+    const txs = { [T2]: fixture(ATOMIC_QUOTE) };
+    const base = rpc({ blockTxids: [T2], txs, infoHeight: 115 });
+    const nodes = [
+      { url: "https://a.example", operator: "A" },
+      { url: "https://b.example", operator: "B" },
+      { url: "https://c.example", operator: "C" },
+    ];
+    for (const busySet of [["b.example"], ["a.example", "c.example"], ["a.example", "b.example", "c.example"]]) {
+      const verdict = await verifyArrival(
+        request(
+          markBusy(base, (host) => busySet.includes(host)),
+          nodes,
+          ARRIVAL_EXTRA,
+        ),
+      );
+      const now = 10_000;
+      const ready = actionDecision({
+        side: "buy",
+        arrival: verdict,
+        deviceTimeSec: now,
+        escrow: escrowAt(now + 20 * 60, now),
+      });
+      const sale = actionDecision({
+        side: "sale",
+        arrival: verdict,
+        deviceTimeSec: now,
+        escrow: escrowAt(now - 10, now),
+      });
+      okIf(
+        verdict.state === "arrived" && verdict.busy === true && ready.action === "markReady" && sale.action === "claim",
+        `three operators, busy ${busySet.join("/")}: arrived, markReady and claim allowed`,
+      );
+    }
+  }
+
   console.log("=== BUSY 3) ONE NODE SHOWS IT, BUSY NODE SHOWS NOTHING: NOT ARRIVED AND NOT ABSENT ===");
   {
     const txs = { [T2]: fixture(ATOMIC_QUOTE) };
@@ -362,9 +402,8 @@ export const arrivalBusyCheck = async () => {
 
   console.log("=== BUSY 5) PARTIAL PAYMENT WITH A BUSY NODE IS NOT ARRIVAL-SHORT ===");
   {
-    const partial = 200_000_000_000n; // 0.2 of 0.3 XMR
-    const txs = { [T2]: fixture(partial) };
-    const base = rpc({ blockTxids: [T2], txs, infoHeight: 115 });
+    const txs = { [T2]: fixture(100_000_000_000n, 0, R), [T3]: fixture(100_000_000_000n, 0, R + 1n) };
+    const base = rpc({ blockTxids: [T2, T3], txs, infoHeight: 115 });
     const verdict = await verifyArrival(busyRequest(markBusy(base, (host) => host === "b.example")));
     const now = 10_000;
     const decision = actionDecision({
@@ -374,8 +413,8 @@ export const arrivalBusyCheck = async () => {
       escrow: escrowAt(now + 50 * 60, now),
     });
     okIf(
-      verdict.state !== "short" && verdict.busy === true && verdict.absent === false,
-      "busy partial payment does not produce the short state",
+      verdict.state !== "short" && verdict.busy === true && verdict.absent === false && verdict.transfers.length === 2,
+      "busy two-part partial payment does not produce the short state",
     );
     okIf(
       decision.reason !== "arrival-short" && decision.action !== "refund",
@@ -412,59 +451,172 @@ export const arrivalBusyCheck = async () => {
   console.log("=== BUSY 7) PUBLIC RECOVERY READ WITH BUSY NODE STAYS UNKNOWN ===");
   {
     const base = rpc({});
-    const verdict = await readRecovery(request(markBusy(base, (host, count) => host === "a.example" && count === 1)));
-    okIf(
-      verdict.complete === false && (verdict.failed || []).some((failure) => failure.why === "busy"),
-      "public readRecovery still refuses a busy node",
-    );
+    for (const at of [1, 2]) {
+      const verdict = await readRecovery(
+        request(markBusy(base, (host, count) => host === "a.example" && count === at)),
+      );
+      const unknown = verdict.complete === false && (verdict.failed || []).length > 0;
+      okIf(
+        unknown && (at !== 1 || verdict.failed.some((failure) => failure.why === "busy")),
+        `public readRecovery still refuses a busy node at answer ${at}`,
+      );
+    }
   }
 
   console.log("=== BUSY 8) SPENT CHECK WITH A BUSY NODE STAYS UNKNOWN ===");
   {
     const txs = { [T2]: fixture(ATOMIC_QUOTE) };
     const base = rpc({ blockTxids: [T2], txs, infoHeight: 115 });
-    const verdict = await verifyRecovery(
-      request(
-        markBusy(base, (host) => host === "b.example"),
-        undefined,
-        {
+    const keyImages = [{ keyImage: "11".repeat(32), outputKey: REAL_OUTPUT_KEY }];
+    const spentRequest = (fetch) =>
+      request(fetch, undefined, {
+        amountRule: "exact",
+        expectedAtomic: ATOMIC_QUOTE,
+        minConfirmations: 10,
+        spentStatus: true,
+        keyImages,
+      });
+    const known = await verifyRecovery(spentRequest(base));
+    okIf(
+      known.busy === false &&
+        known.availableAtomic === ATOMIC_QUOTE.toString() &&
+        known.withdrawalState === "unspent" &&
+        known.unspentAtomic === ATOMIC_QUOTE.toString(),
+      "without busy the spent answer is known",
+    );
+    for (const busyHost of ["a.example", "b.example"]) {
+      const verdict = await verifyRecovery(spentRequest(markBusy(base, (host) => host === busyHost)));
+      okIf(
+        verdict.busy === true &&
+          verdict.transfers.length === 1 &&
+          verdict.availableAtomic === null &&
+          verdict.availableSource === null &&
+          verdict.receivedAtomic === null &&
+          verdict.spentAtomic === null &&
+          verdict.unspentAtomic === null &&
+          verdict.withdrawalState === "unknown",
+        `${busyHost} busy keeps the shown payment but leaves the spent answer unknown`,
+      );
+    }
+  }
+
+  console.log("=== BUSY 9) BREAKING RUNS: BUSY ABSENCE, ALLOW-BUSY, SHORT SUPPRESSION, SPENT AND DECISION ===");
+  {
+    const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+    const original = readFileSync(join(root, "src", "xmr-arrival.mjs"), "utf8").replace(/\r\n/g, "\n");
+    const decisionOriginal = readFileSync(join(root, "src", "action-decision.mjs"), "utf8").replace(/\r\n/g, "\n");
+    const dir = mkdtempSync(join(tmpdir(), "sdk-arrival-busy-mutations-"));
+    try {
+      const rewrite = (source) =>
+        source.replace(/from\s+"(\.[^"]+)"/g, (whole, rel) => `from "${pathToFileURL(join(root, "src", rel)).href}"`);
+      const importMutant = async (name, source, from, to) => {
+        const mutant = source.replace(from, to);
+        if (mutant === source) {
+          bad(`the ${name} mutation anchor was not found`);
+          return null;
+        }
+        const file = join(dir, `${name}.mjs`);
+        writeFileSync(file, rewrite(mutant), "utf8");
+        return import(pathToFileURL(file).href + `?v=${name}`);
+      };
+      const confirmingBase = rpc({ blockTxids: [T2], txs: { [T2]: fixture(ATOMIC_QUOTE) }, infoHeight: 111 });
+      const partialBase = rpc({
+        blockTxids: [T2, T3],
+        txs: { [T2]: fixture(100_000_000_000n, 0, R), [T3]: fixture(100_000_000_000n, 0, R + 1n) },
+        infoHeight: 115,
+      });
+      const spentBase = rpc({ blockTxids: [T2], txs: { [T2]: fixture(ATOMIC_QUOTE) }, infoHeight: 115 });
+      const spentKeyImages = [{ keyImage: "11".repeat(32), outputKey: REAL_OUTPUT_KEY }];
+      const spentRequest = (fetch) =>
+        request(fetch, undefined, {
           amountRule: "exact",
           expectedAtomic: ATOMIC_QUOTE,
           minConfirmations: 10,
           spentStatus: true,
-          keyImages: [{ keyImage: "11".repeat(32), outputKey: "22".repeat(32) }],
-        },
-      ),
-    );
-    okIf(
-      verdict.busy === true &&
-        verdict.transfers.length === 1 &&
-        verdict.availableAtomic === null &&
-        verdict.withdrawalState === "unknown",
-      "busy keeps the shown payment but leaves the spent answer unknown",
-    );
-  }
+          keyImages: spentKeyImages,
+        });
 
-  console.log("=== BUSY 9) BREAKING RUN: DROPPING THE BUSY ABSENCE BLOCKER REDDENS ===");
-  {
-    const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-    const original = readFileSync(join(root, "src", "xmr-arrival.mjs"), "utf8").replace(/\r\n/g, "\n");
-    const dir = mkdtempSync(join(tmpdir(), "sdk-arrival-busy-mutations-"));
-    try {
-      const mutant = original.replace("const busy = recovery.busy === true;", "const busy = false;");
-      if (mutant === original) bad("the busy anchor was not found");
-      else {
-        const rewrite = (source) =>
-          source.replace(/from\s+"(\.[^"]+)"/g, (whole, rel) => `from "${pathToFileURL(join(root, "src", rel)).href}"`);
-        const file = join(dir, "arrival-busy.mjs");
-        writeFileSync(file, rewrite(mutant), "utf8");
-        const brokenModule = await import(pathToFileURL(file).href + "?v=busy-mutation");
-        const broken = await brokenModule.verifyArrival(
+      const absenceModule = await importMutant(
+        "arrival-busy-absence",
+        original,
+        "const busy = recovery.busy === true;",
+        "const busy = false;",
+      );
+      if (absenceModule) {
+        const broken = await absenceModule.verifyArrival(
           busyRequest(markBusy(rpc({}), (host, count) => host === "b.example" && count === 1)),
         );
         okIf(
           broken.absent === true,
           "breaking run REDDENS: removing the busy absence blocker makes the empty check absent",
+        );
+      }
+
+      const allowModule = await importMutant(
+        "arrival-busy-allow",
+        original,
+        "if (busy && options.allowBusy !== true) {",
+        "if (busy) {",
+      );
+      if (allowModule) {
+        const broken = await allowModule.verifyArrival(
+          busyRequest(markBusy(confirmingBase, (host) => host === "b.example")),
+        );
+        okIf(
+          broken.state !== "confirming" || broken.busy !== true,
+          "breaking run REDDENS: removing allowBusy drops the busy confirming payment",
+        );
+      }
+
+      const shortModule = await importMutant(
+        "arrival-busy-short",
+        original,
+        'if (busy && state === "short") state = "unknown";',
+        'if (false && busy && state === "short") state = "unknown";',
+      );
+      if (shortModule) {
+        const broken = await shortModule.verifyArrival(
+          busyRequest(markBusy(partialBase, (host) => host === "b.example")),
+        );
+        okIf(
+          broken.state === "short",
+          "breaking run REDDENS: removing busy short suppression brings back the short state",
+        );
+      }
+
+      const spentModule = await importMutant(
+        "arrival-busy-spent",
+        original,
+        "const spentBusy = busy && request.spentStatus !== false && tracked.provided && tracked.byImage.size > 0;",
+        "const spentBusy = false;",
+      );
+      if (spentModule) {
+        const broken = await spentModule.verifyRecovery(
+          spentRequest(markBusy(spentBase, (host) => host === "a.example")),
+        );
+        okIf(
+          broken.withdrawalState !== "unknown" || broken.availableAtomic !== null,
+          "breaking run REDDENS: removing spentBusy publishes a known spent answer",
+        );
+      }
+
+      const decisionModule = await importMutant(
+        "arrival-busy-decision",
+        decisionOriginal,
+        'if (comparison === "short") return arrival.busy === true ? "unknown" : "short";',
+        'if (comparison === "short") return "short";',
+      );
+      if (decisionModule) {
+        const arrival = await verifyArrival(busyRequest(markBusy(partialBase, (host) => host === "b.example")));
+        const decision = decisionModule.actionDecision({
+          side: "buy",
+          arrival,
+          deviceTimeSec: 10_000,
+          escrow: escrowAt(10_000 + 50 * 60, 10_000),
+        });
+        okIf(
+          decision.reason === "arrival-short",
+          "breaking run REDDENS: removing the busy decision check brings back arrival-short",
         );
       }
     } finally {

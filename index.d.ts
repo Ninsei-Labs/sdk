@@ -1445,7 +1445,7 @@ export interface XmrRecoveryVerdict extends XmrRecoveryTotals {
   /** The primary node that supplied `availableAtomic`; available is a one-node claim, not a two-operator agreement. */
   readonly availableSource?: { readonly url: string; readonly operator: string } | null;
   /** True when any node's `get_info` answer in this check had `busy` or `busy_syncing` true. */
-  readonly busy: boolean;
+  readonly busy?: boolean;
   readonly checked: readonly {
     readonly url: string;
     readonly operator: string;
