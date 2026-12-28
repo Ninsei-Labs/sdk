@@ -5,7 +5,13 @@
 // fetch is used when there is none. The page keeps the caller's progress callback and checkpoint storage.
 /* global Worker, importScripts */
 import { SdkError } from "./errors.mjs";
-import { readRecovery } from "./xmr-arrival.mjs";
+import {
+  clearRecoveryPageMemory,
+  exportRecoveryPageMemory,
+  mergeRecoveryPageMemory,
+  readRecovery,
+  recoveryPageMemoryTransferList,
+} from "./xmr-arrival.mjs";
 
 let requestSequence = 0;
 // ONE PREPARED WORKER MAY WAIT BETWEEN CALLS. A recovery page can pay the worker's compile cost while the person
@@ -114,7 +120,7 @@ const callbackFailure = (field, cause) => {
  * apply. A caller's abort signal is forwarded to the worker as a signal-shaped message. If the worker cannot load,
  * the direct read is used instead.
  */
-export function readRecoveryWithWorker(request) {
+function runRecoveryWithWorker(request) {
   if (!browserWorker() || !request || typeof request !== "object") return readRecovery(request);
   const checkpoint = request.checkpoint && typeof request.checkpoint === "object" ? request.checkpoint : null;
   let checkpointRecord = null;
@@ -186,20 +192,40 @@ export function readRecoveryWithWorker(request) {
     const sendRead = () => {
       if (settled) return;
       ready = true;
+      let memory = null;
+      let transfer = [];
+      let nodeUrl = null;
       try {
-        worker.postMessage({
-          type: "read",
-          requestId,
-          request: wire,
-          // A PAGE FETCH IS ONLY NEEDED WHEN THE CALLER OWNS A TRANSPORT. Without one the worker uses its own
-          // native fetch, which keeps the 292 request round-trips off the page entirely.
-          usePageFetch: typeof fetchImpl === "function",
-          hasProgress: typeof onProgress === "function",
-          hasCheckpoint: Boolean(checkpoint),
-          checkpoint: checkpointRecord,
-          hasSignal: Boolean(signal),
-          signalAborted: Boolean(signal && signal.aborted),
-        });
+        try {
+          nodeUrl = nodeUrlFromRequest(wire);
+        } catch {
+          nodeUrl = null;
+        }
+        // A request without one canonical node gets no page memory rather than every node's cache.
+        const memoryKey = nodeUrl === null ? "\u0000no-node" : nodeUrl;
+        memory = exportRecoveryPageMemory({ url: memoryKey });
+        transfer = recoveryPageMemoryTransferList(memory);
+        worker.postMessage(
+          {
+            type: "read",
+            requestId,
+            request: wire,
+            // THE PAGE HANDS ITS VERIFIED MEMORY TO THE WORKER AND TAKES IT BACK ON RESULT. The worker thread is
+            // short-lived; otherwise every read would start with an empty block cache and an empty over-budget pool.
+            pageCache: memory,
+            // A PAGE FETCH IS ONLY NEEDED WHEN THE CALLER OWNS A TRANSPORT. Without one the worker uses its own
+            // native fetch, which keeps the 292 request round-trips off the page entirely.
+            usePageFetch: typeof fetchImpl === "function",
+            hasProgress: typeof onProgress === "function",
+            hasCheckpoint: Boolean(checkpoint),
+            checkpoint: checkpointRecord,
+            hasSignal: Boolean(signal),
+            signalAborted: Boolean(signal && signal.aborted),
+          },
+          transfer,
+        );
+        // The buffers are detached once they cross; the page must not keep half-views of the transferred cache.
+        clearRecoveryPageMemory({ url: memoryKey });
       } catch {
         // A REQUEST THAT CANNOT CROSS IS NOT A READ FAILURE. The direct path still has the original functions.
         fallbackDirect();
@@ -273,6 +299,10 @@ export function readRecoveryWithWorker(request) {
         return;
       }
       if (data.requestId !== requestId) return;
+      if (data.type === "cache-state") {
+        if (data.memory) mergeRecoveryPageMemory(data.memory);
+        return;
+      }
       if (data.type === "fetch") {
         void fetchFromPage(data);
         return;
@@ -342,4 +372,184 @@ export function readRecoveryWithWorker(request) {
     }
     if (ready) sendRead();
   });
+}
+
+// ONE NODE HAS ONE MEMORY AT A TIME. Overlapping worker reads on the same node would otherwise each start from the
+// page cache as it was and the last returned state would win. A per-node queue lets the next read start after the
+// active one returns its memory, so the second read reuses the first read's cache.
+//
+// IDENTICAL CONCURRENT READS SHARE ONE WORKER. A page poll can fire while the same read is already running; it joins
+// the in-flight answer instead of starting a second worker with no memory. Requests with callbacks, a checkpoint,
+// an abort signal, or a different fetch are not coalesced and take their own turn in the queue.
+const nodeReadQueues = new Map();
+const inflightReads = new Map();
+let fetchIdentitySequence = 0;
+const fetchIdentities = new WeakMap();
+const fetchIdOf = (fetchImpl) => {
+  if (typeof fetchImpl !== "function") return 0;
+  let id = fetchIdentities.get(fetchImpl);
+  if (!id) {
+    id = ++fetchIdentitySequence;
+    fetchIdentities.set(fetchImpl, id);
+  }
+  return id;
+};
+const cloneReadResult = (value) => {
+  try {
+    return typeof structuredClone === "function" ? structuredClone(value) : value;
+  } catch {
+    return value;
+  }
+};
+const canonicalNodeOf = (node) => {
+  if (node === null || node === undefined) return null;
+  const raw = typeof node === "string" ? node : typeof node === "object" ? node.url : null;
+  if (typeof raw !== "string" || raw.length === 0) return null;
+  try {
+    const url = new URL(raw).toString().replace(/\/+$/, "");
+    const operator =
+      node && typeof node === "object" && node.operator !== undefined && node.operator !== null
+        ? String(node.operator)
+        : null;
+    return { url, operator };
+  } catch {
+    return null;
+  }
+};
+const nodeUrlFromRequest = (request) => {
+  const node = request.node !== undefined ? request.node : Array.isArray(request.nodes) ? request.nodes[0] : null;
+  const canonical = canonicalNodeOf(node);
+  return canonical ? canonical.url : null;
+};
+const COALESCE_FIELDS = new Set([
+  "node",
+  "nodes",
+  "network",
+  "address",
+  "viewSecret",
+  "spendPub",
+  "fromHeight",
+  "toHeight",
+  "minConfirmations",
+  "nowSec",
+  "spentStatus",
+  "strictTop",
+  "blockRead",
+  "keyImages",
+  "txid",
+  "timeoutMs",
+  "idleTimeoutMs",
+  "fetch",
+  "workerUrl",
+  "slots",
+  "_poolBudget",
+  "onProgress",
+  "checkpoint",
+  "signal",
+]);
+const normalizedKeyImagesOf = (value) => {
+  if (value === undefined || value === null) return { ok: true, value: null };
+  if (!Array.isArray(value)) return { ok: false, value: null };
+  const records = [];
+  for (const entry of value) {
+    const raw = typeof entry === "string" ? entry : entry && typeof entry === "object" ? entry.keyImage : null;
+    if (typeof raw !== "string") return { ok: false, value: null };
+    const keyImage = raw.replace(/^0x/, "").toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(keyImage)) return { ok: false, value: null };
+    let outputKey = null;
+    if (entry && typeof entry === "object" && typeof entry.outputKey === "string") {
+      outputKey = entry.outputKey.replace(/^0x/, "").toLowerCase();
+      if (!/^[0-9a-f]{64}$/.test(outputKey)) return { ok: false, value: null };
+    }
+    records.push(`${keyImage}:${outputKey || ""}`);
+  }
+  records.sort();
+  return { ok: true, value: records.join(",") };
+};
+const coalesceKey = (request, nodeUrl) => {
+  if (request.onProgress || request.checkpoint || request.signal) return null;
+  if (!Object.keys(request).every((key) => COALESCE_FIELDS.has(key))) return null;
+  const images = normalizedKeyImagesOf(request.keyImages);
+  if (!images.ok) return null;
+  const nodes =
+    request.node !== undefined
+      ? [canonicalNodeOf(request.node)]
+      : Array.isArray(request.nodes)
+        ? request.nodes.map(canonicalNodeOf)
+        : [];
+  if (nodes.length === 0 || nodes.some((node) => node === null) || nodes[0].url !== nodeUrl) return null;
+  const txidRaw = request.txid;
+  let txid = null;
+  if (txidRaw !== undefined && txidRaw !== null) {
+    if (typeof txidRaw !== "string") return null;
+    txid = txidRaw.replace(/^0x/, "").toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(txid)) return null;
+  }
+  const minConfirmationsRaw =
+    request.minConfirmations === null || request.minConfirmations === undefined
+      ? null
+      : Number(request.minConfirmations);
+  const minConfirmations =
+    minConfirmationsRaw !== null && Number.isFinite(minConfirmationsRaw)
+      ? Math.max(1, Math.trunc(minConfirmationsRaw))
+      : 1;
+  const budget =
+    request._poolBudget && typeof request._poolBudget === "object"
+      ? `${request._poolBudget.used}:${request._poolBudget.limit}`
+      : null;
+  return JSON.stringify(
+    [
+      nodes,
+      request.network ?? null,
+      request.address,
+      request.viewSecret,
+      request.spendPub,
+      request.fromHeight ?? null,
+      request.toHeight ?? null,
+      minConfirmations,
+      request.nowSec === undefined ? "default" : String(request.nowSec),
+      request.spentStatus === undefined ? null : Boolean(request.spentStatus),
+      Boolean(request.strictTop),
+      request.blockRead ?? "batch",
+      request.timeoutMs ?? null,
+      request.idleTimeoutMs ?? null,
+      images.value,
+      txid,
+      request.workerUrl ?? null,
+      request.slots ?? null,
+      budget,
+      request.fetch === undefined ? 0 : fetchIdOf(request.fetch),
+    ],
+    (_key, value) => (typeof value === "bigint" ? `bigint:${value.toString()}` : value),
+  );
+};
+
+export function readRecoveryWithWorker(request) {
+  if (!browserWorker() || !request || typeof request !== "object") return readRecovery(request);
+  const nodeUrl = nodeUrlFromRequest(request);
+  if (nodeUrl === null) return runRecoveryWithWorker(request);
+  const key = coalesceKey(request, nodeUrl);
+  if (key !== null) {
+    const running = inflightReads.get(key);
+    if (running) return running.promise.then((result) => cloneReadResult(result));
+  }
+  const previous = nodeReadQueues.get(nodeUrl) || Promise.resolve();
+  const runPromise = previous.then(() => runRecoveryWithWorker(request));
+  const tail = runPromise.then(
+    () => {},
+    () => {},
+  );
+  nodeReadQueues.set(nodeUrl, tail);
+  tail.then(() => {
+    if (nodeReadQueues.get(nodeUrl) === tail) nodeReadQueues.delete(nodeUrl);
+  });
+  if (key !== null) {
+    inflightReads.set(key, { promise: runPromise });
+    const clear = () => {
+      const entry = inflightReads.get(key);
+      if (entry && entry.promise === runPromise) inflightReads.delete(key);
+    };
+    runPromise.then(clear, clear);
+  }
+  return runPromise;
 }

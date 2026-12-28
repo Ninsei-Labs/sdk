@@ -33,9 +33,11 @@ try {
 
   const sourcePath = join(temp, "src", "xmr-arrival.mjs");
   const workerPath = join(temp, "src", "recovery-worker.mjs");
+  const workerThreadPath = join(temp, "src", "sdk-recovery-worker.js");
   const guardPath = join(temp, "tools", "check-browser-suite.mjs");
   const source = readFileSync(sourcePath, "utf8").replace(/\r\n/g, "\n");
   const workerSource = readFileSync(workerPath, "utf8").replace(/\r\n/g, "\n");
+  const workerThreadSource = readFileSync(workerThreadPath, "utf8").replace(/\r\n/g, "\n");
   const runGuard = ({ scenarios = "batch-direct", profiles = "browser" } = {}) => {
     try {
       const stdout = execFileSync(process.execPath, [guardPath], {
@@ -66,6 +68,10 @@ try {
   const stalledBaseline = runGuard({ scenarios: stalledScenarios });
   if (stalledBaseline.code !== 0)
     problems.push("the unmutated stalled-worker guard is already red: " + stalledBaseline.output.slice(-300));
+  const cacheScenarios = "worker-cache-repeated";
+  const cacheBaseline = runGuard({ scenarios: cacheScenarios });
+  if (cacheBaseline.code !== 0)
+    problems.push("the unmutated worker-cache guard is already red: " + cacheBaseline.output.slice(-300));
 
   const anchor = 'if (value === undefined || value === null) return "batch";';
   if (!source.includes(anchor)) {
@@ -105,6 +111,102 @@ try {
     } finally {
       writeFileSync(sourcePath, source, "utf8");
       writeFileSync(workerPath, workerSource, "utf8");
+    }
+  }
+
+  const pageCacheAnchor = "pageCache: memory,";
+  if (!workerSource.includes(pageCacheAnchor)) {
+    problems.push("the page cache handoff anchor is missing");
+  } else {
+    writeFileSync(workerPath, workerSource.replace(pageCacheAnchor, "pageCache: null,"), "utf8");
+    try {
+      const red = runGuard({ scenarios: cacheScenarios });
+      if (red.code === 0) problems.push("removing the page cache handoff left the worker-cache guard green");
+      else console.log("  ok    removing the page cache handoff turns the worker-cache guard red");
+    } finally {
+      writeFileSync(workerPath, workerSource, "utf8");
+    }
+  }
+
+  const workerImportAnchor = "if (data.pageCache) importRecoveryPageMemory(data.pageCache);";
+  if (!workerThreadSource.includes(workerImportAnchor)) {
+    problems.push("the worker cache import anchor is missing");
+  } else {
+    writeFileSync(workerThreadPath, workerThreadSource.replace(workerImportAnchor, ""), "utf8");
+    rebuildWorker();
+    try {
+      const red = runGuard({ scenarios: cacheScenarios });
+      if (red.code === 0) problems.push("removing the worker cache import left the worker-cache guard green");
+      else console.log("  ok    removing the worker cache import turns the worker-cache guard red");
+    } finally {
+      writeFileSync(workerThreadPath, workerThreadSource, "utf8");
+      rebuildWorker();
+    }
+  }
+
+  const newCacheScenarios =
+    "worker-cache-overlap-same,worker-cache-overlap-queue,worker-cache-new-block,worker-cache-after-verify";
+  const newCacheBaseline = runGuard({ scenarios: newCacheScenarios });
+  if (newCacheBaseline.code !== 0)
+    problems.push("the unmutated new cache guards are already red: " + newCacheBaseline.output.slice(-300));
+
+  const coalesceAnchor = "    if (running) return running.promise.then((result) => cloneReadResult(result));";
+  if (!workerSource.includes(coalesceAnchor)) {
+    problems.push("the coalescing anchor is missing");
+  } else {
+    writeFileSync(workerPath, workerSource.replace(coalesceAnchor, "    if (false) return running.promise;"), "utf8");
+    try {
+      const red = runGuard({ scenarios: "worker-cache-overlap-same" });
+      if (red.code === 0) problems.push("removing coalescing left the overlap guard green");
+      else console.log("  ok    removing coalescing turns the overlap guard red");
+    } finally {
+      writeFileSync(workerPath, workerSource, "utf8");
+    }
+  }
+
+  const queueAnchor = "  const runPromise = previous.then(() => runRecoveryWithWorker(request));";
+  if (!workerSource.includes(queueAnchor)) {
+    problems.push("the per-node queue anchor is missing");
+  } else {
+    writeFileSync(
+      workerPath,
+      workerSource.replace(queueAnchor, "  const runPromise = runRecoveryWithWorker(request);"),
+      "utf8",
+    );
+    try {
+      const red = runGuard({ scenarios: "worker-cache-overlap-queue" });
+      if (red.code === 0) problems.push("removing the per-node queue left the overlap guard green");
+      else console.log("  ok    removing the per-node queue turns the overlap guard red");
+    } finally {
+      writeFileSync(workerPath, workerSource, "utf8");
+    }
+  }
+
+  const nodeClearAnchor = "    pageBlockCaches.delete(url);";
+  if (!source.includes(nodeClearAnchor)) {
+    problems.push("the per-node clear anchor is missing");
+  } else {
+    writeFileSync(sourcePath, source.replace(nodeClearAnchor, "    pageBlockCaches.clear();"), "utf8");
+    try {
+      const red = runGuard({ scenarios: "worker-cache-after-verify" });
+      if (red.code === 0) problems.push("clearing every node cache left the per-node guard green");
+      else console.log("  ok    clearing every node cache turns the per-node guard red");
+    } finally {
+      writeFileSync(sourcePath, source, "utf8");
+    }
+  }
+
+  const poolExportAnchor = "    if (url === null || key === url) overBudget.set(key, until);";
+  if (!source.includes(poolExportAnchor)) {
+    problems.push("the pool export anchor is missing");
+  } else {
+    writeFileSync(sourcePath, source.replace(poolExportAnchor, "    if (false) overBudget.set(key, until);"), "utf8");
+    try {
+      const red = runGuard({ scenarios: "worker-cache-pool-six" });
+      if (red.code === 0) problems.push("dropping the over-budget pool export left the pool guard green");
+      else console.log("  ok    dropping the over-budget pool export turns the pool guard red");
+    } finally {
+      writeFileSync(sourcePath, source, "utf8");
     }
   }
 

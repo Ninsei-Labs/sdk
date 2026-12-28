@@ -243,6 +243,10 @@ on the page. Without a caller-supplied `fetch` the worker uses its own native fe
 response body as a stream, so `timeoutMs` is the same idle bound on both paths and a slow but moving download is not
 a timeout. The callbacks are awaited on both paths: a thrown or rejected `onProgress`/`checkpoint.save` fails the
 read with `bad-input`.
+The worker is created per read. The page hands its verified block memory and over-budget pool notes to the worker
+and takes the updated memory back after the read, so a repeated worker read, or a worker read after a page read
+(and the reverse), reuses the node's verified blocks and its one-minute pool memory. Overlapping reads of one node
+take turns; identical concurrent requests share one worker, so a page poll does not duplicate the node read.
 The built bundle carries the sibling `sdk-recovery-worker.js`; a strict CSP needs `worker-src 'self'`. Vite and Astro
 bundle the inline `new Worker(new URL("./sdk-recovery-worker.js", import.meta.url))` shape; keep that literal, because
 hoisting the URL into a variable makes them copy the unbundled source as an asset. The worker source check enforces the

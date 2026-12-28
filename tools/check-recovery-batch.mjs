@@ -6,7 +6,15 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readRecovery, readRecoveryWitness, readWithdrawalCheck, verifyArrival } from "../src/xmr-arrival.mjs";
+import {
+  clearRecoveryPageMemory,
+  exportRecoveryPageMemory,
+  importRecoveryPageMemory,
+  readRecovery,
+  readRecoveryWitness,
+  readWithdrawalCheck,
+  verifyArrival,
+} from "../src/xmr-arrival.mjs";
 import { addressFromKeys } from "../engine/monero/address.js";
 import { ed25519, keccak256 } from "../src/primitives.mjs";
 import {
@@ -1241,6 +1249,14 @@ for (const depth of [1, 2, 9]) {
   check(
     firstVerdict.state === "pending" || firstVerdict.state === "arrived",
     `three operators read 170 blocks of 52 transactions (${firstVerdict.state})`,
+  );
+  const memory = exportRecoveryPageMemory();
+  const clonedMemory = structuredClone(memory);
+  clearRecoveryPageMemory();
+  importRecoveryPageMemory(clonedMemory);
+  check(
+    clonedMemory.blocks instanceof Map && nodes.every((node) => clonedMemory.blocks.has(node.url)),
+    "page memory crosses a structured clone with every operator cache",
   );
   const secondDaemons = nodes.map(() => syntheticDaemon(chain170, { topHeight: start + 170 }));
   const secondFetch = routes(secondDaemons);

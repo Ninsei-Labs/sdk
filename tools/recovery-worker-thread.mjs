@@ -4,7 +4,7 @@ import { parentPort } from "node:worker_threads";
 
 const listeners = [];
 globalThis.self = {
-  postMessage: (data) => parentPort.postMessage(data),
+  postMessage: (data, transferList) => parentPort.postMessage(data, transferList),
   addEventListener: (type, listener) => {
     if (type === "message" && typeof listener === "function") listeners.push(listener);
   },
