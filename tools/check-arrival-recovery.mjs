@@ -2245,7 +2245,11 @@ export const arrivalRecoveryCheck = async () => {
     };
     const moved = await verifyRecovery(request(moving));
     okIf(
-      moved.complete === true && moved.failed.length === 0 && moved.transfers.length === 1 && witnessInfoCalls === 3,
+      moved.complete === true &&
+        moved.failed.length === 0 &&
+        moved.transfers.length === 1 &&
+        moved.topMoved === false &&
+        witnessInfoCalls === 3,
       "a witness that moves one block during the read still counts",
     );
 

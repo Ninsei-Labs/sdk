@@ -10,6 +10,7 @@
 import { readFileSync } from "node:fs";
 import { DEFAULT_XMR_NODES } from "../src/config.mjs";
 import { readWithdrawalCheck, readWithdrawalState, verifyArrival } from "../src/xmr-arrival.mjs";
+import { createSwaps } from "../src/swaps.mjs";
 import { fromSeed } from "../engine/monero/keys.js";
 import { addressFromKeys } from "../engine/monero/address.js";
 import { keccak256 } from "../src/primitives.mjs";
@@ -180,28 +181,103 @@ try {
     "  ok    live stagenet arrival: payment and stranger request shapes are equal on " + nodes.length + " nodes",
   );
 
-  // The claim and refund reads use the same read with the sale rule and the buy/refund rule. They must ask the live
-  // nodes the same questions as the base read.
+  // The claim read uses the sale rule (the signed amount through its 105% band) and must ask the live nodes the
+  // same questions as the base payment read.
   const claim = await arrival({
     address: fixture.address,
     viewSecret: fixture.viewSecret,
     spendPub: fixture.spendPub,
     fromHeight: fixture.height,
-    amountRule: "exact",
+    amountRule: "sale-105",
   });
-  const refund = await arrival({
+  const claimDiff = shapesEqual(payment.recording, claim.recording);
+  if (claimDiff.length) fail("claim read shape differs from the live payment read: " + JSON.stringify(claimDiff));
+  if (claim.verdict.seen !== true || claim.verdict.state !== "arrived" || claim.verdict.amountRule !== "sale-105") {
+    fail(
+      "the live claim read did not keep the sale arrival rule: " +
+        JSON.stringify({ state: claim.verdict.state, rule: claim.verdict.amountRule }),
+    );
+  }
+  console.log("  ok    live stagenet sale-rule claim read uses the same node request shapes");
+
+  // The refund path's real entry verifies absence with the same arrival read. Drive it over the live nodes for the
+  // recorded payment and for a stranger address; the stranger must refund only through the flow, and both request
+  // shapes must match the live base profiles.
+  const NOW = 1_800_000_000;
+  const expect = {
+    edPointLocker: "0x" + "11".repeat(32),
+    edPointClaimer: "0x" + "11".repeat(32),
+    edViewPointLocker: "0x" + "11".repeat(32),
+    commitHalfLocker: "0x" + "11".repeat(32),
+    commitHalfClaimer: "0x" + "11".repeat(32),
+  };
+  const runRefund = async ({ address, viewSecret, spendPub }) => {
+    const recording = recordingFetch();
+    let refunds = 0;
+    const swaps = createSwaps({});
+    const result = await swaps.refundIfXmrMissing(
+      {
+        nodes,
+        escrow: "0x" + "aa".repeat(20),
+        halfLocker: "0x" + "11".repeat(32),
+        address,
+        viewSecret,
+        spendPub,
+        expect,
+        expectedAtomic: fixture.expectedAtomic,
+        fromHeight: fixture.height,
+        minConfirmations: 1,
+        readyBySec: NOW + 250,
+        nowSec: NOW,
+        leadSec: 300,
+        timeoutMs: 20000,
+      },
+      {
+        verify: (verifyRequest) =>
+          verifyArrival({
+            ...verifyRequest,
+            toHeight: fixture.height,
+            blockRead: "single",
+            timeoutMs: 20000,
+            fetch: recording.fetchImpl,
+          }),
+        refund: async () => {
+          refunds += 1;
+          return { hash: "0x" + "bb".repeat(32) };
+        },
+        now: () => NOW,
+        orderRead: async () => ({
+          status: { isFunded: true, isClaimed: false, isRefunded: false, balance: 1n },
+          ready: false,
+          readyBy: NOW + 250,
+          t1: NOW + 5000,
+          block: { timestamp: NOW },
+        }),
+      },
+    );
+    return { result, refunds, recording };
+  };
+  const refundPaid = await runRefund({
+    address: fixture.address,
+    viewSecret: fixture.viewSecret,
+    spendPub: fixture.spendPub,
+  });
+  const refundStranger = await runRefund({
     address: stranger.address,
     viewSecret: stranger.viewSecret,
     spendPub: stranger.spendPub,
-    fromHeight: fixture.height,
-    amountRule: "at-least",
   });
-  const claimDiff = shapesEqual(payment.recording, claim.recording);
-  const refundDiff = shapesEqual(strangerRead.recording, refund.recording);
-  if (claimDiff.length) fail("claim read shape differs from the live payment read: " + JSON.stringify(claimDiff));
-  if (refundDiff.length) fail("refund read shape differs from the live stranger read: " + JSON.stringify(refundDiff));
-  if (refund.verdict.seen !== false) fail("the refund read saw a payment for the stranger address");
-  console.log("  ok    live stagenet claim and refund reads use the same node request shapes");
+  const refundPaidDiff = shapesEqual(payment.recording, refundPaid.recording);
+  const refundStrangerDiff = shapesEqual(strangerRead.recording, refundStranger.recording);
+  if (refundPaidDiff.length) fail("refund flow payment read shape differs: " + JSON.stringify(refundPaidDiff));
+  if (refundStrangerDiff.length) fail("refund flow stranger read shape differs: " + JSON.stringify(refundStrangerDiff));
+  if (!refundPaid.result || refundPaid.result.refunded !== false || refundPaid.refunds !== 0) {
+    fail("the live refund flow refunded a payment that was found");
+  }
+  if (!refundStranger.result || refundStranger.result.refunded !== true || refundStranger.refunds !== 1) {
+    fail("the live refund flow did not refund an absent stranger address");
+  }
+  console.log("  ok    live stagenet refund flow uses the same node request shapes and refunds only absence");
 
   // The withdrawal reads use the selected node and the exact kept transaction by design. Check that the live node
   // answers them, and that the pre-withdrawal check sends no block read.

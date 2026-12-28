@@ -5126,14 +5126,15 @@ export async function verifyRecovery(request) {
       // be mined after the walk and before the verdict. An empty pool with a raised top means the witness could have
       // missed the block's payment; the combined answer must not call that absence. The tip is read after the pool
       // on every witness, whether or not this read found a transfer: skipping it when a payment was found made the
-      // number of requests to that node depend on the payment.
+      // number of requests to that node depend on the payment. The flag itself keeps its old meaning and is set
+      // only for an empty read, so a found transfer returns the same topMoved value as before.
       if (!poolFailure) {
         try {
           const after = await getInfo(node, fetchImpl, timeoutMs, { signal });
-          if (Number(after.height) > Number(info.height)) topMoved = true;
+          if (nodeTransfers.length === 0 && Number(after.height) > Number(info.height)) topMoved = true;
         } catch (error) {
           if (signal && signal.aborted) throw error;
-          topMoved = true;
+          if (nodeTransfers.length === 0) topMoved = true;
         }
       }
     }

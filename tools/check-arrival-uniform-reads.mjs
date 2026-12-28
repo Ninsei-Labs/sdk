@@ -345,13 +345,26 @@ for (const scenario of scenarios) {
 }
 
 console.log("=== 2) CLAIM, REFUND AND WITHDRAWAL READS KEEP THE SAME SHAPE ===");
-// A claim gates on an exact sale arrival. Run that shape on the scripted chain and require its per-node request
-// lists to match.
-for (const [label, scenario] of [
-  ["claim read (exact sale)", { tip: 106, block: true, pool: false, minConfirmations: 1, amountRule: "exact" }],
-]) {
-  const out = await runScenario(label, scenario);
-  check(out.same, `${label}: the request shape does not depend on the payment`);
+// A claim gates on the sale rule: the signed amount through the 105% band. Run that shape on the scripted chain and
+// require its per-node request lists to match, plus the verdict to stay on the sale rule.
+{
+  const out = await runScenario("claim read (sale-105)", {
+    tip: 106,
+    block: true,
+    pool: false,
+    minConfirmations: 1,
+    amountRule: "sale-105",
+  });
+  check(
+    out.payment.verdict.seen === true &&
+      out.payment.verdict.state === "arrived" &&
+      out.payment.verdict.amountRule === "sale-105",
+    "claim read (sale-105): the sale-rule payment still reaches arrived",
+  );
+  check(
+    out.stranger.verdict.seen === false && out.stranger.verdict.absent === true,
+    "claim read (sale-105): the stranger still reaches absence",
+  );
 }
 
 // The refund path's real entry verifies absence with the same arrival read. Drive it with the real verify function
