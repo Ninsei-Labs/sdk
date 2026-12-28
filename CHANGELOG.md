@@ -1,3 +1,7 @@
+## Unreleased — 2026-12-28
+
+- A browser recovery read shares the page's verified blocks, remembered scans and over-budget pool memory with its worker, then merges the updated memory back on result or error. Repeated worker reads, page/worker reads in either order, and the over-budget pool minute reuse memory; a timed-out or aborted read leaves the next same-node answer equal to a fresh page.
+
 ## 0.69.3 — 2026-12-27
 
 - A repeated arrival check computes only what is new. A verified block keeps its decoded search result for each watched address on the page, and a waiting pool transaction keeps its result per body. Fresh, cached and resumed answers stay equal; reorgs, eviction and replacements drop the cached search results with the raw blobs. Cached and failed reads refresh confirmations and time locks at the current tip, and scan records count in the cache byte limits.

@@ -43,6 +43,8 @@ const FIXTURES = {
   fixture20b: { decoded, binary: twenty, hashes: BLOCK_HASHES, topHeight: 2271620 },
   fixture20partial: { decoded: genesisDecoded, binary: genesis, hashes: GENESIS_HASHES, topHeight: 2271620 },
   poolbig: { decoded, binary: twenty, hashes: BLOCK_HASHES, topHeight: 2271620 },
+  poolbiga: { decoded, binary: twenty, hashes: BLOCK_HASHES, topHeight: 2271620 },
+  poolbigb: { decoded, binary: twenty, hashes: BLOCK_HASHES, topHeight: 2271620 },
 };
 const BIG_POOL_HASHES = Array.from({ length: 300 }, (_, index) => index.toString(16).padStart(64, "0"));
 const work = mkdtempSync(join(tmpdir(), "ninsei-browser-suite-"));
@@ -84,8 +86,10 @@ const send = (res, status, value, path) => {
   res.end(body);
 };
 let stats;
+let stalledOnceUsed = false;
 const resetStats = () => {
   stats = { calls: [], bytes: 0, batchBodies: [] };
+  stalledOnceUsed = false;
 };
 resetStats();
 
@@ -123,7 +127,8 @@ const server = createServer(async (req, res) => {
   const segments = url.pathname.split("/").filter(Boolean);
   const fixtureName = segments.shift();
   const streamMode = fixtureName === "stalled" || fixtureName === "slowbody" ? fixtureName : null;
-  const record = FIXTURES[fixtureName] || (streamMode ? FIXTURES.fixture20 : null);
+  const stalledOnceMode = fixtureName === "stalledonce";
+  const record = FIXTURES[fixtureName] || (streamMode || stalledOnceMode ? FIXTURES.fixture20 : null);
   if (record) {
     const path = "/" + segments.join("/");
     const body =
@@ -137,7 +142,8 @@ const server = createServer(async (req, res) => {
     stats.bytes += body.length;
     if (path === "/get_blocks_by_height.bin") {
       stats.batchBodies.push({ fixture: fixtureName, hex: body.toString("hex") });
-      if (streamMode === "stalled") {
+      if (streamMode === "stalled" || (stalledOnceMode && !stalledOnceUsed)) {
+        if (stalledOnceMode) stalledOnceUsed = true;
         const binary = Buffer.from(record.binary);
         stats.calls.push({ path: url.pathname, method: "stream", bytes: binary.length });
         res.writeHead(200, { "content-type": "application/octet-stream", "cache-control": "no-store" });
@@ -256,7 +262,7 @@ const server = createServer(async (req, res) => {
         return send(
           res,
           200,
-          { status: "OK", tx_hashes: fixtureName === "poolbig" ? BIG_POOL_HASHES : [] },
+          { status: "OK", tx_hashes: fixtureName.startsWith("poolbig") ? BIG_POOL_HASHES : [] },
           url.pathname,
         );
       if (path === "/is_key_image_spent") {
@@ -295,6 +301,8 @@ const shape = (result) => ({
   operatorReads: result.operatorReads ? result.operatorReads.length : undefined,
   progress: result.progress, saved: result.saved, firstComplete: result.firstComplete,
   verifiedComplete: result.verifiedComplete, poolIncomplete: result.poolIncomplete,
+  first: result.first, sameAnswer: result.sameAnswer, freshAnswer: result.freshAnswer,
+  freshComplete: result.freshComplete, otherComplete: result.otherComplete,
 });
 const pageFetch = (...args) => fetch(...args);
 globalThis.run = async (name) => {
@@ -331,23 +339,26 @@ globalThis.run = async (name) => {
   }
   else if (name === "worker-cache-after-verify") {
     const verified = await verifyArrival({
-      nodes: [{ url: location.origin + "/fixture20a", operator: "a" }, { url: location.origin + "/fixture20b", operator: "b" }],
+      nodes: [{ url: location.origin + "/poolbiga", operator: "a" }, { url: location.origin + "/poolbigb", operator: "b" }],
       address: ADDRESS, viewSecret: ${VIEW}n, spendPub: SPEND_PUB, fromHeight: 2271600, toHeight: 2271619,
       expectedAtomic: "1", minConfirmations: 1, amountRule: "exact",
-      timeoutMs: 15000, spentStatus: false, keyImages: KEY_IMAGES,
+      timeoutMs: 15000, spentStatus: false, keyImages: KEY_IMAGES, _poolBudget: { used: 0, limit: 1000 },
     });
-    const read = await readRecoveryWithWorker(base("fixture20a", { fetch: pageFetch }));
-    result = { ...read, verifiedComplete: verified.state !== "unknown" && (verified.failed || []).length === 0 };
+    const read = await readRecoveryWithWorker(base("poolbiga", { fetch: pageFetch }));
+    const readB = await readRecoveryWithWorker(base("poolbigb", { fetch: pageFetch }));
+    result = { ...read, otherComplete: readB.complete === true, verifiedComplete: verified.state !== "unknown" && (verified.failed || []).length === 0 };
   }
   else if (name === "worker-cache-before-verify") {
-    const read = await readRecoveryWithWorker(base("fixture20a", { fetch: pageFetch }));
+    const read = await readRecoveryWithWorker(
+      base("poolbiga", { fetch: pageFetch, _poolBudget: { used: 0, limit: 1000 } }),
+    );
     const verified = await verifyArrival({
-      nodes: [{ url: location.origin + "/fixture20a", operator: "a" }, { url: location.origin + "/fixture20b", operator: "b" }],
+      nodes: [{ url: location.origin + "/poolbiga", operator: "a" }, { url: location.origin + "/poolbigb", operator: "b" }],
       address: ADDRESS, viewSecret: ${VIEW}n, spendPub: SPEND_PUB, fromHeight: 2271600, toHeight: 2271619,
       expectedAtomic: "1", minConfirmations: 1, amountRule: "exact",
-      timeoutMs: 15000, spentStatus: false, keyImages: KEY_IMAGES,
+      timeoutMs: 15000, spentStatus: false, keyImages: KEY_IMAGES, _poolBudget: { used: 0, limit: 1000 },
     });
-    result = { ...read, verifiedComplete: verified.state !== "unknown" && (verified.failed || []).length === 0 };
+    result = { ...read, otherComplete: true, verifiedComplete: verified.state !== "unknown" && (verified.failed || []).length === 0 };
   }
   else if (name === "batch-worker-prewarm") {
     const ready = await prepareRecoveryWorker();
@@ -395,6 +406,36 @@ globalThis.run = async (name) => {
       outcome = { complete: read.complete, failed: read.failed || [] };
     } catch (error) { failure = { code: error.code || null, why: error.params && error.params.why || null, name: error.name || null }; }
     return { error: failure, outcome, elapsed: performance.now() - started };
+  } else if (name === "worker-cache-timeout-next" || name === "worker-cache-abort-next") {
+    let first = null;
+    try {
+      if (name === "worker-cache-timeout-next") {
+        const read = await readRecoveryWithWorker(base("stalledonce", { fetch: pageFetch, timeoutMs: 500 }));
+        first = { complete: read.complete === true, failed: read.failed || [] };
+      } else {
+        const controller = new AbortController();
+        const abortFetch = async (...args) => {
+          const response = await fetch(...args);
+          if (String(args[0]).includes("/get_blocks_by_height.bin")) setTimeout(() => controller.abort(), 80);
+          return response;
+        };
+        const read = await readRecoveryWithWorker(
+          base("stalledonce", { fetch: abortFetch, signal: controller.signal, timeoutMs: 4000 }),
+        );
+        first = { complete: read.complete === true, failed: read.failed || [] };
+      }
+    } catch (error) {
+      first = { code: error.code || null, why: (error.params && error.params.why) || null, name: error.name || null };
+    }
+    const same = await readRecoveryWithWorker(base("stalledonce", { fetch: pageFetch }));
+    const fresh = await readRecoveryWithWorker(base("fixture20", { fetch: pageFetch }));
+    const answer = (read) => JSON.stringify({
+      complete: read.complete === true,
+      through: read.through || null,
+      transfers: read.transfers ? read.transfers.length : null,
+      failed: read.failed || [],
+    });
+    result = { ...same, first, sameAnswer: answer(same), freshAnswer: answer(fresh), freshComplete: fresh.complete === true };
   } else if (name === "worker-slow-body") result = await readRecoveryWithWorker(base("slowbody", { fetch: pageFetch, timeoutMs: 700 }));
   else if (name === "partial") result = await readRecovery(base("fixture20partial"));
   else throw new Error("unknown scenario: " + name);
@@ -566,6 +607,8 @@ const SCENARIOS = [
   "worker-progress",
   "worker-stalled-timeout",
   "worker-stalled-abort",
+  "worker-cache-timeout-next",
+  "worker-cache-abort-next",
   "worker-slow-body",
   "partial",
 ];
@@ -697,13 +740,33 @@ try {
         );
       }
       if (scenario === "worker-cache-after-verify" || scenario === "worker-cache-before-verify") {
+        const poolCalls = (fixture) =>
+          statsData.calls.filter(
+            (call) =>
+              call.path === `/${fixture}/get_transaction_pool_hashes` && call.method === "/get_transaction_pool_hashes",
+          ).length;
         check(
-          run.verifiedComplete === true && run.complete === true,
+          run.verifiedComplete === true && run.complete === true && run.otherComplete === true,
           `${profileName}: ${scenario} completes both reads`,
         );
         check(
-          batchCalls(statsData, "fixture20a").length === 1 && batchCalls(statsData, "fixture20b").length === 1,
+          batchCalls(statsData, "poolbiga").length === 1 && batchCalls(statsData, "poolbigb").length === 1,
           `${profileName}: ${scenario} shares the page block cache in both orders`,
+        );
+        check(
+          poolCalls("poolbiga") === 1 && poolCalls("poolbigb") === (scenario === "worker-cache-before-verify" ? 1 : 0),
+          `${profileName}: ${scenario} shares the over-budget pool memory for the same node`,
+        );
+      }
+      if (scenario === "worker-cache-timeout-next" || scenario === "worker-cache-abort-next") {
+        check(
+          run.first &&
+            (run.first.code || run.first.why || run.first.complete === false || (run.first.failed || []).length > 0),
+          `${profileName}: ${scenario} first read failed`,
+        );
+        check(
+          run.complete === true && run.freshComplete === true && run.sameAnswer === run.freshAnswer,
+          `${profileName}: ${scenario} next same-node read matches a fresh page`,
         );
       }
       if (scenario === "witness") {

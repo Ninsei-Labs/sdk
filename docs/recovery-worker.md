@@ -81,9 +81,10 @@ covers bundle exports and worker readiness, size budgets, no `monero-ts` or WASM
 direct/worker/prewarm and `blockRead: "single"` parity, the whole-window witness request, two-operator
 `verifyRecovery`, the `readWithdrawalCheck` block-walk fallback, worker progress/checkpoint callbacks, a stalled
 body and an abort after the first chunk, a slow body that keeps arriving, page-memory sharing across repeated
-worker reads and in both page/worker orders, the over-budget pool minute across six worker reads, and a partial
-batch that stays an incomplete read without a legacy fallback. It prints elapsed time, request count and bytes for
-each scenario and profile.
+worker reads, both page/worker orders with an over-budget pool, six worker reads with an over-budget pool, the
+same-node read after a timeout and after an abort compared with a fresh page, and a partial batch that stays an
+incomplete read without a legacy fallback. It prints elapsed time, request count and bytes for each scenario and
+profile.
 
 ## Main-thread trace
 

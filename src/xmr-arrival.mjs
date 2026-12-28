@@ -297,10 +297,19 @@ const clearPageBlocks = (node) => {
 // the verified blocks, remembered scans and over-budget pool notes must cross the boundary as data. The flow
 // carries the same maps both ways: the page exports before the read and imports the worker's state after it, so a
 // `verifyArrival` read on the page and a `readRecovery` read in the worker share one memory in either order.
-export function exportRecoveryPageMemory() {
+export function exportRecoveryPageMemory({ url = null } = {}) {
   // Shallow copies of the outer maps keep the exported state intact while the page clears its own maps after a
   // successful transfer; the entries (and their blobs) are shared until postMessage clones/transfers them.
-  return { blocks: new Map(pageBlockCaches), poolOverBudget: new Map(poolOverBudgetUntil) };
+  // A worker read names one node; it gets that node's memory, not every watched identity or other node on the page.
+  const blocks = new Map();
+  const overBudget = new Map();
+  for (const [key, cache] of pageBlockCaches) {
+    if (url === null || key === url) blocks.set(key, cache);
+  }
+  for (const [key, until] of poolOverBudgetUntil) {
+    if (url === null || key === url) overBudget.set(key, until);
+  }
+  return { blocks, poolOverBudget: overBudget };
 }
 
 export function recoveryPageMemoryTransferList(memory) {
@@ -325,9 +334,33 @@ export function recoveryPageMemoryTransferList(memory) {
   return [...buffers];
 }
 
-export function clearRecoveryPageMemory() {
+export function clearRecoveryPageMemory({ url = null } = {}) {
+  if (url !== null) {
+    // The worker took one node's blobs. Other nodes stay on the page, and the over-budget note keeps its clock;
+    // the worker returns the updated note for this node.
+    pageBlockCaches.delete(url);
+    return;
+  }
   pageBlockCaches.clear();
   poolOverBudgetUntil.clear();
+}
+
+export function mergeRecoveryPageMemory(memory) {
+  if (!memory || typeof memory !== "object") return;
+  const blocks = memory.blocks instanceof Map ? memory.blocks : new Map();
+  for (const [url, cache] of blocks) {
+    if (!cache || typeof cache !== "object") continue;
+    pageBlockCaches.set(url, {
+      blocks: cache.blocks instanceof Map ? cache.blocks : new Map(),
+      bytes: Number(cache.bytes) || 0,
+      poolScans: cache.poolScans instanceof Map ? cache.poolScans : new Map(),
+      poolBytes: Number(cache.poolBytes) || 0,
+    });
+  }
+  const overBudget = memory.poolOverBudget instanceof Map ? memory.poolOverBudget : new Map();
+  for (const [url, until] of overBudget) {
+    if (Number.isFinite(Number(until))) poolOverBudgetUntil.set(url, Number(until));
+  }
 }
 
 export function importRecoveryPageMemory(memory) {
@@ -4706,6 +4739,7 @@ export async function verifyArrivalFromRead(request) {
     spentStatus: request.spentStatus,
     checkpoint: request.checkpoint,
     onProgress: request.onProgress,
+    _poolBudget: request._poolBudget,
     signal: request.signal,
     blockRead: request.blockRead,
   });
@@ -5117,7 +5151,8 @@ export async function verifyRecovery(request) {
   let complete = failed.length === 0;
   let topMoved = false;
   let poolIncomplete = null;
-  const poolBudget = makePoolBudget();
+  const poolBudget =
+    request._poolBudget && typeof request._poolBudget === "object" ? request._poolBudget : makePoolBudget();
   const completedOperators = new Set();
   const refusedOperators = new Set();
   const pointRefusals = [];

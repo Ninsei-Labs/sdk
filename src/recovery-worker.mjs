@@ -8,7 +8,7 @@ import { SdkError } from "./errors.mjs";
 import {
   clearRecoveryPageMemory,
   exportRecoveryPageMemory,
-  importRecoveryPageMemory,
+  mergeRecoveryPageMemory,
   readRecovery,
   recoveryPageMemoryTransferList,
 } from "./xmr-arrival.mjs";
@@ -194,8 +194,16 @@ export function readRecoveryWithWorker(request) {
       ready = true;
       let memory = null;
       let transfer = [];
+      let nodeUrl = null;
       try {
-        memory = exportRecoveryPageMemory();
+        try {
+          nodeUrl = new URL(String(wire.node && wire.node.url ? wire.node.url : wire.node))
+            .toString()
+            .replace(/\/+$/, "");
+        } catch {
+          nodeUrl = null;
+        }
+        memory = exportRecoveryPageMemory({ url: nodeUrl });
         transfer = recoveryPageMemoryTransferList(memory);
         worker.postMessage(
           {
@@ -217,7 +225,7 @@ export function readRecoveryWithWorker(request) {
           transfer,
         );
         // The buffers are detached once they cross; the page must not keep half-views of the transferred cache.
-        clearRecoveryPageMemory();
+        clearRecoveryPageMemory({ url: nodeUrl });
       } catch {
         // A REQUEST THAT CANNOT CROSS IS NOT A READ FAILURE. The direct path still has the original functions.
         fallbackDirect();
@@ -292,7 +300,7 @@ export function readRecoveryWithWorker(request) {
       }
       if (data.requestId !== requestId) return;
       if (data.type === "cache-state") {
-        if (data.memory) importRecoveryPageMemory(data.memory);
+        if (data.memory) mergeRecoveryPageMemory(data.memory);
         return;
       }
       if (data.type === "fetch") {
