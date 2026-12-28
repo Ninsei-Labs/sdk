@@ -677,13 +677,15 @@ async function getInfo(node, fetchImpl, timeoutMs, options = {}) {
   const r = j && j.result;
   if (!r || !Number.isFinite(Number(r.height)))
     throw new SdkError("xmr-no-nodes", { node: node.url, why: "no-height" });
-  // A BUSY NODE HAS NOT FINISHED ITS OWN VIEW. Its height is not evidence that the walk was complete.
-  if (r.busy === true || r.busy_syncing === true) {
+  // A BUSY NODE HAS NOT FINISHED ITS OWN VIEW. Its height is not evidence that the walk was complete. The arrival
+  // read opts in to it: a payment the node shows is still its observation, and its busy flag stays on the answer.
+  const busy = r.busy === true || r.busy_syncing === true;
+  if (busy && options.allowBusy !== true) {
     throw new SdkError("xmr-no-nodes", { node: node.url, why: "busy" });
   }
   // A MISSING `synchronized` FIELD IS NOT A SYNCHRONIZED NODE. Only an explicit true lets an empty walk count as
   // evidence of absence.
-  return { height: Number(r.height), synced: r.synchronized === true, nettype: r.nettype || null };
+  return { height: Number(r.height), synced: r.synchronized === true, nettype: r.nettype || null, busy };
 }
 
 // A TRANSACTION BODY MUST CARRY ITS OUTPUTS. A body with no `vout` or a RingCT body whose `outPk` count differs
@@ -3455,13 +3457,23 @@ export async function readRecovery(request) {
   // An arrival verdict keeps its stricter rule: a primary whose top moves during its read is not promoted to an
   // arrived or absent sale. The public recovery read, by contrast, can finish a chain that only grew.
   const strictTop = request.strictTop === true;
+  const allowBusy = request._allowBusy === true;
+  const onBusy = typeof request._onBusy === "function" ? request._onBusy : null;
+  let busyObserved = false;
+  const noteBusy = (info) => {
+    if (info && info.busy === true) {
+      busyObserved = true;
+      if (onBusy) onBusy();
+    }
+  };
   const targetTxid = request.txid === undefined || request.txid === null ? null : normalizedHash(request.txid);
   if (targetTxid !== null && !hash64(targetTxid)) throw new SdkError("bad-input", { field: "txid" });
   const pointRefusals = [];
   let target = null;
   let info;
   try {
-    info = await getInfo(node, fetchImpl, timeoutMs, { signal });
+    info = await getInfo(node, fetchImpl, timeoutMs, { signal, allowBusy });
+    noteBusy(info);
   } catch (error) {
     if (signal && signal.aborted) {
       throw new SdkError("xmr-no-nodes", { node: node.url, name: "AbortError", why: "cancelled" });
@@ -3511,7 +3523,8 @@ export async function readRecovery(request) {
   const rereadTipAfterStatus = async (expected) => {
     let after;
     try {
-      after = await getInfo(node, fetchImpl, timeoutMs, { signal });
+      after = await getInfo(node, fetchImpl, timeoutMs, { signal, allowBusy });
+      noteBusy(after);
     } catch (error) {
       return { ...failureOf(error, node), why: "height-read" };
     }
@@ -3985,7 +3998,8 @@ export async function readRecovery(request) {
     // unknown, because the new block could carry one.
     if (!windowClosed && poolFailure === null) {
       try {
-        const after = await getInfo(node, fetchImpl, timeoutMs, { signal });
+        const after = await getInfo(node, fetchImpl, timeoutMs, { signal, allowBusy });
+        noteBusy(after);
         if (after.height > info.height) {
           const moved = Number(after.height) - Number(info.height);
           const covered = transfers.filter(
@@ -4129,9 +4143,8 @@ export async function readRecovery(request) {
       tipHeight: Math.max(0, observedTip - 1),
       nowSec,
     });
-    const totals = poolFailure
-      ? { receivedAtomic: null, spentAtomic: null, unspentAtomic: null, withdrawalState: "unknown" }
-      : recoveryTotals(transfers, tracked, spends);
+    const spentBusy = busyObserved && spentStatus && tracked.provided && tracked.byImage.size > 0;
+    const totals = spentBusy || poolFailure ? UNKNOWN_TOTALS : recoveryTotals(transfers, tracked, spends);
     const confirmedSpends = checkpointSpends();
     const confirmedTransfers = checkpointTransfers();
     // THE SPENT ANSWER IS PART OF THE PREFIX ONLY AFTER THE BLOCK LOOP. Saving only inside the loop drops the
@@ -4180,8 +4193,8 @@ export async function readRecovery(request) {
       spends,
       ...totals,
       pointRefusals,
-      availableAtomic: availableAtomicOf(transfers, tracked, spends, minConfirmations),
-      availableSource: { url: node.url, operator: node.operator },
+      availableAtomic: spentBusy ? null : availableAtomicOf(transfers, tracked, spends, minConfirmations),
+      availableSource: spentBusy ? null : { url: node.url, operator: node.operator },
       checkpoint: through
         ? checkpointRecord({ ...identity, through, transfers: confirmedTransfers, spends: confirmedSpends })
         : null,
@@ -4312,9 +4325,15 @@ export async function readRecoveryWitness(request) {
   // repeated the same strict spend-key decode. The public matcher keeps its own binding for a one-off call.
   const boundWatched = engine.xmrScan.bindWatched([watched]);
   const tracked = normalizeKeyImages(request.keyImages);
+  const allowBusy = request._allowBusy === true;
+  const onBusy = typeof request._onBusy === "function" ? request._onBusy : null;
+  const noteBusy = (info) => {
+    if (info && info.busy === true && onBusy) onBusy();
+  };
   let info;
   try {
-    info = await getInfo(node, fetchImpl, timeoutMs, { signal });
+    info = await getInfo(node, fetchImpl, timeoutMs, { signal, allowBusy });
+    noteBusy(info);
   } catch (error) {
     return {
       transfers: [],
@@ -4883,6 +4902,7 @@ export async function verifyArrivalFromRead(request) {
   const requiredOperators = Number(recovery.requiredOperators) || 2;
   const quorate = completedOperators.length >= requiredOperators;
   const topMoved = recovery.topMoved === true;
+  const busy = recovery.busy === true;
   // A DERIVATION REFUSAL WITHOUT A SECOND CLEAN OPERATOR IS AN UNKNOWN READ, not pending or absent. The point may
   // belong to our address and the refusing node could be hiding it.
   const refusalUnknown = (recovery.pointRefusals || []).some(isDerivationRefusal) && !quorate;
@@ -4897,6 +4917,7 @@ export async function verifyArrivalFromRead(request) {
     recovery.topsEqual === true &&
     !topMoved &&
     !recovery.poolIncomplete &&
+    !busy &&
     quorate;
   const lockedTransfer = source.find((transfer) => transfer.locked === true) || null;
   const need = Number(recovery.minConfirmations) || 1;
@@ -4921,6 +4942,9 @@ export async function verifyArrivalFromRead(request) {
   else if ((rule === "exact" && total > expectedAtomic) || (rule === SALE_AMOUNT_RULE && total > saleLimit))
     state = "over";
   else state = "pending";
+  // A BUSY NODE MAY BE HIDING THE REST OF THE PAYMENT. A shown partial amount is not a short payment while any
+  // answer said busy; keep the visible transfer figures but do not conclude the short state.
+  if (busy && state === "short") state = "unknown";
   // A KEPT ANSWER IS THE WHOLE PAYMENT BEFORE THE CONFIRMATION COUNT IS MET. The operators must agree on every
   // transfer, every output amount must be verified, no output may be locked, and the agreed sum must meet the same
   // amount rule as an arrived answer. Confirmations are deliberately absent from this test: the withdrawal check
@@ -4990,6 +5014,7 @@ export async function verifyArrivalFromRead(request) {
     seen,
     state,
     absent,
+    busy,
     ...(recovery.poolIncomplete ? { poolIncomplete: recovery.poolIncomplete } : {}),
     // True when this answer has the whole agreed payment, verified and unlocked, before the confirmation count is
     // met. A client stores the latest answer with keep:true and passes it to readWithdrawalCheck.
@@ -5101,11 +5126,14 @@ export async function verifyRecovery(request) {
   const tracked = normalizeKeyImages(request.keyImages);
   const live = [];
   const failed = [];
+  const busyByUrl = new Set();
   const operatorAnswers = new Map(nodes.map((node) => [operatorAnswerKey(node), blankOperatorAnswer(node)]));
   const answerFor = (node) => operatorAnswers.get(operatorAnswerKey(node));
   for (const node of nodes) {
     try {
-      live.push({ node, info: await getInfo(node, fetchImpl, timeoutMs) });
+      const info = await getInfo(node, fetchImpl, timeoutMs, { allowBusy: true });
+      if (info.busy === true) busyByUrl.add(node.url);
+      live.push({ node, info });
     } catch (error) {
       const failure = failureOf(error, node);
       failed.push(failure);
@@ -5120,6 +5148,7 @@ export async function verifyRecovery(request) {
     operator: entry.node.operator,
     height: entry.info.height,
     synchronized: entry.info.synced,
+    busy: entry.info.busy === true || busyByUrl.has(entry.node.url),
   }));
   // ABSENCE NEEDS ONE TOP, NOT MERELY TWO COMPLETED WALKS. A witness one or two blocks behind reads its own top
   // and is a valid operator for a payment, but it has not seen the primary's last block: it cannot prove that no
@@ -5160,6 +5189,7 @@ export async function verifyRecovery(request) {
       network: earlyNetwork,
       operatorReads: [...operatorAnswers.values()],
       requiredOperators: earlyRequired,
+      busy: busyByUrl.size > 0,
       checked,
       failed,
     };
@@ -5178,6 +5208,9 @@ export async function verifyRecovery(request) {
   let complete = failed.length === 0;
   let topMoved = false;
   let poolIncomplete = null;
+  const onNodeBusy = (node) => {
+    busyByUrl.add(node.url);
+  };
   const poolBudget =
     request._poolBudget && typeof request._poolBudget === "object" ? request._poolBudget : makePoolBudget();
   const completedOperators = new Set();
@@ -5242,6 +5275,8 @@ export async function verifyRecovery(request) {
         spentStatus: request.spentStatus,
         blockRead: request.blockRead,
         _poolBudget: poolBudget,
+        _allowBusy: true,
+        _onBusy: () => onNodeBusy(node),
       };
       // THE WITNESS NEVER GETS KEY IMAGES. Its job is agreement on the block data; spent status belongs to the
       // trusted primary node. `spentStatus: false` reaches this read too, so a caller that opted out sends none.
@@ -5310,7 +5345,8 @@ export async function verifyRecovery(request) {
       // only for an empty read, so a found transfer returns the same topMoved value as before.
       if (!poolFailure) {
         try {
-          const after = await getInfo(node, fetchImpl, timeoutMs, { signal });
+          const after = await getInfo(node, fetchImpl, timeoutMs, { signal, allowBusy: true });
+          if (after.busy === true) onNodeBusy(node);
           if (nodeTransfers.length === 0 && Number(after.height) > Number(info.height)) topMoved = true;
         } catch (error) {
           if (signal && signal.aborted) throw error;
@@ -5491,6 +5527,8 @@ export async function verifyRecovery(request) {
     completedOperators.size >= requiredOperators &&
     transfers.some((transfer) => transfer.agreed && transfer.confirmed && !transfer.locked);
   const agreed = transfers.some((transfer) => transfer.agreed);
+  for (const entry of checked) entry.busy = entry.busy === true || busyByUrl.has(entry.url);
+  const busy = busyByUrl.size > 0;
   return {
     state: ready ? "ready" : agreed ? "pending" : transfers.length ? "one-node" : "none",
     transfers,
@@ -5503,6 +5541,7 @@ export async function verifyRecovery(request) {
     complete: completeVerdict,
     topsEqual,
     topMoved,
+    busy,
     ...(poolIncomplete ? { poolIncomplete } : {}),
     completedOperators: [...completedOperators],
     spends,

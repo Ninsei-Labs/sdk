@@ -27,6 +27,12 @@ is `over` and opens no unmarked claim. Sales signed under the old exact rule kee
 
 ## One row per operator
 
+A busy Monero node (`busy` or `busy_syncing` in any `get_info` answer) is a limited observer, not a failure.
+A payment it shows still counts with its own confirmations, and the arrival `checked` row and verdict carry `busy`
+so the caller can see why a read is not complete. A busy answer never proves absence and never turns a shown
+partial amount into `short` or `arrival-short`; the spent check stays unknown. The public `readRecovery` read keeps
+its existing busy refusal.
+
 `verifyArrival` also returns `operatorAnswers`, one row for every operator the read asked, with the URL and operator id.
 The `outcome` is that operator's own answer: `saw` (a transfer the verdict counts), `saw-differently` (a transfer or
 amount it does not count), `saw-nothing` (the read completed, decoded every transaction and found nothing), `failed`

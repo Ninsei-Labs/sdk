@@ -1444,11 +1444,14 @@ export interface XmrRecoveryVerdict extends XmrRecoveryTotals {
   readonly availableAtomic?: string | null;
   /** The primary node that supplied `availableAtomic`; available is a one-node claim, not a two-operator agreement. */
   readonly availableSource?: { readonly url: string; readonly operator: string } | null;
+  /** True when any node's `get_info` answer in this check had `busy` or `busy_syncing` true. */
+  readonly busy: boolean;
   readonly checked: readonly {
     readonly url: string;
     readonly operator: string;
     readonly height: number;
     readonly synchronized: boolean;
+    readonly busy?: boolean;
   }[];
   readonly failed: readonly {
     readonly url: string;
@@ -1497,6 +1500,8 @@ export interface XmrArrivalVerdict {
   /** True only on an early sighting (pool or confirming): the whole agreed payment is verified and unlocked, so it may be kept for the withdrawal check before the confirmation count. Arrived and over answers keep their existing path. */
   readonly keep?: boolean;
   readonly state: "arrived" | "pending" | "one-node" | "pool" | "confirming" | "locked" | "short" | "over" | "unknown";
+  /** True when any node's `get_info` answer in this check had `busy` or `busy_syncing` true. */
+  readonly busy?: boolean;
   /** True only when every configured operator's complete read found no matching transaction, in a block or the pool. */
   readonly absent?: boolean;
   /** The operators whose complete read found no matching transaction. */
@@ -1539,6 +1544,7 @@ export interface XmrArrivalVerdict {
     readonly operator: string;
     readonly height?: number;
     readonly synchronized?: boolean;
+    readonly busy?: boolean;
     readonly state?: string;
   }[];
   readonly failed?: readonly {
