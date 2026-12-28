@@ -529,6 +529,73 @@ const syntheticDaemon = (entries, extra = {}) => {
   );
 }
 
+// The default binary batch transport is checked for the same request-shape rule as the single-block guard: a
+// payment and a stranger's transaction in its place must produce equal per-node request shapes.
+{
+  const shapeOf = (call) => {
+    const path = String(call.path || "");
+    const pathname = path.startsWith("http") ? new URL(path).pathname : path;
+    if (pathname.endsWith("/get_blocks_by_height.bin")) return "batch:" + requestHeights(call.body).join(",");
+    if (pathname.endsWith("/json_rpc")) {
+      const parsed = JSON.parse(call.body);
+      if (parsed.method === "get_info") return "info";
+      if (parsed.method === "get_block") return "block:" + parsed.params.height;
+      if (parsed.method === "get_block_header_by_height") return "header:" + parsed.params.height;
+      return "rpc:" + parsed.method;
+    }
+    if (pathname.endsWith("/get_transaction_pool_hashes")) return "pool-hashes";
+    if (pathname.endsWith("/get_transactions")) {
+      const parsed = JSON.parse(call.body);
+      return "txs:" + ((parsed.txs_hashes && parsed.txs_hashes.length) || 0);
+    }
+    return pathname;
+  };
+  const runBatchProfile = async (payment) => {
+    const entries = syntheticChain(2271600, 20, 2, 4, payment);
+    const first = syntheticDaemon(entries);
+    const second = syntheticDaemon(entries);
+    const firstOrigin = new URL(first.url).origin;
+    const fetchImpl = async (url, init) => {
+      const origin = new URL(url).origin;
+      return (origin === firstOrigin ? first : second).fetch(url, init);
+    };
+    const verdict = await verifyArrival({
+      nodes: [
+        { url: first.url, operator: "batch-a" },
+        { url: second.url, operator: "batch-b" },
+      ],
+      address: ADDRESS,
+      viewSecret: VIEW,
+      spendPub: SPEND_PUB,
+      expectedAtomic: WATCHED_AMOUNT,
+      minConfirmations: 1,
+      fromHeight: 2271600,
+      toHeight: 2271619,
+      amountRule: "sale-105",
+      timeoutMs: 10000,
+      fetch: fetchImpl,
+    });
+    return {
+      verdict,
+      first: first.calls.map(shapeOf),
+      second: second.calls.map(shapeOf),
+      batchCalls: first.calls.filter((call) => shapeOf(call).startsWith("batch:")).length,
+    };
+  };
+  const paid = await runBatchProfile({ block: 15, tx: 0 });
+  const stranger = await runBatchProfile(null);
+  check(
+    paid.verdict.state === "arrived" && paid.verdict.amountRule === "sale-105" && stranger.verdict.seen === false,
+    "batch default: the sale-rule payment arrives and the stranger read does not",
+  );
+  check(
+    paid.batchCalls >= 1 &&
+      JSON.stringify(paid.first) === JSON.stringify(stranger.first) &&
+      JSON.stringify(paid.second) === JSON.stringify(stranger.second),
+    "batch default: every node receives the same request shape for a payment and a stranger",
+  );
+}
+
 // The plain witness asks for one whole aligned grid window, even when the start is inside that window.
 {
   const d = daemon({ binary: twenty, topHeight: 2271620 });

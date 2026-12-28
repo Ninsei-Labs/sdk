@@ -57,6 +57,17 @@ operator's row reports the confirmations its own top supports, and the combined 
 A top that moves within that tolerance during the read keeps a covered payment arrived at the later count; an empty
 read with a moved top stays unknown, never absent.
 
+## Request privacy
+
+Every configured node receives the same request shape whether or not the watched address has a payment: the same
+methods, the same number of requests and the same number of transactions asked for. The primary anchors a moving
+chain at its last read block instead of re-reading a payment block by height, and every witness reads its tip again
+after the pool whether or not it found a transfer. Arrival reads at a claim and at a refund use this same read; the
+pre-withdrawal check's block-walk fallback is the same address read. The kept-arrival branch of
+`readWithdrawalCheck` and `readWithdrawalState` name the kept transaction id to the selected trusted node by design;
+the uniform-shape rule covers the address scans and fallback above. The deterministic guard is
+`tools/check-arrival-uniform-reads.mjs`; the live public-node check runs in the Public nodes workflow.
+
 ## Check before a withdrawal
 
 `swaps.readWithdrawalCheck` answers the pre-withdrawal question from the kept arrival verdict instead of walking the

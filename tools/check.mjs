@@ -4501,6 +4501,7 @@ const arrivalPointsCheck = () => runScriptCheck("check-arrival-points.mjs", "arr
 const arrivalMutationsCheck = () => runScriptCheck("check-arrival-mutations.mjs", "arrival mutations");
 const arrivalRealCheck = () => runScriptCheck("check-arrival-real.mjs", "real arrival");
 const arrivalExtraKeysCheck = () => runScriptCheck("check-arrival-extra-keys.mjs", "extra keys");
+const arrivalUniformReadsCheck = () => runScriptCheck("check-arrival-uniform-reads.mjs", "arrival uniform reads");
 const orderProofCheck = () => runScriptCheck("check-order-proof.mjs", "order proof");
 const fundingReceiptCheck = () => runScriptCheck("check-funding-receipt.mjs", "funding receipt");
 const fundingReconcileCheck = () => runScriptCheck("check-funding-reconcile.mjs", "funding reconcile");
@@ -4626,6 +4627,7 @@ const CHECKS = {
   "arrival-consensus": arrivalConsensusCheck,
   "arrival-points": arrivalPointsCheck,
   "arrival-recovery": arrivalRecoveryCheck,
+  "arrival-uniform-reads": arrivalUniformReadsCheck,
   "monerod-untrusted": monerodUntrustedCheck,
   "monerod-status": monerodStatusCheck,
   "monerod-answer-marks": monerodAnswerMarksCheck,
