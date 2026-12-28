@@ -31,9 +31,9 @@ A busy Monero node (`busy` or `busy_syncing` in any `get_info` answer) is a limi
 A payment it shows still counts with its own confirmations, and the arrival `checked` row and verdict carry `busy`.
 The read can still be complete; busy says an empty or partial answer must not be used as proof. A busy answer never
 proves absence and never turns a shown partial amount into `short` or `arrival-short`. When spending is checked,
-`verifyRecovery` keeps the spent window unknown (`availableAtomic`, `spentAtomic`, `unspentAtomic` and
-`withdrawalState`) while `transfers` still carries the shown payment. The public `readRecovery` read keeps its
-existing busy refusal.
+`verifyRecovery` keeps the spent window unknown (`availableAtomic`, `availableSource`, `receivedAtomic`,
+`spentAtomic`, `unspentAtomic` and `withdrawalState`) while `transfers` still carries the shown payment. The public
+`readRecovery` read keeps its existing busy refusal.
 
 `verifyArrival` also returns `operatorAnswers`, one row for every operator the read asked, with the URL and operator id.
 The `outcome` is that operator's own answer: `saw` (a transfer the verdict counts), `saw-differently` (a transfer or
