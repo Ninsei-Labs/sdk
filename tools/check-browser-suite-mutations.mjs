@@ -144,6 +144,72 @@ try {
     }
   }
 
+  const newCacheScenarios =
+    "worker-cache-overlap-same,worker-cache-overlap-queue,worker-cache-new-block,worker-cache-after-verify";
+  const newCacheBaseline = runGuard({ scenarios: newCacheScenarios });
+  if (newCacheBaseline.code !== 0)
+    problems.push("the unmutated new cache guards are already red: " + newCacheBaseline.output.slice(-300));
+
+  const coalesceAnchor = "    if (running) return running.promise.then((result) => cloneReadResult(result));";
+  if (!workerSource.includes(coalesceAnchor)) {
+    problems.push("the coalescing anchor is missing");
+  } else {
+    writeFileSync(workerPath, workerSource.replace(coalesceAnchor, "    if (false) return running.promise;"), "utf8");
+    try {
+      const red = runGuard({ scenarios: "worker-cache-overlap-same" });
+      if (red.code === 0) problems.push("removing coalescing left the overlap guard green");
+      else console.log("  ok    removing coalescing turns the overlap guard red");
+    } finally {
+      writeFileSync(workerPath, workerSource, "utf8");
+    }
+  }
+
+  const queueAnchor = "  const runPromise = previous.then(() => runRecoveryWithWorker(request));";
+  if (!workerSource.includes(queueAnchor)) {
+    problems.push("the per-node queue anchor is missing");
+  } else {
+    writeFileSync(
+      workerPath,
+      workerSource.replace(queueAnchor, "  const runPromise = runRecoveryWithWorker(request);"),
+      "utf8",
+    );
+    try {
+      const red = runGuard({ scenarios: "worker-cache-overlap-queue" });
+      if (red.code === 0) problems.push("removing the per-node queue left the overlap guard green");
+      else console.log("  ok    removing the per-node queue turns the overlap guard red");
+    } finally {
+      writeFileSync(workerPath, workerSource, "utf8");
+    }
+  }
+
+  const nodeClearAnchor = "    pageBlockCaches.delete(url);";
+  if (!source.includes(nodeClearAnchor)) {
+    problems.push("the per-node clear anchor is missing");
+  } else {
+    writeFileSync(sourcePath, source.replace(nodeClearAnchor, "    pageBlockCaches.clear();"), "utf8");
+    try {
+      const red = runGuard({ scenarios: "worker-cache-after-verify" });
+      if (red.code === 0) problems.push("clearing every node cache left the per-node guard green");
+      else console.log("  ok    clearing every node cache turns the per-node guard red");
+    } finally {
+      writeFileSync(sourcePath, source, "utf8");
+    }
+  }
+
+  const poolExportAnchor = "    if (url === null || key === url) overBudget.set(key, until);";
+  if (!source.includes(poolExportAnchor)) {
+    problems.push("the pool export anchor is missing");
+  } else {
+    writeFileSync(sourcePath, source.replace(poolExportAnchor, "    if (false) overBudget.set(key, until);"), "utf8");
+    try {
+      const red = runGuard({ scenarios: "worker-cache-pool-six" });
+      if (red.code === 0) problems.push("dropping the over-budget pool export left the pool guard green");
+      else console.log("  ok    dropping the over-budget pool export turns the pool guard red");
+    } finally {
+      writeFileSync(sourcePath, source, "utf8");
+    }
+  }
+
   if (problems.length) {
     console.error("FAILED: " + problems.join("; "));
     process.exitCode = 1;

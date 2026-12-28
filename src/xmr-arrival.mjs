@@ -350,16 +350,43 @@ export function mergeRecoveryPageMemory(memory) {
   const blocks = memory.blocks instanceof Map ? memory.blocks : new Map();
   for (const [url, cache] of blocks) {
     if (!cache || typeof cache !== "object") continue;
-    pageBlockCaches.set(url, {
+    const incoming = {
       blocks: cache.blocks instanceof Map ? cache.blocks : new Map(),
       bytes: Number(cache.bytes) || 0,
       poolScans: cache.poolScans instanceof Map ? cache.poolScans : new Map(),
       poolBytes: Number(cache.poolBytes) || 0,
-    });
+    };
+    const existing = pageBlockCaches.get(url);
+    if (!existing) {
+      pageBlockCaches.set(url, incoming);
+      continue;
+    }
+    // A page read that ran while the worker was in flight owns newer entries for this node. Keep them and add only
+    // what the worker has and the page does not.
+    for (const [height, entry] of incoming.blocks) {
+      if (existing.blocks.has(height)) continue;
+      existing.blocks.set(height, entry);
+      existing.bytes += entry.bytes || 0;
+    }
+    for (const [scanKey, byTxid] of incoming.poolScans) {
+      let target = existing.poolScans.get(scanKey);
+      if (!target) {
+        target = new Map();
+        existing.poolScans.set(scanKey, target);
+      }
+      for (const [txid, record] of byTxid) {
+        if (target.has(txid)) continue;
+        target.set(txid, record);
+        existing.poolBytes += (record && record.bytes) || 0;
+      }
+    }
   }
   const overBudget = memory.poolOverBudget instanceof Map ? memory.poolOverBudget : new Map();
   for (const [url, until] of overBudget) {
-    if (Number.isFinite(Number(until))) poolOverBudgetUntil.set(url, Number(until));
+    const expiry = Number(until);
+    if (!Number.isFinite(expiry)) continue;
+    const current = poolOverBudgetUntil.get(url);
+    if (!Number.isFinite(current) || expiry > current) poolOverBudgetUntil.set(url, expiry);
   }
 }
 

@@ -16,7 +16,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { addressFromKeys } from "../engine/monero/address.js";
-import { decodeBlocksResponse } from "../engine/monero/blocks-parser/index.mjs";
+import { decodeBlocksResponse, decodePortableStorage } from "../engine/monero/blocks-parser/index.mjs";
 import { ed25519, keccak256 } from "../src/primitives.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -24,7 +24,7 @@ const fixtureFile = (name) => new Uint8Array(readFileSync(join(ROOT, "tools/fixt
 const twenty = fixtureFile("stagenet-20.bin");
 const genesis = fixtureFile("stagenet-genesis-3.bin");
 const req20 = fixtureFile("req20.bin");
-const decoded = decodeBlocksResponse(twenty, { includeMinerHashes: true });
+const decoded = decodeBlocksResponse(twenty, { includeMinerHashes: true, includeSources: true });
 const genesisDecoded = decodeBlocksResponse(genesis, { includeMinerHashes: true });
 const BLOCK_HASHES = decoded.block_hashes;
 const GENESIS_HASHES = genesisDecoded.block_hashes;
@@ -45,8 +45,67 @@ const FIXTURES = {
   poolbig: { decoded, binary: twenty, hashes: BLOCK_HASHES, topHeight: 2271620 },
   poolbiga: { decoded, binary: twenty, hashes: BLOCK_HASHES, topHeight: 2271620 },
   poolbigb: { decoded, binary: twenty, hashes: BLOCK_HASHES, topHeight: 2271620 },
+  coalescenet: { decoded, binary: twenty, hashes: BLOCK_HASHES, topHeight: 2271620 },
+  coalesceki: { decoded, binary: twenty, hashes: BLOCK_HASHES, topHeight: 2271620 },
+  coalescetx: { decoded, binary: twenty, hashes: BLOCK_HASHES, topHeight: 2271620 },
 };
 const BIG_POOL_HASHES = Array.from({ length: 300 }, (_, index) => index.toString(16).padStart(64, "0"));
+const varintSize = (n) => {
+  if (n < 0x40) return Uint8Array.of((n << 2) & 0xff);
+  if (n < 0x4000) return Uint8Array.of(((n << 2) | 1) & 0xff, (n >> 6) & 0xff);
+  if (n < 0x40000000) return Uint8Array.of(((n << 2) | 2) & 0xff, (n >> 6) & 0xff, (n >> 14) & 0xff, (n >> 22) & 0xff);
+  let v = (BigInt(n) << 2n) | 3n;
+  const out = new Uint8Array(8);
+  for (let i = 0; i < 8; i += 1) {
+    out[i] = Number(v & 0xffn);
+    v >>= 8n;
+  }
+  return out;
+};
+const concatBytes = (...parts) => {
+  const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let offset = 0;
+  for (const part of parts) {
+    out.set(part, offset);
+    offset += part.length;
+  }
+  return out;
+};
+const RESPONSE_HEADER = Uint8Array.of(0x01, 0x11, 0x01, 0x01, 0x01, 0x01, 0x02, 0x01, 0x01);
+const encoder = new TextEncoder();
+const epeeField = (name, type, value) => {
+  const nameBytes = encoder.encode(name);
+  return concatBytes(Uint8Array.of(nameBytes.length), nameBytes, Uint8Array.of(type), value);
+};
+const epeeString = (bytes) => concatBytes(varintSize(bytes.length), bytes);
+const epeeSection = (fields) => concatBytes(varintSize(fields.length), ...fields);
+const encodeBlocksResponse = (sources) => {
+  const blocks = sources.map((source) =>
+    epeeSection([
+      epeeField("block", 10, epeeString(source.block)),
+      epeeField(
+        "txs",
+        10 | 0x80,
+        concatBytes(varintSize(source.txs.length), ...source.txs.map((tx) => epeeString(tx))),
+      ),
+    ]),
+  );
+  const root = epeeSection([
+    epeeField("status", 10, epeeString(encoder.encode("OK"))),
+    epeeField("untrusted", 11, Uint8Array.of(0)),
+    epeeField("blocks", 12 | 0x80, concatBytes(varintSize(blocks.length), ...blocks)),
+  ]);
+  return concatBytes(RESPONSE_HEADER, root);
+};
+const binary19 = encodeBlocksResponse(decoded.sources.slice(0, 19));
+const decoded19 = decodeBlocksResponse(binary19, { includeMinerHashes: true });
+FIXTURES.grow = { decoded: decoded19, binary: binary19, hashes: decoded19.block_hashes, topHeight: 2271619 };
+const resetGrowFixture = () => {
+  FIXTURES.grow.decoded = decoded19;
+  FIXTURES.grow.binary = binary19;
+  FIXTURES.grow.hashes = decoded19.block_hashes;
+  FIXTURES.grow.topHeight = 2271619;
+};
 const work = mkdtempSync(join(tmpdir(), "ninsei-browser-suite-"));
 
 const chromeCandidates = [
@@ -90,6 +149,7 @@ let stalledOnceUsed = false;
 const resetStats = () => {
   stats = { calls: [], bytes: 0, batchBodies: [] };
   stalledOnceUsed = false;
+  resetGrowFixture();
 };
 resetStats();
 
@@ -101,6 +161,13 @@ const server = createServer(async (req, res) => {
   }
   if (url.pathname === "/stats")
     return send(res, 200, { calls: stats.calls, bytes: stats.bytes, batchBodies: stats.batchBodies }, "/stats");
+  if (url.pathname === "/__advance-grow") {
+    FIXTURES.grow.decoded = decoded;
+    FIXTURES.grow.binary = twenty;
+    FIXTURES.grow.hashes = BLOCK_HASHES;
+    FIXTURES.grow.topHeight = 2271620;
+    return send(res, 200, { ok: true }, "/__advance-grow");
+  }
   if (url.pathname === "/") return send(res, 200, Buffer.from(html), "/");
   if (url.pathname === "/suite.js") return send(res, 200, readFileSync(join(work, "suite.js")), "/suite.js");
   if (url.pathname === "/sdk-recovery-worker.js")
@@ -142,6 +209,12 @@ const server = createServer(async (req, res) => {
     stats.bytes += body.length;
     if (path === "/get_blocks_by_height.bin") {
       stats.batchBodies.push({ fixture: fixtureName, hex: body.toString("hex") });
+      if (fixtureName === "grow") {
+        const heights = decodePortableStorage(new Uint8Array(body)).heights;
+        const chosen = heights.map((height) => decoded.sources[height - 2271600]);
+        if (chosen.some((source) => !source)) return send(res, 404, {});
+        return send(res, 200, Buffer.from(encodeBlocksResponse(chosen)), url.pathname);
+      }
       if (streamMode === "stalled" || (stalledOnceMode && !stalledOnceUsed)) {
         if (stalledOnceMode) stalledOnceUsed = true;
         const binary = Buffer.from(record.binary);
@@ -304,6 +377,9 @@ const shape = (result) => ({
   first: result.first, sameAnswer: result.sameAnswer, freshAnswer: result.freshAnswer,
   freshComplete: result.freshComplete, otherComplete: result.otherComplete,
   overlapEqual: result.overlapEqual, overlapSecondComplete: result.overlapSecondComplete,
+  coalesceFirstOk: result.coalesceFirstOk, coalesceSecondError: result.coalesceSecondError,
+  coalesceSecondComplete: result.coalesceSecondComplete, firstThrough: result.firstThrough,
+  secondThrough: result.secondThrough,
 });
 const pageFetch = (...args) => fetch(...args);
 globalThis.run = async (name) => {
@@ -419,7 +495,61 @@ globalThis.run = async (name) => {
     const firstReq = base("poolbig", { fetch: pageFetch, _poolBudget: { used: 0, limit: 1000 } });
     const secondReq = base("poolbig", { fetch: pageFetch, _poolBudget: { used: 0, limit: 1000 }, minConfirmations: 2 });
     const [first, second] = await Promise.all([readRecoveryWithWorker(firstReq), readRecoveryWithWorker(secondReq)]);
-    result = { ...first, overlapEqual: true, overlapSecondComplete: second.complete === true };
+    const answer = (read) => JSON.stringify({
+      complete: read.complete === true, through: read.through || null,
+      transfers: read.transfers ? read.transfers.length : null, failed: read.failed || [],
+    });
+    result = { ...first, overlapEqual: answer(first) === answer(second), overlapSecondComplete: second.complete === true };
+  } else if (name === "worker-cache-new-block") {
+    const first = await readRecoveryWithWorker(base("grow", { fetch: pageFetch, timeoutMs: 5000 }));
+    await fetch("/__advance-grow");
+    const second = await readRecoveryWithWorker(base("grow", { fetch: pageFetch, timeoutMs: 5000 }));
+    result = {
+      ...second,
+      firstComplete: first.complete === true,
+      firstThrough: first.through ? first.through.height : null,
+      secondThrough: second.through ? second.through.height : null,
+      otherComplete: true,
+    };
+  } else if (name === "worker-cache-coalesce-network") {
+    const [first, second] = await Promise.allSettled([
+      readRecoveryWithWorker(base("coalescenet", { fetch: pageFetch })),
+      readRecoveryWithWorker(base("coalescenet", { fetch: pageFetch, network: "mainnet" })),
+    ]);
+    result = {
+      ...(first.status === "fulfilled" ? first.value : {}),
+      coalesceFirstOk: first.status === "fulfilled" && first.value.complete === true,
+      coalesceSecondError:
+        second.status === "rejected"
+          ? { code: second.reason && second.reason.code, why: second.reason && second.reason.params && second.reason.params.why }
+          : null,
+      coalesceSecondComplete: second.status === "fulfilled" && second.value.complete === true,
+    };
+  } else if (name === "worker-cache-coalesce-keyimages") {
+    const request = (keyImage) =>
+      base("coalesceki", { fetch: pageFetch, spentStatus: false, keyImages: [keyImage] });
+    const [first, second] = await Promise.all([
+      readRecoveryWithWorker(request("11".repeat(32))),
+      readRecoveryWithWorker(request("22".repeat(32))),
+    ]);
+    result = {
+      ...first,
+      coalesceFirstOk: first.complete === true,
+      coalesceSecondComplete: second.complete === true,
+      overlapEqual: true,
+    };
+  } else if (name === "worker-cache-coalesce-txid") {
+    const request = (txid) => base("coalescetx", { fetch: pageFetch, txid });
+    const [first, second] = await Promise.all([
+      readRecoveryWithWorker(request("aa".repeat(32))),
+      readRecoveryWithWorker(request("bb".repeat(32))),
+    ]);
+    result = {
+      ...first,
+      coalesceFirstOk: first.complete === true,
+      coalesceSecondComplete: second.complete === true,
+      overlapEqual: true,
+    };
   } else if (name === "worker-cache-timeout-next" || name === "worker-cache-abort-next") {
     let first = null;
     try {
@@ -616,6 +746,10 @@ const SCENARIOS = [
   "worker-cache-before-verify",
   "worker-cache-overlap-same",
   "worker-cache-overlap-queue",
+  "worker-cache-coalesce-network",
+  "worker-cache-coalesce-keyimages",
+  "worker-cache-coalesce-txid",
+  "worker-cache-new-block",
   "batch-single",
   "witness",
   "two-nodes",
@@ -801,6 +935,45 @@ try {
             `${profileName}: different concurrent reads take separate turns on the node (${infoCalls} get_info calls)`,
           );
         }
+      }
+      if (scenario === "worker-cache-new-block") {
+        const batches = statsData.batchBodies
+          .filter((entry) => entry.fixture === "grow")
+          .map((entry) => decodePortableStorage(Buffer.from(entry.hex, "hex")).heights);
+        check(
+          run.firstComplete === true &&
+            run.complete === true &&
+            run.firstThrough === 2271618 &&
+            run.secondThrough === 2271619,
+          `${profileName}: ${scenario} reaches the new tip after the first read`,
+        );
+        check(
+          batches.length === 2 && batches[0].length === 19 && batches[1].length === 1 && batches[1][0] === 2271619,
+          `${profileName}: ${scenario} downloads only the new block on the second read`,
+        );
+      }
+      if (scenario === "worker-cache-coalesce-network") {
+        check(
+          run.coalesceFirstOk === true &&
+            run.coalesceSecondError &&
+            run.coalesceSecondError.code === "bad-input" &&
+            run.coalesceSecondError.why === "address-network-mismatch",
+          `${profileName}: ${scenario} keeps the network refusal on the different request`,
+        );
+      }
+      if (scenario === "worker-cache-coalesce-keyimages" || scenario === "worker-cache-coalesce-txid") {
+        const fixture = scenario === "worker-cache-coalesce-keyimages" ? "coalesceki" : "coalescetx";
+        const infoCalls = statsData.calls.filter(
+          (call) => call.path === `/${fixture}/json_rpc` && call.method === "get_info",
+        ).length;
+        check(
+          run.coalesceFirstOk === true && run.coalesceSecondComplete === true,
+          `${profileName}: ${scenario} completes both distinct requests`,
+        );
+        check(
+          infoCalls >= 4,
+          `${profileName}: ${scenario} does not coalesce distinct requests (${infoCalls} get_info calls)`,
+        );
       }
       if (scenario === "worker-cache-timeout-next" || scenario === "worker-cache-abort-next") {
         check(

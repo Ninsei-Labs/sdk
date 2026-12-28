@@ -197,13 +197,13 @@ function runRecoveryWithWorker(request) {
       let nodeUrl = null;
       try {
         try {
-          nodeUrl = new URL(String(wire.node && wire.node.url ? wire.node.url : wire.node))
-            .toString()
-            .replace(/\/+$/, "");
+          nodeUrl = nodeUrlFromRequest(wire);
         } catch {
           nodeUrl = null;
         }
-        memory = exportRecoveryPageMemory({ url: nodeUrl });
+        // A request without one canonical node gets no page memory rather than every node's cache.
+        const memoryKey = nodeUrl === null ? "\u0000no-node" : nodeUrl;
+        memory = exportRecoveryPageMemory({ url: memoryKey });
         transfer = recoveryPageMemoryTransferList(memory);
         worker.postMessage(
           {
@@ -225,7 +225,7 @@ function runRecoveryWithWorker(request) {
           transfer,
         );
         // The buffers are detached once they cross; the page must not keep half-views of the transferred cache.
-        clearRecoveryPageMemory({ url: nodeUrl });
+        clearRecoveryPageMemory({ url: memoryKey });
       } catch {
         // A REQUEST THAT CANNOT CROSS IS NOT A READ FAILURE. The direct path still has the original functions.
         fallbackDirect();
@@ -401,45 +401,124 @@ const cloneReadResult = (value) => {
     return value;
   }
 };
-const nodeUrlOf = (request) => {
-  const node = request.node !== undefined ? request.node : Array.isArray(request.nodes) ? request.nodes[0] : null;
-  const raw = typeof node === "string" ? node : node && typeof node === "object" ? node.url : null;
-  if (typeof raw !== "string") return null;
+const canonicalNodeOf = (node) => {
+  if (node === null || node === undefined) return null;
+  const raw = typeof node === "string" ? node : typeof node === "object" ? node.url : null;
+  if (typeof raw !== "string" || raw.length === 0) return null;
   try {
-    return new URL(raw).toString().replace(/\/+$/, "");
+    const url = new URL(raw).toString().replace(/\/+$/, "");
+    const operator =
+      node && typeof node === "object" && node.operator !== undefined && node.operator !== null
+        ? String(node.operator)
+        : null;
+    return { url, operator };
   } catch {
     return null;
   }
 };
+const nodeUrlFromRequest = (request) => {
+  const node = request.node !== undefined ? request.node : Array.isArray(request.nodes) ? request.nodes[0] : null;
+  const canonical = canonicalNodeOf(node);
+  return canonical ? canonical.url : null;
+};
+const COALESCE_FIELDS = new Set([
+  "node",
+  "nodes",
+  "network",
+  "address",
+  "viewSecret",
+  "spendPub",
+  "fromHeight",
+  "toHeight",
+  "minConfirmations",
+  "nowSec",
+  "spentStatus",
+  "strictTop",
+  "blockRead",
+  "keyImages",
+  "txid",
+  "timeoutMs",
+  "idleTimeoutMs",
+  "fetch",
+  "workerUrl",
+  "slots",
+  "_poolBudget",
+  "onProgress",
+  "checkpoint",
+  "signal",
+]);
+const normalizedKeyImagesOf = (value) => {
+  if (value === undefined || value === null) return { ok: true, value: null };
+  if (!Array.isArray(value)) return { ok: false, value: null };
+  const records = [];
+  for (const entry of value) {
+    const raw = typeof entry === "string" ? entry : entry && typeof entry === "object" ? entry.keyImage : null;
+    if (typeof raw !== "string") return { ok: false, value: null };
+    const keyImage = raw.replace(/^0x/, "").toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(keyImage)) return { ok: false, value: null };
+    let outputKey = null;
+    if (entry && typeof entry === "object" && typeof entry.outputKey === "string") {
+      outputKey = entry.outputKey.replace(/^0x/, "").toLowerCase();
+      if (!/^[0-9a-f]{64}$/.test(outputKey)) return { ok: false, value: null };
+    }
+    records.push(`${keyImage}:${outputKey || ""}`);
+  }
+  records.sort();
+  return { ok: true, value: records.join(",") };
+};
 const coalesceKey = (request, nodeUrl) => {
   if (request.onProgress || request.checkpoint || request.signal) return null;
-  const images = Array.isArray(request.keyImages)
-    ? request.keyImages
-        .map((entry) => `${entry && entry.keyImage}:${(entry && entry.outputKey) || ""}`)
-        .sort()
-        .join(",")
-    : null;
+  if (!Object.keys(request).every((key) => COALESCE_FIELDS.has(key))) return null;
+  const images = normalizedKeyImagesOf(request.keyImages);
+  if (!images.ok) return null;
+  const nodes =
+    request.node !== undefined
+      ? [canonicalNodeOf(request.node)]
+      : Array.isArray(request.nodes)
+        ? request.nodes.map(canonicalNodeOf)
+        : [];
+  if (nodes.length === 0 || nodes.some((node) => node === null) || nodes[0].url !== nodeUrl) return null;
+  const txidRaw = request.txid;
+  let txid = null;
+  if (txidRaw !== undefined && txidRaw !== null) {
+    if (typeof txidRaw !== "string") return null;
+    txid = txidRaw.replace(/^0x/, "").toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(txid)) return null;
+  }
+  const minConfirmationsRaw =
+    request.minConfirmations === null || request.minConfirmations === undefined
+      ? null
+      : Number(request.minConfirmations);
+  const minConfirmations =
+    minConfirmationsRaw !== null && Number.isFinite(minConfirmationsRaw)
+      ? Math.max(1, Math.trunc(minConfirmationsRaw))
+      : 1;
   const budget =
     request._poolBudget && typeof request._poolBudget === "object"
       ? `${request._poolBudget.used}:${request._poolBudget.limit}`
       : null;
   return JSON.stringify(
     [
-      nodeUrl,
+      nodes,
+      request.network ?? null,
       request.address,
       request.viewSecret,
       request.spendPub,
       request.fromHeight ?? null,
       request.toHeight ?? null,
-      request.minConfirmations ?? null,
-      request.nowSec ?? null,
+      minConfirmations,
+      request.nowSec === undefined ? "default" : String(request.nowSec),
       request.spentStatus === undefined ? null : Boolean(request.spentStatus),
+      Boolean(request.strictTop),
       request.blockRead ?? "batch",
       request.timeoutMs ?? null,
       request.idleTimeoutMs ?? null,
-      images,
+      images.value,
+      txid,
+      request.workerUrl ?? null,
+      request.slots ?? null,
       budget,
-      fetchIdOf(request.fetch),
+      request.fetch === undefined ? 0 : fetchIdOf(request.fetch),
     ],
     (_key, value) => (typeof value === "bigint" ? `bigint:${value.toString()}` : value),
   );
@@ -447,7 +526,7 @@ const coalesceKey = (request, nodeUrl) => {
 
 export function readRecoveryWithWorker(request) {
   if (!browserWorker() || !request || typeof request !== "object") return readRecovery(request);
-  const nodeUrl = nodeUrlOf(request);
+  const nodeUrl = nodeUrlFromRequest(request);
   if (nodeUrl === null) return runRecoveryWithWorker(request);
   const key = coalesceKey(request, nodeUrl);
   if (key !== null) {
