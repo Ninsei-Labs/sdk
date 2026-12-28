@@ -149,14 +149,9 @@ export function evmWallet(provider, { id = "evm" } = {}) {
       // THE FEE LIMIT FOLLOWS THE SDK'S ONE RULE. A bounded read names 2 x baseFee + tip and the tip explicitly (0
       // when the wallet cannot name it), so a small base-fee rise does not reject the transaction and MetaMask does
       // not fill a missing tip with the whole gas price. A failed base read leaves both fields out.
-      let fee = null;
-      try {
-        fee = await walletFee.readWalletFeeFields({
-          request: (method, params) => provider.request({ method, params }),
-        });
-      } catch {
-        /* the wallet decides when the fee read is unavailable */
-      }
+      const fee = await walletFee.readWalletFeeFields({
+        request: (method, params) => provider.request({ method, params }),
+      });
       const tx = { from: account, to, data, value: hex(value), chainId: hexChainId(gotChain) };
       if (gas !== null && gas !== undefined) tx.gas = hex(gas);
       if (fee) {

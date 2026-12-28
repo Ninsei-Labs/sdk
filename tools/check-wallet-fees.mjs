@@ -103,8 +103,11 @@ const metamaskProvider = ({
       if (method === "eth_getTransactionReceipt") {
         return receipts.find((receipt) => receipt.transactionHash === params[0]) || null;
       }
+      if (method === "eth_getBalance") return "0x0";
+      if (method === "eth_call") return "0x" + "00".repeat(32);
       throw new Error("unexpected " + method);
     },
+    on: () => {},
   };
   return { provider, calls, sends, receipts, nextBase };
 };
@@ -313,6 +316,64 @@ export const walletFeesCheck = async () => {
     }
   }
 
+  console.log("=== FEES 4b) THE SESSION SEND PATH USES THE SAME RULE ===");
+  {
+    const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+    let sessionSeed = 0;
+    const loadSession = async (machine) => {
+      sessionSeed += 1;
+      const url =
+        pathToFileURL(join(root, "engine", "evm", "session.js")).href + `?v=wallet-fee-session-${sessionSeed}`;
+      const session = await import(url);
+      await session.restoreInjected({ wallets: [{ name: "Fake MetaMask", provider: machine.provider }] });
+      return session;
+    };
+    {
+      const machine = metamaskProvider();
+      const session = await loadSession(machine);
+      const hash = await session.sendTransaction({ to: escrow, data: engine.escrow.encodeClaim(slot) });
+      const tx = machine.sends[0];
+      const receipt = machine.receipts[0];
+      check(
+        typeof hash === "string" &&
+          hash.length === 66 &&
+          tx &&
+          receipt &&
+          tx.maxFeePerGas === "0xcb" &&
+          tx.maxPriorityFeePerGas === "0x3" &&
+          BigInt(receipt.effectiveGasPrice) === machine.nextBase + 3n,
+        "session send names 2 x base + tip and executes on a 90% rise",
+      );
+    }
+    {
+      const machine = metamaskProvider({ baseMode: "reject", riseBps: 0n, tip: 0n });
+      const session = await loadSession(machine);
+      await session.sendTransaction({ to: escrow, data: engine.escrow.encodeRefund(slot) });
+      const tx = machine.sends[0];
+      check(
+        machine.sends.length === 1 && tx && tx.maxFeePerGas === undefined && tx.maxPriorityFeePerGas === undefined,
+        "session send omits fee fields when the base read fails",
+      );
+    }
+    {
+      const machine = metamaskProvider({ tipMode: "hang", tip: 0n });
+      const session = await loadSession(machine);
+      const started = Date.now();
+      await session.sendTransaction({ to: escrow, data: engine.escrow.encodeMarkReady() });
+      const elapsed = Date.now() - started;
+      const tx = machine.sends[0];
+      check(
+        machine.sends.length === 1 &&
+          tx &&
+          tx.maxFeePerGas === "0xc8" &&
+          tx.maxPriorityFeePerGas === "0x0" &&
+          elapsed >= WALLET_FEE_READ_TIMEOUT_MS - 400 &&
+          elapsed < WALLET_FEE_READ_TIMEOUT_MS + 1500,
+        "session send bounds a hanging tip read and keeps tip 0",
+      );
+    }
+  }
+
   console.log("=== FEES 5) TIP ZERO, TIP OTHER, REFUSED TIP ===");
   {
     for (const [label, options, expectedPriority, expectedEffective] of [
@@ -398,6 +459,7 @@ export const walletFeesCheck = async () => {
       /\r\n/g,
       "\n",
     );
+    const sessionOriginal = readFileSync(join(root, "engine", "evm", "session.js"), "utf8").replace(/\r\n/g, "\n");
     const dir = mkdtempSync(join(tmpdir(), "sdk-wallet-fee-mutations-"));
     try {
       const rewrite = (source, baseDir) =>
@@ -443,6 +505,41 @@ export const walletFeesCheck = async () => {
           failed = true;
         }
         check(failed, "breaking run REDDENS: omitting the fee fields rejects on the 90% base-fee rise");
+      }
+      const doubleMutant = await importMutant(
+        "wallet-fee-double",
+        helperOriginal,
+        join(root, "engine", "evm"),
+        "const maxFee = claimMaxFeePerGasWei({ baseFeeWei: baseFee, priorityFeeWei: priorityFee, minTipWei });",
+        "const maxFee = baseFee + priorityFee;",
+      );
+      if (doubleMutant) {
+        const fields = doubleMutant.walletFeeFields({ baseFeeWei: 100n, gasPriceWei: 103n });
+        check(
+          fields && fields.maxFeePerGasWei < 200n,
+          "breaking run REDDENS: dropping the doubled base limit removes the 90% headroom",
+        );
+      }
+      const sessionMutant = await importMutant(
+        "wallet-fee-session",
+        sessionOriginal,
+        join(root, "engine", "evm"),
+        "  if (fee) {\n    tx.maxPriorityFeePerGas = fee.maxPriorityFeePerGas;\n    tx.maxFeePerGas = fee.maxFeePerGas;\n  }",
+        "  if (false && fee) {\n    tx.maxPriorityFeePerGas = fee.maxPriorityFeePerGas;\n    tx.maxFeePerGas = fee.maxFeePerGas;\n  }",
+      );
+      if (sessionMutant) {
+        const machine = metamaskProvider();
+        await sessionMutant.restoreInjected({ wallets: [{ name: "Fake MetaMask", provider: machine.provider }] });
+        let failed = false;
+        try {
+          await sessionMutant.sendTransaction({ to: escrow, data: engine.escrow.encodeMarkReady() });
+        } catch {
+          failed = true;
+        }
+        check(
+          failed || (machine.sends[0] && machine.sends[0].maxFeePerGas === undefined),
+          "breaking run REDDENS: removing the session fee wiring drops the limit",
+        );
       }
     } finally {
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

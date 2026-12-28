@@ -519,18 +519,14 @@ export async function sendTransaction({ to, data, value = "0x0", gas } = {}) {
   // engine/evm/claimGas.js - the same module by which the node computes the GIFT at claim. A second
   // computation here would diverge from the gift. The tip floor is a network policy (Arbitrum: 0), not 1 gwei.
   // The bounded read comes from the same helper the wallet adapter uses, so a hanging provider cannot hold the
-  // send request and both senders name the same fields.
-  try {
-    const fee = await readWalletFeeFields({
-      request: (method, params) => provider.request({ method, params }),
-    });
-    if (fee) {
-      tx.maxPriorityFeePerGas = fee.maxPriorityFeePerGas;
-      tx.maxFeePerGas = fee.maxFeePerGas;
-    }
-  } catch (feeErr) {
-    // Could not compute - leave the decision to the wallet, as before. Failing silently over this is not allowed.
-    console.warn("could not compute the fee, the wallet decides: " + ((feeErr && feeErr.message) || feeErr));
+  // send request and both senders name the same fields. The helper leaves the fields out when the fee read is
+  // unavailable, so the wallet decides.
+  const fee = await readWalletFeeFields({
+    request: (method, params) => provider.request({ method, params }),
+  });
+  if (fee) {
+    tx.maxPriorityFeePerGas = fee.maxPriorityFeePerGas;
+    tx.maxFeePerGas = fee.maxFeePerGas;
   }
   const hash = await provider.request({ method: "eth_sendTransaction", params: [tx] });
   if (typeof hash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(hash)) {
