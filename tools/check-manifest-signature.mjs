@@ -3,7 +3,7 @@
 // signatures for every manifest, accepts only the one known pre-signing record by its content hash, and runs a
 // breaking case against a copy of the verifier so the primary-key check cannot silently stop guarding.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -15,6 +15,7 @@ import {
   parseKeyList,
   verifyDetachedManifest,
   verifyManifestSet,
+  manifestSha256,
 } from "./manifest-signature.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -123,10 +124,34 @@ try {
       inspectReleaseKey(wrongKeyHome, otherKeyPath, signer.primary, signer.subkey).length > 0,
       "a public key with other fingerprints is refused",
     );
+    const realKeyHome = makeHome();
+    homes.push(realKeyHome);
     check(
-      inspectReleaseKey(wrongKeyHome, join(ROOT, "deployments", "release-key.asc"), EXPECTED_PRIMARY, EXPECTED_SUBKEY)
+      inspectReleaseKey(realKeyHome, join(ROOT, "deployments", "release-key.asc"), EXPECTED_PRIMARY, EXPECTED_SUBKEY)
         .length === 0,
       "deployments/release-key.asc matches the pinned Ninsei Labs fingerprints",
+    );
+
+    // A new unsigned manifest in a nested directory is enumerated like the generator's walk and refused.
+    const nestedRoot = makeHome();
+    homes.push(nestedRoot);
+    const nestedDir = join(nestedRoot, "deployments", "evm", "nested");
+    mkdirSync(nestedDir, { recursive: true });
+    writeFileSync(join(nestedRoot, "key.asc"), signer.publicKey, "utf8");
+    writeFileSync(join(nestedDir, "unsigned.json"), '{"network":"nested"}\n', "utf8");
+    const nestedSet = verifyManifestSet({
+      root: nestedRoot,
+      keyPath: join(nestedRoot, "key.asc"),
+      expectedPrimary: signer.primary,
+      expectedSubkey: signer.subkey,
+      legacyUnsigned: [],
+    });
+    check(
+      nestedSet.problems.some(
+        (problem) => problem.includes("nested/unsigned.json") && problem.includes("missing detached signature"),
+      ),
+      "an unsigned manifest in a nested directory is refused",
+      nestedSet.problems.join("; "),
     );
 
     const manifest = join(verifyHome, "manifest.json");
@@ -149,6 +174,20 @@ try {
       verifyDetachedManifest(verifyHome, manifest, otherSignature, signer.primary, signer.subkey).length > 0,
       "a signature by another key is refused",
     );
+    // A second signing subkey of the SAME primary must still fail: the pinned subkey is the signer identity.
+    const extra = gpg(signer.home, ["--passphrase", "", "--quick-add-key", signer.primary, "ed25519", "sign", "0"]);
+    if (extra.status !== 0)
+      throw new Error(`second signing subkey failed: ${(extra.stderr || "").trim().slice(0, 300)}`);
+    const extraSub = parseKeyList(gpg(signer.home, ["--with-colons", "--list-keys"]).stdout)
+      .filter((key) => key.kind === "sub" && key.fingerprint !== signer.subkey)
+      .pop();
+    if (!extraSub) throw new Error("second signing subkey fingerprint missing");
+    const extraSignature = manifest + ".extra.asc";
+    sign(signer.home, extraSub.fingerprint, manifest, extraSignature);
+    check(
+      verifyDetachedManifest(verifyHome, manifest, extraSignature, signer.primary, signer.subkey).length > 0,
+      "another subkey of the same primary is refused",
+    );
     const missing = verifyDetachedManifest(
       verifyHome,
       manifest,
@@ -160,6 +199,39 @@ try {
     check(
       verifyDetachedManifest(verifyHome, manifest, signature, other.primary, signer.subkey).length > 0,
       "a signature checked against the wrong primary key is refused",
+    );
+
+    const signedLegacy = verifyManifestSet({
+      root: verifyHome,
+      manifestsDir: verifyHome,
+      keyPath: keyPath,
+      expectedPrimary: signer.primary,
+      expectedSubkey: signer.subkey,
+      legacyUnsigned: [manifestSha256(manifest)],
+    });
+    check(
+      signedLegacy.problems.some((problem) => problem.includes("still listed in LEGACY_UNSIGNED_SHA256")),
+      "a signed manifest still listed in the legacy set is refused",
+      signedLegacy.problems.join("; "),
+    );
+
+    const tamperedRoot = makeHome();
+    homes.push(tamperedRoot);
+    const tamperedDir = join(tamperedRoot, "deployments");
+    mkdirSync(tamperedDir, { recursive: true });
+    writeFileSync(join(tamperedDir, "legacy-manifest.json"), '{"legacy":"changed"}\n', "utf8");
+    writeFileSync(join(tamperedRoot, "key.asc"), signer.publicKey, "utf8");
+    const tamperedLegacy = verifyManifestSet({
+      root: tamperedRoot,
+      keyPath: join(tamperedRoot, "key.asc"),
+      expectedPrimary: signer.primary,
+      expectedSubkey: signer.subkey,
+      legacyUnsigned: ["0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"],
+    });
+    check(
+      tamperedLegacy.problems.some((problem) => problem.includes("missing detached signature")),
+      "a modified legacy manifest no longer matches its hash and is refused",
+      tamperedLegacy.problems.join("; "),
     );
   }
 
@@ -186,6 +258,22 @@ try {
     const broken = mutant.verifyDetachedManifest(verifyHome, manifest, signature, other.primary, signer.subkey);
     check(real.length > 0, "the real verifier refuses the wrong primary key", real.join("; "));
     check(broken.length === 0, "the mutant accepts the wrong primary key, so the guard reddens");
+
+    const subkeyMutantSource = source.replace("if (signingFingerprint !== expectedSubkey) {", "if (false) {");
+    if (subkeyMutantSource === source) throw new Error("the subkey mutation anchor was not found");
+    const subkeyMutantPath = join(verifyHome, "manifest-signature-subkey.mutant.mjs");
+    writeFileSync(subkeyMutantPath, subkeyMutantSource, "utf8");
+    const subkeyMutant = await import(pathToFileURL(subkeyMutantPath).href + "?run=" + Date.now());
+    const subkeyReal = verifyDetachedManifest(verifyHome, manifest, signature, signer.primary, other.subkey);
+    const subkeyBroken = subkeyMutant.verifyDetachedManifest(
+      verifyHome,
+      manifest,
+      signature,
+      signer.primary,
+      other.subkey,
+    );
+    check(subkeyReal.length > 0, "the real verifier refuses the wrong signing subkey", subkeyReal.join("; "));
+    check(subkeyBroken.length === 0, "the mutant accepts the wrong signing subkey, so the guard reddens");
   }
 } catch (error) {
   problems.push("guard threw: " + (error && error.message ? error.message : String(error)));

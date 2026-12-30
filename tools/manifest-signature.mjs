@@ -64,7 +64,9 @@ export function inspectReleaseKey(home, keyPath, expectedPrimary = EXPECTED_PRIM
   if (!/-----BEGIN PGP PUBLIC KEY BLOCK-----/.test(text)) return [`${keyPath} has no armored public key block`];
   const imported = gpg(home, ["--import", keyPath]);
   if (imported.status !== 0) return [`cannot import ${keyPath}: ${(imported.stderr || "").trim().slice(0, 300)}`];
-  const listed = gpg(home, ["--with-colons", "--list-keys", expectedPrimary]);
+  const listed = gpg(home, ["--with-colons", "--list-keys"]);
+  // List the whole keyring, not just expectedPrimary: the public key file must contain exactly the pinned primary
+  // and one signing subkey, and an extra key in the same file is a shape defect.
   if (listed.status !== 0) return [`cannot list ${keyPath}: ${(listed.stderr || "").trim().slice(0, 300)}`];
   const keys = parseKeyList(listed.stdout);
   const primaries = keys.filter((key) => key.kind === "pub");
@@ -127,9 +129,23 @@ export function verifyDetachedManifest(
   return [];
 }
 
+function listManifestFiles(dir, out = []) {
+  if (!existsSync(dir)) return out;
+  for (const name of readdirSync(dir).sort()) {
+    const file = join(dir, name);
+    if (statSync(file).isDirectory()) {
+      // Match the generator: archive/ and history/ are not current deployment manifests.
+      if (name !== "archive" && name !== "history") listManifestFiles(file, out);
+    } else if (name.endsWith(".json")) {
+      out.push(file);
+    }
+  }
+  return out;
+}
+
 export function verifyManifestSet({
   root,
-  manifestsDir = join(root, MANIFESTS_RELATIVE),
+  manifestsDir = join(root, "deployments"),
   keyPath = join(root, RELEASE_KEY_RELATIVE),
   expectedPrimary = EXPECTED_PRIMARY,
   expectedSubkey = EXPECTED_SUBKEY,
@@ -142,28 +158,31 @@ export function verifyManifestSet({
   let legacy = 0;
   try {
     problems.push(...inspectReleaseKey(home, keyPath, expectedPrimary, expectedSubkey));
-    if (!existsSync(manifestsDir)) {
-      problems.push(`no manifest directory at ${manifestsDir}`);
-    } else {
-      for (const name of readdirSync(manifestsDir).sort()) {
-        if (!name.endsWith(".json")) continue;
-        const manifestPath = join(manifestsDir, name);
-        if (!statSync(manifestPath).isFile()) continue;
-        const label = relative(root, manifestPath).split("\\").join("/");
-        checked.push(label);
-        const signaturePath = manifestPath + ".asc";
-        if (existsSync(signaturePath)) {
-          const failure = verifyDetachedManifest(home, manifestPath, signaturePath, expectedPrimary, expectedSubkey);
-          if (failure.length) problems.push(`${label}: ${failure.join("; ")}`);
-          else signed += 1;
-        } else if (legacyUnsigned.includes(manifestSha256(manifestPath))) {
-          legacy += 1;
-        } else {
-          problems.push(`${label}: missing detached signature ${label}.asc`);
+    const files = listManifestFiles(manifestsDir);
+    for (const manifestPath of files) {
+      const label = relative(root, manifestPath).split("\\").join("/");
+      checked.push(label);
+      const manifestHash = manifestSha256(manifestPath);
+      const isLegacy = legacyUnsigned.includes(manifestHash);
+      const signaturePath = manifestPath + ".asc";
+      if (existsSync(signaturePath)) {
+        const failure = verifyDetachedManifest(home, manifestPath, signaturePath, expectedPrimary, expectedSubkey);
+        if (failure.length) problems.push(`${label}: ${failure.join("; ")}`);
+        else {
+          signed += 1;
+          if (isLegacy) {
+            problems.push(
+              `${label}: signed manifest is still listed in LEGACY_UNSIGNED_SHA256; remove its legacy hash so a missing signature fails`,
+            );
+          }
         }
+      } else if (isLegacy) {
+        legacy += 1;
+      } else {
+        problems.push(`${label}: missing detached signature ${label}.asc`);
       }
-      if (!checked.length) problems.push(`no deployment manifests under ${manifestsDir}`);
     }
+    if (!checked.length) problems.push(`no deployment manifests under ${manifestsDir}`);
   } finally {
     try {
       rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });

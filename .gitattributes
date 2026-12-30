@@ -1,0 +1,5 @@
+# Deployment manifests are signed over LF bytes. Keep the committed bytes LF regardless of the checkout platform
+# so a signature made on one host verifies on another.
+deployments/evm/*.json text eol=lf
+deployments/evm/*.json.asc text eol=lf
+deployments/release-key.asc text eol=lf
