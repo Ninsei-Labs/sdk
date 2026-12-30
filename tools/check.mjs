@@ -4485,6 +4485,7 @@ const relayViewCheck = () => runScriptCheck("check-relay-view.mjs", "relay view"
 const relayTermsCheck = () => runScriptCheck("check-relay-terms.mjs", "relay terms");
 const factoryPolicyCheck = () => runScriptCheck("check-factory-policy.mjs", "factory policy");
 const deploymentPinsCheck = () => runScriptCheck("check-deployment-pins.mjs", "deployment pins");
+const manifestSignatureCheck = () => runScriptCheck("check-manifest-signature.mjs", "manifest signatures");
 const relayFeaturesCheck = () => runScriptCheck("check-relay-features.mjs", "relay features");
 const relayDomainCheck = () => runScriptCheck("check-relay-domain.mjs", "relay domain");
 const relayRequestCheck = () => runScriptCheck("check-relay-request.mjs", "relay request");
@@ -4614,6 +4615,7 @@ const CHECKS = {
   "relay-terms": relayTermsCheck,
   "factory-policy": factoryPolicyCheck,
   "deployment-pins": deploymentPinsCheck,
+  "manifest-signature": manifestSignatureCheck,
   "relay-features": relayFeaturesCheck,
   "relay-domain": relayDomainCheck,
   "relay-request": relayRequestCheck,
@@ -4685,7 +4687,7 @@ export const runCheck = async (name) => {
 
 // THE SECRET SCAN IS PREFLIGHT, NOT A LATE REGISTRY CHECK. A hardcoded test mnemonic is a whole-battery failure that
 // takes seconds to find; running the long checks first turns that into an hour of CI before the red line appears.
-const PREFLIGHT = ["version", "secrets", "vendor-bundles", "factory-policy", "deployment-pins"];
+const PREFLIGHT = ["version", "secrets", "vendor-bundles", "factory-policy", "deployment-pins", "manifest-signature"];
 
 const report = (name, result) => {
   if (result.problems.length) {

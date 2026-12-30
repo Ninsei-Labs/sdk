@@ -1,1 +1,6 @@
 * @aleksraiden
+
+# Deployment manifest signing material requires both maintainers' review.
+/deployments/release-key.asc @aleksraiden @eightjean
+/tools/manifest-signature.mjs @aleksraiden @eightjean
+/tools/check-manifest-signature.mjs @aleksraiden @eightjean
