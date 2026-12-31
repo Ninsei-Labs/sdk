@@ -1,6 +1,7 @@
 ## Unreleased — 2026-12-30
 
-- Deployment manifests are accepted only with a detached OpenPGP signature by the pinned Ninsei Labs release signing subkey. The generator and checks verify the public key fingerprints and the signed manifest bytes; the existing Arbitrum Sepolia manifest is accepted unsigned only by its exact content hash until it is signed.
+- Deployment manifests are accepted only with a detached OpenPGP signature by the pinned Ninsei Labs release signing subkey. The generator and checks verify the public key fingerprints and the signed manifest bytes.
+- Deployment pins for Arbitrum Sepolia move to `contracts-testnet-2026.12.31`. The registry is unchanged; the factory, cashier and implementation are the new deployment.
 
 ## 0.69.4 — 2026-12-29
 

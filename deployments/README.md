@@ -28,10 +28,8 @@ manifest signature; a missing signature, a changed manifest byte, another key or
 is pinned by fingerprint in `tools/manifest-signature.mjs`. The sync from the contracts repository copies the `.asc`
 file beside the manifest.
 
-The existing `deployments/evm/arbitrum-sepolia.json` predates the rule and is accepted unsigned only while the
-SHA-256 of its LF-normalized content equals `3c5a2b957547ae001b6ae806f806ea513d8101f2a710b7b1c81d8cb125366d3b`.
-Sign it and remove that legacy hash in the same change; the guard refuses a signed manifest that is still listed in
-`LEGACY_UNSIGNED_SHA256`.
+Every checked-in manifest carries its detached OpenPGP signature `<manifest>.json.asc`; the previous unsigned
+record is no longer present. Sign a new or changed manifest and add the `.asc` in the same change.
 
 Sign the LF bytes of a reviewed manifest with the signing subkey. The repository's `.gitattributes` keeps the
 manifest and `.asc` files LF; on Windows convert CRLF to LF before signing, for example with `tr -d '\r'` into a

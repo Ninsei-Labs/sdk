@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Guard for the signed deployment manifests. It verifies the pinned release key fingerprints, verifies detached
-// signatures for every manifest, accepts only the one known pre-signing record by its content hash, and runs a
-// breaking case against a copy of the verifier so the primary-key check cannot silently stop guarding.
+// signatures for every manifest, and runs breaking cases against a copy of the verifier so the primary-key and
+// signing-subkey checks cannot silently stop guarding.
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
