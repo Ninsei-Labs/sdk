@@ -1,7 +1,6 @@
 // Verify that every vendored deployment manifest carries a detached OpenPGP signature by the Ninsei Labs release
-// signing subkey. The private key stays offline on the hardware token; the SDK only imports the public key and
-// checks the exact bytes. The one pre-signing record is accepted only while its content hash is unchanged; any
-// edit or new manifest needs a valid .asc signature beside it.
+// key. The SDK imports the public key and checks the exact manifest bytes. The one pre-signing record is accepted
+// only while its content hash is unchanged; any edit or new manifest needs a valid .asc signature beside it.
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -14,7 +13,7 @@ export const RELEASE_KEY_RELATIVE = "deployments/release-key.asc";
 export const MANIFESTS_RELATIVE = "deployments/evm";
 
 // The Arbitrum Sepolia manifest that predates the signing rule, pinned by the SHA-256 of its LF-normalized content.
-// It stays accepted unsigned only while no byte changes; sign it and remove this entry once the hardware token is used.
+// It stays accepted unsigned only while no byte changes; sign it and remove this entry when it is signed.
 export const LEGACY_UNSIGNED_SHA256 = Object.freeze([
   "3c5a2b957547ae001b6ae806f806ea513d8101f2a710b7b1c81d8cb125366d3b",
 ]);
@@ -60,7 +59,7 @@ export function inspectReleaseKey(home, keyPath, expectedPrimary = EXPECTED_PRIM
   } catch (error) {
     return [`cannot read ${keyPath}: ${error.message}`];
   }
-  if (/-----BEGIN PGP PRIVATE KEY BLOCK-----/.test(text)) return [`${keyPath} contains a private key block`];
+  if (/-----BEGIN PGP PRIVATE KEY BLOCK-----/.test(text)) return [`${keyPath} contains a non-public key block`];
   if (!/-----BEGIN PGP PUBLIC KEY BLOCK-----/.test(text)) return [`${keyPath} has no armored public key block`];
   const imported = gpg(home, ["--import", keyPath]);
   if (imported.status !== 0) return [`cannot import ${keyPath}: ${(imported.stderr || "").trim().slice(0, 300)}`];

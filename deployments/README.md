@@ -25,8 +25,8 @@ Every manifest under `deployments/` (except `archive/` and `history/`) must carr
 
 `tools/gen-deployment-pins.mjs` and `tools/check-manifest-signature.mjs` verify the key fingerprints and every
 manifest signature; a missing signature, a changed manifest byte, another key or another subkey fails. The public key
-is pinned by fingerprint in `tools/manifest-signature.mjs`; the private key stays offline on hardware tokens and is
-never in this repository or CI. The sync from the contracts repository copies the `.asc` file beside the manifest.
+is pinned by fingerprint in `tools/manifest-signature.mjs`. The sync from the contracts repository copies the `.asc`
+file beside the manifest.
 
 The existing `deployments/evm/arbitrum-sepolia.json` predates the rule and is accepted unsigned only while the
 SHA-256 of its LF-normalized content equals `3c5a2b957547ae001b6ae806f806ea513d8101f2a710b7b1c81d8cb125366d3b`.
