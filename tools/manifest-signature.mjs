@@ -1,6 +1,6 @@
 // Verify that every vendored deployment manifest carries a detached OpenPGP signature by the Ninsei Labs release
-// key. The SDK imports the public key and checks the exact manifest bytes. The one pre-signing record is accepted
-// only while its content hash is unchanged; any edit or new manifest needs a valid .asc signature beside it.
+// key. The SDK imports the public key and checks the exact manifest bytes; every manifest needs a valid .asc
+// signature beside it.
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -12,11 +12,9 @@ export const EXPECTED_SUBKEY = "1AF56ADEB1FE01A3772D1ED3E73A48C75B9D6AC4";
 export const RELEASE_KEY_RELATIVE = "deployments/release-key.asc";
 export const MANIFESTS_RELATIVE = "deployments/evm";
 
-// The Arbitrum Sepolia manifest that predates the signing rule, pinned by the SHA-256 of its LF-normalized content.
-// It stays accepted unsigned only while no byte changes; sign it and remove this entry when it is signed.
-export const LEGACY_UNSIGNED_SHA256 = Object.freeze([
-  "3c5a2b957547ae001b6ae806f806ea513d8101f2a710b7b1c81d8cb125366d3b",
-]);
+// No pre-signing record remains: the previous unsigned manifest was replaced by the signed testnet-2026.12.31
+// record. Kept as an empty list so a later unsigned migration still needs an explicit, reviewed entry.
+export const LEGACY_UNSIGNED_SHA256 = Object.freeze([]);
 
 export function manifestSha256(file) {
   const normalized = readFileSync(file, "utf8").replace(/\r\n/g, "\n");

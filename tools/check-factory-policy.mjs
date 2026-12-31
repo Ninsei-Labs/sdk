@@ -30,7 +30,7 @@ check("the default network has a factory policy", () => {
 });
 check("the policy is the deployed testnet factory build", () => {
   const policy = knownFactoryCodesFor("arbitrum-sepolia");
-  assert.deepEqual(policy, ["0x26a50544055c36ac71fba341b5b7d29dae30ce3c615860a6da372da4353ff856"]);
+  assert.deepEqual(policy, ["0x913885afd08d2df7c755cbca7081f0997a5b7cb134b50c82eeb016396e36ee47"]);
 });
 check("a network without a deployed factory keeps no policy", () => {
   assert.equal(knownFactoryCodesFor("arbitrum"), null);
