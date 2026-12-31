@@ -1,3 +1,7 @@
+## Unreleased — 2026-12-30
+
+- Deployment manifests are accepted only with a detached OpenPGP signature by the pinned Ninsei Labs release signing subkey. The generator and checks verify the public key fingerprints and the signed manifest bytes; the existing Arbitrum Sepolia manifest is accepted unsigned only by its exact content hash until it is signed.
+
 ## 0.69.4 — 2026-12-29
 
 - pnpm moves to 12.31.0 through `packageManager`; every CI workflow reads that field, so all jobs use the same version.

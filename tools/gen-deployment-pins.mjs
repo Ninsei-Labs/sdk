@@ -9,6 +9,7 @@ import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { normalizeHistory, historyVerdict } from "./deployment-history.mjs";
+import { verifyManifestSet } from "./manifest-signature.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const MANIFESTS = join(ROOT, "deployments");
@@ -124,6 +125,11 @@ function readHistoryFiles() {
 }
 
 function generate() {
+  // A MANIFEST IS ACCEPTED ONLY WITH A DETACHED SIGNATURE BY THE PINNED RELEASE SUBKEY. The single pre-signing
+  // Arbitrum Sepolia record stays accepted by its exact LF-normalized content hash; any edit or new manifest
+  // needs deployments/evm/<network>.json.asc. --write and --check both pass through here.
+  const signatures = verifyManifestSet({ root: ROOT });
+  if (signatures.problems.length) fail("manifest signatures: " + signatures.problems.join("; "));
   const entries = walk(MANIFESTS).sort();
   if (!entries.length) fail("no deployment manifests under deployments/");
   const deployments = {};
