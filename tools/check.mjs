@@ -3874,7 +3874,7 @@ export const declineCheck = async () => {
 //     `refunded_eth` - not as the fallback `closed`.
 //
 // WHY THE MAP IS READ FROM THE SOURCE. There is no runtime handle on it, and it is deliberately NOT exported:
-// exporting it would change the package's surface (index.d.ts, the README and the surface check all hang off the
+// exporting it would change the package's surface (index.d.ts, docs/api.md and the surface check all hang off the
 // named exports). So the keys come from the module's own text, while the KINDS come from the modules that WRITE a
 // settlement - the engine's (engine/core/swap.js) and ours (src/decline.mjs) - and the behaviour is not taken on
 // trust: a refund is driven to the end and the state the app is told is read back through the SDK's own surfaces.

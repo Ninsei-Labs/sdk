@@ -1,4 +1,4 @@
-// CODE TABLES. The single place where the codes are named: they are read by the SDK, by the check and by the README.
+// CODE TABLES. The single place where the codes are named: they are read by the SDK, by the check and by docs/api.md.
 //
 // Why codes and not texts: wording, translations and tone are the interface's business. The core must name a
 // state so that it can be translated and coloured without parsing a string.

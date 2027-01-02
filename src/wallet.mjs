@@ -22,9 +22,9 @@ const XMR_VM = "monero";
 // THE ATOMIC UNIT OF XMR: 1 XMR = 10^12 piconero (12 decimal places). monero-ts returns getUnlockedBalance in
 // these, and sweep takes the free remainder in them too; the core does NOT reconvert these units.
 const XMR_TOKEN = { token: "xmr", symbol: "XMR", decimals: 12 };
-// THE STAGE AT WHICH SWITCHING THE NETWORK OF OTHER VMs WILL ARRIVE: stage 2 (sdk/README.md, "Stages") - the demo
-// screens move onto the SDK. Until then the wallet switches the network itself, and that is NAMED by a code with
-// the stage number, not swallowed.
+// THE STAGE AT WHICH SWITCHING THE NETWORK OF OTHER VMs WILL ARRIVE: stage 2
+// (docs/integration.md, "Support matrix") - the demo screens move onto the SDK. Until then the wallet switches
+// the network itself, and that is NAMED by a code with the stage number, not swallowed.
 const SWITCH_STAGE = 2;
 
 export function createWallet({ settlement, leg }) {
