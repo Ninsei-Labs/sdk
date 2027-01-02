@@ -779,7 +779,7 @@ export interface PreflightResult {
 }
 
 export interface Check {
-  /** A stable check code (the table in README). */
+  /** A stable check code (the table in docs/api.md). */
   readonly code: CheckCode;
   readonly ok: boolean;
   /** Was the check run at all: `false` means "not measured", not "good". */

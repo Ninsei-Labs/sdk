@@ -25,6 +25,18 @@ is `over` and opens no unmarked claim. Sales signed under the old exact rule kee
 | `state: "unknown"`                                         | The read cannot answer. It is unread, even when `absent: true` is also present; the person may be offered a refund but no wallet is called.                                                                                                                                       | The old `unknown`; the old code could label an unknown-plus-absent answer complete, which it no longer does.                       |
 | `amountAtomic: "0"` on a read that saw nothing             | Zero is the sum of no verified outputs, not evidence that a payment was absent. Read `absent` and `read` before using the number.                                                                                                                                                 | The old zero figure had no absence marker of its own; consumers must branch on the verdict, not on the amount.                     |
 
+## Scan completeness and heights
+
+A range scan says whether it was complete: `scanRange` returns `complete: false`, `missingHeights` and
+`incompleteReason: "blocks-unreadable"` when a block, a BUSY transaction answer or a missing transaction hash leaves
+the range partial.
+
+A height lock is judged at the witnessing node's tip, not at the block that mined the transfer; confirmations still
+use the inclusion height.
+
+A watch row may observe money, but it cannot declare readiness or a decline. The client's two-node check
+establishes arrival. The escrow's own [`Declined` event](api.md#code-tables) distinguishes a decline from a refund.
+
 ## One row per operator
 
 A busy Monero node (`busy` or `busy_syncing` in any `get_info` answer) is a limited observer, not a failure.

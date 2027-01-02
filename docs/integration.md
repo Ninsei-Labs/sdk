@@ -2,13 +2,16 @@
 
 This guide is for a host application that embeds `@ninsei-labs/sdk`. It describes the seams the host must provide,
 the order in which the SDK uses them, and the failure semantics the host must preserve. The declarations in
-`index.d.ts` remain the source of truth for exact types; this document explains how to use them safely.
+[`index.d.ts`](../index.d.ts) remain the source of truth for exact types; this document explains how to use them safely.
 
 ## 1. What the SDK owns
 
 The SDK owns the swap state machine, quote checks, DLEQ and recovery derivation, calldata construction, the
 sender/chain guards and the recovery file. The host owns screens, layouts, copy, the wallet UI and the decision to
 show a confirmation.
+
+The SDK core **knows nothing about the DOM**: neither `document`, nor `window`, nor `localStorage` (checked by
+machine). The wallet arrives as an EIP-1193 provider, storage as an adapter, and the interface opens the windows.
 
 The host must not recompute halves, proofs, order terms, EIP-712 payloads or calldata. Use the SDK methods and pass
 their results through unchanged.
@@ -19,18 +22,36 @@ their results through unchanged.
 import { createNinsei } from "@ninsei-labs/sdk";
 
 const sdk = createNinsei({
-  settlement: { chain: "arbitrum-sepolia" },
+  settlement: { chain: "arbitrum-sepolia" },  // from sdk.config.chains; vm is taken from the registry
   xmrNetwork: "stagenet",
-  mode: "live",
+  assetsBase: "/sdk/",
+  mode: "live",                     // or "sim"
 });
+
+sdk.config.settlement.chain.tokens;        // the token list: the interface does not hardcode it
 ```
 
 One client owns one storage adapter and one wallet session. Two clients with different storage adapters are
 isolated; do not reuse a storage adapter between tenants.
 
-A local anvil deployment is passed by the caller: `settlement: { chain: "local-anvil", escrow: { address, cashier,
-implementationCodeHash } }`. It is refused for a public network. The `testnet` and `fakechain` node maps are empty
-until the caller names nodes through `nodes` or `addNodes`.
+### Local and public networks
+
+A local anvil deployment is supplied by the caller, because a fresh `Deploy.s.sol` changes the factory and cashier
+addresses:
+
+```js
+const sdk = createNinsei({
+  settlement: { chain: "local-anvil", escrow: { address: factory, cashier, implementationCodeHash } },
+  xmrNetwork: "fakechain",
+});
+```
+
+The factory in `config.settlement.chain.escrow.address` is the only factory a new public-network buy or sale may
+name. A quote, a buy start or a sale record naming another factory is refused (`quote-factory-mismatch`, or
+`quote-factory-unknown` when the manifest has no current factory) before the relay request, the deposit or the XMR
+instruction; records already created at an older factory still resume and settle. The override is refused for a
+public network. `testnet` and `fakechain` have an empty node map by default; pass
+`nodes: { testnet: [...] }` or `addNodes: [...]` to name the nodes that witness the arrival.
 
 ## 3. Required seams
 
@@ -51,7 +72,29 @@ Arrival and witness requests also accept a per-call `fetch`; it wins over the in
 `driver()` on an EVM wallet must return the same EIP-1193 provider that signs. The SDK uses it for action reads and
 for the latest block; a different provider would let the guard read a different chain than the wallet signs on.
 
+### Connect a wallet and check a quote
+
+The host supplies `eip1193Provider`, the quote, the balance and amount in wei, and `render`.
+
+```js
+import { evmWallet } from "@ninsei-labs/sdk/adapters";
+sdk.wallet.use(evmWallet(eip1193Provider));   // the adapter is brought by the interface, the SDK opens no windows
+await sdk.wallet.connect({ chainId: sdk.config.settlement.chain.chainId });
+const verdict = await sdk.preflight(quote, { payBalanceWei, payAmountWei });
+if (!verdict.ok) render(verdict.blockedBy);   // codes, not phrases
+```
+
+### Browser access to Monero nodes
+
+A Monero node used by a browser must answer the SDK's routes and CORS: `get_info` on `/json_rpc`,
+`/get_blocks_by_height.bin` (20-block batch), `/get_transactions` and `/get_transaction_pool_hashes`, with an
+`Access-Control-Allow-Origin` response header. The legacy `blockRead: "single"` path also uses `get_block`.
+`pnpm run check:public-nodes -- --live` checks the default nodes; use `nodes` or `addNodes` when a default is down
+or not browser-ready.
+
 ## 4. Buy flow
+
+See [Request and check a quote](quotes.md) for the relay request, deadlines and amounts.
 
 The host normally follows this sequence:
 
@@ -72,7 +115,7 @@ and the client opens no wallet. The lock step then checks only the 30 s margin, 
 spent between the answer and the send.
 
 The SDK refuses to lock funds until the host confirms that the recovery key is saved. Do not reorder these steps in
-the UI: the recovery file is the only way to recover the XMR if the tab is lost.
+the UI: the recovery key lets the user recover the XMR if the tab is lost. See [order recovery](recovery.md).
 
 For the bid side, the relay path returns the signed quote and the maker view half; pass the verified answer to
 `swaps.startSell`, which records the one-time address and the escrow. The bid proof binds the exact `xmrAmount`
@@ -95,6 +138,8 @@ The asynchronous DEX providers bind their answers to the order that was signed.
 
 
 ## 5. Sell flow
+
+See [bid quotes](quotes.md#quote-lifetime-and-signed-windows) and [selling XMR and claiming ETH](claims.md) for both claim examples.
 
 `swaps.startSell` records the one-time address, the escrow, our half, the expectations and the relay origin that
 answered the quote. It sends no transaction. The same offer retried returns the same record with `resumed: true`; a
@@ -150,10 +195,21 @@ time before and after a reload without keeping its own lead.
 
 ## 6. Claim, refund and ready
 
+On a buy, `actions.markReady` sets the ready mark. The maker receives ETH only when a separate claim succeeds.
+
 `actions.markReady`, `actions.claim` and `actions.refund` require the order expectations. They read the escrow slots
 before signing and then pass the expected sender to the wallet adapter. The adapter reads `eth_accounts` and
 `eth_chainId` again immediately before `eth_sendTransaction`; a changed account or chain is a refusal and the
 transaction is not sent.
+
+### Action decision
+
+`actionDecision({ side, escrow, arrival, deviceTimeSec })` is the one pure rule for `refund`, `claim`, `markReady`,
+`sendXmr`, `later`, `none` and `unknown`. The escrow cut, the arrival verdict and both clocks are inputs; the
+function never calls `Date.now()`. It returns the action allowed now, `untilSec` and a stable `reason`. The
+protective margins are exported as `ACTION_DECISION_DEFAULTS`; a sale must pass the node's own send
+lead whenever it may still send XMR. A missing lead is `unknown`, never a request to send. The signing paths, the site
+and the recovery page use this answer rather than carrying their own copies of the rule.
 
 Before any of those calls signs, it asks `actionDecision` with the same escrow cut, arrival verdict and clocks. A
 `markReady` without an arrival is refused as unknown; an early `refund` outside the decision's warning window is
@@ -193,6 +249,8 @@ before `t1`.
 
 ## 7. Recovery
 
+[Find and identify orders](recovery.md), [read an order and verify delivery](orders.md) or [check and withdraw XMR](withdrawals.md).
+
 The recovery key is one BIP39 key, saved once. The v2 binding includes the chain, factory, role and public order
 salt, so a different factory produces a different half. The host must never log, send or persist the mnemonic in
 analytics, crash reports or a backend.
@@ -212,6 +270,8 @@ creation block and terms. `order.read` answers at one block; `order.funding` ans
 `expired` at a named finality.
 
 ## 7a. Arrival and recovery reads
+
+See [arrival states](arrival-states.md) and [recovery worker checks](recovery-worker.md).
 
 Production arrival still uses `swaps.verifyArrival`: first operator walks from the order's start height, and every
 witness is asked for the located block so the observations can be compared. When no block holds a matching transfer
@@ -264,6 +324,8 @@ The Monero nodes a browser client passes must answer `get_info`, `/get_blocks_by
 
 ## 8. Retry and idempotency
 
+See [Resume an interrupted deposit](funding.md) before retrying a funding request.
+
 | Operation | Retry rule |
 | --- | --- |
 | Quote | A transient timeout, transport failure or relay 502/503/504 without a named refusal is retried once after a short pause with the same bytes (same salt, proof, envelope and order), so the node returns the quote already issued for that order context. The retry counts against the relay's ordinary limits; a persistent `no_quote` still ends the call. A signed refusal is not retried. A relay rate limit (`HTTP 429`, `code: "rate_limited"`) is a named `quote-refused` with `params.step === "relay"`, `params.code === "rate_limited"` and `params.status === 429`; it is not retried. Do not treat a timeout as a successful quote. |
@@ -287,6 +349,8 @@ top. The callback is presentation only: a throwing listener does not change the 
 
 ## 9. Timeouts, cancellation and unknown outcomes
 
+For an ambiguous send, follow [funding reconciliation](funding.md#reconcile-a-send).
+
 - A local timeout or `AbortSignal` stops waiting; it does not cancel an on-chain transaction that was already sent. The
   timeout is idle-byte based: a response body that keeps streaming is not cut by a total request clock.
 - A caller cancel is reported as `cancelled`; a stream that stops for the idle window is `timeout`.
@@ -301,7 +365,7 @@ exception or a code as a user-facing sentence. Important groups include quote re
 `wrong-account`, `storage-unavailable`, `claim-unknown`, `xmr-timeout`, `xmr-locked`, `xmr-address-mismatch`,
 `quote-too-short`, `quote-recipient-unreceivable`, `contract-reverted`, `wallet-rejected` and `not-implemented`.
 
-See `src/codes.mjs` and `index.d.ts` for the current unions. Code values are part of the integration contract; a
+See [public API and result codes](api.md), [`src/codes.mjs`](../src/codes.mjs) and [`index.d.ts`](../index.d.ts) for the current unions. Code values are part of the integration contract; a
 new code is a compatibility event and should be called out in the release notes.
 
 For `uniswap-relay-bad-response` with `where: "logs"`, `detail` is diagnostic and may name only one of several
@@ -314,9 +378,56 @@ sole reason for a user-facing message or a retry decision.
 - ESM only.
 - Node.js 24.24.0 or newer for the package build and Node consumers.
 - Browser use requires a bundler that understands the package `exports` map and the `assetsBase` path.
+  Set `assetsBase` to the directory serving the SDK assets, as in the [client example](#2-install-and-construct-one-client).
 - EVM wallets must expose EIP-1193 `request`, `eth_accounts`, `eth_chainId`, `eth_sendTransaction` and
   `eth_getTransactionReceipt`. WalletConnect is supported through the same adapter shape.
 - Monero signing is supplied by the host's monero-ts wallet factory; the SDK does not bundle WASM in the core.
+
+Only Arbitrum Sepolia has a public Ninsei escrow in this release. Use it with Monero stagenet.
+For local tests, use `local-anvil` with `fakechain` and supply your own contracts and nodes.
+`sdk.config.chains` lists recognised names. A name alone does not establish that a driver or deployment exists.
+Use `mode: "sim"` for the sandbox.
+
+### State (0.70.0)
+
+| Surface | State |
+|---|---|
+| `config` — networks, tokens, limits, codes | works |
+| `wallet` — EIP-1193 from outside, address, network, network switching, subscription | works |
+| `preflight` — the engine's guards, answering with codes | works |
+| `recovery.open` — parsing the recovery file | works |
+| `sim` — sandbox scenarios and time | works (applying to a swap — stage 2) |
+| `quotes.firmRelay` | works: a firm quote through a relay, built from one recovery key; the node half is DLEQ-checked |
+| `swaps.list` / `swaps.get` | read state from storage (and after a page reload) |
+| `swaps.start` | holds the order: guards → recovery key and the person's confirmation → order → locking funds → **watching the Monero address**; no backend is required; returns the named state `step: "xmr-incoming"` |
+| `swaps.watch` | waits for XMR at the joint address with the CLIENT's own check: `verify` carries the joint address, view secret, spend public key and witness nodes, and is mandatory — without it the watch refuses with `bad-input`. Arrived — returns the fact (amount, confirmations, txid) and the joint address; did not wait — a refusal with `xmr-timeout`; funds barred by `unlock_time` — `xmr-locked`; the maker DECLINED — `SwapDeclinedWatch` (`declined: true`, `terminal: "declined"`), every action off; with expectations and a wallet, places the ready mark after the arrival against the escrow, never against the Monero address |
+| `swaps.startSell` / `swaps.sellClaim` / `swaps.claimViaRelay` | a sell is recorded from the verified relay offer; `sellClaim` claims from the claimer's own wallet, `claimViaRelay` claims with no wallet through the client's ordered sender list, paid by the signed `claimTip` |
+| `wallet.balances` | works: the native coin and tokens, in minimal units |
+
+What is not ready names itself with the code `not-implemented` with the fields `surface` and `stage`: an empty
+value that looks like data is more dangerous than a refusal.
+
+### Settlement legs and VM profiles
+
+The settlement side is a driver, not a chain id switch. A VM profile says what that side looks like. The profile is
+metadata: it does not make a network runnable, and it does not carry a finality claim - finality is a chain policy,
+not a VM shape.
+
+| VM | Address form | Settlement | Ref | Driver today |
+|---|---|---|---|---|
+| `evm` | `hex-20` | contract | address | yes |
+| `tron` | `base58check` | contract | address | profile only |
+| `solana` | `base58` | program | PDA | profile only |
+| `bitcoin` | `base58check-or-bech32-or-bech32m` | UTXO script | script | profile only |
+
+The planned order is Tron, Solana, then Bitcoin. Dogecoin is not on that list and has no profile. A profile is not
+a driver: `LEGS` still holds only `evm`, so Tron, Solana and Bitcoin are refused by name until their own work lands.
+
+`chainConfig(...).settlementProfile` returns the profile for the network, or `null` for an unknown VM. The check
+`tools/check.mjs --only=settlement-profiles` guards the table, the absence of Dogecoin and the absence of a finality
+claim. A future driver adds its own settlement methods; the profile alone never authorizes a fund, claim or refund.
+
+See [Add a settlement network](networks.md) for driver and adapter requirements.
 
 ## 12. Security rules for integrators
 
@@ -327,7 +438,7 @@ sole reason for a user-facing message or a retry decision.
 - Do not retry a claim or refund after an unknown outcome with a new transaction without first checking the
   existing hash and state.
 - Use a local chain or testnet for integration tests; never test against other people's funds.
-- Report vulnerabilities through the private process in `SECURITY.md`.
+- Report vulnerabilities through the private process in [SECURITY.md](../SECURITY.md).
 
 ## 13. Migration notes
 
@@ -335,3 +446,5 @@ The public surface is pre-1.0 and may still change, but changes to recovery deri
 and action semantics are compatibility events. Read the release notes for the affected version and update the host
 before moving a live deployment. In particular, do not assume that a v1 recovery file and a v2 salt binding are
 interchangeable.
+
+See [package releases and channels](releases.md) and [checks for contributors](contributing.md).

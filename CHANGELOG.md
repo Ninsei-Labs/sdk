@@ -386,7 +386,7 @@
 - Rebuilt the committed browser bundle after the adapter and instance-scope changes, and pinned its new SHA-256 in `assets/vendors/MANIFEST.json`. CI now reports a stale bundle with a stat line instead of dumping the minified diff to the job log.
 - Every `createNinsei` instance now owns its storage store; the engine's swap-record helpers accept that store, so two clients with different adapters list, read and forget separate records. Action guards read the chain and the latest block through the provider of the wallet adapter they were given, not through the process-wide engine provider. The legacy `bindStorage` remains only for the demo/test setup.
 - `./adapters` now carries TypeScript declarations for the five production adapters; the TypeScript consumer imports `evmWallet`, the storage adapters and both Monero wallet roles from the packed subpath. The test-only Node EVM wallet moved to `tools/` and is no longer exported from the production adapter barrel.
-- Recovery and CI comments now describe the v2 binding (the factory is part of it) and the current TypeScript consumer; the README export inventory lists every published subpath.
+- Recovery and CI comments now describe the v2 binding (the factory is part of it) and the current TypeScript consumer; the [export inventory](https://github.com/Ninsei-Labs/sdk/blob/main/docs/api.md#the-contract) lists every published subpath.
 - Added a test-only DLEQ oracle pair under `test/dleq-oracle`: a Go fork that generates `ninsei-dleq-vector/2` proofs in SDK mode (right-aligned secp256k1 reduction, 253 bits, `pokA`/`pokB`) and an independently written Rust verifier. CI builds both and cross-checks Go → SDK/Rust, SDK → Go/Rust and the committed JS fixtures; a wrong context, point, low-order point or witness and a corrupted knowledge proof are refused by every verifier. The reference R-REF-1 reduction is not used by the SDK oracle.
 - Direct and sale quotes require `validUntil` to be a safe integer strictly after the quote's clock. A zero, fractional, non-numeric or unsafe expiry is refused as `quote-expired`; a direct quote can no longer behave as a non-expiring quote while the relay path requires a future integer.
 - **Security:** the EVM wallet adapter re-reads `eth_accounts` at the `send` boundary and refuses an account other than the one captured by the action (`wrong-account`). Funding passes the order's locker; mark-ready, claim and refund pass the wallet account read at the start of the action. A wallet switch between the guard and the transaction can no longer publish a claim half from a foreign account.
@@ -1274,7 +1274,7 @@ changes here.
   `npm publish --access public --provenance --tag <tag>` and never leans on that default.
 - **A manual run may override the tag** with the new `tag` input; the step echoes the override and the tag the
   derivation would have produced into the log before the publish, so the decision is readable, not silent.
-- **The cycle is written down** (README, "Releases and prereleases"): a build for ourselves is a prerelease under
+- **The cycle is written down** ([Releases and prereleases](https://github.com/Ninsei-Labs/sdk/blob/main/docs/releases.md#releases-and-prereleases)): a build for ourselves is a prerelease under
   `develop`/`preview`, the demo pins the EXACT version, and a release is a separate decision - a plain version, the
   only shape that moves `latest`.
 - **Proven locally:** `node tools/npm-tag.test.mjs` walks the table - plain, both channels, build metadata, an
@@ -1322,7 +1322,7 @@ byte-for-byte from the demo repository's `sdk/`, so the mirrored engine and the 
   comment language: the guard now compares the CODE with the comments cut out, and what must never diverge is the
   BEHAVIOUR - 32 vectors still run through BOTH copies. Exported from the entry point and declared in
   `index.d.ts`: `checkLevels`, `xmrForAsset`, `assetForXmr`, `toBigInt`, `XMR_ATOMIC_PER_ONE`.
-- **The docs no longer describe a provider without its `shape`:** the README requirement names `shape` (and
+- **The docs no longer describe a provider without its `shape`:** the [provider requirement](https://github.com/Ninsei-Labs/sdk/blob/main/docs/networks.md#drivers-and-adapters) names `shape` (and
   `settled(...)` for `shape: "async"`), and the `routing` doc comment in `index.d.ts` carries the four lines on
   how a swap settles (one transaction or a separate later action).
 
